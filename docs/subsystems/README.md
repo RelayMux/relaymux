@@ -21,7 +21,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 | **Mod 5 · Multimodal & Plugins** | `internal/multimodal/`, `internal/media/`, `internal/pluginrt/`, `plugins/`, `cmd/adapter-cli/` | `L4` / `L5` | Yellow / Green (`plugins/*` supervised pilot) | 6-state async engine, leased Poller, SSRF-guarded signed webhooks, S3/R2 signed media custody, Goja sandbox (5 hooks + 3 host primitives + 5s interrupt), 4 first-wave plugins, build-time `adapter-cli` | `M3 Active` |
 | **Mod 6 · Content Guardrails** | `internal/guardrails/` | `L4` | Yellow | RE2 linear-time keyword/regex ruleset, external OpenAI-compatible moderation via `egress` (2s timeout, `fail_open`/`fail_closed`), tier/model exemptions, SSE rolling-window Post guard | `M3 Active` |
 | **Mod 7 · HTTP Edge & Console** | `internal/api/`, `cmd/server/`, `web/` | `L5` | Yellow | Single-binary HTTP edge, 4-protocol LLM + multimodal/tasks/media data plane, live catalog `/llms.txt` `/openapi.json` read-only `/mcp`, white-label firewall, live 3-surface React SPA + M3 Admin views | `M3 Active` |
-| **Mod 8 · Distribution** | `Dockerfile`, `docker-compose.yml`, `.github/workflows/`, `.agents/`, `docs/DEPLOYMENT.md` | `L5` / Ops | **Red (CI)** / Yellow | Linux `amd64`/`arm64` static binaries, multi-arch GHCR `docker.yml` & `release.yml` pipelines (zero LLM in Actions), `plugins-verify.yml` gate, production deployment runbook, `.agents/setup` + `.agents/resume` + `LESSONS.md` Evolution harness | `M0 CI Active / M4 Release Planned` |
+| **Mod 8 · Distribution** | `Dockerfile`, `docker-compose.yml`, `.github/workflows/`, `.agents/`, `docs/DEPLOYMENT.md` | `L5` / Ops | **Red (CI)** / Yellow | Linux `amd64`/`arm64` static binaries, multi-arch GHCR `docker.yml` & `release.yml` pipelines (zero LLM in Actions), `plugins-verify.yml` gate, production deployment runbook, `.agents/setup` + `.agents/resume` + `LESSONS.md` Evolution harness | `M4 Active` |
 | **Governance · Arch Ratchets** | `internal/archtest/`, `web/scripts/check-loc.mjs` | Test | **Red (CODEOWNERS)** | Mechanical `<= 600 LOC` ceiling and L0–L5 unidirectional DAG import enforcement | `M0.5 Active` |
 | **External · `paymux`** | Private repo (`D:\AgyRepo\RelayMux\paymux`) | External | Private | Payment processor channels (`epay`/Stripe/Alipay RSA2/WeChat APIv3/Creem/NOWPayments Crypto/Sandbox), hosted checkout UI, transactional Outbox HMAC webhook emitter | `M2 V1 Active (1522202)` |
 
@@ -32,7 +32,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 - **M1 ([docs/subsystems/m1-core.md](m1-core.md))**: Approved & implemented.
 - **M2 ([docs/subsystems/m2-commerce.md](m2-commerce.md))**: Approved & implemented (`249c1b0` + `paymux@1522202`).
 - **M3 ([docs/subsystems/m3-multimodal.md](m3-multimodal.md))**: Approved & implemented (`650bd0a`).
-- **M4 ([docs/subsystems/m4-distribution.md](m4-distribution.md))**: Approved (Magpie-aligned Linux + Docker production distribution & external Agent evolution harness) — in progress on `work/m4-distribution`.
+- **M4 ([docs/subsystems/m4-distribution.md](m4-distribution.md))**: Approved & implemented (`a0a55fd`).
 
 ## Invariant Checklist for Adding a New Subsystem
 

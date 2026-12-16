@@ -1,6 +1,6 @@
 # M4 Hard Specification · Linux & Docker Production Distribution
 
-**Status:** Approved — human sign-off received. | **Prerequisite:** M3 (`650bd0a`).
+**Status:** Implemented (`a0a55fd`) | **Prerequisite:** M3 (`650bd0a`).
 
 ---
 
