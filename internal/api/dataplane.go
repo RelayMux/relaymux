@@ -13,6 +13,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/protocol"
@@ -168,9 +169,10 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 	}
 	defer lease.Release()
 
-	// 4b. Pre-dispatch content guardrails hook (default off).
-	grCfg, _ := s.fullStore.GuardrailsSettings(r.Context())
-	if err := s.guardrails.CheckPre(r.Context(), grCfg, canonReq); err != nil {
+	// 4b. Pre-dispatch content guardrails hook (default off; respects tier/model exemptions).
+	grCfg, _ := s.fullStore.GuardrailsSettingsWithSecret(r.Context(), true)
+	grCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID}
+	if err := s.guardrails.CheckPreWithContext(r.Context(), grCfg, grCtx, canonReq); err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}

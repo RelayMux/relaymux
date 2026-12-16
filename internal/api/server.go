@@ -149,7 +149,11 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.payment = payment.NewService(full, payment.NewPaymuxAdapter(pool))
 		s.media = media.NewService(full, pool)
 		s.plugins = pluginrt.NewRuntime(pool)
-		s.guardrails = guardrails.NewEvaluator(so.guardrailsHook, logger)
+		grHook := so.guardrailsHook
+		if grHook == nil {
+			grHook = guardrails.NewEngine(full, pool, logger)
+		}
+		s.guardrails = guardrails.NewEvaluator(grHook, logger)
 		s.auth = auth.NewService(full)
 		s.ratelimit = ratelimit.NewEnforcer()
 		s.catalog = catalog.NewService(full, pool)
@@ -247,6 +251,11 @@ func (s *Server) registerRoutes() {
 
 		s.mux.HandleFunc("GET /api/v1/admin/tasks", s.requireAdmin(s.handleAdminListTasks))
 		s.mux.HandleFunc("POST /api/v1/admin/tasks/{id}/cancel", s.requireAdmin(s.handleAdminCancelTask))
+
+		s.mux.HandleFunc("GET /api/v1/admin/guardrails/rules", s.requireAdmin(s.handleAdminListGuardrailRules))
+		s.mux.HandleFunc("POST /api/v1/admin/guardrails/rules", s.requireAdmin(s.handleAdminCreateGuardrailRule))
+		s.mux.HandleFunc("PUT /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminUpdateGuardrailRule))
+		s.mux.HandleFunc("DELETE /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminDeleteGuardrailRule))
 	}
 
 	s.mux.HandleFunc("/api/", s.handleAPINotFound)

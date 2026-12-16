@@ -72,14 +72,15 @@ func ReadSSEFrames(r io.Reader, onFrame func(SSEFrame) error) error {
 
 // StreamMetrics captures exact accounting and diagnostics accumulated during an SSE stream.
 type StreamMetrics struct {
-	Usage           Usage
-	TTFTMs          int
-	ToolCalls       map[int]*ToolCallState
-	EmittedText     strings.Builder
-	EmittedThinking strings.Builder
-	EmittedToolArgs strings.Builder
-	ClientAborted   bool
-	DoneSeen        bool
+	Usage            Usage
+	TTFTMs           int
+	ToolCalls        map[int]*ToolCallState
+	EmittedText      strings.Builder
+	EmittedThinking  strings.Builder
+	EmittedToolArgs  strings.Builder
+	ClientAborted    bool
+	GuardrailBlocked bool
+	DoneSeen         bool
 }
 
 // RelayStream streams upstream SSE to w, handling both same-protocol pass-through (with canonical
@@ -92,6 +93,21 @@ func RelayStream(
 	clientProto, upstreamProto domain.ProtocolType,
 	canonicalModel string,
 	startedAt time.Time,
+) (StreamMetrics, error) {
+	return RelayStreamWithGuard(ctx, w, flusher, upstreamBody, clientProto, upstreamProto, canonicalModel, startedAt, nil)
+}
+
+// RelayStreamWithGuard adds optional rolling-window Post content moderation per text delta,
+// emitting a clean SSE error frame and aborting the stream on enforced violation.
+func RelayStreamWithGuard(
+	ctx context.Context,
+	w io.Writer,
+	flusher http.Flusher,
+	upstreamBody io.Reader,
+	clientProto, upstreamProto domain.ProtocolType,
+	canonicalModel string,
+	startedAt time.Time,
+	onDelta func(deltaText string) error,
 ) (StreamMetrics, error) {
 	metrics := StreamMetrics{ToolCalls: make(map[int]*ToolCallState)}
 	sameProto := clientProto == upstreamProto
@@ -135,11 +151,13 @@ func RelayStream(
 		}
 
 		events := parseUpstreamSSEFrame(upstreamProto, frame)
+		var deltaText strings.Builder
 		for _, ev := range events {
 			switch ev.Kind {
 			case EventTextDelta:
 				markTTFT()
 				metrics.EmittedText.WriteString(ev.Text)
+				deltaText.WriteString(ev.Text)
 			case EventThinkingDelta:
 				markTTFT()
 				metrics.EmittedThinking.WriteString(ev.Text)
@@ -159,9 +177,21 @@ func RelayStream(
 				if ev.ToolArgs != "" {
 					tc.Arguments += ev.ToolArgs
 					metrics.EmittedToolArgs.WriteString(ev.ToolArgs)
+					deltaText.WriteString(ev.ToolArgs)
 				}
 			case EventUsage:
 				metrics.Usage.Merge(ev.Usage)
+			}
+		}
+
+		if onDelta != nil && deltaText.Len() > 0 {
+			if gErr := onDelta(deltaText.String()); gErr != nil {
+				metrics.GuardrailBlocked = true
+				_, _ = io.WriteString(w, "event: error\ndata: {\"error\":{\"type\":\"content_blocked\",\"code\":\"content_blocked\",\"message\":\"stream aborted by content guardrails\"}}\n\n")
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return gErr
 			}
 		}
 
@@ -198,7 +228,7 @@ func RelayStream(
 	if err != nil && ctx.Err() != nil {
 		metrics.ClientAborted = true
 	}
-	if !sameProto && !metrics.ClientAborted && writer != nil && !writer.finished {
+	if !sameProto && !metrics.ClientAborted && !metrics.GuardrailBlocked && writer != nil && !writer.finished {
 		_ = writer.finish(metrics.Usage)
 	}
 	return metrics, err

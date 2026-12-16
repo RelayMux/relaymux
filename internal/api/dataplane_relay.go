@@ -10,6 +10,7 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/protocol"
 	"github.com/RelayMux/relaymux/internal/router"
@@ -39,6 +40,8 @@ func (s *Server) relayAndSettle(
 
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 
+	grEvalCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID}
+
 	if isStream {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -49,7 +52,8 @@ func (s *Server) relayAndSettle(
 			flusher.Flush()
 		}
 
-		metrics, streamErr := protocol.RelayStream(
+		streamGuard := s.guardrails.NewStreamGuard(r.Context(), grCfg, grEvalCtx)
+		metrics, streamErr := protocol.RelayStreamWithGuard(
 			r.Context(),
 			w,
 			flusher,
@@ -58,9 +62,13 @@ func (s *Server) relayAndSettle(
 			cand.Provider.ProtocolType,
 			model.ID,
 			startedAt,
+			streamGuard,
 		)
 		ttftMs = metrics.TTFTMs
-		if metrics.ClientAborted || errors.Is(streamErr, context.Canceled) {
+		if metrics.GuardrailBlocked {
+			statusCode = http.StatusBadRequest
+			errCode = "content_blocked"
+		} else if metrics.ClientAborted || errors.Is(streamErr, context.Canceled) {
 			statusCode = 499
 			errCode = "client_aborted"
 		}
@@ -84,7 +92,7 @@ func (s *Server) relayAndSettle(
 			outBytes = rewritten
 			var text, thinking string
 			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
-				if postErr := s.guardrails.CheckPost(r.Context(), grCfg, canon); postErr != nil {
+				if postErr := s.guardrails.CheckPostWithContext(r.Context(), grCfg, grEvalCtx, canon); postErr != nil {
 					s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
 					writeDomainError(w, clientProto, postErr, reqID)
 					return
@@ -99,7 +107,7 @@ func (s *Server) relayAndSettle(
 				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed decoding upstream response", reqID)
 				return
 			}
-			if postErr := s.guardrails.CheckPost(r.Context(), grCfg, canonResp); postErr != nil {
+			if postErr := s.guardrails.CheckPostWithContext(r.Context(), grCfg, grEvalCtx, canonResp); postErr != nil {
 				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
 				writeDomainError(w, clientProto, postErr, reqID)
 				return
