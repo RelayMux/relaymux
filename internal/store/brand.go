@@ -78,6 +78,38 @@ func (s *Store) UpsertBrand(ctx context.Context, raw domain.BrandConfig) (domain
 	return brand, nil
 }
 
+// ListBrands returns all persisted white-label brand rows ordered by host.
+func (s *Store) ListBrands(ctx context.Context) ([]domain.BrandConfig, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT host, brand_name, subtitle, description,
+		       accent_dark, accent_light, favicon_url,
+		       default_theme, api_base_url, commercial_license
+		FROM brand_configs
+		ORDER BY host ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []domain.BrandConfig{}
+	for rows.Next() {
+		var (
+			b     domain.BrandConfig
+			theme string
+		)
+		if err := rows.Scan(
+			&b.Host, &b.BrandName, &b.Subtitle, &b.Description,
+			&b.AccentDark, &b.AccentLight, &b.FaviconURL,
+			&theme, &b.APIBaseURL, &b.CommercialLicense,
+		); err != nil {
+			return nil, err
+		}
+		b.DefaultTheme = domain.ThemeMode(theme)
+		out = append(out, b.Normalized())
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) getBrand(ctx context.Context, host string) (domain.BrandConfig, bool, error) {
 	query := s.rebind(`
 		SELECT host, brand_name, subtitle, description,

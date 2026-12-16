@@ -24,12 +24,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid login payload", "")
 		return
 	}
-	user, rawToken, sess, err := s.auth.Login(r.Context(), req.Email, req.Password, r.RemoteAddr, r.UserAgent())
+	user, rawToken, sess, err := s.auth.LoginWithTOTP(r.Context(), req.Email, req.Password, req.TOTPCode, r.RemoteAddr, r.UserAgent())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -48,6 +49,50 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"csrf_token": sess.CSRFToken,
 		"expires_at": sess.ExpiresAt,
 	})
+}
+
+func (s *Server) handleAdminTOTPSetup(w http.ResponseWriter, r *http.Request) {
+	u := sessionUser(r.Context())
+	brand := s.resolveBrandForRequest(r)
+	secret, uri, err := s.auth.SetupTOTP(r.Context(), adminActor(r), u, brand.BrandName)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"secret":      secret,
+		"otpauth_uri": uri,
+	})
+}
+
+func (s *Server) handleAdminTOTPEnable(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil || strings.TrimSpace(body.Code) == "" {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "6-digit code is required", "")
+		return
+	}
+	if err := s.auth.EnableTOTP(r.Context(), adminActor(r), sessionUser(r.Context()).ID, body.Code); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"totp_enabled": true})
+}
+
+func (s *Server) handleAdminTOTPDisable(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil || strings.TrimSpace(body.Code) == "" {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "6-digit code is required", "")
+		return
+	}
+	if err := s.auth.DisableTOTP(r.Context(), adminActor(r), sessionUser(r.Context()).ID, body.Code); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"totp_enabled": false})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

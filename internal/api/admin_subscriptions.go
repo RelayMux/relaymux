@@ -179,7 +179,15 @@ func (s *Server) handlePortalWalletOptIn(w http.ResponseWriter, r *http.Request)
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, sub)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":            sub.ID,
+		"plan_id":       sub.PlanID,
+		"plan_revision": sub.PlanRevision,
+		"status":        sub.Status,
+		"starts_at":     sub.StartsAt,
+		"expires_at":    sub.ExpiresAt,
+		"wallet_opt_in": sub.WalletOptIn,
+	})
 }
 
 func (s *Server) handlePortalRedeem(w http.ResponseWriter, r *http.Request) {

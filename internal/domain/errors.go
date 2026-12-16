@@ -27,4 +27,6 @@ var (
 	ErrContentBlocked      = errors.New("content blocked by guardrails")
 	ErrOrderAmountMismatch = errors.New("payment order amount or currency mismatch")
 	ErrWebhookSignature    = errors.New("invalid webhook signature")
+	ErrTOTPRequired        = errors.New("totp verification code required")
+	ErrInvalidTOTP         = errors.New("invalid totp verification code")
 )

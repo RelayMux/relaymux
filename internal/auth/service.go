@@ -77,6 +77,11 @@ func (s *Service) CreateUser(ctx context.Context, email, password string, role d
 
 // Login validates email/password and creates a persisted session + CSRF token.
 func (s *Service) Login(ctx context.Context, email, password, ipAddr, userAgent string) (domain.User, string, domain.Session, error) {
+	return s.LoginWithTOTP(ctx, email, password, "", ipAddr, userAgent)
+}
+
+// LoginWithTOTP validates email, password, and (when enabled) 6-digit RFC 6238 TOTP code.
+func (s *Service) LoginWithTOTP(ctx context.Context, email, password, totpCode, ipAddr, userAgent string) (domain.User, string, domain.Session, error) {
 	u, err := s.store.GetUserByEmail(ctx, email)
 	if err != nil {
 		return domain.User{}, "", domain.Session{}, domain.ErrUnauthorized
@@ -86,6 +91,15 @@ func (s *Service) Login(ctx context.Context, email, password, ipAddr, userAgent 
 	}
 	if !VerifyPassword(password, u.PasswordHash) {
 		return domain.User{}, "", domain.Session{}, domain.ErrUnauthorized
+	}
+	if u.TOTPEnabled {
+		if strings.TrimSpace(totpCode) == "" {
+			return domain.User{}, "", domain.Session{}, domain.ErrTOTPRequired
+		}
+		secret, _, err := s.store.GetUserTOTPSecret(ctx, u.ID)
+		if err != nil || !VerifyTOTPCode(secret, totpCode, time.Now().UTC()) {
+			return domain.User{}, "", domain.Session{}, domain.ErrInvalidTOTP
+		}
 	}
 	rawTok, tokHash, err := GenerateSessionSecret()
 	if err != nil {
@@ -107,6 +121,48 @@ func (s *Service) Login(ctx context.Context, email, password, ipAddr, userAgent 
 		return domain.User{}, "", domain.Session{}, err
 	}
 	return u, rawTok, sess, nil
+}
+
+// SetupTOTP generates a fresh TOTP secret and persists it encrypted in pending (disabled) state.
+func (s *Service) SetupTOTP(ctx context.Context, actor domain.Actor, u domain.User, issuer string) (secret, uri string, err error) {
+	secret, err = GenerateTOTPSecret()
+	if err != nil {
+		return "", "", err
+	}
+	if err = s.store.SetUserTOTP(ctx, actor, u.ID, secret, false, "auth.totp.setup"); err != nil {
+		return "", "", err
+	}
+	return secret, FormatTOTPURI(issuer, u.Email, secret), nil
+}
+
+// EnableTOTP verifies a live 6-digit code against the user's pending secret and activates 2FA.
+func (s *Service) EnableTOTP(ctx context.Context, actor domain.Actor, userID, code string) error {
+	secret, _, err := s.store.GetUserTOTPSecret(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if secret == "" {
+		return fmt.Errorf("%w: run totp setup first", domain.ErrInvalidConfig)
+	}
+	if !VerifyTOTPCode(secret, code, time.Now().UTC()) {
+		return domain.ErrInvalidTOTP
+	}
+	return s.store.SetUserTOTP(ctx, actor, userID, secret, true, "auth.totp.enable")
+}
+
+// DisableTOTP verifies a live 6-digit code and clears 2FA for the user.
+func (s *Service) DisableTOTP(ctx context.Context, actor domain.Actor, userID, code string) error {
+	secret, enabled, err := s.store.GetUserTOTPSecret(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
+	if !VerifyTOTPCode(secret, code, time.Now().UTC()) {
+		return domain.ErrInvalidTOTP
+	}
+	return s.store.SetUserTOTP(ctx, actor, userID, "", false, "auth.totp.disable")
 }
 
 // Logout invalidates the session cookie token.

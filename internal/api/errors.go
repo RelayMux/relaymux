@@ -136,6 +136,10 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 	switch {
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeProtocolError(w, proto, http.StatusUnauthorized, "invalid_api_key", "invalid or missing API key", reqID)
+	case errors.Is(err, domain.ErrTOTPRequired):
+		writeProtocolError(w, proto, http.StatusUnauthorized, "totp_required", "6-digit TOTP authenticator code is required", reqID)
+	case errors.Is(err, domain.ErrInvalidTOTP):
+		writeProtocolError(w, proto, http.StatusUnauthorized, "invalid_totp", "invalid TOTP verification code", reqID)
 	case errors.Is(err, domain.ErrWebhookSignature):
 		writeProtocolError(w, proto, http.StatusUnauthorized, "webhook_signature_invalid", "invalid or expired webhook signature", reqID)
 	case errors.Is(err, domain.ErrOutstandingDebt):

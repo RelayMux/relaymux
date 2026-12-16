@@ -30,7 +30,23 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdmin(s.handleCommerceSettings))
 	s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.requireAdmin(s.handleAuditLogs))
 	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
+	s.mux.HandleFunc("GET /api/v1/admin/brands", s.requireAdmin(s.handleAdminListBrands))
+	s.mux.HandleFunc("PUT /api/v1/admin/brands", s.requireAdmin(s.handleAdminUpsertBrand))
+	s.mux.HandleFunc("POST /api/v1/admin/auth/totp/setup", s.requireAdmin(s.handleAdminTOTPSetup))
+	s.mux.HandleFunc("POST /api/v1/admin/auth/totp/enable", s.requireAdmin(s.handleAdminTOTPEnable))
+	s.mux.HandleFunc("POST /api/v1/admin/auth/totp/disable", s.requireAdmin(s.handleAdminTOTPDisable))
 
+	// Public white-label storefront endpoints (no auth).
+	s.mux.HandleFunc("GET /api/v1/public/models", s.handlePublicModels)
+	s.mux.HandleFunc("GET /api/v1/public/plans", s.handlePublicPlans)
+
+	// Portal customer workspace endpoints (user session + CSRF on mutations).
+	s.mux.HandleFunc("GET /api/v1/portal/overview", s.requirePortal(s.handlePortalOverview))
+	s.mux.HandleFunc("GET /api/v1/portal/keys", s.requirePortal(s.handlePortalListKeys))
+	s.mux.HandleFunc("POST /api/v1/portal/keys", s.requirePortal(s.handlePortalCreateKey))
+	s.mux.HandleFunc("PUT /api/v1/portal/keys/{id}", s.requirePortal(s.handlePortalUpdateKey))
+	s.mux.HandleFunc("DELETE /api/v1/portal/keys/{id}", s.requirePortal(s.handlePortalDeleteKey))
+	s.mux.HandleFunc("GET /api/v1/portal/usage", s.requirePortal(s.handlePortalUsage))
 	s.mux.HandleFunc("PUT /api/v1/portal/subscription/wallet-opt-in", s.requirePortal(s.handlePortalWalletOptIn))
 	s.mux.HandleFunc("POST /api/v1/portal/redeem", s.requirePortal(s.handlePortalRedeem))
 	s.mux.HandleFunc("POST /api/v1/portal/orders", s.requirePortal(s.handlePortalCreateOrder))
