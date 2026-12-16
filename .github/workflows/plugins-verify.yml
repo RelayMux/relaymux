@@ -1,0 +1,44 @@
+name: Plugins Contract Verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - 'internal/pluginrt/**'
+      - 'cmd/adapter-cli/**'
+      - '.github/workflows/plugins-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-plugins:
+    name: Verify plugin contracts & runtime
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify all plugin bundles
+        run: go run ./cmd/adapter-cli verify ./plugins/
+
+      - name: Run plugin runtime & adapter-cli race tests in isolated HOME
+        shell: bash
+        run: |
+          SANDBOX_HOME="$(mktemp -d)"
+          trap 'rm -rf "$SANDBOX_HOME"' EXIT
+          GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" HOME="$SANDBOX_HOME" CGO_ENABLED=1 go test -race -count=1 -v ./internal/pluginrt/... ./cmd/adapter-cli/...
+
+      - name: Check architectural boundaries
+        run: go test -count=1 ./internal/archtest/...

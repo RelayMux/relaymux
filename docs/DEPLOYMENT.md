@@ -149,6 +149,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -336,7 +337,7 @@ Notes: this is a single-node deployment, so recreating the container causes a br
 
 ## 7. Day-2 External Agent Evolution Workflow
 
-RelayMux keeps AI-assisted evolution **outside** CI: GitHub Actions runs deterministic gates only (the `CI Iron Gate` in `.github/workflows/test.yml`, plus container/release/plugin verification workflows added in M4) with **zero LLM calls**.
+RelayMux keeps AI-assisted evolution **outside** CI: GitHub Actions runs deterministic gates only (the `CI Iron Gate` in `.github/workflows/test.yml`, multi-arch container build and smoke verification in `.github/workflows/docker.yml`, tag-driven Linux static binary releases in `.github/workflows/release.yml`, and plugin contract verification in `.github/workflows/plugins-verify.yml`) with **zero LLM calls**.
 
 1. **Maintainer-hosted Agent environment.** Run a coding/review Agent (for example local OpenCode or a dedicated VPS checkout) under the maintainer's control. Configure model providers/secrets in that Agent host's own configuration — never in the repository or CI. Optionally point the Agent's OpenAI-compatible base URL at the maintainer's own deployed RelayMux gateway (`https://<gateway-host>/v1`) with a scoped virtual key (`sk-rm-*`), so Agent model usage is budgeted, rate-limited, and audited by RelayMux itself. Treat that key as a host secret.
 2. **Bootstrap and resume sessions.** External agents read `AGENTS.md` as the single universal entry index (there is intentionally no `CLAUDE.md`), warm the sandbox once with `.agents/setup` (skips Playwright downloads with `RELAYMUX_SKIP_PLAYWRIGHT_INSTALL=1`), and run `.agents/resume` each session. `resume` prints branch/HEAD/dirty status and the `LESSONS.md` cursor, checks toolchains, hydrates `web/node_modules` only if missing, and runs fast Go archtest/LOC/i18n checks (skip with `RELAYMUX_RESUME_QUICK=1`).

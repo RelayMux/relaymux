@@ -1,0 +1,317 @@
+name: Docker Multi-Arch Build & Smoke
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-smoke:
+    name: Build & smoke (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute deterministic metadata
+        id: meta
+        shell: bash
+        run: |
+          IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="$(git rev-parse --short=12 HEAD)"
+          BUILD_TIME="$(git show -s --format=%cI HEAD)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            VERSION="pr-${{ github.event.pull_request.number }}-${SHORT_SHA}"
+          else
+            VERSION="edge-${SHORT_SHA}"
+          fi
+          {
+            echo "image=${IMAGE}"
+            echo "version=${VERSION}"
+            echo "commit=${SHORT_SHA}"
+            echo "build_time=${BUILD_TIME}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local smoke image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: relaymux:smoke-${{ matrix.arch }}
+          build-args: |
+            SOURCE_DATE_EPOCH=0
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+
+      - name: Live container smoke test
+        shell: bash
+        env:
+          SMOKE_IMAGE: relaymux:smoke-${{ matrix.arch }}
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_COMMIT: ${{ steps.meta.outputs.commit }}
+        run: |
+          set -euo pipefail
+
+          TMP_DIR="$(mktemp -d)"
+          cleanup() {
+            docker rm -f relaymux-smoke >/dev/null 2>&1 || true
+            docker volume rm relaymux-smoke-data >/dev/null 2>&1 || true
+            rm -rf "$TMP_DIR"
+          }
+          trap cleanup EXIT
+
+          echo "==> version output"
+          VERSION_OUTPUT="$(docker run --rm "$SMOKE_IMAGE" version)"
+          echo "$VERSION_OUTPUT"
+          grep -Fq "$EXPECTED_VERSION" <<<"$VERSION_OUTPUT"
+          grep -Fq "$EXPECTED_COMMIT" <<<"$VERSION_OUTPUT"
+
+          echo "==> non-root identity"
+          ID_OUTPUT="$(docker run --rm --entrypoint id "$SMOKE_IMAGE")"
+          echo "$ID_OUTPUT"
+          grep -Fq "uid=65532(nonroot)" <<<"$ID_OUTPUT"
+          grep -Fq "gid=65532(nonroot)" <<<"$ID_OUTPUT"
+
+          echo "==> runtime image excludes curl, wget, node and npm"
+          for tool in curl wget node npm; do
+            if docker run --rm --entrypoint sh "$SMOKE_IMAGE" -c "command -v ${tool} >/dev/null 2>&1"; then
+              echo "ERROR: forbidden tool '${tool}' found in runtime image"
+              exit 1
+            fi
+          done
+
+          echo "==> production fail-fast without RELAYMUX_SECRET_KEY"
+          set +e
+          docker run --rm -e RELAYMUX_ENV=production -e RELAYMUX_SECRET_KEY= "$SMOKE_IMAGE" serve >"$TMP_DIR/failfast.log" 2>&1
+          FAILFAST_RC=$?
+          set -e
+          if [ "$FAILFAST_RC" -eq 0 ]; then
+            echo "ERROR: production container booted without RELAYMUX_SECRET_KEY"
+            cat "$TMP_DIR/failfast.log"
+            exit 1
+          fi
+          echo "fail-fast exited with code ${FAILFAST_RC}"
+
+          echo "==> boot live container as non-root with read-only rootfs"
+          docker run -d --name relaymux-smoke \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid \
+            --volume relaymux-smoke-data:/data \
+            -p 127.0.0.1:18080:8080 \
+            -e RELAYMUX_ENV=production \
+            -e RELAYMUX_SECRET_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            "$SMOKE_IMAGE" serve
+
+          echo "==> wait up to 30s for built-in healthcheck"
+          for attempt in $(seq 1 30); do
+            if docker exec relaymux-smoke /usr/local/bin/relaymux healthcheck >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "ERROR: container healthcheck did not succeed within 30s"
+              docker logs relaymux-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "==> probe GET /health"
+          HEALTH_BODY="$TMP_DIR/health.json"
+          HEALTH_CODE="$(curl -sS -o "$HEALTH_BODY" -w '%{http_code}' http://127.0.0.1:18080/health)"
+          cat "$HEALTH_BODY"
+          echo
+          if [ "$HEALTH_CODE" != "200" ]; then
+            echo "ERROR: /health returned HTTP ${HEALTH_CODE}"
+            docker logs relaymux-smoke || true
+            exit 1
+          fi
+          grep -Fq '"status":"ok"' "$HEALTH_BODY"
+          grep -Fq "$EXPECTED_VERSION" "$HEALTH_BODY"
+
+          echo "==> probe GET /docs"
+          DOCS_BODY="$TMP_DIR/docs.html"
+          DOCS_CODE="$(curl -sS -o "$DOCS_BODY" -w '%{http_code}' http://127.0.0.1:18080/docs)"
+          if [ "$DOCS_CODE" != "200" ]; then
+            echo "ERROR: /docs returned HTTP ${DOCS_CODE}"
+            docker logs relaymux-smoke || true
+            exit 1
+          fi
+          grep -Fq 'window.__BRAND__' "$DOCS_BODY"
+
+          echo "==> probe keyless POST /v1/chat/completions"
+          CHAT_BODY="$TMP_DIR/chat.json"
+          CHAT_CODE="$(curl -sS -o "$CHAT_BODY" -w '%{http_code}' \
+            -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"smoke-model","messages":[{"role":"user","content":"ping"}]}' \
+            http://127.0.0.1:18080/v1/chat/completions)"
+          if [ "$CHAT_CODE" != "401" ]; then
+            echo "ERROR: keyless /v1/chat/completions returned HTTP ${CHAT_CODE} (expected 401)"
+            cat "$CHAT_BODY"
+            docker logs relaymux-smoke || true
+            exit 1
+          fi
+
+          echo "==> final built-in healthcheck"
+          docker exec relaymux-smoke /usr/local/bin/relaymux healthcheck
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push per-architecture image by digest
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          build-args: |
+            SOURCE_DATE_EPOCH=0
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
+
+      - name: Export image digest
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          if [ -z "${DIGEST}" ]; then
+            echo "ERROR: build-push-action did not report a digest"
+            exit 1
+          fi
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload image digest artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-and-attest:
+    name: Merge multi-arch manifest & attest
+    needs: [build-and-smoke]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download per-architecture digests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge multi-arch manifest
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          TAG_ARGS=()
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            TAG_ARGS+=(-t "${IMAGE}:${VER}")
+            if [[ "$VER" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+              TAG_ARGS+=(-t "${IMAGE}:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
+              TAG_ARGS+=(-t "${IMAGE}:latest")
+            fi
+            PRIMARY_TAG="${IMAGE}:${VER}"
+          else
+            TAG_ARGS+=(-t "${IMAGE}:edge")
+            PRIMARY_TAG="${IMAGE}:edge"
+          fi
+
+          mapfile -t DIGEST_FILES < <(find /tmp/digests -maxdepth 1 -type f | sort)
+          if [ "${#DIGEST_FILES[@]}" -ne 2 ]; then
+            echo "ERROR: expected 2 architecture digests, found ${#DIGEST_FILES[@]}"
+            exit 1
+          fi
+          DIGEST_REFS=()
+          for digest_file in "${DIGEST_FILES[@]}"; do
+            DIGEST_REFS+=("${IMAGE}@sha256:$(basename "$digest_file")")
+          done
+
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
+
+          INSPECT_OUTPUT="$(docker buildx imagetools inspect "${PRIMARY_TAG}")"
+          printf '%s\n' "$INSPECT_OUTPUT"
+          DIGEST="$(printf '%s\n' "$INSPECT_OUTPUT" | awk '$1 == "Digest:" {print $2; exit}')"
+          if [ -z "$DIGEST" ]; then
+            echo "ERROR: failed to determine manifest digest for ${PRIMARY_TAG}"
+            exit 1
+          fi
+          {
+            echo "image=${IMAGE}"
+            echo "digest=${DIGEST}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Attest multi-arch image provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.merge.outputs.image }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
+          push-to-registry: true

@@ -1,0 +1,111 @@
+name: Release Linux Static Binaries
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    name: Build, attest & publish Linux release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Build SPA & scan for white-label leaks
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm run check:whitelabel
+
+      - name: Run release pre-flight tests
+        run: go test -count=1 ./internal/archtest/... ./cmd/server/... ./cmd/adapter-cli/...
+
+      - name: Build Linux static binaries, smoke test & checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          COMMIT="$(git rev-parse --short=12 HEAD)"
+          BUILD_TIME="$(git show -s --format=%cI HEAD)"
+          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}"
+          mkdir -p dist
+
+          for GOARCH in amd64 arm64; do
+            echo "==> building linux/${GOARCH}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "dist/relaymux-linux-${GOARCH}" ./cmd/server
+            CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -ldflags "-s -w" -o "dist/adapter-cli-linux-${GOARCH}" ./cmd/adapter-cli
+          done
+
+          echo "==> smoke test linux/amd64 binaries"
+          VERSION_OUTPUT="$(dist/relaymux-linux-amd64 version)"
+          echo "$VERSION_OUTPUT"
+          grep -Fq "$VERSION" <<<"$VERSION_OUTPUT"
+          grep -Fq "$COMMIT" <<<"$VERSION_OUTPUT"
+          dist/adapter-cli-linux-amd64 verify ./plugins/
+
+          (
+            cd dist
+            sha256sum \
+              relaymux-linux-amd64 \
+              relaymux-linux-arm64 \
+              adapter-cli-linux-amd64 \
+              adapter-cli-linux-arm64 \
+              > checksums.txt
+          )
+          cat dist/checksums.txt
+
+      - name: Attest release artifact provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/relaymux-linux-*
+            dist/adapter-cli-linux-*
+            dist/checksums.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/relaymux-linux-amd64 \
+            dist/relaymux-linux-arm64 \
+            dist/adapter-cli-linux-amd64 \
+            dist/adapter-cli-linux-arm64 \
+            dist/checksums.txt \
+            --title "RelayMux ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            "${PRERELEASE_FLAG[@]}"
