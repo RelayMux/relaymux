@@ -1,30 +1,75 @@
 # RelayMux Permanent Engineering & Verification Standards
 
-Rules promoted from [LESSONS.md](../LESSONS.md) and foundational architectural invariants live here. Where possible, every rule below is also enforced mechanically by CI, ESLint, Go types, or tests.
+Rules promoted from [LESSONS.md](../LESSONS.md) and foundational architectural invariants live here. Every invariant below is enforced mechanically by CI, ESLint, Go tests, or types whenever feasible.
 
 ---
 
-## 1. Go Backend Standards
+## 1. Architectural Structural Ratchets (Mechanically Enforced)
+
+### 1.1 Production File Ceiling (`<= 600 LOC`)
+- **Scope**: Every non-generated production source file under `internal/**`, `cmd/**`, `web/src/apps/**`, and `web/src/components/**` MUST remain `<= 600` lines.
+- **Exclusions**:
+  - Test files (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`).
+  - Machine-generated files carrying a standard generated header (`Code generated ... DO NOT EDIT.`).
+  - Explicit allowlist entries documented directly inside the ratchet with a concrete architectural rationale and expiry milestone.
+- **Enforcement**:
+  - Go: `TestProductionFileLOCLimit` in `internal/archtest/ratchet_test.go` (executed by `go test ./...`).
+  - Frontend: `web/scripts/check-loc.mjs` (`pnpm run check:loc`, executed in CI `frontend-and-e2e`).
+
+### 1.2 Unidirectional Package DAG (`L0 ← L1 & L2 ← L3 ← L4 ← L5`)
+- Internal Go packages under `internal/<pkg>` are assigned to fixed architectural layers:
+  - **`L0` (`foundation`)**: `domain`, `store`, `egress`, `ops`
+    - `domain` MUST NOT import any other `internal/*` package.
+    - `store`, `egress`, `ops` may only import `L0` peers (and `migrations` for `store`). None of `L0` may import `L1`–`L5`.
+  - **`L1` (`identity`)**: `auth`, `brand`, `ratelimit` — may import `L0` and acyclic `L1` peers only. Must NOT import `L2`–`L5`.
+  - **`L2` (`catalog`)**: `catalog`, `router`, `pricingsync` — may import `L0` and acyclic `L2` peers only. Must NOT import `L1` or `L3`–`L5`.
+  - **`L3` (`commerce`)**: `ledger`, `pricing`, `subscription`, `payment` — may import `L0`–`L2` and acyclic `L3` peers only. Must NOT import `L4`–`L5`.
+  - **`L4` (`runtime & safety`)**: `protocol`, `multimodal`, `media`, `pluginrt`, `guardrails` — may import `L0`–`L3` and acyclic `L4` peers only. Must NOT import `L5`.
+  - **`L5` (`composition & edge`)**: `api` (and `cmd/*`) — may import `L0`–`L4`.
+  - **Test-only package**: `archtest` (contains `_test.go` architectural ratchets only; never imported by production code).
+- **Enforcement**: `TestInternalPackageDAG` in `internal/archtest/ratchet_test.go` statically parses all non-test `.go` imports via `go/parser`, rejecting unknown top-level `internal/*` packages, upward/cross-peer violations, and import cycles.
+
+---
+
+## 2. Clean-Room Competitive Reference & Copyright Policy
+
+RelayMux maintains **100% original copyright ownership** to support dual licensing (AGPL-3.0 + Section 7 & Commercial White-Label License).
+
+- **Strictly Forbidden**:
+  1. Copying, pasting, translating, or line-by-line renaming source code from any third-party GPL/AGPL project (including New API, One API, or similar gateways).
+  2. Introducing GPL/AGPL Go modules or npm packages into `go.mod` or `web/package.json`.
+  3. Consulting decompiled or proprietary third-party code to reconstruct implementations.
+- **Explicitly Allowed**:
+  1. Reading public vendor API documentation (OpenAI, Anthropic, Google Gemini, Fal, Kling, etc.) and public protocol specifications.
+  2. Studying public competitor docs, issue trackers, and known ecosystem protocol quirks to write **original behavioral specifications**, **Golden SSE/JSON regression fixtures**, and **lossless migration/pricing-import contracts**.
+  3. Referencing permissive MIT/Apache-2.0 architectural patterns and first-party owned production experience (such as `D:\AgyRepo\Wanflux`), then writing 100% original Go/TypeScript implementations tailored to RelayMux's architecture.
+
+---
+
+## 3. Go Backend Standards
 
 - **Toolchain & Static Single Binary**: Target Go `1.27+`. Production builds must succeed with `CGO_ENABLED=0` across `linux/amd64` and `windows/amd64`.
 - **Formatting & Vetting**: All `.go` files must be `gofmt`-clean. Both `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...` must pass without warnings.
-- **Concurrency & Race Safety**: Run `CGO_ENABLED=1 go test -race ./...` in Linux CI. Guard shared mutable state explicitly; never rely on implicit ordering in tests.
+- **Concurrency & Race Safety**: Run `CGO_ENABLED=1 go test -race ./...` in Linux CI. Guard shared mutable state explicitly; never rely on implicit timing in tests.
 - **Dual-Engine SQL Discipline**:
-  - Support both pure-Go SQLite (`modernc.org/sqlite`) and PostgreSQL (`pgx/v5`).
+  - Support both pure-Go SQLite (`modernc.org/sqlite`, WAL mode) and PostgreSQL (`pgx/v5`).
   - Keep dialect-specific DDL in `migrations/sqlite/` and `migrations/postgres/` with mirrored sequence numbers (`0001_...sql`).
   - Never interpolate untrusted input into SQL; use parameterized queries exclusively.
+- **Isolated Egress Safety (`internal/egress/`)**:
+  - Outbound provider HTTP/S and pricing-sync requests MUST traverse `internal/egress`.
+  - Support per-provider `HTTP`/`HTTPS`/`SOCKS5h` (remote DNS), **Fail-Closed** when a configured proxy is invalid or unreachable, post-DNS SSRF blocking of private/loopback/link-local/metadata IPs, and strict credential redaction in logs and errors.
 - **Financial & Ledger Safety (`internal/ledger/`)**:
-  - Represent money/credits with exact fixed-point integer minor units (micro-units / nanos) or audited decimal math — never raw binary floats for balance mutations.
-  - All balance holds, settlements, and releases must be atomic CAS transitions with idempotency keys.
-  - Negative-margin routes must be surfaced and blocked by the Margin Guard before activation unless explicitly overridden with an audited policy.
-- **Brand SSR Security (`internal/api/`)**:
+  - Represent every balance, hold, charge, cost, and debt using exact **`int64` fixed-point micro-units** — never raw binary floats for ledger mutations.
+  - All balance holds, settlements, and releases must be atomic CAS transitions with idempotency keys, backed by `user_debts` for post-stream overdraft reconciliation.
+  - Negative-margin routes must be surfaced and blocked by the Margin Guard before activation unless explicitly exempted via audited `allow_lossy_failover`.
+- **Brand SSR Security (`internal/api/`, `internal/brand/`)**:
   - Validate and sanitize tenant CSS tokens (such as `--brand-accent`) against a strict allowlist regex before injecting `<style id="brand-tokens">`.
   - Escape `<`, `>`, `&`, and `</script` sequences when serializing `window.__BRAND__` into inline `<script>` tags.
 - **No Slop Comments**: Comments explain non-obvious *why* (invariants, protocol quirks, locking contracts), never narrate obvious *what*.
 
 ---
 
-## 2. Frontend & Visual Constitution Standards
+## 4. Frontend & Visual Constitution Standards
 
 - **Three-Surface Physical Isolation**:
   - `web/src/apps/docs/`, `web/src/apps/portal/`, and `web/src/apps/admin/` are physically separated into distinct Vite chunks (`chunk-docs`, `chunk-portal`, `chunk-admin`).
@@ -38,11 +83,11 @@ Rules promoted from [LESSONS.md](../LESSONS.md) and foundational architectural i
 - **Tabular Monospace Alignment**:
   - Every model ID, key prefix, endpoint, currency amount, cost, margin percentage, and latency metric must render in `JetBrains Mono` with `tabular-nums`.
 - **i18n Parity**:
-  - `web/src/i18n/en.ts` and `web/src/i18n/zh-CN.ts` must maintain 100% identical key sets, verified by `pnpm run check:i18n`.
+  - `web/src/i18n/en.ts` and `web/src/i18n/zh-CN.ts` (plus admin i18n dictionaries) must maintain 100% identical key sets, verified by `pnpm run check:i18n`.
 
 ---
 
-## 3. Testing & Acceptance Discipline (Falsify Before Verify)
+## 5. Testing & Acceptance Discipline (Falsify Before Verify)
 
 1. **Bug Fixes**: Always write or update a test that fails on the unpatched behavior first, then verify it passes after the fix.
 2. **Isolated Test Sandboxes**: Tests must use `t.TempDir()` or in-memory SQLite and must never mutate host `$HOME` or repo-tracked files.

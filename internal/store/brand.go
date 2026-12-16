@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
@@ -35,7 +34,6 @@ func (s *Store) UpsertBrand(ctx context.Context, raw domain.BrandConfig) (domain
 		return domain.BrandConfig{}, err
 	}
 	brand := raw.Normalized()
-	brand.HideAttribution = auth.AttributionAllowedHidden(auth.ResolveTier(brand.CommercialLicense))
 
 	updatedExpr := "CURRENT_TIMESTAMP"
 	if s.driver == DriverPostgres {
@@ -112,6 +110,5 @@ func (s *Store) getBrand(ctx context.Context, host string) (domain.BrandConfig, 
 	}
 	b.DefaultTheme = domain.ThemeMode(theme)
 	b = b.Normalized()
-	b.HideAttribution = auth.AttributionAllowedHidden(auth.ResolveTier(b.CommercialLicense))
 	return b, true, nil
 }

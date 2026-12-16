@@ -11,6 +11,7 @@
     "lint": "eslint . --max-warnings 0",
     "check:whitelabel": "node scripts/check-whitelabel-leaks.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "check:loc": "node scripts/check-loc.mjs",
     "test:eslint-rules": "node scripts/test-eslint-rules.mjs",
     "test:e2e": "playwright test"
   },

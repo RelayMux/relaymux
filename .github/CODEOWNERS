@@ -1,13 +1,17 @@
 # RelayMux Code Ownership & Human-Approval Redlines
 #
 # Merge tiers (see docs/subsystems/README.md):
-#   Red (Human approval mandatory): ledger, auth, migrations, CI/security, license, routing core.
+#   Red (Human approval mandatory): ledger, auth, egress, migrations, routing core,
+#   CI/security, license, architecture/roadmap/standards.
 
-/internal/ledger/     @RelayMux
-/internal/auth/       @RelayMux
-/migrations/          @RelayMux
-/internal/router/     @RelayMux
-/.github/             @RelayMux
-/LICENSE              @RelayMux
-/AGENTS.md            @RelayMux
-/docs/code-standards.md @RelayMux
+/internal/ledger/         @RelayMux
+/internal/auth/           @RelayMux
+/internal/egress/         @RelayMux
+/migrations/              @RelayMux
+/internal/router/         @RelayMux
+/internal/archtest/       @RelayMux
+/.github/                 @RelayMux
+/LICENSE                  @RelayMux
+/AGENTS.md                @RelayMux
+/docs/ROADMAP.md          @RelayMux
+/docs/code-standards.md   @RelayMux

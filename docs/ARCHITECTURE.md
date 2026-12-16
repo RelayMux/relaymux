@@ -1,152 +1,129 @@
-# RelayMux Architecture
+# RelayMux Architecture Constitution
 
 **Project:** `RelayMux` (`relaymux.com` · `github.com/RelayMux/relaymux` · CLI `relaymux serve`)  
+**Companion Repo (Private):** `paymux` (isolated payment gateway service; never embedded in `relaymux`)  
 **License:** GNU AGPL-3.0 with Section 7 Additional Terms + Commercial White-Label Dual Licensing
 
 ---
 
 ## 1. Product Positioning & Core Pillars
 
-RelayMux is a Model-First, white-label-ready commercial AI gateway delivered as a single Go binary with an embedded React 19 SPA:
+RelayMux is a Model-First, white-label-ready commercial AI gateway shipped as a single static Go binary (`CGO_ENABLED=0`) with an embedded React 19 SPA:
 
-1. **Model-First Routing (Zero User-Group Mental Overhead)**: `models` and `model_routes` are first-class routing entities. Each `(model, provider)` route independently governs priority, weight, zone affinity, sticky session policy, and procurement cost. Customer access is governed cleanly by `Plan Tier ∩ API Key Scope`.
-2. **Multi-Currency True Gross Margin & Inversion Guard**: Procurement supports live USD FX, 1:1 CNY relays, custom FX rates, and zero-marginal-cost fixed-monthly pools (such as CPA). All costs converge into a single base currency per request, computing exact gross profit while blocking negative-margin misconfigurations at configuration time.
-3. **Decoupled Procurement & Monetization**: Any mix of OAuth pools, official vendor APIs, compatible relays, or external private GPU HTTP endpoints can power any commercial packaging: pay-as-you-go wallet credits, rolling daily/weekly/monthly subscriptions with wallet fallback, validity packs, redemption codes, and referral rebates.
-4. **Native White-Label & AI-Era Developer Experience**: Multi-domain host-based SSR brand injection (`--brand-accent`, title, meta, favicon, `window.__BRAND__`), white-label media proxying (S3/R2 SigV4 + short-lived signed URLs), and auto-generated `/llms.txt`, `/openapi.json`, and read-only `/mcp`.
-5. **AI-Native Upstream Adapter Ecosystem**: Deterministic execution in the Go core; build-time AI tooling (`cmd/adapter-cli`) generates audited, test-backed Goja plugins for long-tail multimodal vendors without recompiling the gateway binary.
+1. **Model-First Routing (Zero User-Group Mental Overhead)**: `models` and `model_routes` are the single first-class routing registry across **all modalities** (LLM, image, video, audio). Customer access is governed cleanly by `access_tiers ∩ api_key_scope`, physically separated from commercial subscription billing.
+2. **Exact Fixed-Point Financial Core & Margin Inversion Guard**: Every monetary amount, balance, hold, fee, and debt uses exact `int64` fixed-point micro-units. Multi-currency procurement (`usd_live`, `base_1to1`, `custom_fx`, `fixed_monthly` 30-day ROI) converges into a single base currency, blocking negative-margin routes unless explicitly exempted via audited `allow_lossy_failover`.
+3. **Isolated Egress & Deterministic Data Plane**: Every southbound provider binds to an optional isolated egress proxy (`HTTP`/`HTTPS`/`SOCKS5h` remote DNS, Fail-Closed, SSRF-guarded). Runtime execution is 100% deterministic; AI assistance belongs strictly to build-time adapter generation (`cmd/adapter-cli`).
+4. **Native White-Label & AI-Era Developer Experience**: Per-`Host` zero-FOUC SSR brand injection, physically split three-surface frontend (`docs`, `portal`, `admin`), S3/R2 SigV4 white-label media custody, and catalog-derived `/docs`, `/llms.txt`, `/openapi.json`, and read-only `/mcp` (`whiteLabelStrict`).
 
 ---
 
-## 2. Five-Layer System Architecture
+## 2. Nine-Module Blueprint + External `paymux`
+
+RelayMux is partitioned into **9 unidirectional modules** in the primary repository plus one strictly external private companion repository (`paymux`):
+
+| Module | Packages / Paths | Layer | Core Responsibilities |
+| :--- | :--- | :---: | :--- |
+| **Mod 0 · `foundation`** | `internal/domain`, `internal/store`, `internal/egress`, `internal/ops`, `migrations/`, `cmd/server` | `L0` (`cmd` at `L5`) | Pure-Go SQLite (`modernc`) & PostgreSQL (`pgx/v5`) dual engine; system-wide `int64` fixed-point micro-unit money types; **Per-Provider isolated egress proxy pool** (HTTP/HTTPS/SOCKS5h remote DNS + Fail-Closed + SSRF guard + credential redaction); structured observability, admin audit logs, and S3 backups. |
+| **Mod 1 · `identity`** | `internal/auth`, `internal/brand`, `internal/ratelimit` | `L1` | Local accounts, TOTP 2FA, `HttpOnly` session cookies + CSRF; virtual API keys (`sk-rm-...`) via 4 extractors (`Bearer`, `x-api-key`, `x-goog-api-key`, `?key=`); **physically separate `access_tiers` ∩ key scope** (`whitelist_only` explicitly ignores bare `"*"`); 3-layer rate limits (RPM / concurrency / async cap) + `bypass_rate_limits` for vetted high-volume tenants; pre-routing keyless `401` probe guard; per-`Host` zero-FOUC white-label injection & AGPL/commercial license verification. |
+| **Mod 2 · `catalog`** | `internal/catalog`, `internal/router`, `internal/pricingsync` | `L2` | **Single all-modality Model-First registry** (`providers`, `models`, `model_routes` with unified `cost_spec_json` + `allow_lossy_failover`; permanently forbids LLM/multimodal dual-table splits); route scheduler (`failover`, `weighted`, `X-RelayMux-Zone`, sticky cache affinity, circuit breakers, `Retry-After`, provider concurrency cap, zero-cost probes); upstream pricing sync (SSRF guard + `5×` jump block + dual-multiplier check). |
+| **Mod 3 · `commerce`** | `internal/ledger`, `internal/pricing`, `internal/subscription`, `internal/payment` | `L3` | Single base-currency cost convergence (`usd_live`, `base_1to1`, `custom_fx`, `fixed_monthly` 30-day ROI) + bank FX sync; tier-by-tier margin inversion guard; dynamic pre-hold estimator (CJK/media blocks) + atomic CAS `Hold/Settle/Release` + `user_debts` anti-overdraft; rolling daily/weekly/monthly subscriptions (`subscription_plans` physically separate from `access_tiers`) with wallet fallback; redemption codes; thin `PaymentAdapter` + `paymux` HMAC-SHA256 idempotent webhook ingestion. |
+| **Mod 4 · `llm`** | `internal/protocol`, `tests/golden/` | `L4` | Native Go 4-protocol Canonical IR conversion (OpenAI Chat / OpenAI Responses / Anthropic Messages / Google Gemini); deterministic SSE streaming state machine (`tool_calls` fragment assembly, thinking blocks, Prompt Cache accounting, TTFT, client-disconnect actual-usage settlement, model-name restoration); Golden SSE fixture regression suite. |
+| **Mod 5 · `multimodal`** | `internal/multimodal`, `internal/media`, `internal/pluginrt`, `plugins/`, `cmd/adapter-cli` | `L4` (`cmd` at `L5`) | 6-state async task engine + Poller + signed customer Webhooks; S3/R2 SigV4 white-label short-lived signed streaming media custody; Goja JS sandbox (5 pure adapter hooks) + Go host secure primitives (`http` strictly via `egress`, `crypto.jwt/hmac`, `media.stage`); build-time `cmd/adapter-cli` AI plugin generator with contract unit tests. |
+| **Mod 6 · `guardrails`** | `internal/guardrails` | `L4` | Optional data-plane Pre/Post content safety hooks (`off`/`shadow`/`enforce`, `fail_open`/`fail_closed`, keyword rules + external moderation engine + exemptions). Disabled by default; protects commercial operators from upstream bans. |
+| **Mod 7 · `console`** | `internal/api`, `web/src/apps/{docs,portal,admin}`, `web/src/components` | `L5` | Single-source-of-truth generation from `catalog` for `/docs`, `/llms.txt`, `/openapi.json`, and read-only `/mcp` (`whiteLabelStrict`); React 19 + Linear 3-layer tokens + component whitelist + physically split chunks (`docs`/`portal`/`admin`) + leak scanner + Playwright 3-viewport gate. |
+| **Mod 8 · `distribution`** | `cmd/migrator`, `.agents/`, `.github/workflows/` | `L5` / Ops | Lossless New API migration CLI; cross-platform `CGO_ENABLED=0` static binary & signed Docker releases; Magpie nightly rework distillation (`LESSONS.md` loop). |
+| **External · `paymux`** | Independent private repo (`D:\AgyRepo\RelayMux\paymux`) | External | Concrete payment processor SDKs (Alipay, WeChat Pay, Stripe, crypto, etc.), hosted checkout, and payment reconciliation. Talks to `relaymux` solely through signed HMAC-SHA256 webhooks into `internal/payment`. |
+
+---
+
+## 3. Unidirectional DAG Dependency Iron Law
+
+Internal Go packages MUST obey a strict layered Directed Acyclic Graph (**mechanically enforced by `internal/archtest/ratchet_test.go`**). Lower layers may NEVER import upper layers, `L1` and `L2` remain decoupled peers, and import cycles are strictly forbidden:
 
 ```mermaid
-flowchart TB
-  subgraph Edge["1. White-Label Edge & Developer Portal (Go HTTP + Embedded React SPA)"]
-    Brand["Multi-Domain Host Brand Injection"]
-    NorthAPI["Northbound APIs: Chat / Responses / Messages / Gemini / Images / Audio / Videos / Tasks"]
-    DevDocs["White-Label Docs: /docs · /llms.txt · /openapi.json · /mcp"]
-    PortalUI["React 19 SPA (Physically Split: docs / portal / admin)"]
-  end
+flowchart BT
+  L0["L0 · foundation<br/>domain · store · egress · ops"]
+  L1["L1 · identity<br/>auth · brand · ratelimit"]
+  L2["L2 · catalog<br/>catalog · router · pricingsync"]
+  L3["L3 · commerce<br/>ledger · pricing · subscription · payment"]
+  L4["L4 · runtime & safety<br/>protocol · multimodal · media · pluginrt · guardrails"]
+  L5["L5 · composition & edge<br/>api · cmd/* · web"]
 
-  subgraph Brain["2. Model-First Routing & Resilience Brain"]
-    Registry["Model Registry & Capability Catalog"]
-    Selector["Route Selector: Priority / Weight / Zone / Sticky Session"]
-    Resilience["Health Probes · Circuit Breakers · Automatic Failover"]
-  end
-
-  subgraph Commerce["3. Commerce, Billing & Financial Core"]
-    AuthLimit["Local Auth + 2FA · Virtual Keys · Rate & Concurrency Gates"]
-    Pricing["Multi-Currency Cost Convergence · Retail Pricing · Margin Inversion Guard"]
-    Ledger["CAS Atomic Ledger: Hold / Settle / Release"]
-    SubEngine["Subscription Engine: Rolling Period Windows + Wallet Fallback"]
-  end
-
-  subgraph Runtime["4. Deterministic Protocol Core & Plugin Runtime"]
-    LLMCore["Go Native 4-Protocol LLM Core + Canonical IR + Streaming SSE State Machine"]
-    AsyncEngine["6-State Multimodal Async Engine + Poller + Webhook Dispatcher"]
-    MediaProxy["White-Label Media Custody (S3 / R2 SigV4 + Signed Streaming)"]
-    PluginVM["Goja Pure-Go JS Sandbox + SSRF-Guarded Host HTTP Proxy"]
-  end
-
-  subgraph South["5. Southbound Suppliers (Equal HTTP Providers)"]
-    CPA["Lightweight OAuth Pools (CPA / CLIProxyAPI)"]
-    Official["Official APIs (OpenAI / Anthropic / Gemini / Fal / Volc / Kling)"]
-    Relay["Compatible Downstream Relays"]
-    PrivateGPU["External GPU / Custom Compute HTTP Services"]
-  end
-
-  Edge --> AuthLimit
-  AuthLimit --> Registry
-  Registry --> Selector
-  Selector --> Resilience
-  AuthLimit <--> Ledger
-  AuthLimit <--> SubEngine
-  Pricing --> Ledger
-  Resilience --> LLMCore
-  Resilience --> AsyncEngine
-  AsyncEngine <--> MediaProxy
-  AsyncEngine --> PluginVM
-  LLMCore --> South
-  PluginVM --> South
+  L1 --> L0
+  L2 --> L0
+  L3 --> L0
+  L3 --> L1
+  L3 --> L2
+  L4 --> L0
+  L4 --> L1
+  L4 --> L2
+  L4 --> L3
+  L5 --> L0
+  L5 --> L1
+  L5 --> L2
+  L5 --> L3
+  L5 --> L4
 ```
 
-### Architectural Boundaries
-
-- **No heavy GPU/cloud orchestration inside the gateway**: Cloud compute provisioning and private weight hosting are strictly external standard HTTP providers, never embedded in this repository.
-- **No `switch (vendor)` in the core**: Authentication, rate limiting, billing, idempotency, polling, media proxying, and retries live solely in the Go core. Adapters perform stateless translation only.
-- **Compile-time AI, deterministic runtime**: Never invoke LLMs on live gateway traffic to translate payloads.
+### Layer Rules
+- **`L0` (`domain`, `store`, `egress`, `ops`)**: `internal/domain` imports **zero** other `internal/*` packages. `store`, `egress`, and `ops` may import `internal/domain` (and `migrations` for `store`). No `L0` package may import `L1`–`L5`.
+- **`L1` (`auth`, `brand`, `ratelimit`)**: May import `L0` and acyclic `L1` peers. Must NOT import `L2`–`L5`.
+- **`L2` (`catalog`, `router`, `pricingsync`)**: May import `L0` and acyclic `L2` peers. Must NOT import `L1` or `L3`–`L5`.
+- **`L3` (`ledger`, `pricing`, `subscription`, `payment`)**: May import `L0`–`L2` and acyclic `L3` peers. Must NOT import `L4`–`L5`.
+- **`L4` (`protocol`, `multimodal`, `media`, `pluginrt`, `guardrails`)**: May import `L0`–`L3` and acyclic `L4` peers. Must NOT import `L5`.
+- **`L5` (`api`, `cmd/*`)**: Composition root wiring `L0`–`L4` together.
 
 ---
 
-## 3. Core Data Model (Model-First ER)
+## 4. Permanent Non-Goals
+
+These boundaries are permanent architectural rejections — never reintroduce them:
+
+1. **No Embedded Heavy GPU / Cloud Compute Orchestration**: GPU provisioning, cluster scheduling, and weight hosting (former `compute` scope) stay strictly external and integrate only as standard southbound HTTP providers.
+2. **No Payment Processor SDKs in `relaymux`**: Concrete payment provider SDKs, merchant credentials, and checkout flows live exclusively in the private `paymux` repository.
+3. **No Sub2API Auth or User-Group Coupling**: RelayMux never couples its identity, virtual keys, or routing model to Sub2API authentication schemes or channel-first user groups.
+4. **No Dual LLM / Multimodal Tables**: `models` and `model_routes` (with unified `cost_spec_json`) form the single permanent catalog and routing registry across all modalities.
+5. **No Runtime Data-Plane LLM Calls**: Gateway request/response translation and routing remain 100% deterministic Go/Goja execution; AI generation exists only in build-time `cmd/adapter-cli`.
+6. **No `switch (vendor)` in Core Packages**: Core routing, ledger, auth, and protocol state machines stay vendor-agnostic; vendor-specific HTTP quirks live in codecs or Goja plugins.
+
+---
+
+## 5. Core Data Model (Model-First ER Overview)
 
 ```mermaid
 erDiagram
-  MODELS ||--o{ MODEL_ROUTES : "has routes"
+  EGRESS_PROXIES ||--o{ PROVIDERS : "isolates egress"
   PROVIDERS ||--o{ MODEL_ROUTES : "supplies"
-  USERS ||--o{ API_KEYS : "owns"
+  MODELS ||--o{ MODEL_ROUTES : "routed by (all modalities)"
+  ACCESS_TIERS ||--o{ USERS : "default tier"
+  USERS ||--o{ API_KEYS : "owns sk-rm-*"
   USERS ||--o{ USER_SUBSCRIPTIONS : "subscribes"
-  PLANS ||--o{ USER_SUBSCRIPTIONS : "defines"
-  USERS ||--o{ LEDGER_ENTRIES : "transacts"
-  API_KEYS ||--o{ USAGE_RECORDS : "generates"
-  API_KEYS ||--o{ ASYNC_TASKS : "submits"
-  ASYNC_TASKS ||--o{ MEDIA_ASSETS : "produces"
-  BRAND_CONFIGS ||--o{ DOMAINS : "maps host"
+  SUBSCRIPTION_PLANS ||--o{ USER_SUBSCRIPTIONS : "defines rolling quota"
+  USERS ||--o{ HOLDS : "pre-auth CAS holds"
+  USERS ||--o{ LEDGER_ENTRIES : "int64 micro-unit ledger"
+  USERS ||--o{ USER_DEBTS : "tracks overdraft"
+  API_KEYS ||--o{ USAGE_RECORDS : "records consumption"
+  API_KEYS ||--o{ ASYNC_TASKS : "submits multimodal jobs"
+  ASYNC_TASKS ||--o{ MEDIA_ASSETS : "custodies via S3/R2"
+  BRAND_CONFIGS ||--o{ DOMAINS : "maps Host SSR"
 ```
 
-- **Storage Engines**: Single codebase targeting pure-Go **SQLite** (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL mode) out of the box and **PostgreSQL** (`pgx/v5`) via configuration switch, with dialect-explicit SQL migrations in `migrations/sqlite/` and `migrations/postgres/`.
-- **M0 Table Bootstrap**: `schema_migrations` and `brand_configs` are initialized and exercised in M0 to validate dual-engine schema migration and per-host SSR white-label brand resolution.
+- **Storage Engines**: Single codebase targeting pure-Go **SQLite** (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL) out of the box and **PostgreSQL** (`pgx/v5`) via configuration switch, with dialect-explicit mirrored SQL migrations in `migrations/sqlite/` and `migrations/postgres/`.
+- **Physical Table Separation**: `access_tiers` (model access eligibility) and `subscription_plans` / `user_subscriptions` (commercial rolling quota monetization) are permanently separate tables so operational access control never entangles with billing plans.
 
 ---
 
-## 4. Runtime White-Label Injection & Three-Surface Frontend
+## 6. Runtime White-Label SSR & Three-Surface Frontend
 
-1. **Zero-FOUC Server-Side Brand Injection (`cmd/server` + `internal/api`)**:
-   - Every HTML document request resolves the tenant `BrandConfig` by normalized HTTP `Host` header (falling back to the default brand record).
-   - The server injects `<title>`, `<meta name="description">`, `<link rel="icon">`, `<style id="brand-tokens">` (setting `--brand-accent` and derived runtime overrides), and a safely JSON-escaped `<script>window.__BRAND__=...</script>` into the embedded `index.html` before sending the first byte.
-   - Unless a valid Commercial White-Label License enables `hideAttribution`, AGPL-3.0 Section 7 attribution remains rendered and locked.
+1. **Zero-FOUC Server-Side Brand Injection**: Every HTML request resolves `BrandConfig` by normalized `Host` header (falling back to `"default"`), injecting sanitized `<title>`, `<meta>`, `<link rel="icon">`, `<style id="brand-tokens">`, and XSS-escaped `<script>window.__BRAND__=...</script>` before the first byte. AGPL-3.0 Section 7 attribution remains locked unless a valid Commercial White-Label License enables `hideAttribution`.
 2. **Physical Three-Surface Split (`web/`)**:
-   - `docs` (`/`, `/docs/*`): Public white-label documentation, model catalog, live request inspector, and AI agent discovery (`/llms.txt`, `/openapi.json`, `/mcp`).
-   - `portal` (`/portal/*`): Customer workspace (subscription progress, wallet, consumption, quick connect, API keys). Strictly isolated from admin/provider/cost vocabulary.
-   - `admin` (`/admin/*`): Operator console (Model-First routing cockpit, margin-inversion guard, multi-currency analytics, provider settlement, white-label settings).
-   - Enforced at three layers: ESLint cross-surface import bans, Vite `manualChunks` physical chunk isolation (`chunk-docs`, `chunk-portal`, `chunk-admin`), and post-build bundle leak scanning.
+   - `docs` (`/`, `/docs/*`): Public white-label documentation, model catalog, request inspector, and AI discovery (`/llms.txt`, `/openapi.json`, `/mcp`).
+   - `portal` (`/portal/*`): Customer workspace strictly free of admin/supplier/procurement/cost terminology.
+   - `admin` (`/admin/*`): Operator routing cockpit, margin-inversion guard, multi-currency analytics, provider settlement, and brand management.
+   - Enforced across three layers: ESLint cross-surface import bans, Vite `manualChunks` physical chunks (`chunk-docs`, `chunk-portal`, `chunk-admin`), and post-build leak scanning (`pnpm run check:whitelabel`).
 
 ---
 
-## 5. Repository Layout
+## 7. Milestone Progression
 
-```text
-relaymux/
-├── .agents/                 # Sandbox warmup & developer environment notes
-├── .github/
-│   ├── CODEOWNERS           # Human-approval redlines (ledger/auth/migrations/CI/license)
-│   └── workflows/test.yml   # Iron-gate CI (gofmt, cross-OS vet, race, lint, leaks, Playwright)
-├── AGENTS.md                # Concise Agent entrypoint
-├── LESSONS.md               # Nightly rework distillation (3-day promotion rule)
-├── LICENSE                  # GNU AGPL-3.0 + Section 7 Additional Terms
-├── cmd/server/              # Single-binary entrypoint (`relaymux serve`)
-├── docs/
-│   ├── ARCHITECTURE.md      # This blueprint
-│   ├── DESIGN.md            # Visual constitution & 3-layer token contract
-│   ├── code-standards.md    # Permanent engineering & verification rules
-│   ├── contributors.md      # Intake, security checks & attribution policy
-│   └── subsystems/README.md # Subsystem contracts & merge tiers
-├── internal/
-│   ├── api/                 # HTTP mux, /health, /api/v1/brand, /llms.txt, SPA + brand SSR
-│   ├── auth/                # [REDLINE] Identity, virtual keys, permissions, license verification
-│   ├── domain/              # Framework-free domain models & sentinel errors
-│   ├── ledger/              # [REDLINE] CAS atomic ledger, cost convergence, margin guard
-│   └── store/               # SQLite (modernc) & PostgreSQL (pgx) store + migration runner
-├── migrations/              # [REDLINE] Embedded SQLite & PostgreSQL SQL migrations
-└── web/                     # React 19 + TS + Vite + Tailwind + shadcn/ui + Playwright
-```
-
----
-
-## 6. Milestone Roadmap
-
-- **M0 (Foundation & Visual Constitution)**: Repo governance, dual SQLite/PG store skeleton, single-binary `go:embed` + host-based brand injection, three-surface React shell with 3-layer tokens + ESLint visual guardrails, CI iron gates + Playwright light/dark/mobile smoke tests.
-- **M1 (Model-First LLM Core)**: `providers`, `models`, `model_routes` CRUD, routing selector (priority/weight/zone/sticky/failover), 4-protocol LLM Canonical IR + golden SSE fixtures, CAS ledger Hold/Settle/Release, virtual keys.
-- **M2 (Commerce & Full White-Label Console)**: Multi-currency cost convergence, margin analytics & guard enforcement, rolling subscription engine, redemption/payment hooks, complete interactive admin/portal/docs views.
-- **M3 (Multimodal Async Engine & Plugin Ecosystem)**: 6-state async jobs, poller, webhooks, S3/R2 signed media proxy, Goja plugin VM, core adapters, `cmd/adapter-cli`, live OpenAPI & read-only MCP.
-- **M4 (Distribution & Migration)**: Cross-platform signed release binaries & Docker images, New API lossless migration CLI, commercial white-label license verification.
+Execution sequence, objective Pass/Fail gates, Non-Goals, and commit ledger are tracked exclusively in [docs/ROADMAP.md](ROADMAP.md). Just-in-time subsystem specs live under [docs/subsystems/](subsystems/README.md).

@@ -87,12 +87,13 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck, ESLint Visual Constitution & Self-Test, i18n Parity
+      - name: Typecheck, ESLint Visual Constitution & Self-Test, LOC Ratchet, i18n Parity
         working-directory: web
         run: |
           pnpm run typecheck
           pnpm run lint
           pnpm run test:eslint-rules
+          pnpm run check:loc
           pnpm run check:i18n
 
       - name: Build three-surface SPA & scan for white-label leaks
