@@ -1,0 +1,492 @@
+package multimodal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/auth"
+	"github.com/RelayMux/relaymux/internal/catalog"
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/ledger"
+	"github.com/RelayMux/relaymux/internal/media"
+	"github.com/RelayMux/relaymux/internal/pluginrt"
+	"github.com/RelayMux/relaymux/internal/pricing"
+	"github.com/RelayMux/relaymux/internal/router"
+	"github.com/RelayMux/relaymux/internal/store"
+)
+
+// CustomerTaskView is the strictly white-labeled customer projection of an async task.
+// It never exposes provider, route, upstream_task_id, cost, margin, proxy, or plugin internals.
+type CustomerTaskView struct {
+	ID           string                 `json:"id"`
+	Status       domain.AsyncTaskStatus `json:"status"`
+	Model        string                 `json:"model"`
+	Modality     domain.Modality        `json:"modality"`
+	Result       map[string]any         `json:"result,omitempty"`
+	ErrorCode    string                 `json:"error_code,omitempty"`
+	ErrorMessage string                 `json:"error_message,omitempty"`
+	CreatedAt    time.Time              `json:"created_at"`
+	UpdatedAt    time.Time              `json:"updated_at"`
+	CompletedAt  *time.Time             `json:"completed_at,omitempty"`
+}
+
+// SanitizeTask projects an internal AsyncTask into a white-label customer view.
+func SanitizeTask(t domain.AsyncTask) CustomerTaskView {
+	view := CustomerTaskView{
+		ID:           t.ID,
+		Status:       t.Status,
+		Model:        t.ModelID,
+		Modality:     t.Modality,
+		ErrorCode:    t.ErrorCode,
+		ErrorMessage: t.ErrorMessage,
+		CreatedAt:    t.CreatedAt,
+		UpdatedAt:    t.UpdatedAt,
+		CompletedAt:  t.CompletedAt,
+	}
+	if strings.TrimSpace(t.ResultJSON) != "" && t.ResultJSON != "{}" {
+		var res map[string]any
+		if err := json.Unmarshal([]byte(t.ResultJSON), &res); err == nil && len(res) > 0 {
+			view.Result = res
+		}
+	}
+	return view
+}
+
+// SubmitRequest describes a validated customer multimodal invocation.
+type SubmitRequest struct {
+	RequestID     string
+	Auth          auth.AuthContext
+	Model         domain.Model
+	Endpoint      string
+	Zone          string
+	SessionHash   string
+	Payload       map[string]any
+	WebhookURL    string
+	WebhookSecret string
+	PreferAsync   bool
+}
+
+// SubmitResponse describes either a completed sync response or a 202 queued async task.
+type SubmitResponse struct {
+	Async                bool
+	Task                 CustomerTaskView
+	Result               map[string]any
+	FundingSource        string
+	WalletFallbackNotice bool
+}
+
+// Option customizes the multimodal engine.
+type Option func(*Service)
+
+// WithAllowHTTPWebhook permits http:// customer webhook URLs (for local development & tests).
+func WithAllowHTTPWebhook(allow bool) Option {
+	return func(s *Service) { s.allowHTTPWebhook = allow }
+}
+
+// WithPollInterval overrides the background poller tick interval.
+func WithPollInterval(d time.Duration) Option {
+	return func(s *Service) {
+		if d > 0 {
+			s.pollInterval = d
+		}
+	}
+}
+
+// Service orchestrates the 6-state multimodal async engine, Poller, and signed webhooks.
+type Service struct {
+	store            *store.Store
+	egress           *egress.Pool
+	catalog          *catalog.Service
+	router           *router.Router
+	ledger           *ledger.Service
+	media            *media.Service
+	plugins          *pluginrt.Runtime
+	logger           *slog.Logger
+	pollInterval     time.Duration
+	leaseDuration    time.Duration
+	allowHTTPWebhook bool
+	nowFn            func() time.Time
+}
+
+// NewService constructs the L4 multimodal execution engine.
+func NewService(
+	st *store.Store,
+	pool *egress.Pool,
+	cat *catalog.Service,
+	rt *router.Router,
+	ldg *ledger.Service,
+	med *media.Service,
+	plug *pluginrt.Runtime,
+	logger *slog.Logger,
+	opts ...Option,
+) *Service {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	s := &Service{
+		store:         st,
+		egress:        pool,
+		catalog:       cat,
+		router:        rt,
+		ledger:        ldg,
+		media:         med,
+		plugins:       plug,
+		logger:        logger,
+		pollInterval:  2 * time.Second,
+		leaseDuration: 30 * time.Second,
+		nowFn:         func() time.Time { return time.Now().UTC() },
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
+}
+
+// Submit admits, holds funds, and either executes synchronously or queues an async multimodal task.
+func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse, error) {
+	if err := s.validateWebhookURL(req.WebhookURL); err != nil {
+		return SubmitResponse{}, err
+	}
+
+	retailBook, cfg, fx, err := s.loadPricing(ctx, req.Model)
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+	reqOpts := pricing.ExtractRequestOptions(req.Payload)
+	selectedBook, err := retailBook.Select(reqOpts)
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+
+	candidates, err := s.router.SelectCandidates(ctx, router.SelectRequest{
+		Model:       req.Model,
+		Zone:        req.Zone,
+		SessionHash: req.SessionHash,
+		Evaluate:    s.marginEvaluator(retailBook, cfg, fx),
+	})
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+
+	var (
+		chosen   router.Candidate
+		bundle   domain.PluginBundle
+		manifest pluginrt.Manifest
+		found    bool
+	)
+	for _, cand := range candidates {
+		pid := strings.TrimSpace(cand.Route.PluginID)
+		if pid == "" {
+			continue
+		}
+		pb, err := s.store.GetPlugin(ctx, pid)
+		if err != nil || !pb.Enabled {
+			continue
+		}
+		m, err := s.plugins.Manifest(ctx, pb.ID, pb.SourceJS)
+		if err != nil {
+			s.logger.Warn("skip invalid route plugin", "plugin_id", pid, "error", err)
+			continue
+		}
+		chosen, bundle, manifest, found = cand, pb, m, true
+		break
+	}
+	if !found {
+		return SubmitResponse{}, domain.ErrNoRoutes
+	}
+
+	holdMicro := estimateMultimodalHold(req.Model, selectedBook, req.Payload, s.ledger.HoldConfig())
+	retailSnap, err := json.Marshal(selectedBook)
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+	reqJSONBytes, err := json.Marshal(req.Payload)
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+
+	timeoutSec := manifest.TimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = 600
+	}
+	now := s.nowFn()
+	admittedTask, holdRec, err := s.store.AdmitAsyncTask(ctx, store.AdmitTaskRequest{
+		Task: domain.AsyncTask{
+			UserID:        req.Auth.User.ID,
+			APIKeyID:      req.Auth.Key.ID,
+			ModelID:       req.Model.ID,
+			ProviderID:    chosen.Provider.ID,
+			RouteID:       chosen.Route.ID,
+			PluginID:      bundle.ID,
+			Modality:      req.Model.Modality,
+			Endpoint:      req.Endpoint,
+			RequestJSON:   string(reqJSONBytes),
+			WebhookURL:    strings.TrimSpace(req.WebhookURL),
+			WebhookSecret: req.WebhookSecret,
+			TimeoutAt:     now.Add(time.Duration(timeoutSec) * time.Second),
+		},
+		Hold: store.HoldRequest{
+			RequestID:      req.RequestID,
+			UserID:         req.Auth.User.ID,
+			APIKeyID:       req.Auth.Key.ID,
+			ModelID:        req.Model.ID,
+			Endpoint:       req.Endpoint,
+			HoldMicro:      holdMicro,
+			RetailSnapshot: string(retailSnap),
+			RetailRevision: req.Model.RetailRevision,
+			Now:            now,
+		},
+		MaxAsyncTasks:    req.Auth.Limits.MaxAsyncTasks,
+		BypassRateLimits: req.Auth.Limits.BypassRateLimits,
+	})
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+
+	// Pin procurement snapshot before any upstream dispatch.
+	if err := s.recordSupplierAttempt(ctx, admittedTask.RequestID, chosen.Route, cfg, fx); err != nil {
+		_ = s.finalizeFailed(ctx, admittedTask, "purchase_unavailable", "unable to pin procurement price", http.StatusServiceUnavailable)
+		return SubmitResponse{}, err
+	}
+
+	if manifest.Async || req.PreferAsync {
+		return SubmitResponse{
+			Async:                true,
+			Task:                 SanitizeTask(admittedTask),
+			FundingSource:        holdRec.FundingSource,
+			WalletFallbackNotice: holdRec.WalletFallbackNotice,
+		}, nil
+	}
+
+	// Synchronous plugin path (e.g. openai-images, openai-audio): submit & settle inline.
+	updatedTask, err := s.submitClaimedTask(ctx, admittedTask, bundle, chosen, manifest, req.Payload)
+	if err != nil {
+		return SubmitResponse{}, err
+	}
+	view := SanitizeTask(updatedTask)
+	if updatedTask.Status == domain.TaskInProgress {
+		return SubmitResponse{
+			Async:                true,
+			Task:                 view,
+			FundingSource:        holdRec.FundingSource,
+			WalletFallbackNotice: holdRec.WalletFallbackNotice,
+		}, nil
+	}
+	if updatedTask.Status == domain.TaskFailed {
+		return SubmitResponse{}, fmt.Errorf("%w: %s", domain.ErrPluginError, updatedTask.ErrorMessage)
+	}
+	return SubmitResponse{
+		Async:                false,
+		Task:                 view,
+		Result:               view.Result,
+		FundingSource:        holdRec.FundingSource,
+		WalletFallbackNotice: holdRec.WalletFallbackNotice,
+	}, nil
+}
+
+// Cancel terminates an active task, invokes plugin.cancel best-effort, and releases 100% of its hold.
+func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin bool) (domain.AsyncTask, error) {
+	task, err := s.store.GetAsyncTask(ctx, taskID, false)
+	if err != nil {
+		return domain.AsyncTask{}, err
+	}
+	if !isAdmin && task.UserID != userID {
+		return domain.AsyncTask{}, domain.ErrNotFound
+	}
+	if task.Status.IsTerminal() {
+		return task, nil
+	}
+
+	if task.Status == domain.TaskInProgress && task.UpstreamTaskID != "" {
+		s.tryUpstreamCancel(ctx, task)
+	}
+
+	if err := s.finalizeCancelled(ctx, task); err != nil {
+		return domain.AsyncTask{}, err
+	}
+	return s.store.GetAsyncTask(ctx, task.ID, false)
+}
+
+func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) {
+	bundle, err := s.store.GetPlugin(ctx, task.PluginID)
+	if err != nil {
+		return
+	}
+	prov, err := s.store.GetProvider(ctx, task.ProviderID, true)
+	if err != nil {
+		return
+	}
+	route, err := s.store.GetRoute(ctx, task.RouteID)
+	if err != nil {
+		return
+	}
+	proxyRec, _ := s.catalog.ResolveProxy(ctx, prov)
+	egressOpts := egress.RequestOptions{
+		Mode:         prov.EgressMode,
+		ProxyRecord:  proxyRec,
+		ExtraSecrets: []string{prov.APIKey},
+	}
+	cancelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, _ = s.plugins.Cancel(cancelCtx, bundle.ID, bundle.SourceJS, pluginrt.CancelInput{
+		UpstreamTaskID: task.UpstreamTaskID,
+		Model:          task.ModelID,
+		UpstreamModel:  route.UpstreamModel,
+		Provider: pluginrt.ProviderConfig{
+			BaseURL:      prov.BaseURL,
+			APIKey:       prov.APIKey,
+			ExtraHeaders: prov.ExtraHeaders,
+		},
+		RouteConfig: parseJSONObject(route.PluginConfigJSON),
+	}, pluginrt.ExecutionContext{EgressOpts: egressOpts})
+}
+
+func (s *Service) validateWebhookURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%w: invalid webhook_url", domain.ErrInvalidConfig)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && !(s.allowHTTPWebhook && scheme == "http") {
+		return fmt.Errorf("%w: webhook_url must use https", domain.ErrInvalidConfig)
+	}
+	return nil
+}
+
+func (s *Service) loadPricing(ctx context.Context, m domain.Model) (pricing.Book, domain.CommerceSettings, domain.FXQuote, error) {
+	book, err := pricing.Retail(m)
+	if err != nil {
+		return pricing.Book{}, domain.CommerceSettings{}, domain.FXQuote{}, err
+	}
+	cfg, err := s.store.CommerceSettings(ctx)
+	if err != nil {
+		return pricing.Book{}, domain.CommerceSettings{}, domain.FXQuote{}, err
+	}
+	var fx domain.FXQuote
+	if cfg.Revision != 0 {
+		fx, err = s.store.LatestFX(ctx)
+		if errors.Is(err, domain.ErrNotFound) {
+			err = nil
+		}
+	}
+	return book, cfg, fx, err
+}
+
+func (s *Service) marginEvaluator(retail pricing.Book, cfg domain.CommerceSettings, fx domain.FXQuote) router.MarginEvaluator {
+	return func(_ domain.Model, c domain.RouteWithProvider) router.MarginDecision {
+		if strings.TrimSpace(c.Route.CostSpecJSON) == "" || c.Route.CostSpecJSON == "{}" {
+			return router.MarginDecision{}
+		}
+		cost, err := pricing.Procurement(c.Route.CostSpecJSON, cfg.BaseCurrency, fx)
+		if err == nil {
+			err = cost.Guard(retail, cfg.MarginFloorBPS)
+		}
+		if err == nil {
+			return router.MarginDecision{}
+		}
+		if errors.Is(err, domain.ErrMarginInversion) {
+			return router.MarginDecision{IsLossy: true}
+		}
+		return router.MarginDecision{Blocked: true}
+	}
+}
+
+func (s *Service) recordSupplierAttempt(ctx context.Context, reqID string, r domain.ModelRoute, cfg domain.CommerceSettings, fx domain.FXQuote) error {
+	a := domain.SupplierAttempt{
+		RequestID:  reqID,
+		Attempt:    1,
+		RouteID:    r.ID,
+		ProviderID: r.ProviderID,
+		Revision:   r.CostRevision,
+		Snapshot:   r.CostSpecJSON,
+	}
+	if strings.TrimSpace(r.CostSpecJSON) != "" && r.CostSpecJSON != "{}" {
+		cost, err := pricing.Procurement(r.CostSpecJSON, cfg.BaseCurrency, fx)
+		if err != nil {
+			return err
+		}
+		snap, err := json.Marshal(cost)
+		if err != nil {
+			return err
+		}
+		a.Snapshot = string(snap)
+		a.Currency = cost.Currency
+		a.RatePPM = cost.Rate
+		a.FXID = cost.FXID
+	}
+	return s.store.StartAttempt(ctx, a)
+}
+
+func estimateMultimodalHold(m domain.Model, book pricing.Book, payload map[string]any, cfg ledger.HoldConfig) int64 {
+	q := pricing.Quantities{pricing.Calls: 1}
+	n := readPositiveInt64(payload["n"], 1)
+	dur := readPositiveInt64(payload["duration"], 5)
+	chars := int64(len(fmt.Sprintf("%v", payload["input"])))
+	if payload["input"] == nil {
+		chars = 100
+	}
+	q[pricing.Images] = n
+	q[pricing.Characters] = chars
+	q[pricing.OutputMS] = dur * 1000
+	q[pricing.AudioMS] = dur * 1000
+
+	var estimated int64
+	if quote, err := book.RetailQuote(q); err == nil && quote.Total > 0 {
+		estimated = quote.Total
+	}
+	if m.BillingMode == domain.BillingPerCall && m.FixedMicro > estimated {
+		estimated = m.FixedMicro
+	}
+	if m.MinHoldMicro > estimated {
+		estimated = m.MinHoldMicro
+	}
+	if estimated <= 0 {
+		estimated = cfg.GlobalMinMicro
+	}
+	if cfg.GlobalMaxMicro > 0 && estimated > cfg.GlobalMaxMicro {
+		estimated = cfg.GlobalMaxMicro
+	}
+	return estimated
+}
+
+func readPositiveInt64(v any, fallback int64) int64 {
+	switch x := v.(type) {
+	case float64:
+		if !math.IsNaN(x) && !math.IsInf(x, 0) && x > 0 {
+			return int64(math.Ceil(x))
+		}
+	case int:
+		if x > 0 {
+			return int64(x)
+		}
+	case int64:
+		if x > 0 {
+			return x
+		}
+	}
+	return fallback
+}
+
+func parseJSONObject(raw string) map[string]any {
+	out := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}

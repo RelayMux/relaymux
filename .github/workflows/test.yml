@@ -72,7 +72,7 @@ jobs:
         env:
           RELAYMUX_TEST_POSTGRES_DSN: postgres://relaymux:relaymux_test_password@127.0.0.1:5432/relaymux_test?sslmode=disable
         run: |
-          CGO_ENABLED=0 go test -count=1 -v ./internal/store/... ./internal/ops/... ./internal/media/...
+          CGO_ENABLED=0 go test -count=1 -v ./internal/store/... ./internal/ops/... ./internal/media/... ./internal/multimodal/...
 
   go-windows:
     name: Go Windows Vet & Tests

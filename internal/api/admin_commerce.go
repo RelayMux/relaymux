@@ -55,9 +55,19 @@ func (s *Server) registerCommerceRoutes() {
 }
 
 func (s *Server) RunCommerceWorkers(ctx context.Context) {
-	done := make(chan struct{})
-	go func() { defer close(done); s.fx.Run(ctx) }()
-	defer func() { <-done }()
+	fxDone := make(chan struct{})
+	go func() { defer close(fxDone); s.fx.Run(ctx) }()
+	mmDone := make(chan struct{})
+	go func() {
+		defer close(mmDone)
+		if s.multimodal != nil {
+			s.multimodal.Run(ctx)
+		}
+	}()
+	defer func() {
+		<-fxDone
+		<-mmDone
+	}()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {

@@ -19,6 +19,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/media"
+	"github.com/RelayMux/relaymux/internal/multimodal"
 	"github.com/RelayMux/relaymux/internal/payment"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/pricing"
@@ -43,6 +44,14 @@ type serverOptions struct {
 	egressOpts     egress.Options
 	holdConfig     ledger.HoldConfig
 	guardrailsHook guardrails.Hook
+	multimodalOpts []multimodal.Option
+}
+
+// WithMultimodalOptions customizes the M3 multimodal async engine (e.g. dev HTTP webhooks in tests).
+func WithMultimodalOptions(opts ...multimodal.Option) Option {
+	return func(o *serverOptions) {
+		o.multimodalOpts = append(o.multimodalOpts, opts...)
+	}
 }
 
 // WithEgressOptions overrides the default isolated egress pool options.
@@ -84,6 +93,7 @@ type Server struct {
 	payment      *payment.Service
 	media        *media.Service
 	plugins      *pluginrt.Runtime
+	multimodal   *multimodal.Service
 	guardrails   *guardrails.Evaluator
 	webFS        fs.FS
 	indexHTML    []byte
@@ -145,6 +155,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.catalog = catalog.NewService(full, pool)
 		s.router = router.New(full)
 		s.ledger = ledger.NewService(full, so.holdConfig)
+		s.multimodal = multimodal.NewService(full, pool, s.catalog, s.router, s.ledger, s.media, s.plugins, logger, so.multimodalOpts...)
 		s.seedBuiltinPlugins(context.Background())
 	}
 	s.registerRoutes()
@@ -175,6 +186,13 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /v1beta/models/", s.handleGeminiModels)
 		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)
 		s.mux.HandleFunc("GET /v1/usage", s.handleDataUsage)
+		s.mux.HandleFunc("POST /v1/images/generations", s.handleImagesGenerations)
+		s.mux.HandleFunc("POST /v1/videos", s.handleVideosCreate)
+		s.mux.HandleFunc("POST /v1/audio/speech", s.handleAudioSpeech)
+		s.mux.HandleFunc("POST /v1/audio/transcriptions", s.handleAudioTranscriptions)
+		s.mux.HandleFunc("GET /v1/tasks", s.handleListTasks)
+		s.mux.HandleFunc("GET /v1/tasks/{id}", s.handleGetTask)
+		s.mux.HandleFunc("POST /v1/tasks/{id}/cancel", s.handleCancelTask)
 		s.mux.HandleFunc("GET /v1/media/{id}", s.handleGetMedia)
 		s.mux.HandleFunc("HEAD /v1/media/{id}", s.handleGetMedia)
 
@@ -226,6 +244,9 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("PUT /api/v1/admin/plugins/{id}", s.requireAdmin(s.handleAdminUpsertPlugin))
 		s.mux.HandleFunc("DELETE /api/v1/admin/plugins/{id}", s.requireAdmin(s.handleAdminDeletePlugin))
 		s.mux.HandleFunc("POST /api/v1/admin/plugins/{id}/test", s.requireAdmin(s.handleAdminTestPlugin))
+
+		s.mux.HandleFunc("GET /api/v1/admin/tasks", s.requireAdmin(s.handleAdminListTasks))
+		s.mux.HandleFunc("POST /api/v1/admin/tasks/{id}/cancel", s.requireAdmin(s.handleAdminCancelTask))
 	}
 
 	s.mux.HandleFunc("/api/", s.handleAPINotFound)

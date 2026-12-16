@@ -97,7 +97,6 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 		now = time.Now().UTC()
 	}
 	now = now.UTC()
-	nowVal := s.nowParam(now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -105,6 +104,18 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	h, err := s.holdBalanceTx(ctx, tx, req, now)
+	if err != nil {
+		return domain.Hold{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Hold{}, err
+	}
+	return h, nil
+}
+
+func (s *Store) holdBalanceTx(ctx context.Context, tx *sql.Tx, req HoldRequest, now time.Time) (domain.Hold, error) {
+	nowVal := s.nowParam(now)
 	if err := s.reserveKeyBudgetTx(ctx, tx, req.APIKeyID, req.HoldMicro, nowVal); err != nil {
 		return domain.Hold{}, err
 	}
@@ -114,9 +125,6 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 		return domain.Hold{}, err
 	}
 	if usedSub {
-		if err := tx.Commit(); err != nil {
-			return domain.Hold{}, err
-		}
 		return subHold, nil
 	}
 
@@ -176,9 +184,6 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 		return domain.Hold{}, classifyDBErr(err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return domain.Hold{}, err
-	}
 	return domain.Hold{
 		RequestID:            req.RequestID,
 		UserID:               req.UserID,
