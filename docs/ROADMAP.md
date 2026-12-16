@@ -13,7 +13,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M0 · Foundation & Visual Constitution** | `Mod 0` skeleton + `Mod 1` Brand SSR + `Mod 7` 3-surface shell + CI iron gates | — | [subsystems/README.md](subsystems/README.md) | `11423b3` |
 | `[x]` | **M0.5 · Architecture Lock & Structural Ratchets** | Architecture constitution + Roadmap + `AGENTS.md` + Clean-Room policy + `AdminApp.tsx` split + `<= 600 LOC` & DAG ratchets | M0 | [ARCHITECTURE.md](ARCHITECTURE.md) | `c3b7406` |
 | `[x]` | **M1 · Model-First LLM Core Loop** | `Mod 0` egress + `Mod 1` auth/access_tiers/ratelimit/probe-guard + `Mod 2` unified catalog/router + `Mod 3` `int64` CAS ledger/pre-hold/`user_debts` + `Mod 4` 4-protocol LLM & SSE Golden tests | M0.5 | [subsystems/m1-core.md](subsystems/m1-core.md) | `8853b47` |
-| `[ ]` | **M2 · Commerce, Margin Guard, Live White-Label Console + `paymux` V1** | `Mod 2` pricingsync + `Mod 3` multi-currency convergence/margin guard/rolling subscriptions/redemption/`PaymentAdapter` webhook + `Mod 6` guardrails hook + `Mod 7` live 3-surface console + private repo `paymux` V1 | M1 | [subsystems/m2-commerce.md](subsystems/m2-commerce.md) *(draft)* | — |
+| `[ ]` | **M2 · Commerce, Margin Guard, Live White-Label Console + `paymux` V1** | `Mod 2` pricingsync + `Mod 3` multi-currency convergence/margin guard/dual-window subscriptions/redemption/`PaymentAdapter` webhook + `Mod 6` guardrails hook + `Mod 7` live 3-surface console + private repo `paymux` V1 | M1 | [subsystems/m2-commerce.md](subsystems/m2-commerce.md) *(approved, in progress)* | — |
 | `[ ]` | **M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine** | `Mod 5` 6-state async/Poller/customer webhooks/S3-R2 signed media/Goja sandbox + host primitives/core plugins/`cmd/adapter-cli` + `Mod 6` keyword & external moderation engine + `Mod 7` live `/docs`, `/llms.txt`, `/openapi.json`, read-only `/mcp` + `Mod 0` S3 backup ops | M2 | `docs/subsystems/m3-multimodal.md` *(JIT)* | — |
 | `[ ]` | **M4 · Open-Source Distribution & Lossless Migration** | `Mod 8` New API migration CLI + cross-platform `CGO_ENABLED=0` static binaries/signed Docker releases + commercial white-label license + nightly `LESSONS.md` distillation CI | M3 | `docs/subsystems/m4-distribution.md` *(JIT)* | — |
 
@@ -44,11 +44,11 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 ### `[ ]` M2 · Commerce, Margin Guard, Live White-Label Console + `paymux` V1
 - **Scope**:
   - `Mod 2`: Upstream pricing sync (SSRF guard, `5×` jump circuit breaker, dual-multiplier check).
-  - `Mod 3`: Multi-currency cost convergence (`usd_live`, `base_1to1`, `custom_fx`, `fixed_monthly` 30-day ROI) + bank FX sync, tier-by-tier margin inversion guard, rolling daily/weekly/monthly subscriptions with wallet fallback, redemption codes, thin `PaymentAdapter` + HMAC-SHA256 webhook ingestion.
+  - `Mod 3`: Multi-currency cost convergence (USD/CNY, direct amounts or supplier points, metered or monthly contracts, fixed or synced FX) + bank FX sync, tier-by-tier margin inversion guard, subscriptions with anchored 5-hour and 7-day limits and opt-in wallet fallback, redemption codes, thin `PaymentAdapter` + HMAC-SHA256 webhook ingestion.
   - `Mod 6`: Data-plane Pre/Post guardrails hook interface (default `off`).
   - `Mod 7`: Connect all 4 flagship Stitch views (`docs`, `portal`, `admin` models/routes, `admin` margin analytics) and supporting CRUD surfaces to real backend APIs.
   - **Companion Repo**: Launch private `paymux` V1 independently.
-- **Pass Gate**: Negative-margin routes are blocked at config and runtime unless `allow_lossy_failover` is explicitly audited; upstream pricing `5×` jumps trip guard; rolling subscriptions fall back cleanly to wallet on quota exhaustion; `paymux` signed webhook replays are strictly idempotent; all 4 flagship views run on live APIs with Playwright 3-viewport and zero white-label leaks green.
+- **Pass Gate**: Negative-margin routes are blocked at config and runtime unless `allow_lossy_failover` is explicitly audited; upstream pricing `5×` jumps trip guard; subscription limits are enforced atomically and wallet fallback requires consent; `paymux` signed webhook replays are strictly idempotent; all 4 flagship views run on live APIs with Playwright 3-viewport and zero white-label leaks green.
 - **Non-Goals**: No multimodal async jobs/poller, no Goja plugin runtime, no New API migration CLI.
 
 ### `[ ]` M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine

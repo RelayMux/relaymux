@@ -345,6 +345,10 @@ func (s *Store) ReleaseHold(ctx context.Context, requestID, note string) (bool, 
 
 // AdjustUserBalance applies an idempotent topup or admin adjustment, repaying user_debts first on inflow.
 func (s *Store) AdjustUserBalance(ctx context.Context, userID string, deltaMicro int64, eventType, note, idempotencyKey string) (AdjustResult, error) {
+	return s.AdjustBalanceAs(ctx, domain.Actor{UserID: "system"}, userID, deltaMicro, eventType, note, idempotencyKey)
+}
+
+func (s *Store) AdjustBalanceAs(ctx context.Context, actor domain.Actor, userID string, deltaMicro int64, eventType, note, idempotencyKey string) (AdjustResult, error) {
 	if userID == "" || deltaMicro == 0 {
 		return AdjustResult{}, fmt.Errorf("%w: user_id and non-zero delta_micro required", domain.ErrInvalidConfig)
 	}
@@ -388,6 +392,10 @@ func (s *Store) AdjustUserBalance(ctx context.Context, userID string, deltaMicro
 		return AdjustResult{}, err
 	}
 
+	if err := s.audit(ctx, tx, actor, "balance.adjust", userID, map[string]any{"event_type": eventType, "delta_micro": deltaMicro, "idempotency_key": idempotencyKey}); err != nil {
+		return AdjustResult{}, err
+	}
+
 	var repaid, remainingDebt, netCredit int64
 	if deltaMicro > 0 {
 		var curDebt int64
@@ -417,6 +425,9 @@ func (s *Store) AdjustUserBalance(ctx context.Context, userID string, deltaMicro
 			}
 		}
 		netCredit = deltaMicro - repaid
+		if netCredit > domain.MaxSafeInt64-curBal {
+			return AdjustResult{}, fmt.Errorf("%w: balance overflow", domain.ErrInvalidConfig)
+		}
 		nextBal := curBal + netCredit
 		if _, err := tx.ExecContext(ctx, s.rebind(`
 			UPDATE users SET balance_micro = ?, version = version + 1, updated_at = ? WHERE id = ?
@@ -440,10 +451,10 @@ func (s *Store) AdjustUserBalance(ctx context.Context, userID string, deltaMicro
 		}, nil
 	}
 
-	debit := -deltaMicro
-	if curBal < debit {
+	if deltaMicro < -curBal {
 		return AdjustResult{}, domain.ErrInsufficientBalance
 	}
+	debit := -deltaMicro
 	nextBal := curBal - debit
 	if _, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE users SET balance_micro = ?, version = version + 1, updated_at = ? WHERE id = ? AND balance_micro >= ?

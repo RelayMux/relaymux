@@ -1,0 +1,102 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+func (s *Server) registerCommerceRoutes() {
+	s.mux.HandleFunc("GET /api/v1/admin/settings", s.requireAdmin(s.handleCommerceSettings))
+	s.mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdmin(s.handleCommerceSettings))
+	s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.requireAdmin(s.handleAuditLogs))
+	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
+}
+
+func (s *Server) RunFX(ctx context.Context) { s.fx.Run(ctx) }
+
+func adminActor(r *http.Request) domain.Actor {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	return domain.Actor{UserID: adminUserFromCtx(r.Context()).ID, IP: ip}
+}
+
+func (s *Server) handleCommerceSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPut {
+		var update struct {
+			Revision     *int64          `json:"revision"`
+			BaseCurrency domain.Currency `json:"base_currency"`
+			Floor        *int64          `json:"margin_floor_bps"`
+			Sync         *bool           `json:"sync_fx"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&update) != nil || dec.Decode(new(any)) != io.EOF || update.Revision == nil || update.Floor == nil || update.Sync == nil {
+			writeProtocolError(w, "", 400, "invalid_request", "provide revision, base_currency, margin_floor_bps and sync_fx", "")
+			return
+		}
+		cfg, err := s.fullStore.SaveCommerceSettings(r.Context(), adminActor(r), domain.CommerceSettings{Revision: *update.Revision, BaseCurrency: update.BaseCurrency, MarginFloorBPS: *update.Floor, SyncFX: *update.Sync})
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		writeJSON(w, 200, cfg)
+		return
+	}
+	cfg, err := s.fullStore.CommerceSettings(r.Context())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	q, err := s.fullStore.LatestFX(r.Context())
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	payload := map[string]any{"settings": cfg, "fx_status": "missing"}
+	if err == nil {
+		payload["usd_cny"] = q
+		payload["fx_status"] = "current"
+		if q.Stale(time.Now()) {
+			payload["fx_status"] = "stale"
+		}
+	}
+	writeJSON(w, 200, payload)
+}
+
+func (s *Server) handleSyncFX(w http.ResponseWriter, r *http.Request) {
+	q, err := s.fx.Sync(r.Context(), adminActor(r))
+	if err != nil {
+		s.logger.Error("manual FX sync failed", "error", err)
+		writeProtocolError(w, "", http.StatusBadGateway, "fx_sync_failed", "unable to refresh USD/CNY quote", "")
+		return
+	}
+	writeJSON(w, 200, q)
+}
+
+func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if r.URL.Query().Has("limit") {
+		n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+		if err != nil || n < 1 || n > 200 {
+			writeProtocolError(w, "", 400, "invalid_request", "limit must be between 1 and 200", "")
+			return
+		}
+		limit = n
+	}
+	items, err := s.fullStore.ListAuditLogs(r.Context(), limit)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"data": items})
+}

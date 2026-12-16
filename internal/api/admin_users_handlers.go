@@ -118,7 +118,7 @@ func (s *Server) handleAdminAdjustBalance(w http.ResponseWriter, r *http.Request
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid balance adjustment payload", "")
 		return
 	}
-	res, err := s.ledger.Adjust(r.Context(), r.PathValue("id"), body.DeltaMicro, body.EventType, body.Note, body.IdempotencyKey)
+	res, err := s.ledger.AdminAdjust(r.Context(), adminActor(r), r.PathValue("id"), body.DeltaMicro, body.EventType, body.Note, body.IdempotencyKey)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

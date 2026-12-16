@@ -16,6 +16,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/ledger"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/ratelimit"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
@@ -61,6 +62,7 @@ type Server struct {
 	catalog   *catalog.Service
 	router    *router.Router
 	ledger    *ledger.Service
+	fx        *pricing.FXService
 	webFS     fs.FS
 	indexHTML []byte
 	version   string
@@ -108,6 +110,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		pool := egress.NewPool(so.egressOpts)
 		s.fullStore = full
 		s.egress = pool
+		s.fx = pricing.NewFXService(full, pool, logger)
 		s.auth = auth.NewService(full)
 		s.ratelimit = ratelimit.NewEnforcer()
 		s.catalog = catalog.NewService(full, pool)
@@ -148,6 +151,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 		s.mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
 
+		s.registerCommerceRoutes()
 		// Minimal M1 Admin CRUD (session cookie + admin role + CSRF on mutations).
 		s.mux.HandleFunc("GET /api/v1/admin/proxies", s.requireAdmin(s.handleAdminListProxies))
 		s.mux.HandleFunc("POST /api/v1/admin/proxies", s.requireAdmin(s.handleAdminCreateProxy))

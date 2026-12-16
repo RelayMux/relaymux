@@ -54,6 +54,10 @@ func (s *Service) Adjust(ctx context.Context, userID string, deltaMicro int64, e
 	return s.store.AdjustUserBalance(ctx, userID, deltaMicro, eventType, note, idempotencyKey)
 }
 
+func (s *Service) AdminAdjust(ctx context.Context, actor domain.Actor, userID string, deltaMicro int64, eventType, note, idempotencyKey string) (store.AdjustResult, error) {
+	return s.store.AdjustBalanceAs(ctx, actor, userID, deltaMicro, eventType, note, idempotencyKey)
+}
+
 // BalanceSummary returns exact balance, held, and debt figures for a user.
 func (s *Service) BalanceSummary(ctx context.Context, userID string) (BalanceSummary, error) {
 	u, err := s.store.GetUserByID(ctx, userID)
