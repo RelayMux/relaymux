@@ -284,10 +284,8 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 			cancel()
 			releaseSlot()
 			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, resp.StatusCode, "upstream_client_error")
-			w.Header().Set("X-RelayMux-Request-Id", reqID)
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.WriteHeader(resp.StatusCode)
-			_, _ = w.Write(errPayload)
+			writeProtocolError(w, clientProto, resp.StatusCode, "upstream_invalid_request",
+				sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, model.ID), reqID)
 			return
 		}
 
@@ -378,7 +376,11 @@ func (s *Server) relayAndSettle(
 		if cand.Provider.ProtocolType == clientProto {
 			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID)
 			outBytes = rewritten
-			finalUsage = protocol.FinalizeUsage(u, estInputTokens, string(rawResp), "", "")
+			var text, thinking string
+			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
+				text, thinking = emittedContent(canon)
+			}
+			finalUsage = protocol.FinalizeUsage(u, estInputTokens, text, thinking, "")
 		} else {
 			canonResp, decErr := protocol.DecodeResponse(cand.Provider.ProtocolType, rawResp)
 			if decErr != nil {
@@ -386,12 +388,8 @@ func (s *Server) relayAndSettle(
 				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed decoding upstream response", reqID)
 				return
 			}
-			var emitted strings.Builder
-			for _, p := range canonResp.Parts {
-				emitted.WriteString(p.Text)
-				emitted.WriteString(p.Arguments)
-			}
-			finalUsage = protocol.FinalizeUsage(canonResp.Usage, estInputTokens, emitted.String(), "", "")
+			text, thinking := emittedContent(canonResp)
+			finalUsage = protocol.FinalizeUsage(canonResp.Usage, estInputTokens, text, thinking, "")
 			canonResp.Usage = finalUsage
 			enc, encErr := protocol.EncodeResponse(clientProto, canonResp, model.ID)
 			if encErr != nil {

@@ -31,3 +31,17 @@ This file records rework causes, subtle regressions, and verification gaps disco
   - **Root Cause**: Unwrapped inline badge/text strings inside non-wrapping table cells without responsive wrapping or scroll containers.
   - **Structural Fix**: Wrap table cells cleanly, place wide operational tables inside horizontal scroll wrappers, and assert `document.documentElement.scrollWidth <= document.documentElement.clientWidth` across Desktop Light, Desktop Dark, and Mobile (`390x844`) in Playwright CI.
   - **Occurrences**: 1
+
+### 2026-12-16 — M1 Post-Merge Self-Review (`8853b47`)
+
+- **Usage fallback billed the JSON envelope**
+  - **Symptom**: A same-protocol non-streaming response lacking `usage` billed `2336` output tokens for the content `"ok"`.
+  - **Root Cause**: `FinalizeUsage` fallback was fed `string(rawResp)` instead of decoded assistant content.
+  - **Structural Fix**: Decode via `protocol.DecodeResponse` and bill only `emittedContent` (text/tool args vs. thinking); locked by `TestMissingUsageNonStreamBillsContentNotEnvelope`.
+  - **Occurrences**: 1
+
+- **Upstream 4xx bodies passed through verbatim**
+  - **Symptom**: Upstream model id, provider host, and an echoed provider key reached white-label customers.
+  - **Root Cause**: The `StatusClientError` branch copied the raw upstream payload to the client.
+  - **Structural Fix**: Re-envelope as `upstream_invalid_request` with `sanitizeUpstreamError` (model restore, host replace, credential scrub, 500-char cap); locked by `TestUpstreamClientErrorIsReEnvelopedWithoutLeaks`.
+  - **Occurrences**: 1

@@ -30,7 +30,8 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 ## Just-In-Time Milestone Specs
 
 - **M1 ([docs/subsystems/m1-core.md](m1-core.md))**: Approved & implemented.
-- **M2–M4**: Drafted just-in-time immediately before each milestone starts (see [docs/ROADMAP.md](../ROADMAP.md)).
+- **M2 ([docs/subsystems/m2-commerce.md](m2-commerce.md))**: Drafted; awaiting human sign-off before any M2 code.
+- **M3–M4**: Drafted just-in-time immediately before each milestone starts (see [docs/ROADMAP.md](../ROADMAP.md)).
 
 ## Invariant Checklist for Adding a New Subsystem
 

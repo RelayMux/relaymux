@@ -6,12 +6,76 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/protocol"
 	"github.com/RelayMux/relaymux/internal/ratelimit"
 )
+
+const maxUpstreamErrorMessage = 500
+
+// sanitizeUpstreamError keeps the actionable upstream hint (e.g. "max_tokens too large")
+// while stripping upstream model ids, provider hosts, and credentials so white-label
+// customers never learn which vendor serves them.
+func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonicalModel string) string {
+	msg := extractUpstreamErrorMessage(raw)
+	if msg == "" {
+		return "upstream rejected the request"
+	}
+	if upstreamModel != "" && canonicalModel != "" {
+		msg = strings.ReplaceAll(msg, upstreamModel, canonicalModel)
+	}
+	if base := strings.TrimSpace(p.BaseURL); base != "" {
+		msg = strings.ReplaceAll(msg, base, "[upstream]")
+		if u, err := url.Parse(base); err == nil && u.Host != "" {
+			msg = strings.ReplaceAll(msg, u.Host, "[upstream]")
+		}
+	}
+	msg = egress.ScrubCredentials(msg, p.APIKey)
+	if len(msg) > maxUpstreamErrorMessage {
+		msg = msg[:maxUpstreamErrorMessage]
+	}
+	return msg
+}
+
+func extractUpstreamErrorMessage(raw []byte) string {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return ""
+	}
+	switch e := obj["error"].(type) {
+	case map[string]any:
+		if m, ok := e["message"].(string); ok {
+			return strings.TrimSpace(m)
+		}
+	case string:
+		return strings.TrimSpace(e)
+	}
+	if m, ok := obj["message"].(string); ok {
+		return strings.TrimSpace(m)
+	}
+	return ""
+}
+
+// emittedContent separates visible text (incl. tool arguments) from reasoning for usage fallback.
+func emittedContent(resp protocol.CanonicalResponse) (text, thinking string) {
+	var tb, rb strings.Builder
+	for _, p := range resp.Parts {
+		switch p.Type {
+		case "thinking":
+			rb.WriteString(p.Text)
+		case "tool_call":
+			tb.WriteString(p.Arguments)
+		default:
+			tb.WriteString(p.Text)
+		}
+	}
+	return tb.String(), rb.String()
+}
 
 func newRequestID() string {
 	var b [10]byte
