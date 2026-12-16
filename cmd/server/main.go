@@ -22,12 +22,15 @@ import (
 	webui "github.com/RelayMux/relaymux/web"
 )
 
-var version = "0.1.0-m0"
+var version = "0.2.0-m1"
 
 type serverConfig struct {
 	Addr          string
 	DBDriver      string
 	DBDSN         string
+	SecretKey     string
+	AdminEmail    string
+	AdminPassword string
 	BrandSeedJSON string
 }
 
@@ -51,6 +54,9 @@ func parseArgs(args []string) (serverConfig, error) {
 		Addr:          envOrDefault("RELAYMUX_ADDR", ":8080"),
 		DBDriver:      envOrDefault("RELAYMUX_DB_DRIVER", string(store.DriverSQLite)),
 		DBDSN:         envOrDefault("RELAYMUX_DB_DSN", "./relaymux.db"),
+		SecretKey:     os.Getenv("RELAYMUX_SECRET_KEY"),
+		AdminEmail:    os.Getenv("RELAYMUX_ADMIN_EMAIL"),
+		AdminPassword: os.Getenv("RELAYMUX_ADMIN_PASSWORD"),
 		BrandSeedJSON: os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
 	}
 
@@ -78,8 +84,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger, onListening fu
 		return err
 	}
 	st, err := store.Open(ctx, store.Config{
-		Driver: driver,
-		DSN:    cfg.DBDSN,
+		Driver:    driver,
+		DSN:       cfg.DBDSN,
+		SecretKey: cfg.SecretKey,
 	})
 	if err != nil {
 		return fmt.Errorf("init store: %w", err)
@@ -98,6 +105,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger, onListening fu
 	handler, err := api.NewServer(st, distFS, version, logger)
 	if err != nil {
 		return err
+	}
+	if handler.AuthService() != nil && cfg.AdminEmail != "" && cfg.AdminPassword != "" {
+		if err := handler.AuthService().BootstrapAdmin(ctx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
+			return fmt.Errorf("bootstrap admin: %w", err)
+		}
 	}
 
 	ln, err := net.Listen("tcp", cfg.Addr)

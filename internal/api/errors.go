@@ -1,0 +1,97 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/ratelimit"
+)
+
+func newRequestID() string {
+	var b [10]byte
+	_, _ = rand.Read(b[:])
+	return "req_" + hex.EncodeToString(b[:])
+}
+
+func writeProtocolError(w http.ResponseWriter, proto domain.ProtocolType, status int, code, msg, reqID string) {
+	if reqID != "" {
+		w.Header().Set("X-RelayMux-Request-Id", reqID)
+	}
+	if proto == domain.ProtocolAnthropic {
+		writeJSON(w, status, map[string]any{
+			"type": "error",
+			"error": map[string]any{
+				"type":    code,
+				"message": msg,
+			},
+		})
+		return
+	}
+	writeJSON(w, status, map[string]any{
+		"error": map[string]any{
+			"type":       code,
+			"code":       code,
+			"message":    msg,
+			"request_id": reqID,
+		},
+	})
+}
+
+func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err error, reqID string) {
+	var limErr *ratelimit.LimitError
+	if errors.As(err, &limErr) {
+		if limErr.RetryAfterSec > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(limErr.RetryAfterSec))
+		}
+		writeProtocolError(w, proto, http.StatusTooManyRequests, limErr.Code, limErr.Message, reqID)
+		return
+	}
+	var blocked *egress.BlockedError
+	if errors.As(err, &blocked) {
+		writeProtocolError(w, proto, blocked.Status, blocked.Code, blocked.Message, reqID)
+		return
+	}
+
+	switch {
+	case errors.Is(err, domain.ErrUnauthorized):
+		writeProtocolError(w, proto, http.StatusUnauthorized, "invalid_api_key", "invalid or missing API key", reqID)
+	case errors.Is(err, domain.ErrOutstandingDebt):
+		writeProtocolError(w, proto, http.StatusPaymentRequired, "outstanding_debt", "account has unpaid balance debt; please top up to resume", reqID)
+	case errors.Is(err, domain.ErrInsufficientBalance):
+		writeProtocolError(w, proto, http.StatusPaymentRequired, "insufficient_balance", "insufficient account balance", reqID)
+	case errors.Is(err, domain.ErrAccountDisabled):
+		writeProtocolError(w, proto, http.StatusForbidden, "account_disabled", "account is disabled", reqID)
+	case errors.Is(err, domain.ErrForbidden):
+		writeProtocolError(w, proto, http.StatusForbidden, "model_not_allowed", "access to requested resource or model is forbidden", reqID)
+	case errors.Is(err, domain.ErrNotFound):
+		writeProtocolError(w, proto, http.StatusNotFound, "not_found", err.Error(), reqID)
+	case errors.Is(err, domain.ErrConflict):
+		writeProtocolError(w, proto, http.StatusConflict, "conflict", err.Error(), reqID)
+	case errors.Is(err, domain.ErrInvalidConfig):
+		writeProtocolError(w, proto, http.StatusBadRequest, "invalid_request", err.Error(), reqID)
+	case errors.Is(err, domain.ErrUnsupportedProtocol):
+		writeProtocolError(w, proto, http.StatusBadRequest, "unsupported_protocol", err.Error(), reqID)
+	case errors.Is(err, domain.ErrNoRoutes):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "no_routes_configured", "no enabled upstream routes configured for model", reqID)
+	case errors.Is(err, domain.ErrMarginInversion):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "margin_guard_blocked", "all candidate routes blocked by margin protection", reqID)
+	case errors.Is(err, domain.ErrEgressBlocked):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "egress_proxy_blocked", err.Error(), reqID)
+	case errors.Is(err, domain.ErrUpstreamUnavailable):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "upstream_unavailable", "all upstream routes are temporarily unavailable", reqID)
+	default:
+		writeProtocolError(w, proto, http.StatusInternalServerError, "internal_error", "internal gateway error", reqID)
+	}
+}
+
+func decodeJSONBody(r *http.Request, dst any) error {
+	defer func() { _ = r.Body.Close() }()
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	return dec.Decode(dst)
+}

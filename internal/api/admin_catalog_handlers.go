@@ -1,0 +1,344 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+func (s *Server) handleAdminListProxies(w http.ResponseWriter, r *http.Request) {
+	items, err := s.fullStore.ListProxies(r.Context())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (s *Server) handleAdminCreateProxy(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name     string `json:"name"`
+		Protocol string `json:"protocol"`
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid proxy payload", "")
+		return
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	created, err := s.fullStore.CreateProxy(r.Context(), domain.EgressProxy{
+		Name:     body.Name,
+		Protocol: body.Protocol,
+		Host:     body.Host,
+		Port:     body.Port,
+		Username: body.Username,
+		Password: body.Password,
+		Enabled:  enabled,
+	})
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleAdminUpdateProxy(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name     string  `json:"name"`
+		Protocol string  `json:"protocol"`
+		Host     string  `json:"host"`
+		Port     int     `json:"port"`
+		Username string  `json:"username"`
+		Password *string `json:"password"`
+		Enabled  *bool   `json:"enabled"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid proxy payload", "")
+		return
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	keepPass := body.Password == nil
+	passVal := ""
+	if body.Password != nil {
+		passVal = *body.Password
+	}
+	updated, err := s.fullStore.UpdateProxy(r.Context(), domain.EgressProxy{
+		ID:       id,
+		Name:     body.Name,
+		Protocol: body.Protocol,
+		Host:     body.Host,
+		Port:     body.Port,
+		Username: body.Username,
+		Password: passVal,
+		Enabled:  enabled,
+	}, keepPass)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminDeleteProxy(w http.ResponseWriter, r *http.Request) {
+	if err := s.fullStore.DeleteProxy(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAdminListProviders(w http.ResponseWriter, r *http.Request) {
+	items, err := s.fullStore.ListProviders(r.Context(), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name           string            `json:"name"`
+		ProtocolType   string            `json:"protocol_type"`
+		BaseURL        string            `json:"base_url"`
+		APIKey         string            `json:"api_key"`
+		ExtraHeaders   map[string]string `json:"extra_headers"`
+		EgressMode     string            `json:"egress_mode"`
+		ProxyID        *string           `json:"proxy_id"`
+		TimeoutMs      int               `json:"timeout_ms"`
+		MaxConcurrency int               `json:"max_concurrency"`
+		Enabled        *bool             `json:"enabled"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
+		return
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	created, err := s.fullStore.CreateProvider(r.Context(), domain.Provider{
+		Name:           body.Name,
+		ProtocolType:   domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
+		BaseURL:        body.BaseURL,
+		APIKey:         body.APIKey,
+		ExtraHeaders:   body.ExtraHeaders,
+		EgressMode:     domain.EgressMode(strings.TrimSpace(body.EgressMode)),
+		ProxyID:        body.ProxyID,
+		TimeoutMs:      body.TimeoutMs,
+		MaxConcurrency: body.MaxConcurrency,
+		Enabled:        enabled,
+	})
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Name           string            `json:"name"`
+		ProtocolType   string            `json:"protocol_type"`
+		BaseURL        string            `json:"base_url"`
+		APIKey         *string           `json:"api_key"`
+		ExtraHeaders   map[string]string `json:"extra_headers"`
+		EgressMode     string            `json:"egress_mode"`
+		ProxyID        *string           `json:"proxy_id"`
+		TimeoutMs      int               `json:"timeout_ms"`
+		MaxConcurrency int               `json:"max_concurrency"`
+		Enabled        *bool             `json:"enabled"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
+		return
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	keepKey := body.APIKey == nil
+	keyVal := ""
+	if body.APIKey != nil {
+		keyVal = *body.APIKey
+	}
+	updated, err := s.fullStore.UpdateProvider(r.Context(), domain.Provider{
+		ID:             id,
+		Name:           body.Name,
+		ProtocolType:   domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
+		BaseURL:        body.BaseURL,
+		APIKey:         keyVal,
+		ExtraHeaders:   body.ExtraHeaders,
+		EgressMode:     domain.EgressMode(strings.TrimSpace(body.EgressMode)),
+		ProxyID:        body.ProxyID,
+		TimeoutMs:      body.TimeoutMs,
+		MaxConcurrency: body.MaxConcurrency,
+		Enabled:        enabled,
+	}, keepKey)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminDeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if err := s.fullStore.DeleteProvider(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAdminProbeProvider(w http.ResponseWriter, r *http.Request) {
+	res, err := s.catalog.ProbeProvider(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAdminResetProviderCircuit(w http.ResponseWriter, r *http.Request) {
+	if err := s.router.ResetProviderCircuit(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAdminListModels(w http.ResponseWriter, r *http.Request) {
+	items, err := s.fullStore.ListModels(r.Context(), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) {
+	var m domain.Model
+	if err := decodeJSONBody(r, &m); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid model payload", "")
+		return
+	}
+	if pathID := strings.TrimSpace(r.PathValue("id")); pathID != "" {
+		m.ID = pathID
+	}
+	saved, err := s.fullStore.UpsertModel(r.Context(), m)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleAdminDeleteModel(w http.ResponseWriter, r *http.Request) {
+	if err := s.fullStore.DeleteModel(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAdminListRoutes(w http.ResponseWriter, r *http.Request) {
+	items, err := s.fullStore.ListRoutesForModel(r.Context(), r.PathValue("id"), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProviderID         string `json:"provider_id"`
+		UpstreamModel      string `json:"upstream_model"`
+		Priority           int    `json:"priority"`
+		Weight             int    `json:"weight"`
+		Zone               string `json:"zone"`
+		CostSpecJSON       string `json:"cost_spec_json"`
+		AllowLossyFailover bool   `json:"allow_lossy_failover"`
+		Enabled            *bool  `json:"enabled"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid route payload", "")
+		return
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	created, err := s.fullStore.CreateRoute(r.Context(), domain.ModelRoute{
+		ModelID:            r.PathValue("id"),
+		ProviderID:         body.ProviderID,
+		UpstreamModel:      body.UpstreamModel,
+		Priority:           body.Priority,
+		Weight:             body.Weight,
+		Zone:               body.Zone,
+		CostSpecJSON:       body.CostSpecJSON,
+		AllowLossyFailover: body.AllowLossyFailover,
+		Enabled:            enabled,
+	})
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UpstreamModel      string `json:"upstream_model"`
+		Priority           int    `json:"priority"`
+		Weight             int    `json:"weight"`
+		Zone               string `json:"zone"`
+		CostSpecJSON       string `json:"cost_spec_json"`
+		AllowLossyFailover bool   `json:"allow_lossy_failover"`
+		Enabled            *bool  `json:"enabled"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid route payload", "")
+		return
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	updated, err := s.fullStore.UpdateRoute(r.Context(), domain.ModelRoute{
+		ID:                 r.PathValue("id"),
+		UpstreamModel:      body.UpstreamModel,
+		Priority:           body.Priority,
+		Weight:             body.Weight,
+		Zone:               body.Zone,
+		CostSpecJSON:       body.CostSpecJSON,
+		AllowLossyFailover: body.AllowLossyFailover,
+		Enabled:            enabled,
+	})
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminDeleteRoute(w http.ResponseWriter, r *http.Request) {
+	if err := s.fullStore.DeleteRoute(r.Context(), r.PathValue("id")); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}

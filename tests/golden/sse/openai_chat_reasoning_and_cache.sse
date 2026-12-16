@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-r1","object":"chat.completion.chunk","model":"deepseek-r1-raw","choices":[{"index":0,"delta":{"reasoning_content":"Let me verify the margin formula."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-r1","object":"chat.completion.chunk","model":"deepseek-r1-raw","choices":[{"index":0,"delta":{"content":"The answer is 42."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-r1","object":"chat.completion.chunk","model":"deepseek-r1-raw","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":250,"total_tokens":1250,"prompt_tokens_details":{"cached_tokens":800},"completion_tokens_details":{"reasoning_tokens":150}}}
+
+data: [DONE]
+

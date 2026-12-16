@@ -1,0 +1,6 @@
+data: {"modelVersion":"gemini-2.5-pro-exp","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Thinking silently...","thought":true}]}}]}
+
+data: {"modelVersion":"gemini-2.5-pro-exp","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Final Gemini answer."}]}}]}
+
+data: {"modelVersion":"gemini-2.5-pro-exp","candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"name":"search_docs","args":{"q":"relaymux"}}}]}}],"usageMetadata":{"promptTokenCount":400,"cachedContentTokenCount":150,"candidatesTokenCount":60,"thoughtsTokenCount":40}}
+

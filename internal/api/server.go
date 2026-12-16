@@ -11,7 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RelayMux/relaymux/internal/auth"
+	"github.com/RelayMux/relaymux/internal/catalog"
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/ledger"
+	"github.com/RelayMux/relaymux/internal/ratelimit"
+	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
@@ -22,10 +28,39 @@ type Store interface {
 	ResolveBrandByHost(ctx context.Context, host string) (domain.BrandConfig, error)
 }
 
+// Option customizes Server construction (used e.g. to pass custom egress SSRF policy in tests).
+type Option func(*serverOptions)
+
+type serverOptions struct {
+	egressOpts egress.Options
+	holdConfig ledger.HoldConfig
+}
+
+// WithEgressOptions overrides the default isolated egress pool options.
+func WithEgressOptions(opts egress.Options) Option {
+	return func(o *serverOptions) {
+		o.egressOpts = opts
+	}
+}
+
+// WithHoldConfig overrides the default dynamic pre-hold bounds.
+func WithHoldConfig(cfg ledger.HoldConfig) Option {
+	return func(o *serverOptions) {
+		o.holdConfig = cfg
+	}
+}
+
 // Server serves health probes, public brand metadata, AI discovery endpoints,
-// and the embedded React SPA with zero-FOUC host-based white-label injection.
+// the embedded React SPA, the 4-protocol LLM data plane, and minimal M1 admin CRUD.
 type Server struct {
 	store     Store
+	fullStore *store.Store
+	egress    *egress.Pool
+	auth      *auth.Service
+	ratelimit *ratelimit.Enforcer
+	catalog   *catalog.Service
+	router    *router.Router
+	ledger    *ledger.Service
 	webFS     fs.FS
 	indexHTML []byte
 	version   string
@@ -33,8 +68,8 @@ type Server struct {
 	mux       *http.ServeMux
 }
 
-// NewServer constructs the M0 HTTP handler.
-func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger) (*Server, error) {
+// NewServer constructs the HTTP handler, wiring M1 subsystems automatically when backed by *store.Store.
+func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts ...Option) (*Server, error) {
 	if st == nil {
 		return nil, fmt.Errorf("%w: store is required", domain.ErrInvalidConfig)
 	}
@@ -42,7 +77,16 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger) (*Ser
 		logger = slog.Default()
 	}
 	if strings.TrimSpace(version) == "" {
-		version = "0.1.0-m0"
+		version = "0.2.0-m1"
+	}
+
+	so := serverOptions{
+		holdConfig: ledger.DefaultHoldConfig(),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&so)
+		}
 	}
 
 	var indexHTML []byte
@@ -60,8 +104,23 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger) (*Ser
 		logger:    logger,
 		mux:       http.NewServeMux(),
 	}
+	if full, ok := st.(*store.Store); ok {
+		pool := egress.NewPool(so.egressOpts)
+		s.fullStore = full
+		s.egress = pool
+		s.auth = auth.NewService(full)
+		s.ratelimit = ratelimit.NewEnforcer()
+		s.catalog = catalog.NewService(full, pool)
+		s.router = router.New(full)
+		s.ledger = ledger.NewService(full, so.holdConfig)
+	}
 	s.registerRoutes()
 	return s, nil
+}
+
+// AuthService exposes auth.Service for startup admin bootstrapping.
+func (s *Server) AuthService() *auth.Service {
+	return s.auth
 }
 
 // ServeHTTP implements http.Handler.
@@ -74,6 +133,58 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/brand", s.handleBrand)
 	s.mux.HandleFunc("GET /llms.txt", s.handleLLMsTxt)
 	s.mux.HandleFunc("GET /openapi.json", s.handleOpenAPI)
+
+	if s.fullStore != nil {
+		// Data-plane 4-protocol LLM endpoints (keyless 401 probe guard enforced on all).
+		s.mux.HandleFunc("POST /v1/chat/completions", s.handleOpenAIChat)
+		s.mux.HandleFunc("POST /v1/responses", s.handleOpenAIResponses)
+		s.mux.HandleFunc("POST /v1/messages", s.handleAnthropicMessages)
+		s.mux.HandleFunc("POST /v1beta/models/", s.handleGeminiModels)
+		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)
+		s.mux.HandleFunc("GET /v1/usage", s.handleDataUsage)
+
+		// Auth endpoints.
+		s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+		s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+		s.mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
+
+		// Minimal M1 Admin CRUD (session cookie + admin role + CSRF on mutations).
+		s.mux.HandleFunc("GET /api/v1/admin/proxies", s.requireAdmin(s.handleAdminListProxies))
+		s.mux.HandleFunc("POST /api/v1/admin/proxies", s.requireAdmin(s.handleAdminCreateProxy))
+		s.mux.HandleFunc("PUT /api/v1/admin/proxies/{id}", s.requireAdmin(s.handleAdminUpdateProxy))
+		s.mux.HandleFunc("DELETE /api/v1/admin/proxies/{id}", s.requireAdmin(s.handleAdminDeleteProxy))
+
+		s.mux.HandleFunc("GET /api/v1/admin/providers", s.requireAdmin(s.handleAdminListProviders))
+		s.mux.HandleFunc("POST /api/v1/admin/providers", s.requireAdmin(s.handleAdminCreateProvider))
+		s.mux.HandleFunc("PUT /api/v1/admin/providers/{id}", s.requireAdmin(s.handleAdminUpdateProvider))
+		s.mux.HandleFunc("DELETE /api/v1/admin/providers/{id}", s.requireAdmin(s.handleAdminDeleteProvider))
+		s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/probe", s.requireAdmin(s.handleAdminProbeProvider))
+		s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/reset-circuit", s.requireAdmin(s.handleAdminResetProviderCircuit))
+
+		s.mux.HandleFunc("GET /api/v1/admin/models", s.requireAdmin(s.handleAdminListModels))
+		s.mux.HandleFunc("POST /api/v1/admin/models", s.requireAdmin(s.handleAdminUpsertModel))
+		s.mux.HandleFunc("PUT /api/v1/admin/models/{id}", s.requireAdmin(s.handleAdminUpsertModel))
+		s.mux.HandleFunc("DELETE /api/v1/admin/models/{id}", s.requireAdmin(s.handleAdminDeleteModel))
+
+		s.mux.HandleFunc("GET /api/v1/admin/models/{id}/routes", s.requireAdmin(s.handleAdminListRoutes))
+		s.mux.HandleFunc("POST /api/v1/admin/models/{id}/routes", s.requireAdmin(s.handleAdminCreateRoute))
+		s.mux.HandleFunc("PUT /api/v1/admin/routes/{id}", s.requireAdmin(s.handleAdminUpdateRoute))
+		s.mux.HandleFunc("DELETE /api/v1/admin/routes/{id}", s.requireAdmin(s.handleAdminDeleteRoute))
+
+		s.mux.HandleFunc("GET /api/v1/admin/tiers", s.requireAdmin(s.handleAdminListTiers))
+		s.mux.HandleFunc("POST /api/v1/admin/tiers", s.requireAdmin(s.handleAdminCreateTier))
+		s.mux.HandleFunc("PUT /api/v1/admin/tiers/{id}", s.requireAdmin(s.handleAdminUpdateTier))
+
+		s.mux.HandleFunc("GET /api/v1/admin/users", s.requireAdmin(s.handleAdminListUsers))
+		s.mux.HandleFunc("POST /api/v1/admin/users", s.requireAdmin(s.handleAdminCreateUser))
+		s.mux.HandleFunc("PUT /api/v1/admin/users/{id}/tier", s.requireAdmin(s.handleAdminSetUserTier))
+		s.mux.HandleFunc("POST /api/v1/admin/users/{id}/adjust", s.requireAdmin(s.handleAdminAdjustBalance))
+
+		s.mux.HandleFunc("GET /api/v1/admin/keys", s.requireAdmin(s.handleAdminListKeys))
+		s.mux.HandleFunc("POST /api/v1/admin/keys", s.requireAdmin(s.handleAdminCreateKey))
+		s.mux.HandleFunc("DELETE /api/v1/admin/keys/{id}", s.requireAdmin(s.handleAdminRevokeKey))
+	}
+
 	s.mux.HandleFunc("/api/", s.handleAPINotFound)
 	s.mux.HandleFunc("/", s.handleWeb)
 }
@@ -125,20 +236,15 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			"version":     s.version,
 			"description": brand.Description,
 		},
-		"servers": []map[string]any{
-			{"url": baseURL},
-		},
+		"servers": []map[string]any{{"url": baseURL}},
 		"paths": map[string]any{
-			"/health": map[string]any{
-				"get": map[string]any{
-					"summary": "Gateway readiness probe",
-				},
-			},
-			"/api/v1/brand": map[string]any{
-				"get": map[string]any{
-					"summary": "Resolve active white-label brand configuration for Host",
-				},
-			},
+			"/health":              map[string]any{"get": map[string]any{"summary": "Gateway readiness probe"}},
+			"/api/v1/brand":        map[string]any{"get": map[string]any{"summary": "Resolve active white-label brand configuration for Host"}},
+			"/v1/chat/completions": map[string]any{"post": map[string]any{"summary": "OpenAI Chat Completions"}},
+			"/v1/responses":        map[string]any{"post": map[string]any{"summary": "OpenAI Responses API"}},
+			"/v1/messages":         map[string]any{"post": map[string]any{"summary": "Anthropic Messages API"}},
+			"/v1/models":           map[string]any{"get": map[string]any{"summary": "List permitted models"}},
+			"/v1/usage":            map[string]any{"get": map[string]any{"summary": "Account balance and usage history"}},
 		},
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -165,7 +271,6 @@ func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Serve embedded static assets directly (excluding index.html which requires SSR brand injection).
 	if rel != "" && rel != "index.html" && s.webFS != nil {
 		if info, err := fs.Stat(s.webFS, rel); err == nil && !info.IsDir() {
 			if strings.HasPrefix(rel, "assets/") {
@@ -174,7 +279,6 @@ func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 			http.FileServer(http.FS(s.webFS)).ServeHTTP(w, r)
 			return
 		}
-		// Never fall back to index.html for missing hashed static asset paths.
 		if strings.HasPrefix(rel, "assets/") {
 			http.NotFound(w, r)
 			return

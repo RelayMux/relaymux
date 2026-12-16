@@ -25,14 +25,16 @@ const (
 
 // Config holds dual-engine database connection settings.
 type Config struct {
-	Driver Driver
-	DSN    string
+	Driver    Driver
+	DSN       string
+	SecretKey string
 }
 
 // Store wraps a dialect-aware SQL connection pool supporting SQLite and PostgreSQL.
 type Store struct {
-	db     *sql.DB
-	driver Driver
+	db        *sql.DB
+	driver    Driver
+	secretKey [32]byte
 }
 
 // ParseDriver normalizes driver names such as "sqlite", "sqlite3", "postgres", "postgresql".
@@ -110,8 +112,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	}
 
 	s := &Store{
-		db:     db,
-		driver: driver,
+		db:        db,
+		driver:    driver,
+		secretKey: deriveSecretKey(cfg.SecretKey),
 	}
 
 	if err := s.PingContext(ctx); err != nil {

@@ -1,0 +1,7 @@
+: keep-alive ping
+data: {"id":"c1","object":"chat.completion.chunk","model":"raw-up","choices":[{"index":0,"delta":{"content":"模型路由"}}]}
+
+: another comment
+data: {"id":"c1","object":"chat.completion.chunk","model":"raw-up","choices":[{"index":0,"delta":{"content":"测试完成"}}]}
+
+data: [DONE]

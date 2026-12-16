@@ -11,8 +11,8 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | Status | Milestone | Target Modules | Prerequisites | Subsystem Spec | Commit |
 | :---: | :--- | :--- | :--- | :--- | :--- |
 | `[x]` | **M0 · Foundation & Visual Constitution** | `Mod 0` skeleton + `Mod 1` Brand SSR + `Mod 7` 3-surface shell + CI iron gates | — | [subsystems/README.md](subsystems/README.md) | `11423b3` |
-| `[x]` | **M0.5 · Architecture Lock & Structural Ratchets** | Architecture constitution + Roadmap + `AGENTS.md` + Clean-Room policy + `AdminApp.tsx` split + `<= 600 LOC` & DAG ratchets | M0 | [ARCHITECTURE.md](ARCHITECTURE.md) | *M0.5 (`chore(arch): ...`)* |
-| `[ ]` | **M1 · Model-First LLM Core Loop** | `Mod 0` egress + `Mod 1` auth/access_tiers/ratelimit/probe-guard + `Mod 2` unified catalog/router + `Mod 3` `int64` CAS ledger/pre-hold/`user_debts` + `Mod 4` 4-protocol LLM & SSE Golden tests | M0.5 | `docs/subsystems/m1-core.md` | — |
+| `[x]` | **M0.5 · Architecture Lock & Structural Ratchets** | Architecture constitution + Roadmap + `AGENTS.md` + Clean-Room policy + `AdminApp.tsx` split + `<= 600 LOC` & DAG ratchets | M0 | [ARCHITECTURE.md](ARCHITECTURE.md) | `c3b7406` |
+| `[x]` | **M1 · Model-First LLM Core Loop** | `Mod 0` egress + `Mod 1` auth/access_tiers/ratelimit/probe-guard + `Mod 2` unified catalog/router + `Mod 3` `int64` CAS ledger/pre-hold/`user_debts` + `Mod 4` 4-protocol LLM & SSE Golden tests | M0.5 | [subsystems/m1-core.md](subsystems/m1-core.md) | *M1 (`feat(m1): ...`)* |
 | `[ ]` | **M2 · Commerce, Margin Guard, Live White-Label Console + `paymux` V1** | `Mod 2` pricingsync + `Mod 3` multi-currency convergence/margin guard/rolling subscriptions/redemption/`PaymentAdapter` webhook + `Mod 6` guardrails hook + `Mod 7` live 3-surface console + private repo `paymux` V1 | M1 | `docs/subsystems/m2-commerce.md` *(JIT)* | — |
 | `[ ]` | **M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine** | `Mod 5` 6-state async/Poller/customer webhooks/S3-R2 signed media/Goja sandbox + host primitives/core plugins/`cmd/adapter-cli` + `Mod 6` keyword & external moderation engine + `Mod 7` live `/docs`, `/llms.txt`, `/openapi.json`, read-only `/mcp` + `Mod 0` S3 backup ops | M2 | `docs/subsystems/m3-multimodal.md` *(JIT)* | — |
 | `[ ]` | **M4 · Open-Source Distribution & Lossless Migration** | `Mod 8` New API migration CLI + cross-platform `CGO_ENABLED=0` static binaries/signed Docker releases + commercial white-label license + nightly `LESSONS.md` distillation CI | M3 | `docs/subsystems/m4-distribution.md` *(JIT)* | — |
@@ -31,7 +31,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 - **Pass Gate**: Zero non-generated production files `> 600 LOC`; zero upward/cyclic Go package imports (verified by `internal/archtest/ratchet_test.go` and `pnpm run check:loc`); all existing M0 backend, frontend, and Playwright 3-viewport tests green with zero visual or behavioral regressions.
 - **Non-Goals**: Zero M1 business code, zero new SQL migrations, zero modifications to sibling repos (`Wanflux`, `paymux`).
 
-### `[ ]` M1 · Model-First LLM Core Loop
+### `[x]` M1 · Model-First LLM Core Loop
 - **Scope**:
   - `Mod 0`: Per-Provider isolated egress proxy pool (`HTTP`/`HTTPS`/`SOCKS5h` remote DNS, Fail-Closed, SSRF guard, credential redaction).
   - `Mod 1`: Local admin/user auth, `sk-rm-...` virtual keys (4 extractors), `access_tiers ∩ key_scope` (`whitelist_only` ignores bare `"*"`), 3-layer rate limits + `bypass_rate_limits`, keyless data-plane `401` probe guard.
