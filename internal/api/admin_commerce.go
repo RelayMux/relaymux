@@ -49,7 +49,7 @@ func adminActor(r *http.Request) domain.Actor {
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	return domain.Actor{UserID: adminUserFromCtx(r.Context()).ID, IP: ip}
+	return domain.Actor{UserID: sessionUser(r.Context()).ID, IP: ip}
 }
 
 func (s *Server) handleCommerceSettings(w http.ResponseWriter, r *http.Request) {

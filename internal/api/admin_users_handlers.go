@@ -90,7 +90,7 @@ func (s *Server) handleAdminSetUserTier(w http.ResponseWriter, r *http.Request) 
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid user tier payload", "")
 		return
 	}
-	actor := adminUserFromCtx(r.Context())
+	actor := sessionUser(r.Context())
 	ov, err := s.fullStore.UpsertUserTierOverride(r.Context(), domain.UserTierOverride{
 		UserID:                 r.PathValue("id"),
 		TierID:                 body.TierID,

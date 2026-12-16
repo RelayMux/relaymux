@@ -88,14 +88,22 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireSession(next, true)
+}
+
+func (s *Server) requirePortal(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireSession(next, false)
+}
+
+func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.auth == nil || s.fullStore == nil {
-			writeProtocolError(w, "", http.StatusServiceUnavailable, "admin_unavailable", "admin service unavailable", "")
+			writeProtocolError(w, "", http.StatusServiceUnavailable, "session_unavailable", "session service unavailable", "")
 			return
 		}
 		c, err := r.Cookie(auth.SessionCookieName)
 		if err != nil || strings.TrimSpace(c.Value) == "" {
-			writeProtocolError(w, "", http.StatusUnauthorized, "unauthorized", "admin session required", "")
+			writeProtocolError(w, "", http.StatusUnauthorized, "unauthorized", "session required", "")
 			return
 		}
 		user, sess, err := s.auth.AuthenticateSession(r.Context(), c.Value)
@@ -103,7 +111,7 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 			writeProtocolError(w, "", http.StatusUnauthorized, "unauthorized", "invalid or expired session", "")
 			return
 		}
-		if user.Role != domain.RoleAdmin {
+		if adminOnly && user.Role != domain.RoleAdmin {
 			writeProtocolError(w, "", http.StatusForbidden, "forbidden", "admin role required", "")
 			return
 		}
@@ -119,7 +127,7 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func adminUserFromCtx(ctx context.Context) domain.User {
+func sessionUser(ctx context.Context) domain.User {
 	u, _ := ctx.Value(ctxKeyUser).(domain.User)
 	return u
 }
