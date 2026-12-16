@@ -1,6 +1,14 @@
 import http from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 
+const ADMIN_EMAIL = process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test";
+const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
+const BUYER_EMAIL = "customer@relaymux.test";
+const BUYER_PASS = "CustomerPass123!@#";
+
+let seededRedeemCode = "";
+let seededOnce = false;
+
 function attachErrorCollector(page: Page) {
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -50,8 +58,198 @@ function rawHttpGet(urlStr: string, hostHeader: string): Promise<{ status: numbe
   });
 }
 
-test.describe("RelayMux M0 three-viewport light/dark smoke checks", () => {
+async function seedLiveBackend(baseURL: string) {
+  if (seededOnce) return;
+
+  // 1. Admin login to obtain HttpOnly session cookie + CSRF token.
+  const loginRes = await fetch(`${baseURL}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASS }),
+  });
+  expect(loginRes.status).toBe(200);
+  const rawCookie = loginRes.headers.get("set-cookie") ?? "";
+  const cookie = rawCookie.split(";")[0];
+  const loginData = (await loginRes.json()) as { csrf_token: string };
+  const headers = {
+    "Content-Type": "application/json",
+    Cookie: cookie,
+    "X-CSRF-Token": loginData.csrf_token,
+  };
+
+  async function adminPost(path: string, method: "POST" | "PUT", body: unknown) {
+    const res = await fetch(`${baseURL}${path}`, {
+      method,
+      headers,
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, json: text ? JSON.parse(text) : null };
+  }
+
+  // 2. Configure base currency (CNY) + 0 bps floor.
+  const settingsGet = await fetch(`${baseURL}/api/v1/admin/settings`, { headers: { Cookie: cookie } });
+  const settingsData = (await settingsGet.json()) as { settings: { revision: number } };
+  if (settingsData.settings.revision === 0) {
+    const saved = await adminPost("/api/v1/admin/settings", "PUT", {
+      revision: 0,
+      base_currency: "CNY",
+      margin_floor_bps: 0,
+      sync_fx: false,
+    });
+    expect(saved.status).toBe(200);
+  }
+
+  // 3. Create live providers (names never allowed in portal DOM!).
+  const provSafe = await adminPost("/api/v1/admin/providers", "POST", {
+    name: "CN-Relay-Alpha",
+    protocol_type: "openai_chat",
+    base_url: "https://relay.example.test/v1",
+    api_key: "sk-vendor-safe",
+    egress_mode: "direct",
+    enabled: true,
+  });
+  const provMonthly = await adminPost("/api/v1/admin/providers", "POST", {
+    name: "CPA-Claude-Pool",
+    protocol_type: "anthropic",
+    base_url: "https://pool.example.test",
+    api_key: "sk-vendor-pool",
+    egress_mode: "direct",
+    enabled: true,
+  });
+
+  const providersList = (await (await fetch(`${baseURL}/api/v1/admin/providers`, { headers: { Cookie: cookie } })).json()) as {
+    data: Array<{ id: string; name: string }>;
+  };
+  const safeProvId = provSafe.json?.id ?? providersList.data.find((p) => p.name === "CN-Relay-Alpha")?.id;
+  const poolProvId = provMonthly.json?.id ?? providersList.data.find((p) => p.name === "CPA-Claude-Pool")?.id;
+  expect(safeProvId).toBeTruthy();
+  expect(poolProvId).toBeTruthy();
+
+  // 4. Create live LLM and Video storefront models.
+  await adminPost("/api/v1/admin/models", "POST", {
+    id: "claude-sonnet-4-6",
+    display_name: "Claude Sonnet 4.6",
+    modality: "llm",
+    access_mode: "public",
+    routing_strategy: "failover",
+    sticky_enabled: true,
+    billing_mode: "per_token",
+    input_micro_per_1m: 12_000_000,
+    output_micro_per_1m: 60_000_000,
+    visible_in_storefront: true,
+    enabled: true,
+  });
+  await adminPost("/api/v1/admin/models", "POST", {
+    id: "kling-v2-master",
+    display_name: "Kling V2 Master",
+    modality: "video",
+    access_mode: "public",
+    routing_strategy: "failover",
+    billing_mode: "per_call",
+    fixed_micro: 1_800_000,
+    visible_in_storefront: true,
+    enabled: true,
+  });
+
+  // 5. Attach routes (1 safe metered + 1 monthly pool + 1 audited lossy override).
+  await adminPost("/api/v1/admin/models/claude-sonnet-4-6/routes", "POST", {
+    provider_id: safeProvId,
+    upstream_model: "claude-sonnet-4-6",
+    priority: 10,
+    weight: 70,
+    zone: "cn",
+    cost_spec_json: JSON.stringify({
+      v: 1,
+      currency: "CNY",
+      items: [
+        { meter: "input_tokens", basis: 1_000_000, tiers: [{ price_micro: 7_800_000 }] },
+        { meter: "output_tokens", basis: 1_000_000, tiers: [{ price_micro: 39_000_000 }] },
+      ],
+    }),
+    enabled: true,
+  });
+  await adminPost("/api/v1/admin/models/claude-sonnet-4-6/routes", "POST", {
+    provider_id: poolProvId,
+    upstream_model: "claude-sonnet-4-6-lossy",
+    priority: 20,
+    weight: 30,
+    zone: "global",
+    allow_lossy_failover: true,
+    cost_spec_json: JSON.stringify({
+      v: 1,
+      currency: "CNY",
+      items: [
+        { meter: "input_tokens", basis: 1_000_000, tiers: [{ price_micro: 21_000_000 }] },
+        { meter: "output_tokens", basis: 1_000_000, tiers: [{ price_micro: 80_000_000 }] },
+      ],
+    }),
+    enabled: true,
+  });
+  await adminPost("/api/v1/admin/models/kling-v2-master/routes", "POST", {
+    provider_id: poolProvId,
+    upstream_model: "kling-v2-master",
+    priority: 10,
+    weight: 100,
+    zone: "cn",
+    cost_spec_json: JSON.stringify({
+      v: 1,
+      currency: "CNY",
+      monthly_fee_micro: 4_800_000_000,
+    }),
+    enabled: true,
+  });
+
+  // 6. Create subscription plan, customer user with balance, grant plan, and mint wallet voucher.
+  const planRes = await adminPost("/api/v1/admin/plans", "POST", {
+    name: "Pro Monthly",
+    price_micro: 99_000_000,
+    duration_days: 30,
+    quota_5h_micro: 20_000_000,
+    quota_7d_micro: 100_000_000,
+    model_scope: ["*"],
+    enabled: true,
+  });
+  const planId = planRes.json?.id;
+
+  const userRes = await adminPost("/api/v1/admin/users", "POST", {
+    email: BUYER_EMAIL,
+    password: BUYER_PASS,
+    role: "user",
+    balance_micro: 42_850_000,
+  });
+  if (userRes.status === 201 && planId) {
+    await adminPost(`/api/v1/admin/users/${userRes.json.id}/subscriptions`, "POST", {
+      plan_id: planId,
+    });
+  }
+
+  const batchRes = await adminPost("/api/v1/admin/redeem-batches", "POST", {
+    kind: "wallet",
+    amount_micro: 5_000_000,
+    code_count: 1,
+  });
+  if (batchRes.status === 201 && batchRes.json?.codes?.[0]) {
+    seededRedeemCode = batchRes.json.codes[0];
+  }
+
+  seededOnce = true;
+}
+
+async function signInViaUI(page: Page, email: string, password: string) {
+  const submit = page.getByTestId("auth-submit");
+  if (await submit.isVisible()) {
+    await page.locator("#auth-email").fill(email);
+    await page.locator("#auth-password").fill(password);
+    await submit.click();
+    await expect(submit).toBeHidden({ timeout: 10_000 });
+  }
+}
+
+test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
   test("backend /health and multi-host SSR white-label brand injection", async ({ baseURL }) => {
+    await seedLiveBackend(baseURL!);
+
     const healthRes = await fetch(`${baseURL}/health`);
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as { status: string; database: string };
@@ -66,46 +264,71 @@ test.describe("RelayMux M0 three-viewport light/dark smoke checks", () => {
     expect(branded.body).toContain('"hideAttribution":true');
   });
 
-  test("Light mode surface verification (/docs, /portal, /admin)", async ({ page }) => {
+  test("Light mode live surface verification (/docs, /portal, /admin)", async ({ page, baseURL }) => {
+    await seedLiveBackend(baseURL!);
     const errors = attachErrorCollector(page);
 
-    for (const route of ["/docs?theme=light", "/portal?theme=light", "/admin?theme=light"]) {
-      await page.goto(route, { waitUntil: "networkidle" });
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      await expect(page.locator("style#brand-tokens")).toHaveCount(1);
-
-      const canvasBg = await page.evaluate(
-        () => getComputedStyle(document.body).backgroundColor,
-      );
-      expect(canvasBg).toBe("rgb(247, 248, 250)");
-      await assertNoHorizontalOverflow(page);
-    }
-
-    // Verify Docs interactive filtering & inspector switching in Light mode.
+    // 1. Live Docs catalog fetched from /api/v1/public/models & /api/v1/public/plans.
     await page.goto("/docs?theme=light", { waitUntil: "networkidle" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(page.locator("style#brand-tokens")).toHaveCount(1);
+    const canvasBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(canvasBg).toBe("rgb(247, 248, 250)");
     await expect(page.getByText("Developer Documentation & Model Catalog")).toBeVisible();
     await expect(page.getByTestId("agpl-attribution")).toBeVisible();
+    await expect(page.getByText("claude-sonnet-4-6").first()).toBeVisible();
     await page.getByRole("tab", { name: "Video" }).click();
-    await expect(page.getByText("kling-v2-master")).toBeVisible();
+    await expect(page.getByText("kling-v2-master").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // 2. Live Customer Portal login, subscription view, key creation & voucher redeem.
+    await page.goto("/portal?theme=light", { waitUntil: "networkidle" });
+    await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
+    await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
+    await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    const mobileTrigger = page.getByTestId("mobile-menu-trigger");
+    if (await mobileTrigger.isVisible()) {
+      await mobileTrigger.click();
+    }
+    await page.getByRole("button", { name: "API Keys" }).click();
+    await page.locator("#portal-key-name").fill("e2e-live-key");
+    await page.getByTestId("portal-create-key-btn").click();
+    await expect(page.getByTestId("minted-key-secret")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    if (seededRedeemCode) {
+      if (await mobileTrigger.isVisible()) {
+        await mobileTrigger.click();
+      }
+      await page.getByRole("button", { name: "Billing & Redeem" }).click();
+      await page.locator("#portal-redeem-input").fill(seededRedeemCode);
+      await page.getByTestId("portal-redeem-btn").click();
+      await expect(page.getByTestId("portal-billing-status")).toBeVisible();
+      seededRedeemCode = "";
+    }
 
     expect(errors).toEqual([]);
   });
 
-  test("Dark mode surface verification & white-label isolation (/portal, /admin, /docs)", async ({
+  test("Dark mode live verification & white-label isolation (/portal, /admin)", async ({
     page,
+    baseURL,
   }) => {
+    await seedLiveBackend(baseURL!);
     const errors = attachErrorCollector(page);
 
-    // Portal in Dark mode: zero supplier/procurement leakage in rendered DOM.
+    // 1. Portal in Dark mode: zero supplier/procurement leakage in rendered DOM.
     await page.goto("/portal?theme=dark", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(darkBg).toBe("rgb(11, 12, 14)");
+    await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
+    await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     const portalText = await page.locator("body").innerText();
-    expect(portalText).toContain("Pro Monthly");
-    expect(portalText).toContain("42,850 Credits");
     for (const leaked of ["CPA-Claude-Pool", "CN-Relay-Alpha", "Upstream Cost", "Margin Guard"]) {
       expect(portalText).not.toContain(leaked);
     }
@@ -114,20 +337,23 @@ test.describe("RelayMux M0 three-viewport light/dark smoke checks", () => {
     await page.getByTestId("theme-toggle").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
-    // Admin in Dark mode: SplitInspector + Margin Guard + Margin Analytics.
+    // Sign out customer before signing into Admin.
+    await page.evaluate(() => fetch("/api/v1/auth/logout", { method: "POST", credentials: "include" }));
+
+    // 2. Admin in Dark mode: live Models & Routes + Margin Guard + live Margin Analytics.
     await page.goto("/admin?theme=dark", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await expect(page.getByText("Blocked -81.0%")).toBeVisible();
+    await signInViaUI(page, ADMIN_EMAIL, ADMIN_PASS);
+    await expect(page.getByText("Lossy Override")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // Switch to Margin Analytics (handles both desktop sidebar and mobile drawer).
     const mobileTrigger = page.getByTestId("mobile-menu-trigger");
     if (await mobileTrigger.isVisible()) {
       await mobileTrigger.click();
     }
     await page.getByRole("button", { name: "Margin Analytics" }).click();
     await expect(page.getByText("Provider Settlement")).toBeVisible();
-    await expect(page.getByText("¥17,815.28")).toBeVisible();
+    await expect(page.getByText("CPA-Claude-Pool").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     expect(errors).toEqual([]);

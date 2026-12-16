@@ -1,13 +1,15 @@
 import { Check, Contrast, Copy, ExternalLink } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Badge,
   Button,
   CodeBlock,
   DataTable,
+  EmptyState,
   FilterBar,
   Panel,
   PanelHeader,
+  SkeletonBar,
   Tabs,
   TabsContent,
   TabsList,
@@ -15,111 +17,16 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { apiRequest, formatMicroAmount } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { useTheme } from "@/lib/theme";
-
-interface CatalogModel {
-  id: string;
-  modality: "LLM" | "Image" | "Video" | "Audio";
-  endpoint: string;
-  priceLabel: string;
-  capabilities: string[];
-  params: Array<{ name: string; type: string; desc: string }>;
-}
-
-const CATALOG_MODELS: CatalogModel[] = [
-  {
-    id: "claude-sonnet-4-6",
-    modality: "LLM",
-    endpoint: "POST /v1/messages",
-    priceLabel: "¥12 / ¥60 per 1M",
-    capabilities: ["Streaming", "Prompt Cache", "Tools"],
-    params: [
-      { name: "model", type: "string", desc: "Target model identifier from catalog" },
-      { name: "messages", type: "array", desc: "Ordered role/content conversation turns" },
-      { name: "stream", type: "boolean", desc: "Enable Server-Sent Events token streaming" },
-      { name: "max_tokens", type: "integer", desc: "Upper bound on generated output tokens" },
-    ],
-  },
-  {
-    id: "gpt-5.2",
-    modality: "LLM",
-    endpoint: "POST /v1/responses",
-    priceLabel: "¥10 / ¥40 per 1M",
-    capabilities: ["Streaming", "Vision", "Tools"],
-    params: [
-      { name: "model", type: "string", desc: "Target model identifier from catalog" },
-      { name: "input", type: "array", desc: "Text or multimodal input items" },
-      { name: "stream", type: "boolean", desc: "Stream incremental response events" },
-      { name: "max_output_tokens", type: "integer", desc: "Output token cap" },
-    ],
-  },
-  {
-    id: "gemini-2.5-pro",
-    modality: "LLM",
-    endpoint: "POST /v1beta/models",
-    priceLabel: "¥9 / ¥36 per 1M",
-    capabilities: ["Streaming", "Long Context", "Reasoning"],
-    params: [
-      { name: "model", type: "string", desc: "Target Gemini catalog model" },
-      { name: "contents", type: "array", desc: "Structured multi-turn content parts" },
-      { name: "generationConfig", type: "object", desc: "Temperature and token ceiling" },
-    ],
-  },
-  {
-    id: "flux-kontext-pro",
-    modality: "Image",
-    endpoint: "POST /v1/images/generations",
-    priceLabel: "¥0.28 / image",
-    capabilities: ["Sync", "Edit", "Aspect Control"],
-    params: [
-      { name: "model", type: "string", desc: "Image synthesis model identifier" },
-      { name: "prompt", type: "string", desc: "Detailed scene or edit instructions" },
-      { name: "size", type: "string", desc: "Output resolution (e.g. 1024x1024)" },
-    ],
-  },
-  {
-    id: "kling-v2-master",
-    modality: "Video",
-    endpoint: "POST /v1/videos",
-    priceLabel: "¥1.80 / 5s clip",
-    capabilities: ["Async", "Webhook", "1080p"],
-    params: [
-      { name: "model", type: "string", desc: "Video generation model identifier" },
-      { name: "prompt", type: "string", desc: "Motion and framing description" },
-      { name: "duration_sec", type: "integer", desc: "Clip duration in seconds (5 or 10)" },
-      { name: "webhook_url", type: "string", desc: "HTTPS callback for terminal state" },
-    ],
-  },
-  {
-    id: "whisper-v3-turbo",
-    modality: "Audio",
-    endpoint: "POST /v1/audio/transcriptions",
-    priceLabel: "¥0.04 / min",
-    capabilities: ["Sync", "Multilingual", "Timestamps"],
-    params: [
-      { name: "model", type: "string", desc: "Speech recognition model identifier" },
-      { name: "file", type: "binary", desc: "Audio file upload (mp3/wav/m4a)" },
-      { name: "response_format", type: "string", desc: "json, verbose_json, or srt" },
-    ],
-  },
-];
-
-function buildSnippets(baseUrl: string, model: CatalogModel) {
-  const path = model.endpoint.replace(/^POST\s+/, "").replace(/^\/v1/, "");
-  const fullUrl = `${baseUrl}${path}`;
-
-  const curl =
-    model.modality === "LLM"
-      ? `curl ${fullUrl} \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${model.id}",\n    "max_tokens": 1024,\n    "stream": true,\n    "messages": [\n      {"role": "user", "content": "Summarize API response latency."}\n    ]\n  }'`
-      : `curl ${fullUrl} \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${model.id}",\n    "prompt": "Minimal architectural wireframe diagram"\n  }'`;
-
-  const python = `import requests\n\nresp = requests.post(\n    "${fullUrl}",\n    headers={"Authorization": "Bearer " + API_KEY},\n    json={"model": "${model.id}", "stream": False},\n    timeout=30,\n)\nprint(resp.json())`;
-
-  const typescript = `const res = await fetch("${fullUrl}", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.GATEWAY_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify({ model: "${model.id}" }),\n});\nconst data = await res.json();`;
-
-  return { curl, python, typescript };
-}
+import {
+  buildSnippets,
+  toCatalogRow,
+  type CatalogRow,
+  type PublicModel,
+  type PublicPlan,
+} from "./catalog";
 
 export default function DocsApp({
   brand,
@@ -130,29 +37,67 @@ export default function DocsApp({
 }) {
   const { toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
+  const [loading, setLoading] = useState(true);
+  const [currency, setCurrency] = useState("");
+  const [models, setModels] = useState<CatalogRow[]>([]);
+  const [plans, setPlans] = useState<PublicPlan[]>([]);
   const [modality, setModality] = useState<string>("all");
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState(CATALOG_MODELS[0].id);
+  const [selectedId, setSelectedId] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      try {
+        const [mRes, pRes] = await Promise.all([
+          apiRequest<{ base_currency?: string; data: PublicModel[] }>("/api/v1/public/models"),
+          apiRequest<{ currency?: string; data: PublicPlan[] }>("/api/v1/public/plans"),
+        ]);
+        if (!active) return;
+        const cur = mRes.base_currency || pRes.currency || "";
+        setCurrency(cur);
+        const rows = (mRes.data ?? []).map((m) => toCatalogRow(m, cur));
+        setModels(rows);
+        setPlans(pRes.data ?? []);
+        if (rows.length > 0) {
+          setSelectedId((prev) => (prev && rows.some((r) => r.id === prev) ? prev : rows[0].id));
+        }
+      } catch {
+        if (active) {
+          setModels([]);
+          setPlans([]);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CATALOG_MODELS.filter((m) => {
+    return models.filter((m) => {
       const matchModality = modality === "all" || m.modality === modality;
       const matchQuery =
         !q ||
         m.id.toLowerCase().includes(q) ||
+        m.displayName.toLowerCase().includes(q) ||
         m.endpoint.toLowerCase().includes(q) ||
         m.capabilities.some((c) => c.toLowerCase().includes(q));
       return matchModality && matchQuery;
     });
-  }, [modality, query]);
+  }, [models, modality, query]);
 
   const activeModel =
-    CATALOG_MODELS.find((m) => m.id === selectedId) ?? filtered[0] ?? CATALOG_MODELS[0];
+    models.find((m) => m.id === selectedId) ?? filtered[0] ?? models[0] ?? null;
 
   const snippets = useMemo(
-    () => buildSnippets(brand.apiBaseUrl, activeModel),
+    () => (activeModel ? buildSnippets(brand.apiBaseUrl, activeModel) : null),
     [brand.apiBaseUrl, activeModel],
   );
 
@@ -160,13 +105,13 @@ export default function DocsApp({
     try {
       await navigator.clipboard.writeText(value);
     } catch {
-      // Clipboard API may be blocked in non-HTTPS test environments.
+      // Clipboard API may be restricted in headless contexts.
     }
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey(null), 1500);
   }
 
-  const columns: ColumnDef<CatalogModel>[] = [
+  const columns: ColumnDef<CatalogRow>[] = [
     {
       key: "id",
       header: "Model ID",
@@ -186,7 +131,7 @@ export default function DocsApp({
     },
     {
       key: "price",
-      header: "Price (CNY / Credits)",
+      header: currency ? `Price (${currency})` : "Price (Credits)",
       mono: true,
       align: "right",
       cell: (row) => <span className="whitespace-nowrap">{row.priceLabel}</span>,
@@ -232,9 +177,11 @@ export default function DocsApp({
               <a href="#request-inspector" className="text-secondary hover:text-primary">
                 Quickstart
               </a>
-              <a href="#async-lifecycle" className="text-secondary hover:text-primary">
-                Multimodal Async
-              </a>
+              {plans.length > 0 ? (
+                <a href="#subscription-plans" className="text-secondary hover:text-primary">
+                  {t("docs.plansTitle")}
+                </a>
+              ) : null}
               <a href="#catalog-table" className="text-secondary hover:text-primary">
                 Pricing
               </a>
@@ -255,12 +202,7 @@ export default function DocsApp({
               )}
               <span>{copiedKey === "llms" ? t("common.copied") : t("docs.copyLlms")}</span>
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="hidden md:inline-flex"
-              asChild
-            >
+            <Button size="sm" variant="ghost" className="hidden md:inline-flex" asChild>
               <a href="/openapi.json" target="_blank" rel="noreferrer">
                 {t("docs.openApi")}
               </a>
@@ -283,11 +225,7 @@ export default function DocsApp({
             >
               <Contrast className="h-4 w-4" />
             </Button>
-            <Button
-              size="default"
-              variant="primary"
-              onClick={() => onNavigate("/portal")}
-            >
+            <Button size="default" variant="primary" onClick={() => onNavigate("/portal")}>
               {t("common.openConsole")}
             </Button>
           </div>
@@ -295,16 +233,13 @@ export default function DocsApp({
       </header>
 
       <main className="mx-auto max-w-[1400px] space-y-5 px-4 py-6 md:px-6">
-        {/* Hero + AI Agent Discovery */}
         <Panel className="grid grid-cols-1 divide-y divide-hairline overflow-hidden lg:grid-cols-[minmax(0,1fr)_360px] lg:divide-x lg:divide-y-0">
           <div className="flex flex-col justify-between gap-5 p-5 md:p-6">
             <div>
               <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-primary">
                 {t("docs.title")}
               </h1>
-              <p className="mt-1.5 max-w-2xl text-[14px] text-secondary">
-                {brand.description}
-              </p>
+              <p className="mt-1.5 max-w-2xl text-[14px] text-secondary">{brand.description}</p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -344,7 +279,7 @@ export default function DocsApp({
               {[
                 { path: "/llms.txt", label: "Markdown Spec", href: "/llms.txt" },
                 { path: "/openapi.json", label: "OpenAPI 3.1", href: "/openapi.json" },
-                { path: "/mcp", label: "Read-only Model Discovery", href: "/llms.txt" },
+                { path: "/api/v1/public/models", label: "Live Retail Catalog", href: "/api/v1/public/models" },
               ].map((item) => (
                 <div
                   key={item.path}
@@ -383,7 +318,6 @@ export default function DocsApp({
           </div>
         </Panel>
 
-        {/* Catalog Table + Request Inspector */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
           <div id="catalog-table" className="min-w-0 space-y-3">
             <Panel className="p-3.5">
@@ -403,14 +337,24 @@ export default function DocsApp({
               />
             </Panel>
 
-            <DataTable
-              columns={columns}
-              rows={filtered}
-              rowKey={(r) => r.id}
-              selectedKey={activeModel.id}
-              onRowSelect={(r) => setSelectedId(r.id)}
-              emptyMessage="No models match the active filter."
-            />
+            {loading ? (
+              <Panel className="space-y-3 p-5">
+                <SkeletonBar className="h-5 w-1/3" />
+                <SkeletonBar className="h-9 w-full" />
+                <SkeletonBar className="h-9 w-full" />
+              </Panel>
+            ) : models.length === 0 ? (
+              <EmptyState title={t("docs.emptyCatalog")} description={brand.description} />
+            ) : (
+              <DataTable
+                columns={columns}
+                rows={filtered}
+                rowKey={(r) => r.id}
+                selectedKey={activeModel?.id}
+                onRowSelect={(r) => setSelectedId(r.id)}
+                emptyMessage="No models match the active filter."
+              />
+            )}
           </div>
 
           <Panel id="request-inspector" className="flex min-w-0 flex-col">
@@ -418,78 +362,121 @@ export default function DocsApp({
               title={
                 <div className="flex flex-wrap items-center gap-2">
                   <span>{t("docs.requestInspector")}</span>
-                  <Badge tone="accent" className="tabular-mono">
-                    {activeModel.id}
-                  </Badge>
+                  {activeModel ? (
+                    <Badge tone="accent" className="tabular-mono">
+                      {activeModel.id}
+                    </Badge>
+                  ) : null}
                 </div>
               }
             />
 
-            <div className="space-y-5 p-4">
-              <Tabs defaultValue="curl">
-                <TabsList>
-                  <TabsTrigger value="curl">cURL</TabsTrigger>
-                  <TabsTrigger value="python">Python</TabsTrigger>
-                  <TabsTrigger value="typescript">TypeScript</TabsTrigger>
-                </TabsList>
-                <TabsContent value="curl">
-                  <CodeBlock
-                    code={snippets.curl}
-                    copyLabel={t("common.copy")}
-                    copiedLabel={t("common.copied")}
-                  />
-                </TabsContent>
-                <TabsContent value="python">
-                  <CodeBlock
-                    code={snippets.python}
-                    copyLabel={t("common.copy")}
-                    copiedLabel={t("common.copied")}
-                  />
-                </TabsContent>
-                <TabsContent value="typescript">
-                  <CodeBlock
-                    code={snippets.typescript}
-                    copyLabel={t("common.copy")}
-                    copiedLabel={t("common.copied")}
-                  />
-                </TabsContent>
-              </Tabs>
+            {activeModel && snippets ? (
+              <div className="space-y-5 p-4">
+                <Tabs defaultValue="curl">
+                  <TabsList>
+                    <TabsTrigger value="curl">cURL</TabsTrigger>
+                    <TabsTrigger value="python">Python</TabsTrigger>
+                    <TabsTrigger value="typescript">TypeScript</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="curl">
+                    <CodeBlock
+                      code={snippets.curl}
+                      copyLabel={t("common.copy")}
+                      copiedLabel={t("common.copied")}
+                    />
+                  </TabsContent>
+                  <TabsContent value="python">
+                    <CodeBlock
+                      code={snippets.python}
+                      copyLabel={t("common.copy")}
+                      copiedLabel={t("common.copied")}
+                    />
+                  </TabsContent>
+                  <TabsContent value="typescript">
+                    <CodeBlock
+                      code={snippets.typescript}
+                      copyLabel={t("common.copy")}
+                      copiedLabel={t("common.copied")}
+                    />
+                  </TabsContent>
+                </Tabs>
 
-              <div>
-                <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-tertiary">
-                  {t("docs.parameterReference")}
-                </div>
-                <div className="mt-2 divide-y divide-hairline border-t border-b border-hairline">
-                  {activeModel.params.map((p) => (
-                    <div
-                      key={p.name}
-                      className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-[12px]"
-                    >
-                      <div className="flex items-center gap-2 tabular-mono">
-                        <span className="font-medium text-primary">{p.name}</span>
-                        <span className="text-tertiary">{p.type}</span>
+                <div>
+                  <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-tertiary">
+                    {t("docs.parameterReference")}
+                  </div>
+                  <div className="mt-2 divide-y divide-hairline border-t border-b border-hairline">
+                    {activeModel.params.map((p) => (
+                      <div
+                        key={p.name}
+                        className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-[12px]"
+                      >
+                        <div className="flex items-center gap-2 tabular-mono">
+                          <span className="font-medium text-primary">{p.name}</span>
+                          <span className="text-tertiary">{p.type}</span>
+                        </div>
+                        <span className="text-secondary">{p.desc}</span>
                       </div>
-                      <span className="text-secondary">{p.desc}</span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <div id="async-lifecycle">
-                <div className="text-[12px] font-medium text-secondary">
-                  {t("docs.asyncLifecycle")}
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] tabular-mono">
-                  <Badge>queued</Badge>
-                  <span className="text-tertiary">-&gt;</span>
-                  <Badge>in_progress</Badge>
-                  <span className="text-tertiary">-&gt;</span>
-                  <Badge tone="accent">completed / failed</Badge>
+                <div id="async-lifecycle">
+                  <div className="text-[12px] font-medium text-secondary">
+                    {t("docs.asyncLifecycle")}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] tabular-mono">
+                    <Badge>queued</Badge>
+                    <span className="text-tertiary">-&gt;</span>
+                    <Badge>in_progress</Badge>
+                    <span className="text-tertiary">-&gt;</span>
+                    <Badge tone="accent">completed / failed</Badge>
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-5 text-[13px] text-secondary">{t("docs.emptyCatalog")}</div>
+            )}
           </Panel>
         </div>
+
+        {plans.length > 0 ? (
+          <Panel id="subscription-plans">
+            <PanelHeader title={t("docs.plansTitle")} />
+            <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+              {plans.map((plan) => (
+                <div
+                  key={`${plan.id}-${plan.revision}`}
+                  className="flex flex-col justify-between gap-3 rounded-control border border-hairline bg-canvas p-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[14px] font-medium text-primary">{plan.name}</span>
+                      <Badge tone="accent" className="tabular-mono">
+                        {plan.duration_days}d
+                      </Badge>
+                    </div>
+                    <div className="mt-2 text-[20px] font-semibold text-primary tabular-mono">
+                      {formatMicroAmount(plan.price_micro, currency)}
+                    </div>
+                    <div className="mt-2 space-y-1 text-[12px] text-secondary tabular-mono">
+                      {plan.quota_5h_micro ? (
+                        <div>5h Window: {formatMicroAmount(plan.quota_5h_micro, currency)}</div>
+                      ) : null}
+                      {plan.quota_7d_micro ? (
+                        <div>7d Window: {formatMicroAmount(plan.quota_7d_micro, currency)}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => onNavigate("/portal")}>
+                    {t("common.openConsole")}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        ) : null}
       </main>
 
       <footer className="mt-8 border-t border-hairline bg-panel">

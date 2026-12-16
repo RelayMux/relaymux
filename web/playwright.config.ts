@@ -79,6 +79,8 @@ export default defineConfig({
     env: {
       ...process.env,
       RELAYMUX_BRAND_SEED_JSON: brandSeed,
+      RELAYMUX_ADMIN_EMAIL: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
+      RELAYMUX_ADMIN_PASSWORD: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
     },
     url: `${baseURL}/health`,
     reuseExistingServer: !process.env.CI,

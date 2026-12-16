@@ -2,20 +2,25 @@ import {
   BarChart3,
   Download,
   GitBranch,
+  LogOut,
   Palette,
-  Plug,
   Plus,
   Server,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AppShell, type NavItem } from "@/components/shell/app-shell";
-import { Button, EmptyState } from "@/components/ui";
+import { AuthGate } from "@/components/shell/auth-gate";
+import { Button, Panel, SkeletonBar } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { adminText, type AdminMessageKey } from "./i18n";
 import { MarginAnalyticsView } from "./MarginAnalyticsView";
 import { ModelsRoutesView } from "./ModelsRoutesView";
+import { PlansUsersView } from "./PlansUsersView";
+import { ProvidersView } from "./ProvidersView";
+import { SettingsBrandView } from "./SettingsBrandView";
 
 export default function AdminApp({
   brand,
@@ -24,17 +29,76 @@ export default function AdminApp({
   brand: BrandConfig;
   onNavigate: (path: string) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const ta = (key: AdminMessageKey) => adminText(locale, key);
+  const [session, setSession] = useState<SessionState | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [section, setSection] = useState("models");
+  const [createModelSignal, setCreateModelSignal] = useState(0);
+  const [exportCsvSignal, setExportCsvSignal] = useState(0);
+
+  const reloadSession = useCallback(async () => {
+    const s = await fetchSession();
+    if (s && s.user.role === "admin") {
+      setSession(s);
+    } else {
+      setSession(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function boot() {
+      try {
+        const s = await fetchSession();
+        if (active && s && s.user.role === "admin") {
+          setSession(s);
+        }
+      } finally {
+        if (active) setCheckingAuth(false);
+      }
+    }
+    void boot();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSignOut() {
+    await logoutSession();
+    setSession(null);
+  }
+
+  if (checkingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
+        <Panel className="w-full max-w-[360px] space-y-3 p-5">
+          <SkeletonBar className="h-5 w-1/2" />
+          <SkeletonBar className="h-8 w-full" />
+        </Panel>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthGate
+        brand={brand}
+        title={ta("signInTitle")}
+        subtitle={ta("signInSubtitle")}
+        requireAdmin
+        onAuthenticated={(s) => setSession(s)}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
   const navItems: NavItem[] = [
     { id: "models", label: ta("modelsRoutes"), icon: <GitBranch className="h-4 w-4" /> },
     { id: "providers", label: ta("providersCosts"), icon: <Server className="h-4 w-4" /> },
     { id: "analytics", label: ta("marginAnalytics"), icon: <BarChart3 className="h-4 w-4" /> },
     { id: "plans", label: ta("plansUsers"), icon: <Users className="h-4 w-4" /> },
-    { id: "plugins", label: ta("plugins"), icon: <Plug className="h-4 w-4" /> },
-    { id: "brand", label: ta("whiteLabelBrand"), icon: <Palette className="h-4 w-4" /> },
+    { id: "settings", label: ta("settingsBrand"), icon: <Palette className="h-4 w-4" /> },
   ];
 
   const activeNav = navItems.find((n) => n.id === section) ?? navItems[0];
@@ -52,34 +116,49 @@ export default function AdminApp({
       onNavigateSurface={onNavigate}
       topRightSlot={
         section === "analytics" ? (
-          <Button variant="primary" size="default">
+          <Button variant="primary" size="default" onClick={() => setExportCsvSignal((n) => n + 1)}>
             <Download className="h-3.5 w-3.5" />
             <span>{ta("exportCsv")}</span>
           </Button>
         ) : (
-          <Button variant="primary" size="default">
+          <Button
+            variant="primary"
+            size="default"
+            onClick={() => {
+              setSection("models");
+              setCreateModelSignal((n) => n + 1);
+            }}
+          >
             <Plus className="h-3.5 w-3.5" />
             <span>{ta("addModel")}</span>
           </Button>
         )
       }
+      sidebarFooter={
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
+            <div className="truncate text-[11px] text-tertiary">Administrator</div>
+          </div>
+          <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
+            <LogOut className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      }
     >
       {section === "models" ? (
-        <ModelsRoutesView ta={ta} />
+        <ModelsRoutesView ta={ta} createSignal={createModelSignal} />
+      ) : section === "providers" ? (
+        <ProvidersView />
       ) : section === "analytics" ? (
-        <MarginAnalyticsView />
+        <MarginAnalyticsView exportSignal={exportCsvSignal} />
+      ) : section === "plans" ? (
+        <PlansUsersView />
       ) : (
-        <div className="mx-auto max-w-[1320px] p-4 md:p-6">
-          <EmptyState
-            title={activeNav.label}
-            description="M0 admin control plane skeleton active. Full provider management, subscription rules, plugin marketplace, and live white-label editor land in M1–M3."
-            action={
-              <Button variant="secondary" onClick={() => setSection("models")}>
-                Open Models & Routes
-              </Button>
-            }
-          />
-        </div>
+        <SettingsBrandView
+          totpEnabled={session.user.totp_enabled}
+          onTotpChanged={reloadSession}
+        />
       )}
     </AppShell>
   );

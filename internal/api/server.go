@@ -170,6 +170,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 		s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 		s.mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
+		s.mux.HandleFunc("GET /api/v1/auth/session", s.handleSessionStatus)
 
 		s.registerCommerceRoutes()
 		// Minimal M1 Admin CRUD (session cookie + admin role + CSRF on mutations).

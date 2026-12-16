@@ -11,6 +11,22 @@ export const en = {
   "common.portal": "Workspace",
   "common.all": "All",
   "common.menu": "Menu",
+  "common.signOut": "Sign out",
+  "common.loading": "Loading...",
+  "common.refresh": "Refresh",
+  "common.save": "Save",
+  "common.cancel": "Cancel",
+
+  "auth.email": "Email",
+  "auth.password": "Password",
+  "auth.totpCode": "Authenticator 6-Digit Code",
+  "auth.signIn": "Sign in",
+  "auth.signingIn": "Signing in...",
+  "auth.totpRequired": "Enter the 6-digit code from your authenticator app.",
+  "auth.adminRequired": "Administrator access is required for this surface.",
+  "auth.signInFailed": "Unable to sign in. Check credentials and try again.",
+  "auth.useTotp": "2FA code?",
+  "auth.hideTotp": "Hide 2FA",
 
   "docs.title": "Developer Documentation & Model Catalog",
   "docs.baseUrl": "BASE URL",
@@ -22,6 +38,8 @@ export const en = {
   "docs.requestInspector": "Request Inspector",
   "docs.parameterReference": "PARAMETER REFERENCE",
   "docs.asyncLifecycle": "Multimodal Async Lifecycle",
+  "docs.plansTitle": "Subscription Plans",
+  "docs.emptyCatalog": "No models are published in the public storefront yet.",
 
   "portal.breadcrumbRoot": "Workspace",
   "portal.overview": "Overview",
@@ -34,6 +52,7 @@ export const en = {
   "portal.walletBalance": "WALLET BALANCE",
   "portal.todaySpend": "TODAY SPEND",
   "portal.autoFallback": "Auto-fallback to Wallet enabled",
+  "portal.autoFallbackOff": "Wallet overage fallback disabled",
   "portal.managePlan": "Manage Plan",
   "portal.viewUsageLedger": "View Usage Ledger",
   "portal.consumptionTitle": "7-Day Credit Consumption",
@@ -41,6 +60,9 @@ export const en = {
   "portal.quickConnect": "Quick Connect",
   "portal.activeKeys": "Active API Keys",
   "portal.createKey": "Create Key",
+  "portal.noActivePlan": "Pay-as-you-go Wallet",
+  "portal.signInTitle": "Customer Workspace",
+  "portal.signInSubtitle": "Sign in to manage API keys, quotas, and billing",
 } as const;
 
 export type MessageKey = keyof typeof en;

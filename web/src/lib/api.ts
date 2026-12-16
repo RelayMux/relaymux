@@ -1,0 +1,163 @@
+export interface SessionUser {
+  id: string;
+  email: string;
+  role: "admin" | "user";
+  status: string;
+  balance_micro: number;
+  held_micro: number;
+  totp_enabled: boolean;
+}
+
+export interface SessionState {
+  user: SessionUser;
+  csrf_token: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let cachedCsrfToken = "";
+
+export function setCsrfToken(token: string) {
+  cachedCsrfToken = token;
+}
+
+export function getCsrfToken(): string {
+  return cachedCsrfToken;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    csrf?: string;
+  } = {},
+): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
+  const headers: Record<string, string> = {};
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const token = options.csrf ?? cachedCsrfToken;
+    if (token) {
+      headers["X-CSRF-Token"] = token;
+    }
+  }
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: "include",
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await res.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!res.ok) {
+    let code = "request_failed";
+    let message = `HTTP ${res.status}`;
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      if (obj.error && typeof obj.error === "object") {
+        const errObj = obj.error as Record<string, unknown>;
+        if (typeof errObj.code === "string") code = errObj.code;
+        if (typeof errObj.message === "string") message = errObj.message;
+      } else if (typeof obj.error === "string") {
+        message = obj.error;
+      }
+    }
+    throw new ApiError(res.status, code, message);
+  }
+  return parsed as T;
+}
+
+export async function fetchSession(): Promise<SessionState | null> {
+  const data = await apiRequest<{
+    authenticated: boolean;
+    user?: SessionUser;
+    csrf_token?: string;
+  }>("/api/v1/auth/session");
+  if (!data.authenticated || !data.user || !data.csrf_token) {
+    setCsrfToken("");
+    return null;
+  }
+  setCsrfToken(data.csrf_token);
+  return { user: data.user, csrf_token: data.csrf_token };
+}
+
+export async function loginSession(
+  email: string,
+  password: string,
+  totpCode?: string,
+): Promise<SessionState> {
+  const data = await apiRequest<SessionState>("/api/v1/auth/login", {
+    method: "POST",
+    body: {
+      email: email.trim(),
+      password,
+      totp_code: totpCode?.trim() || undefined,
+    },
+  });
+  setCsrfToken(data.csrf_token);
+  return data;
+}
+
+export async function logoutSession(): Promise<void> {
+  try {
+    await apiRequest<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" });
+  } finally {
+    setCsrfToken("");
+  }
+}
+
+export function currencySymbol(currency?: string): string {
+  if (currency === "USD") return "$";
+  if (currency === "CNY") return "¥";
+  return "";
+}
+
+export function formatMicroAmount(micro: number, currency?: string, digits = 2): string {
+  const units = micro / 1_000_000;
+  const sym = currencySymbol(currency);
+  const abs = Math.abs(units).toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  const sign = micro < 0 ? "-" : "";
+  return sym ? `${sign}${sym}${abs}` : `${sign}${abs}`;
+}
+
+export function formatCredits(micro: number): string {
+  const units = micro / 1_000_000;
+  return units.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
+}
+
+export function formatRelativeReset(isoTime: string): string {
+  const diffMs = new Date(isoTime).getTime() - Date.now();
+  if (Number.isNaN(diffMs) || diffMs <= 0) return "now";
+  const totalMin = Math.floor(diffMs / 60_000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
