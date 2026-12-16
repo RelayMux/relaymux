@@ -10,7 +10,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 | **Mod 0 · Storage & Migrations** | `internal/store/`, `migrations/` | `L0` | **Red (CODEOWNERS)** | Dual SQLite (`modernc`) + PostgreSQL (`pgx`) drivers, mirrored commerce migrations, audit logs, settings, FX, subscriptions, redeem, payments | `M2 Active` |
 | **Mod 0 · Isolated Egress** | `internal/egress/` | `L0` | **Red (CODEOWNERS)** | Per-Provider HTTP/HTTPS/SOCKS5h proxy pool, Fail-Closed, SSRF guard, credential redaction | `M1 Active` |
 | **Mod 0 · Ops & Backup** | `internal/ops/` | `L0` | Yellow | Pure-Go SigV4 S3/R2 client, SQLite `VACUUM INTO` & PostgreSQL logical backup/restore with SHA-256 verification | `M3 Active` |
-| **Mod 1 · Auth & Licensing** | `internal/auth/` | `L1` | **Red (CODEOWNERS)** | Local accounts, RFC 6238 admin TOTP 2FA, sessions+CSRF, virtual keys (`sk-rm-*` 4 extractors), `access_tiers ∩ key_scope` (`whitelist_only` anti-wildcard), keyless 401 guard, AGPL/commercial license | `M2 Active` |
+| **Mod 1 · Auth & Licensing** | `internal/auth/` | `L1` | **Red (CODEOWNERS)** | Local accounts, RFC 6238 admin TOTP 2FA, sessions+CSRF, virtual keys (`sk-rm-*` 4 extractors), `access_tiers ∩ key_scope` (`whitelist_only` anti-wildcard), keyless 401 guard, AGPL-3.0 Section 7 attribution policy | `M2 Active` |
 | **Mod 1 · Brand Resolver** | `internal/brand/` | `L1` | Yellow | Per-`Host` white-label brand resolution, tenant origin helper & zero-FOUC SSR HTML injection | `M3 Active` |
 | **Mod 1 · Rate Limiting** | `internal/ratelimit/` | `L1` | Yellow | 3-layer RPM/concurrency/async caps + `bypass_rate_limits` | `M1 Active` |
 | **Mod 2 · Catalog & Router** | `internal/catalog/`, `internal/router/` | `L2` | **Red (CODEOWNERS)** | Unified all-modality `providers`/`models`/`model_routes` (`plugin_id`/`plugin_config_json`) registry, zero-cost probes, failover/weighted/zone/sticky scheduler, circuit breakers | `M3 Active` |
@@ -21,7 +21,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 | **Mod 5 · Multimodal & Plugins** | `internal/multimodal/`, `internal/media/`, `internal/pluginrt/`, `plugins/`, `cmd/adapter-cli/` | `L4` / `L5` | Yellow / Green (`plugins/*` supervised pilot) | 6-state async engine, leased Poller, SSRF-guarded signed webhooks, S3/R2 signed media custody, Goja sandbox (5 hooks + 3 host primitives + 5s interrupt), 4 first-wave plugins, build-time `adapter-cli` | `M3 Active` |
 | **Mod 6 · Content Guardrails** | `internal/guardrails/` | `L4` | Yellow | RE2 linear-time keyword/regex ruleset, external OpenAI-compatible moderation via `egress` (2s timeout, `fail_open`/`fail_closed`), tier/model exemptions, SSE rolling-window Post guard | `M3 Active` |
 | **Mod 7 · HTTP Edge & Console** | `internal/api/`, `cmd/server/`, `web/` | `L5` | Yellow | Single-binary HTTP edge, 4-protocol LLM + multimodal/tasks/media data plane, live catalog `/llms.txt` `/openapi.json` read-only `/mcp`, white-label firewall, live 3-surface React SPA + M3 Admin views | `M3 Active` |
-| **Mod 8 · Distribution & Migrator** | `cmd/migrator/`, `.github/workflows/` | `L5` / Ops | **Red (CI)** / Yellow | New API lossless migration CLI, signed cross-platform releases, nightly `LESSONS.md` loop | `M0 CI Active / M4 Migrator Planned` |
+| **Mod 8 · Distribution** | `Dockerfile`, `docker-compose.yml`, `.github/workflows/`, `.agents/`, `docs/DEPLOYMENT.md` | `L5` / Ops | **Red (CI)** / Yellow | Linux `amd64`/`arm64` static binaries, multi-arch GHCR `docker.yml` & `release.yml` pipelines (zero LLM in Actions), `plugins-verify.yml` gate, production deployment runbook, `.agents/setup` + `.agents/resume` + `LESSONS.md` Evolution harness | `M0 CI Active / M4 Release Planned` |
 | **Governance · Arch Ratchets** | `internal/archtest/`, `web/scripts/check-loc.mjs` | Test | **Red (CODEOWNERS)** | Mechanical `<= 600 LOC` ceiling and L0–L5 unidirectional DAG import enforcement | `M0.5 Active` |
 | **External · `paymux`** | Private repo (`D:\AgyRepo\RelayMux\paymux`) | External | Private | Payment processor channels (`epay`/Stripe/Alipay RSA2/WeChat APIv3/Creem/NOWPayments Crypto/Sandbox), hosted checkout UI, transactional Outbox HMAC webhook emitter | `M2 V1 Active (1522202)` |
 
@@ -32,7 +32,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 - **M1 ([docs/subsystems/m1-core.md](m1-core.md))**: Approved & implemented.
 - **M2 ([docs/subsystems/m2-commerce.md](m2-commerce.md))**: Approved & implemented (`249c1b0` + `paymux@1522202`).
 - **M3 ([docs/subsystems/m3-multimodal.md](m3-multimodal.md))**: Approved & implemented (`650bd0a`).
-- **M4**: Drafted just-in-time immediately before milestone starts (see [docs/ROADMAP.md](../ROADMAP.md)).
+- **M4 ([docs/subsystems/m4-distribution.md](m4-distribution.md))**: Approved (Magpie-aligned Linux + Docker production distribution & external Agent evolution harness) — in progress on `work/m4-distribution`.
 
 ## Invariant Checklist for Adding a New Subsystem
 
