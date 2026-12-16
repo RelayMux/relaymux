@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,17 +25,32 @@ import (
 	webui "github.com/RelayMux/relaymux/web"
 )
 
-var version = "0.2.0-m1"
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildTime = "unknown"
+)
+
+const (
+	devFallbackSecretKey = "relaymux-local-dev-secret-key-change-in-production"
+	minSecretKeyBytes    = 32
+	defaultShutdownSecs  = 15
+	maxShutdownSecs      = 120
+	healthcheckBodyLimit = 64 << 10
+)
 
 type serverConfig struct {
-	Addr            string
-	DBDriver        string
-	DBDSN           string
-	SecretKey       string
-	AdminEmail      string
-	AdminPassword   string
-	BrandSeedJSON   string
-	EgressAllowCIDR string
+	Addr                   string
+	DBDriver               string
+	DBDSN                  string
+	SecretKey              string
+	AdminEmail             string
+	AdminPassword          string
+	BrandSeedJSON          string
+	EgressAllowCIDR        string
+	Env                    string
+	ShutdownTimeout        time.Duration
+	ShutdownTimeoutClamped bool
 }
 
 func main() {
@@ -53,15 +69,27 @@ func parseArgs(args []string) (serverConfig, error) {
 		args = args[1:]
 	}
 
+	envName := strings.ToLower(strings.TrimSpace(os.Getenv("RELAYMUX_ENV")))
+	if envName == "" {
+		envName = "development"
+	}
+	shutdownTimeout, shutdownClamped, err := parseShutdownTimeout(os.Getenv("RELAYMUX_SHUTDOWN_TIMEOUT_SEC"))
+	if err != nil {
+		return serverConfig{}, err
+	}
+
 	cfg := serverConfig{
-		Addr:            envOrDefault("RELAYMUX_ADDR", ":8080"),
-		DBDriver:        envOrDefault("RELAYMUX_DB_DRIVER", string(store.DriverSQLite)),
-		DBDSN:           envOrDefault("RELAYMUX_DB_DSN", "./relaymux.db"),
-		SecretKey:       os.Getenv("RELAYMUX_SECRET_KEY"),
-		AdminEmail:      os.Getenv("RELAYMUX_ADMIN_EMAIL"),
-		AdminPassword:   os.Getenv("RELAYMUX_ADMIN_PASSWORD"),
-		BrandSeedJSON:   os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
-		EgressAllowCIDR: os.Getenv("RELAYMUX_EGRESS_ALLOW_CIDRS"),
+		Addr:                   envOrDefault("RELAYMUX_ADDR", ":8080"),
+		DBDriver:               envOrDefault("RELAYMUX_DB_DRIVER", string(store.DriverSQLite)),
+		DBDSN:                  envOrDefault("RELAYMUX_DB_DSN", "./relaymux.db"),
+		SecretKey:              os.Getenv("RELAYMUX_SECRET_KEY"),
+		AdminEmail:             os.Getenv("RELAYMUX_ADMIN_EMAIL"),
+		AdminPassword:          os.Getenv("RELAYMUX_ADMIN_PASSWORD"),
+		BrandSeedJSON:          os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
+		EgressAllowCIDR:        os.Getenv("RELAYMUX_EGRESS_ALLOW_CIDRS"),
+		Env:                    envName,
+		ShutdownTimeout:        shutdownTimeout,
+		ShutdownTimeoutClamped: shutdownClamped,
 	}
 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -74,13 +102,86 @@ func parseArgs(args []string) (serverConfig, error) {
 	if err := fs.Parse(args); err != nil {
 		return serverConfig{}, err
 	}
+	if fs.NArg() > 0 {
+		return serverConfig{}, fmt.Errorf("unexpected positional arguments for serve: %s", strings.Join(fs.Args(), " "))
+	}
 	return cfg, nil
 }
 
+func parseShutdownTimeout(raw string) (time.Duration, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Duration(defaultShutdownSecs) * time.Second, false, nil
+	}
+	secs, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return 0, false, fmt.Errorf("invalid RELAYMUX_SHUTDOWN_TIMEOUT_SEC %q: %w", trimmed, err)
+	}
+	if secs <= 0 {
+		return 0, false, fmt.Errorf("invalid RELAYMUX_SHUTDOWN_TIMEOUT_SEC %q: must be positive", trimmed)
+	}
+	if secs > maxShutdownSecs {
+		return time.Duration(maxShutdownSecs) * time.Second, true, nil
+	}
+	return time.Duration(secs) * time.Second, false, nil
+}
+
+func validateEnvConfig(cfg serverConfig, logger *slog.Logger) error {
+	switch cfg.Env {
+	case "development", "production":
+	default:
+		return fmt.Errorf("invalid RELAYMUX_ENV %q: must be \"development\" or \"production\"", cfg.Env)
+	}
+
+	trimmed := strings.TrimSpace(cfg.SecretKey)
+	if cfg.Env == "production" {
+		switch {
+		case trimmed == "":
+			return errors.New("RELAYMUX_SECRET_KEY is required in production")
+		case len(trimmed) < minSecretKeyBytes:
+			return fmt.Errorf("RELAYMUX_SECRET_KEY must be at least %d bytes in production (got %d)", minSecretKeyBytes, len(trimmed))
+		case trimmed == devFallbackSecretKey:
+			return errors.New("RELAYMUX_SECRET_KEY must not use the insecure local development fallback key in production")
+		}
+		return nil
+	}
+
+	if trimmed == "" {
+		logger.Warn("RELAYMUX_SECRET_KEY is not set; falling back to insecure local development key — set a >= 32-byte RELAYMUX_SECRET_KEY for production", "env", cfg.Env)
+	} else if len(trimmed) < minSecretKeyBytes {
+		logger.Warn("RELAYMUX_SECRET_KEY is shorter than 32 bytes; use a >= 32-byte secret in production", "env", cfg.Env)
+	}
+	return nil
+}
+
 func run(ctx context.Context, args []string, logger *slog.Logger, onListening func(addr string)) error {
+	return runWithIO(ctx, args, os.Stdout, logger, onListening)
+}
+
+func runWithIO(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logger, onListening func(addr string)) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") || args[0] == "serve" {
+		return runServe(ctx, args, logger, onListening)
+	}
+	switch args[0] {
+	case "version":
+		return runVersion(args[1:], stdout)
+	case "healthcheck":
+		return runHealthcheck(ctx, args[1:])
+	default:
+		return fmt.Errorf("unknown subcommand %q (expected serve, version, or healthcheck)", args[0])
+	}
+}
+
+func runServe(ctx context.Context, args []string, logger *slog.Logger, onListening func(addr string)) error {
 	cfg, err := parseArgs(args)
 	if err != nil {
 		return err
+	}
+	if err := validateEnvConfig(cfg, logger); err != nil {
+		return err
+	}
+	if cfg.ShutdownTimeoutClamped {
+		logger.Warn("RELAYMUX_SHUTDOWN_TIMEOUT_SEC exceeds maximum; clamping shutdown timeout", "timeout", cfg.ShutdownTimeout.String())
 	}
 
 	driver, err := store.ParseDriver(cfg.DBDriver)
@@ -136,11 +237,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger, onListening fu
 		return fmt.Errorf("listen %s: %w", cfg.Addr, err)
 	}
 
-	httpSrv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	httpSrv := newHTTPServer(handler)
 
 	if onListening != nil {
 		onListening(ln.Addr().String())
@@ -161,12 +258,100 @@ func run(ctx context.Context, args []string, logger *slog.Logger, onListening fu
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		logger.Info("relaymux shutting down gracefully", "timeout", cfg.ShutdownTimeout.String())
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)
 	case serveErr := <-errCh:
 		return serveErr
 	}
+}
+
+func newHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		// Keep WriteTimeout at 0 so long-lived SSE streams are never severed.
+		WriteTimeout: 0,
+		IdleTimeout:  60 * time.Second,
+	}
+}
+
+func runVersion(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments for version: %s", strings.Join(fs.Args(), " "))
+	}
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	_, err := fmt.Fprintf(stdout, "relaymux %s (commit=%s build_time=%s)\n", version, commit, buildTime)
+	return err
+}
+
+func defaultHealthcheckURL(envAddr string) string {
+	const fallback = "http://127.0.0.1:8080/health"
+	trimmed := strings.TrimSpace(envAddr)
+	if trimmed == "" {
+		return fallback
+	}
+	host, port, err := net.SplitHostPort(trimmed)
+	if err != nil || port == "" {
+		return fallback
+	}
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/health"
+}
+
+func runHealthcheck(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	urlStr := fs.String("url", defaultHealthcheckURL(os.Getenv("RELAYMUX_ADDR")), "Health endpoint URL")
+	timeout := fs.Duration("timeout", 5*time.Second, "HTTP probe timeout")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments for healthcheck: %s", strings.Join(fs.Args(), " "))
+	}
+	if *timeout <= 0 {
+		return fmt.Errorf("invalid --timeout %s: must be positive", timeout.String())
+	}
+
+	client := &http.Client{
+		Timeout:   *timeout,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, *urlStr, nil)
+	if err != nil {
+		return fmt.Errorf("build healthcheck request: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("healthcheck %s failed: %w", *urlStr, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck %s returned HTTP %d (expected 200)", *urlStr, resp.StatusCode)
+	}
+	var payload struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, healthcheckBodyLimit)).Decode(&payload); err != nil {
+		return fmt.Errorf("decode healthcheck response from %s: %w", *urlStr, err)
+	}
+	if !strings.EqualFold(payload.Status, "ok") {
+		return fmt.Errorf("healthcheck %s reported status %q (expected \"ok\")", *urlStr, payload.Status)
+	}
+	return nil
 }
 
 func seedBrands(ctx context.Context, st *store.Store, raw string) error {
