@@ -146,3 +146,17 @@ func FinalizeUsage(u Usage, estimatedInput int64, emittedText, emittedThinking, 
 	}
 	return u
 }
+
+func (u Usage) EstimatedFields() []string {
+	fields := []string{}
+	if u.EstimatedInput {
+		fields = append(fields, "input_tokens")
+	}
+	if u.EstimatedOutput {
+		fields = append(fields, "output_tokens")
+	}
+	if u.EstimatedReasoning {
+		fields = append(fields, "reasoning_tokens")
+	}
+	return fields
+}

@@ -158,6 +158,10 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 
 // SettleHold atomically finalizes a held request, refunding surplus or recording unpaid excess into user_debts.
 func (s *Store) SettleHold(ctx context.Context, requestID string, actualMicro int64, note string) (SettleResult, error) {
+	return s.settle(ctx, requestID, actualMicro, note, nil)
+}
+
+func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64, note string, rec *domain.UsageRecord) (SettleResult, error) {
 	if actualMicro < 0 {
 		actualMicro = 0
 	}
@@ -187,7 +191,7 @@ func (s *Store) SettleHold(ctx context.Context, requestID string, actualMicro in
 	now := time.Now().UTC()
 	nowVal := s.nowParam(now)
 	res, err := tx.ExecContext(ctx, s.rebind(`
-		UPDATE holds SET status = 'settled', settled_micro = ?, updated_at = ?
+		UPDATE holds SET status = 'settled', pending_usage_json=NULL, settled_micro = ?, updated_at = ?
 		WHERE request_id = ? AND status = 'held'
 	`), actualMicro, nowVal, requestID)
 	if err != nil {
@@ -269,6 +273,14 @@ func (s *Store) SettleHold(ctx context.Context, requestID string, actualMicro in
 		}
 	}
 
+	if rec != nil {
+		if rec.UserID != userID || rec.APIKeyID != apiKeyID || rec.ModelID != modelID {
+			return SettleResult{}, domain.ErrConflict
+		}
+		if err := s.insertUsage(ctx, tx, *rec, actualMicro-debtRecorded, debtRecorded); err != nil {
+			return SettleResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return SettleResult{}, err
 	}
@@ -283,6 +295,10 @@ func (s *Store) SettleHold(ctx context.Context, requestID string, actualMicro in
 
 // ReleaseHold atomically releases a held balance on non-billable upstream failure.
 func (s *Store) ReleaseHold(ctx context.Context, requestID, note string) (bool, error) {
+	return s.release(ctx, requestID, note, nil)
+}
+
+func (s *Store) release(ctx context.Context, requestID, note string, rec *domain.UsageRecord) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -290,11 +306,11 @@ func (s *Store) ReleaseHold(ctx context.Context, requestID, note string) (bool, 
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		userID, apiKeyID, status string
-		holdMicro                int64
+		userID, apiKeyID, modelID, status string
+		holdMicro                         int64
 	)
-	err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id, api_key_id, hold_micro, status FROM holds WHERE request_id = ?`), requestID).
-		Scan(&userID, &apiKeyID, &holdMicro, &status)
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id, api_key_id, model_id,hold_micro, status FROM holds WHERE request_id = ?`), requestID).
+		Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status)
 	if err == sql.ErrNoRows {
 		return false, domain.ErrNotFound
 	}
@@ -307,7 +323,7 @@ func (s *Store) ReleaseHold(ctx context.Context, requestID, note string) (bool, 
 
 	now := time.Now().UTC()
 	nowVal := s.nowParam(now)
-	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE holds SET status = 'released', settled_micro = 0, updated_at = ? WHERE request_id = ? AND status = 'held'`), nowVal, requestID)
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE holds SET status = 'released', pending_usage_json=NULL, settled_micro = 0, updated_at = ? WHERE request_id = ? AND status = 'held'`), nowVal, requestID)
 	if err != nil {
 		return false, err
 	}
@@ -337,6 +353,14 @@ func (s *Store) ReleaseHold(ctx context.Context, requestID, note string) (bool, 
 		return false, classifyDBErr(err)
 	}
 
+	if rec != nil {
+		if rec.UserID != userID || rec.APIKeyID != apiKeyID || rec.ModelID != modelID {
+			return false, domain.ErrConflict
+		}
+		if err := s.insertUsage(ctx, tx, *rec, 0, 0); err != nil {
+			return false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}

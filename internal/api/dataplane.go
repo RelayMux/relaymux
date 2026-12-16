@@ -416,10 +416,8 @@ func (s *Server) relayAndSettle(
 		finalUsage.CacheWriteTokens,
 		finalUsage.ReasoningTokens,
 	)
-	if _, err := s.ledger.Settle(settleCtx, reqID, chargeMicro, "inference "+model.ID); err != nil {
-		s.logger.Error("ledger settle failed", "request_id", reqID, "error", err)
-	}
-	_ = s.fullStore.InsertUsageRecord(settleCtx, domain.UsageRecord{
+	record := domain.UsageRecord{
+		EstimatedFields:   finalUsage.EstimatedFields(),
 		RequestID:         reqID,
 		UserID:            ac.User.ID,
 		APIKeyID:          ac.Key.ID,
@@ -440,7 +438,8 @@ func (s *Server) relayAndSettle(
 		DurationMs:        int(time.Since(startedAt).Milliseconds()),
 		StatusCode:        statusCode,
 		ErrorCode:         errCode,
-	})
+	}
+	s.finishUsage(settleCtx, record, false)
 }
 
 func (s *Server) releaseAndRecordFailure(
@@ -457,8 +456,7 @@ func (s *Server) releaseAndRecordFailure(
 ) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, _ = s.ledger.Release(ctx, reqID, errCode)
-	_ = s.fullStore.InsertUsageRecord(ctx, domain.UsageRecord{
+	record := domain.UsageRecord{
 		RequestID:     reqID,
 		UserID:        ac.User.ID,
 		APIKeyID:      ac.Key.ID,
@@ -472,5 +470,12 @@ func (s *Server) releaseAndRecordFailure(
 		DurationMs:    int(time.Since(startedAt).Milliseconds()),
 		StatusCode:    statusCode,
 		ErrorCode:     errCode,
-	})
+	}
+	s.finishUsage(ctx, record, true)
+}
+
+func (s *Server) finishUsage(ctx context.Context, rec domain.UsageRecord, release bool) {
+	if err := s.ledger.FinalizeUsage(ctx, rec, release); err != nil {
+		s.logger.Error("usage settlement failed", "request_id", rec.RequestID, "release", release, "error", err)
+	}
 }

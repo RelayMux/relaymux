@@ -260,6 +260,7 @@ type UsageRecord struct {
 	CacheWriteTokens  int64        `json:"cache_write_tokens"`
 	ReasoningTokens   int64        `json:"reasoning_tokens"`
 	ChargeMicro       int64        `json:"charge_micro"`
+	EstimatedFields   []string     `json:"estimated_fields,omitempty"`
 	TTFTMs            int          `json:"ttft_ms"`
 	DurationMs        int          `json:"duration_ms"`
 	StatusCode        int          `json:"status_code"`

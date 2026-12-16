@@ -128,10 +128,10 @@ func run(ctx context.Context, args []string, logger *slog.Logger, onListening fu
 	}
 	logger.Info("relaymux server listening", "addr", ln.Addr().String(), "driver", st.Driver(), "version", version)
 
-	fxCtx, cancelFX := context.WithCancel(ctx)
-	fxDone := make(chan struct{})
-	go func() { defer close(fxDone); handler.RunFX(fxCtx) }()
-	defer func() { cancelFX(); <-fxDone }()
+	workersCtx, stopWorkers := context.WithCancel(ctx)
+	workersDone := make(chan struct{})
+	go func() { defer close(workersDone); handler.RunCommerceWorkers(workersCtx) }()
+	defer func() { stopWorkers(); <-workersDone }()
 	errCh := make(chan error, 1)
 	go func() {
 		if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {

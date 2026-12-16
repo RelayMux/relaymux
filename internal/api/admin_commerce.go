@@ -20,7 +20,27 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
 }
 
-func (s *Server) RunFX(ctx context.Context) { s.fx.Run(ctx) }
+func (s *Server) RunCommerceWorkers(ctx context.Context) {
+	done := make(chan struct{})
+	go func() { defer close(done); s.fx.Run(ctx) }()
+	defer func() { <-done }()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			retry, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := s.fullStore.RecoverUsage(retry)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				s.logger.Error("pending usage recovery failed", "error", err)
+			}
+			timer.Reset(time.Minute)
+		}
+	}
+}
 
 func adminActor(r *http.Request) domain.Actor {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
