@@ -1,6 +1,6 @@
 # M3 Hard Specification · Multimodal 6-State Async, Goja Plugin Ecosystem & Guardrails Engine
 
-**Status:** Approved — signed off on 2026-12-16; implementing on `work/m3-multimodal`.  
+**Status:** Implemented (`650bd0a`, merged to `main`).  
 **Target Modules:** `Mod 0` (`ops` S3 backup/restore), `Mod 1` (`brand` extraction), `Mod 5` (`multimodal`, `media`, `pluginrt`, `plugins/*`, `cmd/adapter-cli`), `Mod 6` (`guardrails` rule & external engines), `Mod 7` (catalog-derived `/docs`, `/llms.txt`, `/openapi.json`, read-only `/mcp` + Admin UI).  
 **Prerequisite:** M2 (`8ee5591`) + companion `paymux` V1 (`1522202`).  
 **Clean-Room & License Note:** Goja (`github.com/dop251/goja`, MIT) is pure-Go (`CGO_ENABLED=0` safe). S3/R2 SigV4 signing, multimodal codecs, plugins, and guardrails engines are 100% original Go/JS code written from public vendor docs; zero GPL/AGPL code or heavy cloud SDKs.
