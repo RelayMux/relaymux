@@ -24,6 +24,8 @@ export function RouteFormPanel({
   const [priority, setPriority] = useState(String(editing?.priority ?? 10));
   const [weight, setWeight] = useState(String(editing?.weight ?? 100));
   const [zone, setZone] = useState(editing?.zone ?? "");
+  const [pluginId, setPluginId] = useState(editing?.plugin_id ?? "");
+  const [pluginConfig, setPluginConfig] = useState(editing?.plugin_config_json || "{}");
   const [costSpec, setCostSpec] = useState(editing?.cost_spec_json || DEFAULT_COST_SPEC);
   const [allowLossy, setAllowLossy] = useState(editing?.allow_lossy_failover ?? false);
   const [enabled, setEnabled] = useState(editing?.enabled ?? true);
@@ -44,6 +46,8 @@ export function RouteFormPanel({
             priority: Number(priority || 10),
             weight: Number(weight || 100),
             zone: zone.trim(),
+            plugin_id: pluginId.trim(),
+            plugin_config_json: pluginConfig.trim() || "{}",
             cost_spec_json: costSpec.trim(),
             allow_lossy_failover: allowLossy,
             enabled,
@@ -58,6 +62,8 @@ export function RouteFormPanel({
             priority: Number(priority || 10),
             weight: Number(weight || 100),
             zone: zone.trim(),
+            plugin_id: pluginId.trim(),
+            plugin_config_json: pluginConfig.trim() || "{}",
             cost_spec_json: costSpec.trim(),
             allow_lossy_failover: allowLossy,
             enabled,
@@ -102,6 +108,8 @@ export function RouteFormPanel({
         <Input label="Zone" value={zone} onChange={(e) => setZone(e.target.value)} placeholder="global / cn" />
         <Input label="Priority" type="number" value={priority} onChange={(e) => setPriority(e.target.value)} className="tabular-mono" />
         <Input label="Weight" type="number" value={weight} onChange={(e) => setWeight(e.target.value)} className="tabular-mono" />
+        <Input label="Plugin ID (Multimodal)" value={pluginId} onChange={(e) => setPluginId(e.target.value)} placeholder="fal-video / openai-images" className="tabular-mono" />
+        <Input label="Plugin Config JSON" value={pluginConfig} onChange={(e) => setPluginConfig(e.target.value)} placeholder="{}" className="tabular-mono" containerClassName="md:col-span-2" />
         <div className="flex flex-wrap items-center gap-4 pt-5 text-[12px] text-secondary">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)} />

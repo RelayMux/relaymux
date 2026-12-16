@@ -1,0 +1,316 @@
+import { Play, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  Badge,
+  Button,
+  DataTable,
+  Input,
+  Panel,
+  PanelHeader,
+  type ColumnDef,
+} from "@/components/ui";
+import { ApiError, apiRequest } from "@/lib/api";
+import type { AdminAsyncTask, AdminPluginBundle, PluginContractReport } from "./types";
+
+const PLUGIN_TEMPLATE = `function manifest() {
+  return { id: "custom-adapter", version: "1.0.0", modality: "image", endpoints: ["/v1/images/generations"], async: false, poll_interval_ms: 2000, timeout_sec: 120 };
+}
+function submit(ctx) {
+  return { status: "completed", result: { model: ctx.model, data: [] }, usage: { images: 1 } };
+}
+function poll() { return { status: "completed" }; }
+function cancel() { return { cancelled: true }; }
+function normalizeUsage() { return { images: 1 }; }
+module.exports = { manifest: manifest, submit: submit, poll: poll, cancel: cancel, normalizeUsage: normalizeUsage };`;
+
+function taskTone(status: string): "healthy" | "warning" | "danger" | "accent" | "neutral" {
+  switch (status) {
+    case "completed":
+      return "healthy";
+    case "failed":
+      return "danger";
+    case "cancelled":
+      return "neutral";
+    case "in_progress":
+    case "submitting":
+      return "accent";
+    default:
+      return "warning";
+  }
+}
+
+export function PluginsTasksView() {
+  const [plugins, setPlugins] = useState<AdminPluginBundle[]>([]);
+  const [tasks, setTasks] = useState<AdminAsyncTask[]>([]);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [showEditor, setShowEditor] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [pluginId, setPluginId] = useState("custom-adapter");
+  const [version, setVersion] = useState("1.0.0");
+  const [modality, setModality] = useState("image");
+  const [sourceJs, setSourceJs] = useState(PLUGIN_TEMPLATE);
+  const [enabled, setEnabled] = useState(true);
+
+  const [testReport, setTestReport] = useState<{ id: string; report: PluginContractReport } | null>(null);
+  const [msg, setMsg] = useState("");
+  const [errMsg, setErrMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const taskPath = statusFilter
+      ? `/api/v1/admin/tasks?status=${encodeURIComponent(statusFilter)}&limit=50`
+      : "/api/v1/admin/tasks?limit=50";
+    const [pRes, tRes] = await Promise.all([
+      apiRequest<{ data: AdminPluginBundle[] }>("/api/v1/admin/plugins"),
+      apiRequest<{ data: AdminAsyncTask[] }>(taskPath),
+    ]);
+    setPlugins(pRes.data ?? []);
+    setTasks(tRes.data ?? []);
+  }, [statusFilter]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function openCreate() {
+    setEditingId(null);
+    setPluginId("custom-adapter");
+    setVersion("1.0.0");
+    setModality("image");
+    setSourceJs(PLUGIN_TEMPLATE);
+    setEnabled(true);
+    setShowEditor(true);
+    setErrMsg("");
+  }
+
+  function openEdit(p: AdminPluginBundle) {
+    setEditingId(p.id);
+    setPluginId(p.id);
+    setVersion(p.version);
+    setModality(p.modality);
+    setSourceJs(p.source_js);
+    setEnabled(p.enabled);
+    setShowEditor(true);
+    setErrMsg("");
+  }
+
+  async function handleSavePlugin(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErrMsg("");
+    setMsg("");
+    try {
+      const target = editingId ? `/api/v1/admin/plugins/${encodeURIComponent(editingId)}` : "/api/v1/admin/plugins";
+      await apiRequest(target, {
+        method: editingId ? "PUT" : "POST",
+        body: {
+          id: pluginId.trim(),
+          version: version.trim(),
+          modality,
+          source_js: sourceJs,
+          enabled,
+        },
+      });
+      setShowEditor(false);
+      setMsg(`Plugin "${pluginId.trim()}" saved and validated in Goja sandbox.`);
+      await load();
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : "Failed to save plugin");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTestPlugin(id: string) {
+    setErrMsg("");
+    setMsg("");
+    try {
+      const report = await apiRequest<PluginContractReport>(`/api/v1/admin/plugins/${encodeURIComponent(id)}/test`, {
+        method: "POST",
+        body: {},
+      });
+      setTestReport({ id, report });
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : "Sandbox test failed");
+    }
+  }
+
+  async function handleDeletePlugin(id: string) {
+    setErrMsg("");
+    setMsg("");
+    try {
+      await apiRequest(`/api/v1/admin/plugins/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setMsg(`Plugin "${id}" removed.`);
+      await load();
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : "Failed to delete plugin");
+    }
+  }
+
+  async function handleCancelTask(id: string) {
+    setErrMsg("");
+    setMsg("");
+    try {
+      await apiRequest(`/api/v1/admin/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+      setMsg(`Async task "${id}" cancelled and hold released.`);
+      await load();
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : "Failed to cancel task");
+    }
+  }
+
+  const pluginCols: ColumnDef<AdminPluginBundle>[] = [
+    { key: "id", header: "Plugin ID", mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
+    { key: "modality", header: "Modality", cell: (r) => <Badge tone="accent">{r.modality}</Badge> },
+    { key: "version", header: "Version", mono: true, cell: (r) => r.version },
+    { key: "sha256", header: "SHA-256", mono: true, cell: (r) => r.sha256.slice(0, 12) },
+    { key: "enabled", header: "State", cell: (r) => <Badge tone={r.enabled ? "healthy" : "neutral"}>{r.enabled ? "Enabled" : "Disabled"}</Badge> },
+    {
+      key: "actions",
+      header: "Actions",
+      align: "right",
+      cell: (r) => (
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="secondary" data-testid={`test-plugin-${r.id}`} onClick={() => void handleTestPlugin(r.id)}>
+            <Play className="h-3 w-3" />
+            <span>Test</span>
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>Edit</Button>
+          <Button size="sm" variant="ghost" onClick={() => void handleDeletePlugin(r.id)} aria-label={`Delete ${r.id}`}>
+            <Trash2 className="h-3.5 w-3.5 text-danger" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const taskCols: ColumnDef<AdminAsyncTask>[] = [
+    { key: "id", header: "Task ID", mono: true, cell: (r) => r.id },
+    { key: "model", header: "Model", mono: true, cell: (r) => r.model_id },
+    { key: "plugin", header: "Plugin", mono: true, cell: (r) => r.plugin_id },
+    { key: "status", header: "Status", cell: (r) => <Badge tone={taskTone(r.status)}>{r.status}</Badge> },
+    { key: "polls", header: "Polls", mono: true, align: "right", cell: (r) => String(r.poll_attempts) },
+    { key: "created", header: "Created", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+    {
+      key: "action",
+      header: "Action",
+      align: "right",
+      cell: (r) =>
+        r.status === "queued" || r.status === "submitting" || r.status === "in_progress" ? (
+          <Button size="sm" variant="ghost" onClick={() => void handleCancelTask(r.id)}>
+            <XCircle className="h-3.5 w-3.5 text-danger" />
+            <span>Cancel</span>
+          </Button>
+        ) : (
+          <span className="text-[11px] text-tertiary tabular-mono">{r.error_code || "—"}</span>
+        ),
+    },
+  ];
+
+  return (
+    <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+      {msg ? <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div> : null}
+
+      {testReport ? (
+        <Panel className="p-4" data-testid="plugin-test-report">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Badge tone={testReport.report.passed ? "healthy" : "danger"}>
+                {testReport.report.passed ? "CONTRACT PASS" : "CONTRACT FAIL"}
+              </Badge>
+              <span className="text-[13px] font-medium text-primary tabular-mono">
+                {testReport.id} · staged={testReport.report.staged_assets}
+              </span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setTestReport(null)}>Dismiss</Button>
+          </div>
+          <div className="mt-2 text-[12px] text-secondary tabular-mono">
+            Checks: {testReport.report.checks.join(" · ")}
+            {testReport.report.errors?.length ? ` | Errors: ${testReport.report.errors.join("; ")}` : ""}
+          </div>
+        </Panel>
+      ) : null}
+
+      <Panel>
+        <PanelHeader
+          title="Goja Multimodal Plugin Bundles"
+          action={
+            <Button size="sm" variant="primary" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Plugin</span>
+            </Button>
+          }
+        />
+        {showEditor ? (
+          <form onSubmit={handleSavePlugin} className="space-y-3 border-b border-hairline p-4">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+              <Input label="Plugin ID" value={pluginId} onChange={(e) => setPluginId(e.target.value)} disabled={Boolean(editingId)} required className="tabular-mono" />
+              <Input label="Version (bump on code change)" value={version} onChange={(e) => setVersion(e.target.value)} required className="tabular-mono" />
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[12px] font-medium text-secondary">Modality</label>
+                <select value={modality} onChange={(e) => setModality(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
+                  <option value="image">image</option>
+                  <option value="video">video</option>
+                  <option value="audio">audio</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 pt-5 text-[12px] text-secondary">
+                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                <span>Enabled</span>
+              </label>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[12px] font-medium text-secondary">Goja Sandbox JS (5 pure hooks: manifest, submit, poll, cancel, normalizeUsage)</label>
+              <textarea
+                rows={8}
+                value={sourceJs}
+                onChange={(e) => setSourceJs(e.target.value)}
+                className="rounded-control border border-hairline bg-canvas p-2 text-[12px] text-primary tabular-mono"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setShowEditor(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={busy}>{busy ? "Validating..." : "Save Plugin"}</Button>
+            </div>
+          </form>
+        ) : null}
+        <div className="overflow-x-auto p-3">
+          <DataTable columns={pluginCols} rows={plugins} rowKey={(r) => r.id} emptyMessage="No plugin bundles registered." className="border-0" />
+        </div>
+      </Panel>
+
+      <Panel>
+        <PanelHeader
+          title="6-State Async Multimodal Tasks"
+          action={
+            <div className="flex items-center gap-2">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="h-7 rounded-control border border-hairline bg-panel px-2 text-[12px] text-primary"
+              >
+                <option value="">All States</option>
+                <option value="queued">queued</option>
+                <option value="submitting">submitting</option>
+                <option value="in_progress">in_progress</option>
+                <option value="completed">completed</option>
+                <option value="failed">failed</option>
+                <option value="cancelled">cancelled</option>
+              </select>
+              <Button size="sm" variant="secondary" onClick={() => void load()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Refresh</span>
+              </Button>
+            </div>
+          }
+        />
+        <div className="overflow-x-auto p-3">
+          <DataTable columns={taskCols} rows={tasks} rowKey={(r) => r.id} emptyMessage="No async multimodal tasks recorded yet." className="border-0" />
+        </div>
+      </Panel>
+    </div>
+  );
+}

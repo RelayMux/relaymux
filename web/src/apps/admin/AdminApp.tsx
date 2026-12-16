@@ -1,11 +1,13 @@
 import {
   BarChart3,
+  Cpu,
   Download,
   GitBranch,
   LogOut,
   Palette,
   Plus,
   Server,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -15,10 +17,12 @@ import { Button, Panel, SkeletonBar } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
+import { GuardrailsOpsView } from "./GuardrailsOpsView";
 import { adminText, type AdminMessageKey } from "./i18n";
 import { MarginAnalyticsView } from "./MarginAnalyticsView";
 import { ModelsRoutesView } from "./ModelsRoutesView";
 import { PlansUsersView } from "./PlansUsersView";
+import { PluginsTasksView } from "./PluginsTasksView";
 import { ProvidersView } from "./ProvidersView";
 import { SettingsBrandView } from "./SettingsBrandView";
 
@@ -97,6 +101,8 @@ export default function AdminApp({
     { id: "models", label: ta("modelsRoutes"), icon: <GitBranch className="h-4 w-4" /> },
     { id: "providers", label: ta("providersCosts"), icon: <Server className="h-4 w-4" /> },
     { id: "analytics", label: ta("marginAnalytics"), icon: <BarChart3 className="h-4 w-4" /> },
+    { id: "plugins", label: ta("pluginsTasks"), icon: <Cpu className="h-4 w-4" /> },
+    { id: "guardrails", label: ta("guardrailsOps"), icon: <ShieldCheck className="h-4 w-4" /> },
     { id: "plans", label: ta("plansUsers"), icon: <Users className="h-4 w-4" /> },
     { id: "settings", label: ta("settingsBrand"), icon: <Palette className="h-4 w-4" /> },
   ];
@@ -152,6 +158,10 @@ export default function AdminApp({
         <ProvidersView />
       ) : section === "analytics" ? (
         <MarginAnalyticsView exportSignal={exportCsvSignal} />
+      ) : section === "plugins" ? (
+        <PluginsTasksView />
+      ) : section === "guardrails" ? (
+        <GuardrailsOpsView />
       ) : section === "plans" ? (
         <PlansUsersView />
       ) : (

@@ -47,6 +47,8 @@ export interface AdminRouteWithProvider {
     zone: string;
     cost_revision: number;
     cost_spec_json: string;
+    plugin_id: string;
+    plugin_config_json: string;
     allow_lossy_failover: boolean;
     enabled: boolean;
   };
@@ -144,6 +146,21 @@ export interface AdminUser {
   totp_enabled: boolean;
 }
 
+export interface AdminS3Config {
+  enabled: boolean;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  access_key_id: string;
+  has_secret: boolean;
+  force_path_style: boolean;
+  signed_url_ttl_sec?: number;
+  retention_days?: number;
+  max_stage_bytes?: number;
+  schedule_hours?: number;
+}
+
 export interface AdminSettingsPayload {
   settings: {
     revision: number;
@@ -154,12 +171,20 @@ export interface AdminSettingsPayload {
   guardrails: {
     mode: string;
     failure_policy: string;
+    external_url?: string;
+    external_model?: string;
+    has_external_api_key?: boolean;
+    external_timeout_ms?: number;
+    exempt_tiers?: string[];
+    exempt_models?: string[];
   };
   paymux: {
     enabled: boolean;
     endpoint: string;
     has_secret: boolean;
   };
+  media_s3?: AdminS3Config;
+  backup_s3?: AdminS3Config;
   fx_status: string;
   usd_cny?: {
     id: string;
@@ -167,6 +192,75 @@ export interface AdminSettingsPayload {
     source: string;
     quoted_at: string;
   };
+}
+
+export interface AdminPluginBundle {
+  id: string;
+  version: string;
+  modality: string;
+  manifest_json: string;
+  source_js: string;
+  sha256: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PluginContractReport {
+  passed: boolean;
+  manifest: {
+    id: string;
+    version: string;
+    modality: string;
+    async: boolean;
+  };
+  submit_status: string;
+  poll_status?: string;
+  cancel_ok?: boolean;
+  usage?: Record<string, number>;
+  staged_assets: number;
+  checks: string[];
+  errors?: string[];
+}
+
+export interface AdminAsyncTask {
+  id: string;
+  request_id: string;
+  user_id: string;
+  model_id: string;
+  plugin_id: string;
+  modality: string;
+  status: string;
+  error_code?: string;
+  error_message?: string;
+  poll_attempts: number;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface AdminGuardrailRule {
+  id: string;
+  name: string;
+  kind: "keyword" | "regex";
+  pattern: string;
+  category: string;
+  scope: "pre" | "post" | "both";
+  action: "shadow" | "enforce";
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface AdminBackupRun {
+  id: string;
+  trigger: string;
+  storage_key: string;
+  size_bytes: number;
+  sha256: string;
+  status: string;
+  error?: string;
+  created_at: string;
+  completed_at?: string;
 }
 
 export interface AuditLogEntry {

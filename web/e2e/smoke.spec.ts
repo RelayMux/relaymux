@@ -262,6 +262,37 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(branded.body).toContain("--brand-accent:#3B82A6;");
     expect(branded.body).toContain("--brand-accent:#1F5A7A;");
     expect(branded.body).toContain('"hideAttribution":true');
+
+    // M3 Live catalog-derived AI discovery (/llms.txt, /openapi.json, read-only /mcp) + White-Label Firewall.
+    const llmsRes = await fetch(`${baseURL}/llms.txt`);
+    expect(llmsRes.status).toBe(200);
+    const llmsBody = await llmsRes.text();
+    expect(llmsBody).toContain("claude-sonnet-4-6");
+    expect(llmsBody).toContain("kling-v2-master");
+    expect(llmsBody.toLowerCase()).not.toContain("upstream");
+    expect(llmsBody.toLowerCase()).not.toContain("provider");
+
+    const openapiRes = await fetch(`${baseURL}/openapi.json`);
+    expect(openapiRes.status).toBe(200);
+    const openapiText = await openapiRes.text();
+    expect(openapiText).toContain("/v1/videos");
+    expect(openapiText).toContain("/v1/media/{id}");
+    expect(openapiText).toContain("kling-v2-master");
+
+    const mcpRes = await fetch(`${baseURL}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "list_models", arguments: { modality: "video" } },
+      }),
+    });
+    expect(mcpRes.status).toBe(200);
+    const mcpText = await mcpRes.text();
+    expect(mcpText).toContain("kling-v2-master");
+    expect(mcpText).not.toContain("CPA-Claude-Pool");
   });
 
   test("Light mode live surface verification (/docs, /portal, /admin)", async ({ page, baseURL }) => {
@@ -373,6 +404,25 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByRole("button", { name: "Margin Analytics" }).click();
     await expect(page.getByText("Provider Settlement")).toBeVisible();
     await expect(page.getByText("CPA-Claude-Pool").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    if (await mobileTrigger.isVisible()) {
+      await mobileTrigger.click();
+    }
+    await page.getByRole("button", { name: "Plugins & Tasks" }).click();
+    await expect(page.getByText("Goja Multimodal Plugin Bundles")).toBeVisible();
+    await expect(page.getByText("fal-video").first()).toBeVisible();
+    await page.getByTestId("test-plugin-fal-video").click();
+    await expect(page.getByTestId("plugin-test-report")).toBeVisible();
+    await expect(page.getByText("CONTRACT PASS")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    if (await mobileTrigger.isVisible()) {
+      await mobileTrigger.click();
+    }
+    await page.getByRole("button", { name: "Guardrails & Ops" }).click();
+    await expect(page.getByText("Content Guardrails RE2 Ruleset")).toBeVisible();
+    await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     expect(errors).toEqual([]);

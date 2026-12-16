@@ -14,7 +14,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M0.5 · Architecture Lock & Structural Ratchets** | Architecture constitution + Roadmap + `AGENTS.md` + Clean-Room policy + `AdminApp.tsx` split + `<= 600 LOC` & DAG ratchets | M0 | [ARCHITECTURE.md](ARCHITECTURE.md) | `c3b7406` |
 | `[x]` | **M1 · Model-First LLM Core Loop** | `Mod 0` egress + `Mod 1` auth/access_tiers/ratelimit/probe-guard + `Mod 2` unified catalog/router + `Mod 3` `int64` CAS ledger/pre-hold/`user_debts` + `Mod 4` 4-protocol LLM & SSE Golden tests | M0.5 | [subsystems/m1-core.md](subsystems/m1-core.md) | `8853b47` |
 | `[x]` | **M2 · Commerce, Margin Guard, Live White-Label Console + `paymux` V1** | `Mod 2` pricingsync + `Mod 3` multi-currency convergence/margin guard/dual-window subscriptions/redemption/`PaymentAdapter` webhook + `Mod 6` guardrails hook + `Mod 7` live 3-surface console + private repo `paymux` V1 | M1 | [subsystems/m2-commerce.md](subsystems/m2-commerce.md) | `249c1b0` + `paymux@1522202` |
-| `[ ]` | **M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine** | `Mod 5` 6-state async/Poller/customer webhooks/S3-R2 signed media/Goja sandbox + host primitives/core plugins/`cmd/adapter-cli` + `Mod 6` keyword & external moderation engine + `Mod 7` live `/docs`, `/llms.txt`, `/openapi.json`, read-only `/mcp` + `Mod 0` S3 backup ops | M2 | `docs/subsystems/m3-multimodal.md` *(JIT)* | — |
+| `[x]` | **M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine** | `Mod 5` 6-state async/Poller/customer webhooks/S3-R2 signed media/Goja sandbox + host primitives/core plugins/`cmd/adapter-cli` + `Mod 6` keyword & external moderation engine + `Mod 7` live `/docs`, `/llms.txt`, `/openapi.json`, read-only `/mcp` + `Mod 0` S3 backup ops | M2 | [subsystems/m3-multimodal.md](subsystems/m3-multimodal.md) | `work/m3-multimodal` |
 | `[ ]` | **M4 · Open-Source Distribution & Lossless Migration** | `Mod 8` New API migration CLI + cross-platform `CGO_ENABLED=0` static binaries/signed Docker releases + commercial white-label license + nightly `LESSONS.md` distillation CI | M3 | `docs/subsystems/m4-distribution.md` *(JIT)* | — |
 
 ---
@@ -51,7 +51,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 - **Pass Gate**: Negative-margin routes are blocked at config and runtime unless `allow_lossy_failover` is explicitly audited; upstream pricing `5×` jumps trip guard; subscription limits are enforced atomically and wallet fallback requires consent; `paymux` signed webhook replays are strictly idempotent; all 4 flagship views run on live APIs with Playwright 3-viewport and zero white-label leaks green.
 - **Non-Goals**: No multimodal async jobs/poller, no Goja plugin runtime, no New API migration CLI.
 
-### `[ ]` M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine
+### `[x]` M3 · Multimodal 6-State Async, Goja Ecosystem & Guardrails Engine
 - **Scope**:
   - `Mod 5`: 6-state async engine, Poller, signed customer Webhooks, S3/R2 SigV4 white-label short-lived signed streaming media custody, Goja sandbox (5 pure hooks) + Go host primitives (`http` via `egress`, `crypto.jwt/hmac`, `media.stage`), first wave of core multimodal plugins, and build-time `cmd/adapter-cli`.
   - `Mod 6`: Keyword + external moderation engines with `off`/`shadow`/`enforce` and `fail_open`/`fail_closed` policies.
