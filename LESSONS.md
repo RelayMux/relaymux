@@ -45,3 +45,9 @@ This file records rework causes, subtle regressions, and verification gaps disco
   - **Root Cause**: The `StatusClientError` branch copied the raw upstream payload to the client.
   - **Structural Fix**: Re-envelope as `upstream_invalid_request` with `sanitizeUpstreamError` (model restore, host replace, credential scrub, 500-char cap); locked by `TestUpstreamClientErrorIsReEnvelopedWithoutLeaks`.
   - **Occurrences**: 1
+
+- **Reported zero usage was overwritten by an estimate**
+  - **Symptom**: With 5,000 cache-write tokens and zero ordinary input, a test wallet paid 15,020 micro instead of 10,020. A fully reported zero debited 5,000 micro.
+  - **Root Cause**: One flag described the entire usage block. Sparse frames lost zero values and fallback counted cached input again.
+  - **Structural Fix**: Merge fields by presence, normalize cumulative totals and estimate only missing counters. `TestMessagesReportedZeroSettlement` checks both the wallet and usage record.
+  - **Occurrences**: 1

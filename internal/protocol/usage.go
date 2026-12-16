@@ -1,0 +1,148 @@
+package protocol
+
+import (
+	"encoding/json"
+	"math"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/ledger"
+)
+
+// Usage exposes disjoint billable quantities. Keep the original totals until the
+// last frame because a provider can send the breakdown separately.
+type Usage struct {
+	InputTokens, OutputTokens                            int64
+	CachedInputTokens, CacheWriteTokens, ReasoningTokens int64
+	Observed                                             bool
+	EstimatedInput, EstimatedOutput, EstimatedReasoning  bool
+	raw                                                  usageCounts
+}
+
+type count struct {
+	value   int64
+	present bool
+}
+
+type usageCounts struct {
+	proto                                     domain.ProtocolType
+	input, output, cached, written, reasoning count
+}
+
+func tokenCount(v any) count {
+	var n int64
+	switch x := v.(type) {
+	case float64:
+		if x < 0 || x >= 1<<63 || x != math.Trunc(x) {
+			return count{}
+		}
+		n = int64(x)
+	case int:
+		n = int64(x)
+	case int64:
+		n = x
+	case json.Number:
+		var err error
+		if n, err = x.Int64(); err != nil {
+			return count{}
+		}
+	default:
+		return count{}
+	}
+	if n < 0 {
+		return count{}
+	}
+	return count{value: n, present: true}
+}
+
+func (c *count) overlay(next count) {
+	if next.present {
+		*c = next
+	}
+}
+
+// Merge applies cumulative counters. Omitted fields keep their prior values,
+// including a previously reported zero.
+func (u *Usage) Merge(next Usage) {
+	if !next.Observed {
+		return
+	}
+	r := &u.raw
+	r.proto = next.raw.proto
+	r.input.overlay(next.raw.input)
+	r.output.overlay(next.raw.output)
+	r.cached.overlay(next.raw.cached)
+	r.written.overlay(next.raw.written)
+	r.reasoning.overlay(next.raw.reasoning)
+	*u = r.normalized()
+}
+
+func (r usageCounts) normalized() Usage {
+	u := Usage{raw: r, Observed: r.input.present || r.output.present || r.cached.present || r.written.present || r.reasoning.present,
+		InputTokens: r.input.value, OutputTokens: r.output.value, CachedInputTokens: r.cached.value,
+		CacheWriteTokens: r.written.value, ReasoningTokens: r.reasoning.value}
+	// Anthropic reports new input separately from cache reads and writes.
+	if r.proto != domain.ProtocolAnthropic {
+		u.InputTokens = max(0, u.InputTokens-u.CachedInputTokens)
+	}
+	if r.proto == domain.ProtocolOpenAIChat || r.proto == domain.ProtocolOpenAIResponses {
+		u.OutputTokens = max(0, u.OutputTokens-u.ReasoningTokens)
+	}
+	return u
+}
+
+func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
+	r := usageCounts{proto: proto}
+	fields, _ := obj["usage"].(map[string]any)
+	switch proto {
+	case domain.ProtocolOpenAIChat, domain.ProtocolOpenAIResponses:
+		input, output := "prompt_tokens", "completion_tokens"
+		if proto == domain.ProtocolOpenAIResponses {
+			input, output = "input_tokens", "output_tokens"
+			if fields == nil {
+				response, _ := obj["response"].(map[string]any)
+				fields, _ = response["usage"].(map[string]any)
+			}
+		}
+		inDetails, _ := fields[input+"_details"].(map[string]any)
+		outDetails, _ := fields[output+"_details"].(map[string]any)
+		r.input = tokenCount(fields[input])
+		r.output = tokenCount(fields[output])
+		r.cached = tokenCount(inDetails["cached_tokens"])
+		r.reasoning = tokenCount(outDetails["reasoning_tokens"])
+	case domain.ProtocolAnthropic:
+		if fields == nil {
+			msg, _ := obj["message"].(map[string]any)
+			fields, _ = msg["usage"].(map[string]any)
+		}
+		r.input = tokenCount(fields["input_tokens"])
+		r.output = tokenCount(fields["output_tokens"])
+		r.cached = tokenCount(fields["cache_read_input_tokens"])
+		r.written = tokenCount(fields["cache_creation_input_tokens"])
+	case domain.ProtocolGemini:
+		fields, _ = obj["usageMetadata"].(map[string]any)
+		r.input = tokenCount(fields["promptTokenCount"])
+		r.output = tokenCount(fields["candidatesTokenCount"])
+		r.cached = tokenCount(fields["cachedContentTokenCount"])
+		r.reasoning = tokenCount(fields["thoughtsTokenCount"])
+	}
+	return r.normalized()
+}
+
+// FinalizeUsage estimates only missing counters. OpenAI and Anthropic output
+// totals already cover thinking. Gemini reports thoughts separately.
+func FinalizeUsage(u Usage, estimatedInput int64, emittedText, emittedThinking, emittedToolArgs string) Usage {
+	if !u.raw.input.present {
+		remaining := max(0, estimatedInput-u.CachedInputTokens)
+		u.InputTokens = max(0, remaining-u.CacheWriteTokens)
+		u.EstimatedInput = true
+	}
+	if !u.raw.output.present && (emittedText != "" || emittedToolArgs != "") {
+		u.OutputTokens = ledger.EstimateTextTokens(emittedText + emittedToolArgs)
+		u.EstimatedOutput = true
+	}
+	if !u.raw.reasoning.present && (!u.raw.output.present || u.raw.proto == domain.ProtocolGemini) && emittedThinking != "" {
+		u.ReasoningTokens = ledger.EstimateTextTokens(emittedThinking)
+		u.EstimatedReasoning = true
+	}
+	return u
+}

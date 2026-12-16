@@ -1,43 +1,6 @@
 package protocol
 
-import (
-	"github.com/RelayMux/relaymux/internal/domain"
-	"github.com/RelayMux/relaymux/internal/ledger"
-)
-
-// Usage stores normalized, non-overlapping billable token counts across all 4 protocols.
-// Invariant: InputTokens excludes CachedInputTokens; OutputTokens excludes ReasoningTokens.
-type Usage struct {
-	InputTokens       int64
-	OutputTokens      int64
-	CachedInputTokens int64
-	CacheWriteTokens  int64
-	ReasoningTokens   int64
-	Observed          bool
-}
-
-// Merge overlays non-zero fields from newer SSE frames (required for Anthropic message_start + message_delta).
-func (u *Usage) Merge(other Usage) {
-	if !other.Observed {
-		return
-	}
-	u.Observed = true
-	if other.InputTokens > 0 {
-		u.InputTokens = other.InputTokens
-	}
-	if other.OutputTokens > 0 {
-		u.OutputTokens = other.OutputTokens
-	}
-	if other.CachedInputTokens > 0 {
-		u.CachedInputTokens = other.CachedInputTokens
-	}
-	if other.CacheWriteTokens > 0 {
-		u.CacheWriteTokens = other.CacheWriteTokens
-	}
-	if other.ReasoningTokens > 0 {
-		u.ReasoningTokens = other.ReasoningTokens
-	}
-}
+import "github.com/RelayMux/relaymux/internal/domain"
 
 // CanonicalPart represents a single content block inside a message.
 type CanonicalPart struct {
@@ -122,20 +85,4 @@ type CanonicalEvent struct {
 	ToolArgs   string
 	StopReason string
 	Usage      Usage
-}
-
-// FinalizeUsage reconciles observed upstream usage against deterministic emitted output fallback
-// (covering missing trailing usage frames and mid-stream client disconnects).
-func FinalizeUsage(observed Usage, estimatedInput int64, emittedText, emittedThinking, emittedToolArgs string) Usage {
-	out := observed
-	if !out.Observed || (out.InputTokens == 0 && out.CachedInputTokens == 0 && estimatedInput > 0) {
-		out.InputTokens = estimatedInput
-	}
-	if !out.Observed || (out.OutputTokens == 0 && (emittedText != "" || emittedToolArgs != "")) {
-		out.OutputTokens = ledger.EstimateTextTokens(emittedText + emittedToolArgs)
-	}
-	if (!out.Observed || out.ReasoningTokens == 0) && emittedThinking != "" {
-		out.ReasoningTokens = ledger.EstimateTextTokens(emittedThinking)
-	}
-	return out
 }
