@@ -21,6 +21,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/ratelimit"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
+	"github.com/RelayMux/relaymux/internal/subscription"
 )
 
 // Store defines the minimal persistence contract needed by the HTTP edge in M0.
@@ -55,21 +56,22 @@ func WithHoldConfig(cfg ledger.HoldConfig) Option {
 // Server serves health probes, public brand metadata, AI discovery endpoints,
 // the embedded React SPA, the 4-protocol LLM data plane, and minimal M1 admin CRUD.
 type Server struct {
-	store       Store
-	fullStore   *store.Store
-	egress      *egress.Pool
-	auth        *auth.Service
-	ratelimit   *ratelimit.Enforcer
-	catalog     *catalog.Service
-	router      *router.Router
-	ledger      *ledger.Service
-	fx          *pricing.FXService
-	pricingsync *pricingsync.Service
-	webFS       fs.FS
-	indexHTML   []byte
-	version     string
-	logger      *slog.Logger
-	mux         *http.ServeMux
+	store        Store
+	fullStore    *store.Store
+	egress       *egress.Pool
+	auth         *auth.Service
+	ratelimit    *ratelimit.Enforcer
+	catalog      *catalog.Service
+	router       *router.Router
+	ledger       *ledger.Service
+	fx           *pricing.FXService
+	pricingsync  *pricingsync.Service
+	subscription *subscription.Service
+	webFS        fs.FS
+	indexHTML    []byte
+	version      string
+	logger       *slog.Logger
+	mux          *http.ServeMux
 }
 
 // NewServer constructs the HTTP handler, wiring M1 subsystems automatically when backed by *store.Store.
@@ -114,6 +116,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.egress = pool
 		s.fx = pricing.NewFXService(full, pool, logger)
 		s.pricingsync = pricingsync.NewService(full, pool)
+		s.subscription = subscription.NewService(full)
 		s.auth = auth.NewService(full)
 		s.ratelimit = ratelimit.NewEnforcer()
 		s.catalog = catalog.NewService(full, pool)

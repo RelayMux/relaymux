@@ -19,10 +19,20 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("GET /api/v1/admin/analytics/margin", s.requireAdmin(s.handleAdminMarginAnalytics))
 	s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/pricing-sync/preview", s.requireAdmin(s.handleAdminPricingSyncPreview))
 	s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/pricing-sync/apply", s.requireAdmin(s.handleAdminPricingSyncApply))
+	s.mux.HandleFunc("GET /api/v1/admin/plans", s.requireAdmin(s.handleAdminListPlans))
+	s.mux.HandleFunc("POST /api/v1/admin/plans", s.requireAdmin(s.handleAdminCreatePlan))
+	s.mux.HandleFunc("PUT /api/v1/admin/plans/{id}", s.requireAdmin(s.handleAdminUpdatePlan))
+	s.mux.HandleFunc("POST /api/v1/admin/users/{id}/subscriptions", s.requireAdmin(s.handleAdminGrantSubscription))
+	s.mux.HandleFunc("POST /api/v1/admin/redeem-batches", s.requireAdmin(s.handleAdminCreateRedeemBatch))
+	s.mux.HandleFunc("GET /api/v1/admin/redeem-batches", s.requireAdmin(s.handleAdminListRedeemBatches))
+	s.mux.HandleFunc("POST /api/v1/admin/redeem-batches/{id}/revoke", s.requireAdmin(s.handleAdminRevokeRedeemBatch))
 	s.mux.HandleFunc("GET /api/v1/admin/settings", s.requireAdmin(s.handleCommerceSettings))
 	s.mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdmin(s.handleCommerceSettings))
 	s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.requireAdmin(s.handleAuditLogs))
 	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
+
+	s.mux.HandleFunc("PUT /api/v1/portal/subscription/wallet-opt-in", s.requirePortal(s.handlePortalWalletOptIn))
+	s.mux.HandleFunc("POST /api/v1/portal/redeem", s.requirePortal(s.handlePortalRedeem))
 }
 
 func (s *Server) RunCommerceWorkers(ctx context.Context) {

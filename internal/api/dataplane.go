@@ -206,7 +206,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
-	if _, err := s.ledger.Hold(r.Context(), store.HoldRequest{
+	holdRec, err := s.ledger.Hold(r.Context(), store.HoldRequest{
 		RequestID:      reqID,
 		UserID:         ac.User.ID,
 		APIKeyID:       ac.Key.ID,
@@ -215,9 +215,14 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		HoldMicro:      holdMicro,
 		RetailSnapshot: string(snapshot),
 		RetailRevision: model.RetailRevision,
-	}); err != nil {
+	})
+	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return
+	}
+	w.Header().Set("X-RelayMux-Funding-Source", holdRec.FundingSource)
+	if holdRec.WalletFallbackNotice {
+		w.Header().Set("X-RelayMux-Billing-Notice", "subscription_overage_wallet")
 	}
 
 	// 7. Failover dispatch across ordered candidates.

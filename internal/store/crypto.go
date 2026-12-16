@@ -136,6 +136,7 @@ func parseTimeString(s string) time.Time {
 		"2006-01-02 15:04:05.999999999-07:00",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02 15:04:05",
+		time.DateOnly,
 	} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t.UTC()
@@ -161,6 +162,17 @@ func unmarshalStringSlice(raw string, fallback []string) []string {
 		cp := make([]string, len(fallback))
 		copy(cp, fallback)
 		return cp
+	}
+	return out
+}
+
+func unmarshalStrictStringSlice(raw string) []string {
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return []string{}
+	}
+	if out == nil {
+		return []string{}
 	}
 	return out
 }

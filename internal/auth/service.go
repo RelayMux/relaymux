@@ -140,6 +140,17 @@ func (s *Service) AuthenticateSession(ctx context.Context, rawToken string) (dom
 	return u, sess, nil
 }
 
+// CreateAPIKeyInput specifies optional limits and spending cap for a new virtual API key.
+type CreateAPIKeyInput struct {
+	UserID         string
+	Name           string
+	AllowedModels  []string
+	RPMLimit       *int
+	MaxConcurrency *int
+	BudgetMicro    *int64
+	ExpiresAt      *time.Time
+}
+
 // CreateAPIKey mints a new virtual key (sk-rm-...) and persists only its SHA-256 hash.
 func (s *Service) CreateAPIKey(
 	ctx context.Context,
@@ -148,20 +159,33 @@ func (s *Service) CreateAPIKey(
 	rpmLimit, maxConcurrency *int,
 	expiresAt *time.Time,
 ) (domain.APIKey, string, error) {
+	return s.CreateAPIKeyWithOptions(ctx, CreateAPIKeyInput{
+		UserID:         userID,
+		Name:           name,
+		AllowedModels:  allowedModels,
+		RPMLimit:       rpmLimit,
+		MaxConcurrency: maxConcurrency,
+		ExpiresAt:      expiresAt,
+	})
+}
+
+// CreateAPIKeyWithOptions mints a virtual key including an optional micro-credit budget cap.
+func (s *Service) CreateAPIKeyWithOptions(ctx context.Context, in CreateAPIKeyInput) (domain.APIKey, string, error) {
 	rawKey, prefix, hash, err := GenerateAPIKey()
 	if err != nil {
 		return domain.APIKey{}, "", err
 	}
 	rec, err := s.store.CreateAPIKey(ctx, domain.APIKey{
-		UserID:         userID,
-		Name:           name,
+		UserID:         in.UserID,
+		Name:           in.Name,
 		KeyPrefix:      prefix,
 		KeyHash:        hash,
-		AllowedModels:  allowedModels,
-		RPMLimit:       rpmLimit,
-		MaxConcurrency: maxConcurrency,
+		AllowedModels:  in.AllowedModels,
+		RPMLimit:       in.RPMLimit,
+		MaxConcurrency: in.MaxConcurrency,
+		BudgetMicro:    in.BudgetMicro,
 		Status:         "active",
-		ExpiresAt:      expiresAt,
+		ExpiresAt:      in.ExpiresAt,
 	})
 	if err != nil {
 		return domain.APIKey{}, "", err

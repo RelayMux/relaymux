@@ -350,6 +350,9 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	if strings.TrimSpace(k.UserID) == "" || strings.TrimSpace(k.KeyHash) == "" || strings.TrimSpace(k.KeyPrefix) == "" {
 		return domain.APIKey{}, fmt.Errorf("%w: user_id, key_prefix, and key_hash are required", domain.ErrInvalidConfig)
 	}
+	if k.BudgetMicro != nil && *k.BudgetMicro < 0 {
+		return domain.APIKey{}, fmt.Errorf("%w: budget_micro cannot be negative", domain.ErrInvalidConfig)
+	}
 	if k.ID == "" {
 		k.ID = newID("key")
 	}
@@ -359,19 +362,27 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	now := time.Now().UTC()
 	allowedJSON := marshalStringSlice(k.AllowedModels, []string{"*"})
 	q := s.rebind(`
-		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, status, expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
 	`)
 	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, allowedJSON,
-		k.RPMLimit, k.MaxConcurrency, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
+		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.APIKey{}, classifyDBErr(err)
 	}
 	return s.GetAPIKeyByHash(ctx, k.KeyHash)
 }
 
+func (s *Store) GetAPIKeyByID(ctx context.Context, id string) (domain.APIKey, error) {
+	q := s.rebind(`
+		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
+		FROM api_keys WHERE id = ?
+	`)
+	return scanAPIKey(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+}
+
 func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (domain.APIKey, error) {
 	q := s.rebind(`
-		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, status, expires_at, last_used_at, created_at, updated_at
+		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
 		FROM api_keys WHERE key_hash = ?
 	`)
 	return scanAPIKey(s.db.QueryRowContext(ctx, q, keyHash))
@@ -383,10 +394,10 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey
 		err  error
 	)
 	if strings.TrimSpace(userID) != "" {
-		q := s.rebind(`SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, status, expires_at, last_used_at, created_at, updated_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`)
+		q := s.rebind(`SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`)
 		rows, err = s.db.QueryContext(ctx, q, strings.TrimSpace(userID))
 	} else {
-		rows, err = s.db.QueryContext(ctx, `SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, status, expires_at, last_used_at, created_at, updated_at FROM api_keys ORDER BY created_at DESC`)
+		rows, err = s.db.QueryContext(ctx, `SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at FROM api_keys ORDER BY created_at DESC`)
 	}
 	if err != nil {
 		return nil, err
@@ -401,6 +412,27 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) UpdateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKey, error) {
+	if k.BudgetMicro != nil && *k.BudgetMicro < 0 {
+		return domain.APIKey{}, fmt.Errorf("%w: budget_micro cannot be negative", domain.ErrInvalidConfig)
+	}
+	now := time.Now().UTC()
+	q := s.rebind(`
+		UPDATE api_keys
+		SET name = ?, allowed_models_json = ?, rpm_limit = ?, max_concurrency = ?, budget_micro = ?, expires_at = ?, updated_at = ?
+		WHERE id = ? AND user_id = ? AND status = 'active'
+	`)
+	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(k.Name), marshalStringSlice(k.AllowedModels, []string{"*"}),
+		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), strings.TrimSpace(k.ID), strings.TrimSpace(k.UserID))
+	if err != nil {
+		return domain.APIKey{}, classifyDBErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.APIKey{}, domain.ErrNotFound
+	}
+	return s.GetAPIKeyByID(ctx, k.ID)
 }
 
 func (s *Store) RevokeAPIKey(ctx context.Context, id string) error {
@@ -427,10 +459,11 @@ func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
 		k           domain.APIKey
 		allowedJSON string
 		rpm, conc   sql.NullInt64
+		budget      sql.NullInt64
 		ea, lu      any
 		ca, ua      any
 	)
-	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &allowedJSON, &rpm, &conc, &k.Status, &ea, &lu, &ca, &ua)
+	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &allowedJSON, &rpm, &conc, &budget, &k.HeldMicro, &k.SpentMicro, &k.Status, &ea, &lu, &ca, &ua)
 	if err == sql.ErrNoRows {
 		return domain.APIKey{}, domain.ErrNotFound
 	}
@@ -445,6 +478,10 @@ func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
 	if conc.Valid {
 		v := int(conc.Int64)
 		k.MaxConcurrency = &v
+	}
+	if budget.Valid {
+		v := budget.Int64
+		k.BudgetMicro = &v
 	}
 	k.ExpiresAt = parseNullableSQLTime(ea)
 	k.LastUsedAt = parseNullableSQLTime(lu)

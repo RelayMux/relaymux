@@ -144,6 +144,9 @@ type APIKey struct {
 	AllowedModels  []string   `json:"allowed_models"`
 	RPMLimit       *int       `json:"rpm_limit"`
 	MaxConcurrency *int       `json:"max_concurrency"`
+	BudgetMicro    *int64     `json:"budget_micro"`
+	HeldMicro      int64      `json:"held_micro"`
+	SpentMicro     int64      `json:"spent_micro"`
 	Status         string     `json:"status"`
 	ExpiresAt      *time.Time `json:"expires_at"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
@@ -218,16 +221,21 @@ type RouteWithProvider struct {
 }
 
 type Hold struct {
-	RequestID    string    `json:"request_id"`
-	UserID       string    `json:"user_id"`
-	APIKeyID     string    `json:"api_key_id"`
-	ModelID      string    `json:"model_id"`
-	Endpoint     string    `json:"endpoint"`
-	HoldMicro    int64     `json:"hold_micro"`
-	SettledMicro int64     `json:"settled_micro"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	RequestID            string    `json:"request_id"`
+	UserID               string    `json:"user_id"`
+	APIKeyID             string    `json:"api_key_id"`
+	ModelID              string    `json:"model_id"`
+	Endpoint             string    `json:"endpoint"`
+	FundingSource        string    `json:"funding_source"`
+	UserSubscriptionID   *string   `json:"user_subscription_id,omitempty"`
+	Window5hID           *string   `json:"window_5h_id,omitempty"`
+	Window7dID           *string   `json:"window_7d_id,omitempty"`
+	WalletFallbackNotice bool      `json:"-"`
+	HoldMicro            int64     `json:"hold_micro"`
+	SettledMicro         int64     `json:"settled_micro"`
+	Status               string    `json:"status"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 type LedgerEntry struct {
@@ -267,6 +275,10 @@ type UsageRecord struct {
 	CacheWriteTokens  int64           `json:"cache_write_tokens"`
 	ReasoningTokens   int64           `json:"reasoning_tokens"`
 	ChargeMicro       int64           `json:"charge_micro"`
+	FundingSource     string          `json:"funding_source,omitempty"`
+	WalletDebitMicro  int64           `json:"wallet_debit_micro"`
+	DebtMicro         int64           `json:"debt_micro"`
+	AllowanceMicro    int64           `json:"allowance_micro"`
 	LineItems         json.RawMessage `json:"line_items,omitempty"`
 	EstimatedFields   []string        `json:"estimated_fields,omitempty"`
 	TTFTMs            int             `json:"ttft_ms"`

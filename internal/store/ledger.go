@@ -19,6 +19,8 @@ type HoldRequest struct {
 	HoldMicro      int64
 	RetailSnapshot string
 	RetailRevision int64
+	ForceWallet    bool
+	Now            time.Time
 }
 
 type SettleResult struct {
@@ -52,13 +54,14 @@ func (s *Store) GetUserDebt(ctx context.Context, userID string) (int64, error) {
 }
 
 func (s *Store) GetHold(ctx context.Context, requestID string) (domain.Hold, error) {
-	q := s.rebind(`SELECT request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro, status, created_at, updated_at FROM holds WHERE request_id = ?`)
+	q := s.rebind(`SELECT request_id, user_id, api_key_id, model_id, endpoint, funding_source, user_subscription_id, window_5h_id, window_7d_id, hold_micro, settled_micro, status, created_at, updated_at FROM holds WHERE request_id = ?`)
 	var (
-		h      domain.Hold
-		ca, ua any
+		h           domain.Hold
+		sub, w5, w7 sql.NullString
+		ca, ua      any
 	)
 	err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(requestID)).Scan(
-		&h.RequestID, &h.UserID, &h.APIKeyID, &h.ModelID, &h.Endpoint, &h.HoldMicro, &h.SettledMicro, &h.Status, &ca, &ua,
+		&h.RequestID, &h.UserID, &h.APIKeyID, &h.ModelID, &h.Endpoint, &h.FundingSource, &sub, &w5, &w7, &h.HoldMicro, &h.SettledMicro, &h.Status, &ca, &ua,
 	)
 	if err == sql.ErrNoRows {
 		return domain.Hold{}, domain.ErrNotFound
@@ -66,22 +69,56 @@ func (s *Store) GetHold(ctx context.Context, requestID string) (domain.Hold, err
 	if err != nil {
 		return domain.Hold{}, err
 	}
+	if sub.Valid {
+		v := sub.String
+		h.UserSubscriptionID = &v
+	}
+	if w5.Valid {
+		v := w5.String
+		h.Window5hID = &v
+	}
+	if w7.Valid {
+		v := w7.String
+		h.Window7dID = &v
+	}
 	h.CreatedAt = parseSQLTime(ca)
 	h.UpdatedAt = parseSQLTime(ua)
 	return h, nil
 }
 
-// HoldBalance atomically reserves balance_micro into held_micro via SQL CAS and blocks users with debt.
+// HoldBalance atomically reserves funds against either an active subscription's anchored windows
+// or the user's wallet balance, enforcing optional API key budget caps across both funding sources.
 func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, error) {
 	if req.RequestID == "" || req.UserID == "" || req.APIKeyID == "" || req.HoldMicro < 0 {
 		return domain.Hold{}, fmt.Errorf("%w: invalid hold parameters", domain.ErrInvalidConfig)
 	}
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	nowVal := s.nowParam(now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Hold{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if err := s.reserveKeyBudgetTx(ctx, tx, req.APIKeyID, req.HoldMicro, nowVal); err != nil {
+		return domain.Hold{}, err
+	}
+
+	subHold, usedSub, walletFallback, err := s.tryHoldSubscriptionTx(ctx, tx, req, now)
+	if err != nil {
+		return domain.Hold{}, err
+	}
+	if usedSub {
+		if err := tx.Commit(); err != nil {
+			return domain.Hold{}, err
+		}
+		return subHold, nil
+	}
 
 	var debt int64
 	err = tx.QueryRowContext(ctx, s.rebind(`SELECT debt_micro FROM user_debts WHERE user_id = ?`), req.UserID).Scan(&debt)
@@ -91,9 +128,6 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 	if debt > 0 {
 		return domain.Hold{}, domain.ErrOutstandingDebt
 	}
-
-	now := time.Now().UTC()
-	nowVal := s.nowParam(now)
 
 	res, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE users
@@ -128,8 +162,8 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 	}
 
 	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO holds (request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro, status, created_at, updated_at,retail_snapshot_json,retail_revision)
-		VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?,?,?)
+		INSERT INTO holds (request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro, status, created_at, updated_at, funding_source, retail_snapshot_json, retail_revision)
+		VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'wallet', ?, ?)
 	`), req.RequestID, req.UserID, req.APIKeyID, req.ModelID, req.Endpoint, req.HoldMicro, nowVal, nowVal, req.RetailSnapshot, req.RetailRevision); err != nil {
 		return domain.Hold{}, classifyDBErr(err)
 	}
@@ -146,15 +180,17 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 		return domain.Hold{}, err
 	}
 	return domain.Hold{
-		RequestID: req.RequestID,
-		UserID:    req.UserID,
-		APIKeyID:  req.APIKeyID,
-		ModelID:   req.ModelID,
-		Endpoint:  req.Endpoint,
-		HoldMicro: req.HoldMicro,
-		Status:    "held",
-		CreatedAt: now,
-		UpdatedAt: now,
+		RequestID:            req.RequestID,
+		UserID:               req.UserID,
+		APIKeyID:             req.APIKeyID,
+		ModelID:              req.ModelID,
+		Endpoint:             req.Endpoint,
+		FundingSource:        domain.FundingWallet,
+		WalletFallbackNotice: walletFallback,
+		HoldMicro:            req.HoldMicro,
+		Status:               "held",
+		CreatedAt:            now,
+		UpdatedAt:            now,
 	}, nil
 }
 
@@ -174,12 +210,13 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		userID, apiKeyID, modelID, status string
-		holdMicro                         int64
+		userID, apiKeyID, modelID, status, fundingSource string
+		w5ID, w7ID                                       sql.NullString
+		holdMicro                                        int64
 	)
 	err = tx.QueryRowContext(ctx, s.rebind(`
-		SELECT user_id, api_key_id, model_id, hold_micro, status FROM holds WHERE request_id = ?
-	`), requestID).Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status)
+		SELECT user_id, api_key_id, model_id, hold_micro, status, funding_source, window_5h_id, window_7d_id FROM holds WHERE request_id = ?
+	`), requestID).Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status, &fundingSource, &w5ID, &w7ID)
 	if err == sql.ErrNoRows {
 		return SettleResult{}, domain.ErrNotFound
 	}
@@ -203,6 +240,29 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 		return SettleResult{}, err
 	} else if n == 0 {
 		return SettleResult{AlreadyFinalized: true}, nil
+	}
+
+	if err := s.settleKeyBudgetTx(ctx, tx, apiKeyID, holdMicro, actualMicro, nowVal); err != nil {
+		return SettleResult{}, err
+	}
+
+	if fundingSource == domain.FundingSubscription {
+		if err := s.settleSubscriptionWindowsTx(ctx, tx, w5ID, w7ID, holdMicro, actualMicro); err != nil {
+			return SettleResult{}, err
+		}
+		if pending != nil {
+			rec := pending.Record
+			if rec.UserID != userID || rec.APIKeyID != apiKeyID || rec.ModelID != modelID {
+				return SettleResult{}, domain.ErrConflict
+			}
+			if err := s.insertUsage(ctx, tx, *pending, domain.FundingSubscription, 0, 0, actualMicro); err != nil {
+				return SettleResult{}, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return SettleResult{}, err
+		}
+		return SettleResult{}, nil
 	}
 
 	var curBalance int64
@@ -282,7 +342,7 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 		if rec.UserID != userID || rec.APIKeyID != apiKeyID || rec.ModelID != modelID {
 			return SettleResult{}, domain.ErrConflict
 		}
-		if err := s.insertUsage(ctx, tx, *pending, actualMicro-debtRecorded, debtRecorded); err != nil {
+		if err := s.insertUsage(ctx, tx, *pending, domain.FundingWallet, actualMicro-debtRecorded, debtRecorded, 0); err != nil {
 			return SettleResult{}, err
 		}
 	}
@@ -311,11 +371,12 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		userID, apiKeyID, modelID, status string
-		holdMicro                         int64
+		userID, apiKeyID, modelID, status, fundingSource string
+		w5ID, w7ID                                       sql.NullString
+		holdMicro                                        int64
 	)
-	err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id, api_key_id, model_id, hold_micro, status FROM holds WHERE request_id = ?`), requestID).
-		Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status)
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id, api_key_id, model_id, hold_micro, status, funding_source, window_5h_id, window_7d_id FROM holds WHERE request_id = ?`), requestID).
+		Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status, &fundingSource, &w5ID, &w7ID)
 	if err == sql.ErrNoRows {
 		return false, domain.ErrNotFound
 	}
@@ -336,6 +397,29 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 		return false, err
 	} else if n == 0 {
 		return false, nil
+	}
+
+	if err := s.releaseKeyBudgetTx(ctx, tx, apiKeyID, holdMicro, nowVal); err != nil {
+		return false, err
+	}
+
+	if fundingSource == domain.FundingSubscription {
+		if err := s.releaseSubscriptionWindowsTx(ctx, tx, w5ID, w7ID, holdMicro); err != nil {
+			return false, err
+		}
+		if pending != nil {
+			rec := pending.Record
+			if rec.UserID != userID || rec.APIKeyID != apiKeyID || rec.ModelID != modelID {
+				return false, domain.ErrConflict
+			}
+			if err := s.insertUsage(ctx, tx, *pending, domain.FundingSubscription, 0, 0, 0); err != nil {
+				return false, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 
 	if _, err := tx.ExecContext(ctx, s.rebind(`
@@ -365,7 +449,7 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 		if rec.UserID != userID || rec.APIKeyID != apiKeyID || rec.ModelID != modelID {
 			return false, domain.ErrConflict
 		}
-		if err := s.insertUsage(ctx, tx, *pending, 0, 0); err != nil {
+		if err := s.insertUsage(ctx, tx, *pending, domain.FundingWallet, 0, 0, 0); err != nil {
 			return false, err
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
@@ -121,14 +122,36 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, blocked.Status, blocked.Code, blocked.Message, reqID)
 		return
 	}
+	var quotaErr *domain.QuotaExceededError
+	if errors.As(err, &quotaErr) {
+		if wait := int(time.Until(quotaErr.ResetsAt).Seconds()); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(wait))
+		}
+		w.Header().Set("X-RelayMux-Limiting-Window", quotaErr.LimitingWindow)
+		w.Header().Set("X-RelayMux-Window-Reset", quotaErr.ResetsAt.UTC().Format(time.RFC3339))
+		writeProtocolError(w, proto, http.StatusTooManyRequests, "subscription_quota_exceeded", quotaErr.Error(), reqID)
+		return
+	}
 
 	switch {
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeProtocolError(w, proto, http.StatusUnauthorized, "invalid_api_key", "invalid or missing API key", reqID)
+	case errors.Is(err, domain.ErrWebhookSignature):
+		writeProtocolError(w, proto, http.StatusUnauthorized, "webhook_signature_invalid", "invalid or expired webhook signature", reqID)
 	case errors.Is(err, domain.ErrOutstandingDebt):
 		writeProtocolError(w, proto, http.StatusPaymentRequired, "outstanding_debt", "account has unpaid balance debt; please top up to resume", reqID)
 	case errors.Is(err, domain.ErrInsufficientBalance):
 		writeProtocolError(w, proto, http.StatusPaymentRequired, "insufficient_balance", "insufficient account balance", reqID)
+	case errors.Is(err, domain.ErrKeyBudgetExceeded):
+		writeProtocolError(w, proto, http.StatusPaymentRequired, "api_key_budget_exceeded", "API key spending cap exceeded", reqID)
+	case errors.Is(err, domain.ErrInvalidRedeemCode):
+		writeProtocolError(w, proto, http.StatusBadRequest, "invalid_redeem_code", "invalid, expired, or already redeemed code", reqID)
+	case errors.Is(err, domain.ErrRedeemRateLimited):
+		writeProtocolError(w, proto, http.StatusTooManyRequests, "redeem_rate_limited", "too many redemption attempts; please retry later", reqID)
+	case errors.Is(err, domain.ErrContentBlocked):
+		writeProtocolError(w, proto, http.StatusBadRequest, "content_blocked", "request or response blocked by content guardrails", reqID)
+	case errors.Is(err, domain.ErrOrderAmountMismatch):
+		writeProtocolError(w, proto, http.StatusConflict, "order_amount_mismatch", "webhook payment amount or currency does not match order", reqID)
 	case errors.Is(err, domain.ErrAccountDisabled):
 		writeProtocolError(w, proto, http.StatusForbidden, "account_disabled", "account is disabled", reqID)
 	case errors.Is(err, domain.ErrForbidden):

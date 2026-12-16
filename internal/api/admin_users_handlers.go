@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
@@ -143,13 +144,22 @@ func (s *Server) handleAdminCreateKey(w http.ResponseWriter, r *http.Request) {
 		AllowedModels  []string   `json:"allowed_models"`
 		RPMLimit       *int       `json:"rpm_limit"`
 		MaxConcurrency *int       `json:"max_concurrency"`
+		BudgetMicro    *int64     `json:"budget_micro"`
 		ExpiresAt      *time.Time `json:"expires_at"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid api key payload", "")
 		return
 	}
-	rec, rawSecret, err := s.auth.CreateAPIKey(r.Context(), body.UserID, body.Name, body.AllowedModels, body.RPMLimit, body.MaxConcurrency, body.ExpiresAt)
+	rec, rawSecret, err := s.auth.CreateAPIKeyWithOptions(r.Context(), auth.CreateAPIKeyInput{
+		UserID:         body.UserID,
+		Name:           body.Name,
+		AllowedModels:  body.AllowedModels,
+		RPMLimit:       body.RPMLimit,
+		MaxConcurrency: body.MaxConcurrency,
+		BudgetMicro:    body.BudgetMicro,
+		ExpiresAt:      body.ExpiresAt,
+	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
