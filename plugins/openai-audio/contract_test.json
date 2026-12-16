@@ -1,0 +1,23 @@
+{
+  "provider_base_url": "https://api.openai-audio.test/v1",
+  "provider_api_key": "sk-audio-secret",
+  "upstream_model": "gpt-4o-mini-tts",
+  "endpoint": "/v1/audio/speech",
+  "request": {
+    "input": "RelayMux unified multimodal gateway.",
+    "voice": "alloy",
+    "response_format": "mp3"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/audio/speech",
+      "status": 200,
+      "headers": { "content-type": "audio/mpeg" },
+      "body_base64": "SUQzAwAAAAAA"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "characters",
+  "test_cancel": true
+}

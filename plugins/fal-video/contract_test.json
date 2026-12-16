@@ -1,0 +1,51 @@
+{
+  "provider_base_url": "https://queue.fal-upstream.test",
+  "provider_api_key": "fal-secret-key-xyz",
+  "upstream_model": "fal-ai/kling-video/v1.6/pro/text-to-video",
+  "endpoint": "/v1/videos",
+  "request": {
+    "prompt": "Ocean waves rolling under dusk light",
+    "duration": 5,
+    "aspect_ratio": "16:9"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/fal-ai/kling-video/",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"request_id\":\"fal_req_001\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/requests/fal_req_001/status",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"status\":\"IN_PROGRESS\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/requests/fal_req_001/status",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"status\":\"COMPLETED\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/requests/fal_req_001",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"duration\":5,\"video\":{\"url\":\"https://queue.fal-upstream.test/files/clip.mp4\",\"content_type\":\"video/mp4\"}}"
+    },
+    {
+      "method": "PUT",
+      "url_contains": "/requests/fal_req_001/cancel",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"status\":\"CANCELLED\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "seconds",
+  "test_cancel": true
+}

@@ -1,0 +1,9 @@
+{
+  "id": "openai-audio",
+  "version": "1.0.0",
+  "modality": "audio",
+  "endpoints": ["/v1/audio/speech", "/v1/audio/transcriptions"],
+  "async": false,
+  "poll_interval_ms": 2000,
+  "timeout_sec": 120
+}

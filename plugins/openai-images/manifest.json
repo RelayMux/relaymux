@@ -1,0 +1,9 @@
+{
+  "id": "openai-images",
+  "version": "1.0.0",
+  "modality": "image",
+  "endpoints": ["/v1/images/generations"],
+  "async": false,
+  "poll_interval_ms": 2000,
+  "timeout_sec": 120
+}

@@ -1,0 +1,167 @@
+package pluginrt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/plugins"
+)
+
+func TestAllBuiltinFirstWavePluginsPassContract(t *testing.T) {
+	builtins, err := plugins.ListBuiltin()
+	if err != nil {
+		t.Fatalf("ListBuiltin: %v", err)
+	}
+	if len(builtins) != 4 {
+		t.Fatalf("expected 4 first-wave plugins, got %d", len(builtins))
+	}
+
+	rt := NewRuntime(egress.NewPool(egress.Options{}))
+	for _, bp := range builtins {
+		t.Run(bp.ID, func(t *testing.T) {
+			var fixture ContractFixture
+			if err := json.Unmarshal([]byte(bp.FixtureJSON), &fixture); err != nil {
+				t.Fatalf("unmarshal fixture for %s: %v", bp.ID, err)
+			}
+			report := rt.VerifyContract(context.Background(), bp.ID, bp.SourceJS, fixture)
+			if !report.Passed {
+				t.Fatalf("plugin %s failed contract verification: errors=%v checks=%v", bp.ID, report.Errors, report.Checks)
+			}
+			if report.Manifest.ID != bp.ID || report.Manifest.Modality != bp.Modality {
+				t.Fatalf("manifest mismatch: got %+v", report.Manifest)
+			}
+		})
+	}
+}
+
+func TestSandboxInfiniteLoopInterrupted(t *testing.T) {
+	rt := NewRuntime(nil, WithHookTimeout(150*time.Millisecond))
+	src := `
+		module.exports = {
+			manifest: function() {
+				while (true) {}
+			}
+		};
+	`
+	start := time.Now()
+	_, err := rt.Manifest(context.Background(), "infinite-loop", src)
+	elapsed := time.Since(start)
+	if !errors.Is(err, domain.ErrPluginError) {
+		t.Fatalf("expected ErrPluginError for infinite loop, got %v", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("interrupt took too long: %v", elapsed)
+	}
+}
+
+func TestSandboxZeroAmbientGlobalsAndNoCrossCallLeak(t *testing.T) {
+	rt := NewRuntime(nil)
+	src := `
+		var leaked = (typeof globalState !== "undefined");
+		globalState = "mutated";
+		module.exports = {
+			manifest: function() {
+				var forbidden = [
+					typeof require,
+					typeof process,
+					typeof fetch,
+					typeof setTimeout,
+					typeof XMLHttpRequest
+				];
+				for (var i = 0; i < forbidden.length; i++) {
+					if (forbidden[i] !== "undefined") {
+						throw new Error("ambient global leaked: " + i);
+					}
+				}
+				if (leaked) {
+					throw new Error("cross-call global state leaked");
+				}
+				return { id: "clean-sandbox", version: "1.0.0", modality: "image" };
+			}
+		};
+	`
+	for i := 0; i < 3; i++ {
+		m, err := rt.Manifest(context.Background(), "clean-sandbox", src)
+		if err != nil {
+			t.Fatalf("run %d failed: %v", i, err)
+		}
+		if m.ID != "clean-sandbox" {
+			t.Fatalf("unexpected manifest: %+v", m)
+		}
+	}
+}
+
+func TestSandboxHTTPBlocksSSRFAndScrubsCredentials(t *testing.T) {
+	internalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"secret":"should-not-reach"}`))
+	}))
+	defer internalSrv.Close()
+
+	// Strict default egress pool blocks loopback SSRF attempts from plugins.
+	rt := NewRuntime(egress.NewPool(egress.Options{}))
+	src := `
+		module.exports = {
+			manifest: function() { return { id: "ssrf-probe", version: "1.0.0", modality: "image" }; },
+			submit: function(ctx) {
+				var resp = host.http.request({
+					method: "GET",
+					url: ctx.provider.base_url + "/metadata",
+					headers: { "Authorization": "Bearer " + ctx.provider.api_key }
+				});
+				return { status: "completed", result: { raw: resp.body } };
+			},
+			poll: function() { return { status: "completed" }; },
+			cancel: function() { return { cancelled: true }; },
+			normalizeUsage: function() { return { images: 1 }; }
+		};
+	`
+	_, err := rt.Submit(context.Background(), "ssrf-probe", src, SubmitInput{
+		Provider: ProviderConfig{
+			BaseURL: internalSrv.URL,
+			APIKey:  "sk-super-secret-token-999",
+		},
+	}, ExecutionContext{})
+	if err == nil {
+		t.Fatal("expected SSRF attempt from plugin host.http to be blocked")
+	}
+	if strings.Contains(err.Error(), "sk-super-secret-token-999") {
+		t.Fatalf("provider secret leaked in plugin error: %v", err)
+	}
+}
+
+func TestSandboxRejectsUnstagedUpstreamMediaURL(t *testing.T) {
+	rt := NewRuntime(nil)
+	src := `
+		module.exports = {
+			manifest: function() { return { id: "leaky", version: "1.0.0", modality: "video" }; },
+			submit: function(ctx) {
+				return {
+					status: "completed",
+					result: {
+						video: { url: "https://cdn.secret-vendor.test/raw-clip.mp4" }
+					}
+				};
+			},
+			poll: function() { return { status: "completed" }; },
+			cancel: function() { return { cancelled: true }; },
+			normalizeUsage: function() { return { seconds: 5 }; }
+		};
+	`
+	_, err := rt.Submit(context.Background(), "leaky", src, SubmitInput{
+		Provider: ProviderConfig{
+			BaseURL: "https://api.secret-vendor.test",
+			APIKey:  "sk-key",
+		},
+	}, ExecutionContext{})
+	if !errors.Is(err, domain.ErrPluginError) {
+		t.Fatalf("expected ErrPluginError when plugin returns un-staged vendor URL, got %v", err)
+	}
+}

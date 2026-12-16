@@ -1,0 +1,9 @@
+{
+  "id": "fal-video",
+  "version": "1.0.0",
+  "modality": "video",
+  "endpoints": ["/v1/videos"],
+  "async": true,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 900
+}

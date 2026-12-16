@@ -20,6 +20,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/RelayMux/relaymux/internal/payment"
+	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/pricingsync"
 	"github.com/RelayMux/relaymux/internal/ratelimit"
@@ -82,6 +83,7 @@ type Server struct {
 	subscription *subscription.Service
 	payment      *payment.Service
 	media        *media.Service
+	plugins      *pluginrt.Runtime
 	guardrails   *guardrails.Evaluator
 	webFS        fs.FS
 	indexHTML    []byte
@@ -136,12 +138,14 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.subscription = subscription.NewService(full)
 		s.payment = payment.NewService(full, payment.NewPaymuxAdapter(pool))
 		s.media = media.NewService(full, pool)
+		s.plugins = pluginrt.NewRuntime(pool)
 		s.guardrails = guardrails.NewEvaluator(so.guardrailsHook, logger)
 		s.auth = auth.NewService(full)
 		s.ratelimit = ratelimit.NewEnforcer()
 		s.catalog = catalog.NewService(full, pool)
 		s.router = router.New(full)
 		s.ledger = ledger.NewService(full, so.holdConfig)
+		s.seedBuiltinPlugins(context.Background())
 	}
 	s.registerRoutes()
 	return s, nil
@@ -216,6 +220,12 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /api/v1/admin/keys", s.requireAdmin(s.handleAdminListKeys))
 		s.mux.HandleFunc("POST /api/v1/admin/keys", s.requireAdmin(s.handleAdminCreateKey))
 		s.mux.HandleFunc("DELETE /api/v1/admin/keys/{id}", s.requireAdmin(s.handleAdminRevokeKey))
+
+		s.mux.HandleFunc("GET /api/v1/admin/plugins", s.requireAdmin(s.handleAdminListPlugins))
+		s.mux.HandleFunc("POST /api/v1/admin/plugins", s.requireAdmin(s.handleAdminUpsertPlugin))
+		s.mux.HandleFunc("PUT /api/v1/admin/plugins/{id}", s.requireAdmin(s.handleAdminUpsertPlugin))
+		s.mux.HandleFunc("DELETE /api/v1/admin/plugins/{id}", s.requireAdmin(s.handleAdminDeletePlugin))
+		s.mux.HandleFunc("POST /api/v1/admin/plugins/{id}/test", s.requireAdmin(s.handleAdminTestPlugin))
 	}
 
 	s.mux.HandleFunc("/api/", s.handleAPINotFound)

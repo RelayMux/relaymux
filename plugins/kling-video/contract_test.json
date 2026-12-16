@@ -1,0 +1,29 @@
+{
+  "provider_base_url": "https://api.kling-upstream.test",
+  "provider_api_key": "kling_ak_123:kling_sk_secret_456",
+  "upstream_model": "kling-v1-6",
+  "endpoint": "/v1/videos",
+  "request": {
+    "prompt": "Cybernetic lantern floating above rain-slick pavement",
+    "duration": 10
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/videos/text2video",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"code\":0,\"data\":{\"task_id\":\"kl_task_99\"}}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/videos/text2video/kl_task_99",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"code\":0,\"data\":{\"task_status\":\"succeed\",\"task_result\":{\"videos\":[{\"url\":\"https://api.kling-upstream.test/dl/kl_task_99.mp4\",\"duration\":\"10\"}]}}}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "seconds",
+  "test_cancel": true
+}

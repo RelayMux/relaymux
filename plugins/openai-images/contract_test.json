@@ -1,0 +1,23 @@
+{
+  "provider_base_url": "https://api.openai-upstream.test/v1",
+  "provider_api_key": "sk-upstream-image-secret",
+  "upstream_model": "gpt-image-1",
+  "endpoint": "/v1/images/generations",
+  "request": {
+    "prompt": "A minimalist architectural studio in warm daylight",
+    "n": 2,
+    "size": "1024x1024"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/images/generations",
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": "{\"created\":1765800000,\"data\":[{\"url\":\"https://api.openai-upstream.test/raw/img1.png\",\"revised_prompt\":\"Studio\"},{\"b64_json\":\"iVBORw0KGgo=\"}]}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "images",
+  "test_cancel": true
+}
