@@ -1,0 +1,211 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/auth"
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/pricing"
+	"github.com/RelayMux/relaymux/internal/protocol"
+	"github.com/RelayMux/relaymux/internal/router"
+)
+
+func (s *Server) relayAndSettle(
+	w http.ResponseWriter,
+	r *http.Request,
+	resp *http.Response,
+	reqID string,
+	ac auth.AuthContext,
+	model domain.Model,
+	dispatch dispatchPrice,
+	cand router.Candidate,
+	clientProto domain.ProtocolType,
+	isStream bool,
+	estInputTokens int64,
+	startedAt time.Time,
+	grCfg domain.GuardrailsSettings,
+) {
+	var (
+		finalUsage protocol.Usage
+		ttftMs     int
+		statusCode = resp.StatusCode
+		errCode    string
+	)
+
+	w.Header().Set("X-RelayMux-Request-Id", reqID)
+
+	if isStream {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+
+		metrics, streamErr := protocol.RelayStream(
+			r.Context(),
+			w,
+			flusher,
+			resp.Body,
+			clientProto,
+			cand.Provider.ProtocolType,
+			model.ID,
+			startedAt,
+		)
+		ttftMs = metrics.TTFTMs
+		if metrics.ClientAborted || errors.Is(streamErr, context.Canceled) {
+			statusCode = 499
+			errCode = "client_aborted"
+		}
+		finalUsage = protocol.FinalizeUsage(
+			metrics.Usage,
+			estInputTokens,
+			metrics.EmittedText.String(),
+			metrics.EmittedThinking.String(),
+			metrics.EmittedToolArgs.String(),
+		)
+	} else {
+		rawResp, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInferenceBodyBytes))
+		if readErr != nil {
+			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadGateway, "upstream_read_error")
+			writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed reading upstream response", reqID)
+			return
+		}
+		var outBytes []byte
+		if cand.Provider.ProtocolType == clientProto {
+			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID)
+			outBytes = rewritten
+			var text, thinking string
+			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
+				if postErr := s.guardrails.CheckPost(r.Context(), grCfg, canon); postErr != nil {
+					s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
+					writeDomainError(w, clientProto, postErr, reqID)
+					return
+				}
+				text, thinking = emittedContent(canon)
+			}
+			finalUsage = protocol.FinalizeUsage(u, estInputTokens, text, thinking, "")
+		} else {
+			canonResp, decErr := protocol.DecodeResponse(cand.Provider.ProtocolType, rawResp)
+			if decErr != nil {
+				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadGateway, "decode_error")
+				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed decoding upstream response", reqID)
+				return
+			}
+			if postErr := s.guardrails.CheckPost(r.Context(), grCfg, canonResp); postErr != nil {
+				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
+				writeDomainError(w, clientProto, postErr, reqID)
+				return
+			}
+			text, thinking := emittedContent(canonResp)
+			finalUsage = protocol.FinalizeUsage(canonResp.Usage, estInputTokens, text, thinking, "")
+			canonResp.Usage = finalUsage
+			enc, encErr := protocol.EncodeResponse(clientProto, canonResp, model.ID)
+			if encErr != nil {
+				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusInternalServerError, "encode_error")
+				writeProtocolError(w, clientProto, http.StatusInternalServerError, "internal_error", "failed encoding client response", reqID)
+				return
+			}
+			outBytes = enc
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(outBytes)
+	}
+
+	// Settle with an independent background timeout so client disconnect never aborts billing!
+	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	quantities := pricing.TokenUsage(finalUsage.InputTokens, finalUsage.OutputTokens, finalUsage.CachedInputTokens, finalUsage.CacheWriteTokens, finalUsage.ReasoningTokens)
+	quantities[pricing.Write5m], quantities[pricing.Write1h] = finalUsage.CacheWrite5m, finalUsage.CacheWrite1h
+	quantities[pricing.Searches] = finalUsage.SearchRequests
+	quote, err := dispatch.book.RetailQuote(quantities)
+	if err != nil {
+		s.logger.Error("invalid usage for settlement", "request_id", reqID, "error", err)
+		s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, isStream, startedAt, 502, "invalid_upstream_usage")
+		return
+	}
+	lines, err := json.Marshal(quote.Lines)
+	if err != nil {
+		s.logger.Error("encode price lines", "request_id", reqID, "error", err)
+		return
+	}
+	record := domain.UsageRecord{
+		LineItems:         lines,
+		EstimatedFields:   finalUsage.EstimatedFields(),
+		RequestID:         reqID,
+		UserID:            ac.User.ID,
+		APIKeyID:          ac.Key.ID,
+		ModelID:           model.ID,
+		ProviderID:        cand.Provider.ID,
+		RouteID:           cand.Route.ID,
+		UpstreamModel:     cand.Route.UpstreamModel,
+		Protocol:          clientProto,
+		Endpoint:          r.URL.Path,
+		IsStream:          isStream,
+		InputTokens:       finalUsage.InputTokens,
+		OutputTokens:      finalUsage.OutputTokens,
+		CachedInputTokens: finalUsage.CachedInputTokens,
+		CacheWriteTokens:  finalUsage.CacheWriteTokens,
+		ReasoningTokens:   finalUsage.ReasoningTokens,
+		ChargeMicro:       quote.Total,
+		TTFTMs:            ttftMs,
+		DurationMs:        int(time.Since(startedAt).Milliseconds()),
+		StatusCode:        statusCode,
+		ErrorCode:         errCode,
+	}
+	var cost *domain.SupplierCost
+	if len(record.EstimatedFields) == 0 && errCode == "" {
+		cost, err = dispatch.actualCost(quantities)
+		if err != nil {
+			s.logger.Error("purchase requires reconciliation", "request_id", reqID, "error", err)
+		}
+	}
+	s.finishUsage(settleCtx, record, false, cost)
+}
+
+func (s *Server) releaseAndRecordFailure(
+	reqID string,
+	ac auth.AuthContext,
+	model domain.Model,
+	cand router.Candidate,
+	proto domain.ProtocolType,
+	endpoint string,
+	isStream bool,
+	startedAt time.Time,
+	statusCode int,
+	errCode string,
+) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	record := domain.UsageRecord{
+		RequestID:     reqID,
+		UserID:        ac.User.ID,
+		APIKeyID:      ac.Key.ID,
+		ModelID:       model.ID,
+		ProviderID:    cand.Provider.ID,
+		RouteID:       cand.Route.ID,
+		UpstreamModel: cand.Route.UpstreamModel,
+		Protocol:      proto,
+		Endpoint:      endpoint,
+		IsStream:      isStream,
+		DurationMs:    int(time.Since(startedAt).Milliseconds()),
+		StatusCode:    statusCode,
+		ErrorCode:     errCode,
+	}
+	s.finishUsage(ctx, record, true, nil)
+}
+
+func (s *Server) finishUsage(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) {
+	if err := s.ledger.FinalizeUsage(ctx, rec, release, cost); err != nil {
+		s.logger.Error("usage settlement failed", "request_id", rec.RequestID, "release", release, "error", err)
+	}
+}

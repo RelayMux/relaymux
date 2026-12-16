@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	modulePrefix   = "github.com/RelayMux/relaymux/"
-	internalPrefix = modulePrefix + "internal/"
-	maxProdLOC     = 600
+	modulePrefix     = "github.com/RelayMux/relaymux/"
+	internalPrefix   = modulePrefix + "internal/"
+	adapterCLIPrefix = modulePrefix + "cmd/adapter-cli"
+	gojaPkgPrefix    = "github.com/dop251/goja"
+	maxProdLOC       = 600
 )
 
 type archLayer int
@@ -392,5 +394,92 @@ func TestInternalPackageDAG(t *testing.T) {
 	if len(violations) > 0 {
 		sort.Strings(violations)
 		t.Fatalf("Go unidirectional DAG violation(s):\n  %s", strings.Join(violations, "\n  "))
+	}
+}
+
+func validateM3ImportBoundary(srcRelPkg, impPath string) error {
+	isGoja := impPath == gojaPkgPrefix || strings.HasPrefix(impPath, gojaPkgPrefix+"/")
+	if isGoja {
+		if srcRelPkg != "internal/pluginrt" && !strings.HasPrefix(srcRelPkg, "internal/pluginrt/") {
+			return fmt.Errorf("%s must not import %s (goja is strictly confined to internal/pluginrt)", srcRelPkg, impPath)
+		}
+	}
+	isAdapterCLI := impPath == adapterCLIPrefix || strings.HasPrefix(impPath, adapterCLIPrefix+"/")
+	if isAdapterCLI {
+		if strings.HasPrefix(srcRelPkg, "internal/") || srcRelPkg == "cmd/server" || strings.HasPrefix(srcRelPkg, "cmd/server/") {
+			return fmt.Errorf("%s must not import %s (build-time adapter-cli is isolated from runtime)", srcRelPkg, impPath)
+		}
+	}
+	return nil
+}
+
+func TestM3ImportBoundarySelfCheck(t *testing.T) {
+	forbidden := [][2]string{
+		{"internal/api", "github.com/dop251/goja"},
+		{"internal/multimodal", "github.com/dop251/goja/parser"},
+		{"cmd/server", "github.com/dop251/goja"},
+		{"cmd/adapter-cli", "github.com/dop251/goja"},
+		{"internal/api", "github.com/RelayMux/relaymux/cmd/adapter-cli"},
+		{"internal/pluginrt", "github.com/RelayMux/relaymux/cmd/adapter-cli/gen"},
+		{"cmd/server", "github.com/RelayMux/relaymux/cmd/adapter-cli"},
+	}
+	for _, pair := range forbidden {
+		if err := validateM3ImportBoundary(pair[0], pair[1]); err == nil {
+			t.Errorf("expected forbidden import %s -> %s to fail", pair[0], pair[1])
+		}
+	}
+
+	allowed := [][2]string{
+		{"internal/pluginrt", "github.com/dop251/goja"},
+		{"internal/pluginrt/sandbox", "github.com/dop251/goja/parser"},
+		{"cmd/adapter-cli", "github.com/RelayMux/relaymux/internal/pluginrt"},
+		{"cmd/adapter-cli", "github.com/RelayMux/relaymux/cmd/adapter-cli/templates"},
+	}
+	for _, pair := range allowed {
+		if err := validateM3ImportBoundary(pair[0], pair[1]); err != nil {
+			t.Errorf("expected allowed import %s -> %s to pass, got: %v", pair[0], pair[1], err)
+		}
+	}
+}
+
+func TestM3ImportBoundaries(t *testing.T) {
+	root := repoRoot(t)
+	fset := token.NewFileSet()
+	var violations []string
+
+	for _, dir := range []string{"internal", "cmd"} {
+		base := filepath.Join(root, dir)
+		if _, err := os.Stat(base); os.IsNotExist(err) {
+			continue
+		}
+		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return walkErr
+			}
+			relDir, err := filepath.Rel(root, filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			srcRelPkg := filepath.ToSlash(relDir)
+			file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+			if err != nil {
+				return fmt.Errorf("parse %s: %w", path, err)
+			}
+			for _, imp := range file.Imports {
+				impPath := strings.Trim(imp.Path.Value, `"`)
+				if err := validateM3ImportBoundary(srcRelPkg, impPath); err != nil {
+					relFile, _ := filepath.Rel(root, path)
+					violations = append(violations, fmt.Sprintf("%s: %v", filepath.ToSlash(relFile), err))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+	if len(violations) > 0 {
+		sort.Strings(violations)
+		t.Fatalf("M3 import boundary violation(s):\n  %s", strings.Join(violations, "\n  "))
 	}
 }
