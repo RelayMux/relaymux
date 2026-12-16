@@ -1,0 +1,196 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/jackc/pgx/v5"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite"
+)
+
+// Driver identifies the active relational storage backend.
+type Driver string
+
+const (
+	DriverSQLite   Driver = "sqlite"
+	DriverPostgres Driver = "postgres"
+)
+
+// Config holds dual-engine database connection settings.
+type Config struct {
+	Driver Driver
+	DSN    string
+}
+
+// Store wraps a dialect-aware SQL connection pool supporting SQLite and PostgreSQL.
+type Store struct {
+	db     *sql.DB
+	driver Driver
+}
+
+// ParseDriver normalizes driver names such as "sqlite", "sqlite3", "postgres", "postgresql".
+func ParseDriver(raw string) (Driver, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "sqlite", "sqlite3":
+		return DriverSQLite, nil
+	case "postgres", "postgresql", "pgx":
+		return DriverPostgres, nil
+	default:
+		return "", fmt.Errorf("%w: %q", domain.ErrUnsupportedDriver, raw)
+	}
+}
+
+// ValidateConfig checks driver and DSN validity before opening a connection.
+func ValidateConfig(cfg Config) (Driver, string, error) {
+	driver, err := ParseDriver(string(cfg.Driver))
+	if err != nil {
+		return "", "", err
+	}
+	dsn := strings.TrimSpace(cfg.DSN)
+	switch driver {
+	case DriverSQLite:
+		if dsn == "" {
+			dsn = "./relaymux.db"
+		}
+	case DriverPostgres:
+		if dsn == "" {
+			return "", "", fmt.Errorf("%w: postgres DSN is required", domain.ErrInvalidConfig)
+		}
+		if _, err := pgx.ParseConfig(dsn); err != nil {
+			return "", "", fmt.Errorf("%w: invalid postgres DSN: %v", domain.ErrInvalidConfig, err)
+		}
+	}
+	return driver, dsn, nil
+}
+
+// Open initializes the configured SQLite or PostgreSQL store and runs embedded migrations.
+func Open(ctx context.Context, cfg Config) (*Store, error) {
+	driver, dsn, err := ValidateConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	var sqlDriver string
+	switch driver {
+	case DriverSQLite:
+		sqlDriver = "sqlite"
+		if err := ensureSQLiteDir(dsn); err != nil {
+			return nil, err
+		}
+	case DriverPostgres:
+		sqlDriver = "pgx"
+	}
+
+	db, err := sql.Open(sqlDriver, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open %s database: %w", driver, err)
+	}
+
+	switch driver {
+	case DriverSQLite:
+		// SQLite single-writer pool prevents SQLITE_BUSY lock thrashing and preserves :memory: DB lifetime.
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+		db.SetConnMaxLifetime(0)
+		if err := configureSQLitePragmas(ctx, db, dsn); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	case DriverPostgres:
+		db.SetMaxOpenConns(25)
+		db.SetMaxIdleConns(5)
+		db.SetConnMaxLifetime(30 * time.Minute)
+	}
+
+	s := &Store{
+		db:     db,
+		driver: driver,
+	}
+
+	if err := s.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping %s database: %w", driver, err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Driver returns the active storage engine ("sqlite" or "postgres").
+func (s *Store) Driver() Driver {
+	return s.driver
+}
+
+// PingContext checks database liveness for /health probes.
+func (s *Store) PingContext(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}
+
+// Close releases underlying database resources.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) rebind(query string) string {
+	if s.driver != DriverPostgres {
+		return query
+	}
+	var b strings.Builder
+	b.Grow(len(query) + 16)
+	idx := 1
+	for i := 0; i < len(query); i++ {
+		if query[i] == '?' {
+			fmt.Fprintf(&b, "$%d", idx)
+			idx++
+		} else {
+			b.WriteByte(query[i])
+		}
+	}
+	return b.String()
+}
+
+func ensureSQLiteDir(dsn string) error {
+	if dsn == ":memory:" || strings.HasPrefix(dsn, "file:") {
+		return nil
+	}
+	pathOnly := dsn
+	if idx := strings.IndexByte(pathOnly, '?'); idx >= 0 {
+		pathOnly = pathOnly[:idx]
+	}
+	dir := filepath.Dir(pathOnly)
+	if dir == "" || dir == "." {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create sqlite directory %q: %w", dir, err)
+	}
+	return nil
+}
+
+func configureSQLitePragmas(ctx context.Context, db *sql.DB, dsn string) error {
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	if dsn != ":memory:" && !strings.Contains(dsn, "mode=memory") {
+		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;")
+	}
+	for _, stmt := range pragmas {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("apply sqlite pragma %q: %w", stmt, err)
+		}
+	}
+	return nil
+}

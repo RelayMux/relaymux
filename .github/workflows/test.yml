@@ -1,0 +1,124 @@
+name: CI Iron Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-linux:
+    name: Go Format, Cross-Platform Vet & Race Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Cross-platform go vet (linux/amd64 & windows/amd64)
+        run: |
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+
+      - name: Run Go tests with race detector in isolated HOME
+        run: |
+          SANDBOX_HOME="$(mktemp -d)"
+          trap 'rm -rf "$SANDBOX_HOME"' EXIT
+          GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" HOME="$SANDBOX_HOME" CGO_ENABLED=1 go test -race -count=1 -v ./...
+
+  go-windows:
+    name: Go Windows Vet & Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Go vet & unit tests (Windows, CGO_ENABLED=0)
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -count=1 -v ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  frontend-and-e2e:
+    name: Frontend Checks, White-Label Scan & Playwright Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck, ESLint Visual Constitution & Self-Test, i18n Parity
+        working-directory: web
+        run: |
+          pnpm run typecheck
+          pnpm run lint
+          pnpm run test:eslint-rules
+          pnpm run check:i18n
+
+      - name: Build three-surface SPA & scan for white-label leaks
+        working-directory: web
+        run: |
+          pnpm run build
+          pnpm run check:whitelabel
+
+      - name: Build static single Go binary with embedded SPA
+        run: CGO_ENABLED=0 go build -trimpath -o ./relaymux ./cmd/server
+
+      - name: Install Playwright Chromium & WebKit
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run Playwright Light / Dark / Mobile smoke tests
+        working-directory: web
+        env:
+          RELAYMUX_BIN: ${{ github.workspace }}/relaymux
+          PLAYWRIGHT_BROWSERS: chromium,webkit
+        run: pnpm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          retention-days: 7

@@ -1,0 +1,146 @@
+/*
+ * RelayMux Three-Layer Visual Constitution Tokens
+ * Source of truth: docs/DESIGN.md (Stitch Project 1893312933872933640)
+ *
+ * Layer 1: Primitive tokens (--rm-raw-*) — immutable calibrated constants.
+ * Layer 2: Semantic tokens (--surface-*, --border-*, --text-*, --signal-*) — dark & light modes.
+ * Layer 3: Brand runtime tokens (--brand-*) — dynamically overridden per Host via SSR <style id="brand-tokens">.
+ */
+
+/* ==========================================================================
+   Layer 1: Primitive Tokens
+   ========================================================================== */
+:root {
+  /* Dark calibrated neutral ramp (never pure black #000000) */
+  --rm-raw-obsidian: #0b0c0e;
+  --rm-raw-graphite: #111317;
+  --rm-raw-charcoal: #171a20;
+  --rm-raw-charcoal-hover: #1d2129;
+  --rm-raw-code-dark: #0e1014;
+  --rm-raw-hairline-dark: #242830;
+  --rm-raw-border-strong-dark: #333946;
+  --rm-raw-cloud-ink: #f2f4f8;
+  --rm-raw-steel-mist: #9aa3b2;
+  --rm-raw-muted-pewter: #626b7a;
+
+  /* Light calibrated daylight mirror ramp */
+  --rm-raw-alabaster: #f7f8fa;
+  --rm-raw-pure-paper: #ffffff;
+  --rm-raw-soft-fog: #eff1f5;
+  --rm-raw-soft-fog-hover: #e7ebf1;
+  --rm-raw-code-light: #f4f6f9;
+  --rm-raw-mist-hairline: #e2e6ed;
+  --rm-raw-mist-strong: #cdd4e0;
+  --rm-raw-deep-slate: #111318;
+  --rm-raw-cool-graphite: #586170;
+  --rm-raw-cool-muted: #768091;
+
+  /* Singular calibrated brand accents (saturation < 60%, zero neon glow) */
+  --rm-raw-ice-steel: #4c86c6;
+  --rm-raw-steel-cobalt: #2e64a4;
+
+  /* Muted functional signals */
+  --rm-raw-sage: #34a874;
+  --rm-raw-sage-light: #1e8256;
+  --rm-raw-amber: #d4963a;
+  --rm-raw-amber-light: #a86f18;
+  --rm-raw-rust: #d45b5b;
+  --rm-raw-rust-light: #ba3f3f;
+
+  /* Typography & geometry primitives */
+  --rm-raw-font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --rm-raw-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --rm-raw-radius-control: 6px;
+  --rm-raw-radius-panel: 8px;
+  --rm-raw-sidebar-width: 220px;
+  --rm-raw-topbar-height: 48px;
+  --rm-raw-row-height: 36px;
+}
+
+/* ==========================================================================
+   Layer 2: Semantic Tokens — Dark Mode (Primary Industrial Canvas)
+   ========================================================================== */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-canvas: var(--rm-raw-obsidian);
+  --surface-panel: var(--rm-raw-graphite);
+  --surface-elevated: var(--rm-raw-charcoal);
+  --surface-hover: var(--rm-raw-charcoal-hover);
+  --surface-code: var(--rm-raw-code-dark);
+
+  --border-hairline: var(--rm-raw-hairline-dark);
+  --border-strong: var(--rm-raw-border-strong-dark);
+
+  --text-primary: var(--rm-raw-cloud-ink);
+  --text-secondary: var(--rm-raw-steel-mist);
+  --text-tertiary: var(--rm-raw-muted-pewter);
+  --text-on-accent: var(--rm-raw-cloud-ink);
+
+  --signal-healthy: var(--rm-raw-sage);
+  --signal-healthy-bg: color-mix(in srgb, var(--rm-raw-sage) 12%, transparent);
+  --signal-healthy-border: color-mix(in srgb, var(--rm-raw-sage) 34%, transparent);
+
+  --signal-warning: var(--rm-raw-amber);
+  --signal-warning-bg: color-mix(in srgb, var(--rm-raw-amber) 14%, transparent);
+  --signal-warning-border: color-mix(in srgb, var(--rm-raw-amber) 36%, transparent);
+
+  --signal-danger: var(--rm-raw-rust);
+  --signal-danger-bg: color-mix(in srgb, var(--rm-raw-rust) 15%, transparent);
+  --signal-danger-border: color-mix(in srgb, var(--rm-raw-rust) 38%, transparent);
+
+  /* Layer 3 Default (Dark) — overridable by Go SSR <style id="brand-tokens"> */
+  --brand-accent: var(--rm-raw-ice-steel);
+}
+
+/* ==========================================================================
+   Layer 2: Semantic Tokens — Light Mode (Daylight Mirror)
+   ========================================================================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-canvas: var(--rm-raw-alabaster);
+  --surface-panel: var(--rm-raw-pure-paper);
+  --surface-elevated: var(--rm-raw-soft-fog);
+  --surface-hover: var(--rm-raw-soft-fog-hover);
+  --surface-code: var(--rm-raw-code-light);
+
+  --border-hairline: var(--rm-raw-mist-hairline);
+  --border-strong: var(--rm-raw-mist-strong);
+
+  --text-primary: var(--rm-raw-deep-slate);
+  --text-secondary: var(--rm-raw-cool-graphite);
+  --text-tertiary: var(--rm-raw-cool-muted);
+  --text-on-accent: var(--rm-raw-pure-paper);
+
+  --signal-healthy: var(--rm-raw-sage-light);
+  --signal-healthy-bg: color-mix(in srgb, var(--rm-raw-sage-light) 10%, transparent);
+  --signal-healthy-border: color-mix(in srgb, var(--rm-raw-sage-light) 28%, transparent);
+
+  --signal-warning: var(--rm-raw-amber-light);
+  --signal-warning-bg: color-mix(in srgb, var(--rm-raw-amber-light) 11%, transparent);
+  --signal-warning-border: color-mix(in srgb, var(--rm-raw-amber-light) 30%, transparent);
+
+  --signal-danger: var(--rm-raw-rust-light);
+  --signal-danger-bg: color-mix(in srgb, var(--rm-raw-rust-light) 10%, transparent);
+  --signal-danger-border: color-mix(in srgb, var(--rm-raw-rust-light) 30%, transparent);
+
+  /* Layer 3 Default (Light) — overridable by Go SSR <style id="brand-tokens"> */
+  --brand-accent: var(--rm-raw-steel-cobalt);
+}
+
+/* ==========================================================================
+   Layer 3: Brand Runtime Derivations (Single --brand-accent Drives Everything)
+   ========================================================================== */
+:root,
+[data-theme="dark"],
+[data-theme="light"] {
+  --brand-accent-hover: color-mix(in srgb, var(--brand-accent) 88%, var(--text-primary));
+  --brand-accent-subtle: color-mix(in srgb, var(--brand-accent) 14%, transparent);
+  --brand-accent-border: color-mix(in srgb, var(--brand-accent) 42%, transparent);
+  --brand-font-sans: var(--rm-raw-font-sans);
+  --brand-font-mono: var(--rm-raw-font-mono);
+  --brand-radius-control: var(--rm-raw-radius-control);
+  --brand-radius-panel: var(--rm-raw-radius-panel);
+}

@@ -1,0 +1,78 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/jetbrains-mono";
+@import "./tokens.css";
+@import "tailwindcss";
+
+@theme inline {
+  --color-canvas: var(--surface-canvas);
+  --color-panel: var(--surface-panel);
+  --color-elevated: var(--surface-elevated);
+  --color-hover: var(--surface-hover);
+  --color-code: var(--surface-code);
+
+  --color-hairline: var(--border-hairline);
+  --color-strong: var(--border-strong);
+
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-tertiary: var(--text-tertiary);
+  --color-on-accent: var(--text-on-accent);
+
+  --color-accent: var(--brand-accent);
+  --color-accent-hover: var(--brand-accent-hover);
+  --color-accent-subtle: var(--brand-accent-subtle);
+  --color-accent-border: var(--brand-accent-border);
+
+  --color-healthy: var(--signal-healthy);
+  --color-healthy-bg: var(--signal-healthy-bg);
+  --color-healthy-border: var(--signal-healthy-border);
+
+  --color-warning: var(--signal-warning);
+  --color-warning-bg: var(--signal-warning-bg);
+  --color-warning-border: var(--signal-warning-border);
+
+  --color-danger: var(--signal-danger);
+  --color-danger-bg: var(--signal-danger-bg);
+  --color-danger-border: var(--signal-danger-border);
+
+  --font-sans: var(--brand-font-sans);
+  --font-mono: var(--brand-font-mono);
+
+  --radius-control: var(--brand-radius-control);
+  --radius-panel: var(--brand-radius-panel);
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--border-hairline);
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    font-family: var(--brand-font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: clip;
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono {
+    font-family: var(--brand-font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-mono {
+  font-family: var(--brand-font-mono);
+  font-variant-numeric: tabular-nums;
+}

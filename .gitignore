@@ -1,0 +1,32 @@
+# Go binaries and test outputs
+/relaymux
+/relaymux.exe
+/bin/
+/dist/
+*.exe
+*.out
+*.test
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+coverage.*
+
+# Frontend dependencies & generated outputs
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/test-results/
+/web/playwright-report/
+/web/blob-report/
+/web/.vite/
+
+# Local environment & IDE files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
