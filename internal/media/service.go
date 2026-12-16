@@ -1,0 +1,427 @@
+package media
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/ops"
+	"github.com/RelayMux/relaymux/internal/store"
+)
+
+const (
+	defaultMaxStageBytes int64 = 256 << 20 // 256 MiB
+	defaultSignedTTLSec        = 900       // 15 minutes
+)
+
+// StageURLRequest describes an upstream vendor media URL to stage into private S3/R2 custody.
+type StageURLRequest struct {
+	TaskID       string
+	UserID       string
+	SourceURL    string
+	ContentType  string
+	FilenameHint string
+	EgressOpts   egress.RequestOptions
+	MaxBytes     int64
+}
+
+// StageBytesRequest describes in-memory media bytes (e.g. b64_json image or TTS audio) to stage.
+type StageBytesRequest struct {
+	TaskID      string
+	UserID      string
+	Data        []byte
+	ContentType string
+}
+
+// StagedAsset is returned to internal callers with a white-label signed relative URL path.
+type StagedAsset struct {
+	Asset       domain.MediaAsset `json:"asset"`
+	SignedPath  string            `json:"signed_path"`
+	ExpiresUnix int64             `json:"expires_unix"`
+}
+
+// OpenedAsset wraps a streaming S3/R2 object ready to write to an HTTP response.
+type OpenedAsset struct {
+	Asset           domain.MediaAsset
+	Stream          *ops.ObjectStream
+	ContentType     string
+	ForceAttachment bool
+	CacheMaxAgeSec  int64
+}
+
+// Service manages S3/R2 white-label media custody and short-lived HMAC-signed URLs.
+type Service struct {
+	store   *store.Store
+	egress  *egress.Pool
+	signKey []byte
+	nowFn   func() time.Time
+}
+
+// NewService constructs a white-label media custody service.
+func NewService(st *store.Store, pool *egress.Pool) *Service {
+	if pool == nil {
+		pool = egress.NewPool(egress.Options{})
+	}
+	return &Service{
+		store:   st,
+		egress:  pool,
+		signKey: st.DeriveSubkey("media-url-v1"),
+		nowFn:   func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// SignPath creates a white-label signed URL path (`/v1/media/{id}?exp=...&sig=...`).
+func (s *Service) SignPath(assetID string, ttl time.Duration) (string, int64) {
+	if ttl <= 0 {
+		ttl = defaultSignedTTLSec * time.Second
+	}
+	exp := s.nowFn().Add(ttl).Unix()
+	sig := s.computeSig(assetID, exp)
+	return fmt.Sprintf("/v1/media/%s?exp=%d&sig=%s", assetID, exp, sig), exp
+}
+
+// VerifySignature checks the HMAC-SHA256 signature and expiration timestamp in constant time.
+func (s *Service) VerifySignature(assetID string, expUnix int64, sigHex string) error {
+	assetID = strings.TrimSpace(assetID)
+	sigHex = strings.TrimSpace(sigHex)
+	if assetID == "" || expUnix <= 0 || sigHex == "" {
+		return domain.ErrInvalidSignature
+	}
+	if s.nowFn().Unix() > expUnix {
+		return domain.ErrInvalidSignature
+	}
+	got, err := hex.DecodeString(sigHex)
+	if err != nil {
+		return domain.ErrInvalidSignature
+	}
+	expected := s.computeSigBytes(assetID, expUnix)
+	if !hmac.Equal(got, expected) {
+		return domain.ErrInvalidSignature
+	}
+	return nil
+}
+
+// StageFromURL fetches upstream media strictly via internal/egress (SSRF + proxy isolated),
+// streams it to private S3/R2 custody, and returns a short-lived white-label signed path.
+// The upstream SourceURL is never persisted or returned to customers.
+func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (StagedAsset, error) {
+	cfg, client, err := s.s3Client(ctx)
+	if err != nil {
+		return StagedAsset{}, err
+	}
+	if strings.TrimSpace(req.UserID) == "" || strings.TrimSpace(req.SourceURL) == "" {
+		return StagedAsset{}, fmt.Errorf("%w: user_id and source_url are required", domain.ErrInvalidConfig)
+	}
+	maxBytes := cfg.MaxStageBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxStageBytes
+	}
+	if req.MaxBytes > 0 && req.MaxBytes < maxBytes {
+		maxBytes = req.MaxBytes
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(req.SourceURL), nil)
+	if err != nil {
+		return StagedAsset{}, fmt.Errorf("%w: invalid source media url", domain.ErrInvalidConfig)
+	}
+	resp, err := s.egress.Do(httpReq, req.EgressOpts)
+	if err != nil {
+		return StagedAsset{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return StagedAsset{}, fmt.Errorf("%w: upstream media fetch returned status %d", domain.ErrMediaUnavailable, resp.StatusCode)
+	}
+	if resp.ContentLength > maxBytes {
+		return StagedAsset{}, fmt.Errorf("%w: media exceeds %d byte staging cap", domain.ErrInvalidConfig, maxBytes)
+	}
+
+	// Spool to a private temp file so large videos use O(1) memory while producing exact size + SHA-256 for SigV4.
+	tmpFile, err := os.CreateTemp("", "relaymux-media-*")
+	if err != nil {
+		return StagedAsset{}, fmt.Errorf("create temp staging file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+	}()
+
+	hasher := sha256.New()
+	limited := io.LimitReader(resp.Body, maxBytes+1)
+	written, err := io.Copy(io.MultiWriter(tmpFile, hasher), limited)
+	if err != nil {
+		return StagedAsset{}, fmt.Errorf("read upstream media: %w", err)
+	}
+	if written > maxBytes {
+		return StagedAsset{}, fmt.Errorf("%w: media exceeds %d byte staging cap", domain.ErrInvalidConfig, maxBytes)
+	}
+	if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+		return StagedAsset{}, err
+	}
+
+	ct := sanitizeContentType(req.ContentType, resp.Header.Get("Content-Type"), req.FilenameHint)
+	if ct == "application/octet-stream" && written > 0 {
+		var sniff [512]byte
+		n, _ := tmpFile.Read(sniff[:])
+		if n > 0 {
+			ct = sanitizeContentType(http.DetectContentType(sniff[:n]), "", "")
+		}
+		if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+			return StagedAsset{}, err
+		}
+	}
+
+	shaHex := hex.EncodeToString(hasher.Sum(nil))
+	return s.uploadAndPersist(ctx, cfg, client, req.TaskID, req.UserID, ct, tmpFile, written, shaHex)
+}
+
+// StageBytes uploads already-buffered bytes (e.g. b64_json image or TTS audio) into private S3/R2 custody.
+func (s *Service) StageBytes(ctx context.Context, req StageBytesRequest) (StagedAsset, error) {
+	cfg, client, err := s.s3Client(ctx)
+	if err != nil {
+		return StagedAsset{}, err
+	}
+	if strings.TrimSpace(req.UserID) == "" {
+		return StagedAsset{}, fmt.Errorf("%w: user_id is required", domain.ErrInvalidConfig)
+	}
+	maxBytes := cfg.MaxStageBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxStageBytes
+	}
+	if int64(len(req.Data)) > maxBytes {
+		return StagedAsset{}, fmt.Errorf("%w: media exceeds %d byte staging cap", domain.ErrInvalidConfig, maxBytes)
+	}
+	ct := sanitizeContentType(req.ContentType, "", "")
+	if ct == "application/octet-stream" && len(req.Data) > 0 {
+		ct = sanitizeContentType(http.DetectContentType(req.Data), "", "")
+	}
+	sum := sha256.Sum256(req.Data)
+	shaHex := hex.EncodeToString(sum[:])
+	return s.uploadAndPersist(ctx, cfg, client, req.TaskID, req.UserID, ct, bytes.NewReader(req.Data), int64(len(req.Data)), shaHex)
+}
+
+// VerifyAndOpen validates a signed white-label media request and opens a streaming S3/R2 reader.
+func (s *Service) VerifyAndOpen(ctx context.Context, assetID string, expUnix int64, sigHex string) (*OpenedAsset, error) {
+	if err := s.VerifySignature(assetID, expUnix, sigHex); err != nil {
+		return nil, err
+	}
+	asset, err := s.store.GetMediaAsset(ctx, assetID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.nowFn()
+	if asset.Status != domain.MediaReady || !asset.ExpiresAt.After(now) {
+		return nil, domain.ErrNotFound
+	}
+	_, client, err := s.s3Client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := client.GetObject(ctx, asset.StorageKey)
+	if err != nil {
+		return nil, err
+	}
+	remaining := expUnix - now.Unix()
+	if remaining < 0 {
+		remaining = 0
+	}
+	if remaining > defaultSignedTTLSec {
+		remaining = defaultSignedTTLSec
+	}
+	ct := asset.ContentType
+	if ct == "" {
+		ct = stream.ContentType
+	}
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	return &OpenedAsset{
+		Asset:           asset,
+		Stream:          stream,
+		ContentType:     ct,
+		ForceAttachment: mustForceAttachment(ct),
+		CacheMaxAgeSec:  remaining,
+	}, nil
+}
+
+// CleanupExpired deletes expired media objects from S3/R2 and marks them deleted in DB.
+func (s *Service) CleanupExpired(ctx context.Context) (int, error) {
+	assets, err := s.store.ListExpiredMediaAssets(ctx, s.nowFn(), 100)
+	if err != nil {
+		return 0, err
+	}
+	if len(assets) == 0 {
+		return 0, nil
+	}
+	_, client, s3Err := s.s3Client(ctx)
+	cleaned := 0
+	for _, asset := range assets {
+		if s3Err == nil && client != nil {
+			if delErr := client.DeleteObject(ctx, asset.StorageKey); delErr != nil {
+				continue
+			}
+		}
+		if err := s.store.MarkMediaAssetStatus(ctx, asset.ID, domain.MediaDeleted); err == nil {
+			cleaned++
+		}
+	}
+	return cleaned, nil
+}
+
+// ParseExpiry parses the unix timestamp query parameter safely.
+func ParseExpiry(raw string) (int64, error) {
+	v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || v <= 0 {
+		return 0, domain.ErrInvalidSignature
+	}
+	return v, nil
+}
+
+func (s *Service) uploadAndPersist(
+	ctx context.Context,
+	cfg domain.S3Config,
+	client *ops.S3Client,
+	taskID string,
+	userID string,
+	contentType string,
+	body io.Reader,
+	sizeBytes int64,
+	shaHex string,
+) (StagedAsset, error) {
+	now := s.nowFn()
+	ext := extensionForContentType(contentType)
+	var taskPtr *string
+	if t := strings.TrimSpace(taskID); t != "" {
+		taskPtr = &t
+	}
+	expiresAt := now.Add(time.Duration(cfg.RetentionDays) * 24 * time.Hour)
+	// Generate unique storage key under assets/YYYY/MM/<sha12>-<unixnano><ext>.
+	relKey := path.Join("assets", now.Format("2006"), now.Format("01"), fmt.Sprintf("%s-%d%s", shaHex[:12], now.UnixNano(), ext))
+	storageKey := client.BuildKey(relKey)
+
+	created, err := s.store.CreateMediaAsset(ctx, domain.MediaAsset{
+		TaskID:      taskPtr,
+		UserID:      userID,
+		StorageKey:  storageKey,
+		ContentType: contentType,
+		SizeBytes:   0,
+		SHA256:      "",
+		Status:      domain.MediaStaging,
+		ExpiresAt:   expiresAt,
+	})
+	if err != nil {
+		return StagedAsset{}, err
+	}
+
+	if err := client.PutObject(ctx, storageKey, body, sizeBytes, contentType, shaHex); err != nil {
+		_ = s.store.MarkMediaAssetStatus(ctx, created.ID, domain.MediaDeleted)
+		return StagedAsset{}, err
+	}
+
+	ready, err := s.store.MarkMediaAssetReady(ctx, created.ID, contentType, sizeBytes, shaHex)
+	if err != nil {
+		return StagedAsset{}, err
+	}
+	signedPath, exp := s.SignPath(ready.ID, time.Duration(cfg.SignedURLTTLSec)*time.Second)
+	return StagedAsset{
+		Asset:       ready,
+		SignedPath:  signedPath,
+		ExpiresUnix: exp,
+	}, nil
+}
+
+func (s *Service) s3Client(ctx context.Context) (domain.S3Config, *ops.S3Client, error) {
+	cfg, err := s.store.MediaS3Settings(ctx, true)
+	if err != nil {
+		return domain.S3Config{}, nil, err
+	}
+	client, err := ops.NewS3Client(cfg, s.egress)
+	if err != nil {
+		if errors.Is(err, domain.ErrMediaUnavailable) {
+			return cfg, nil, err
+		}
+		return cfg, nil, fmt.Errorf("%w: %v", domain.ErrMediaUnavailable, err)
+	}
+	return cfg, client, nil
+}
+
+func (s *Service) computeSig(assetID string, expUnix int64) string {
+	return hex.EncodeToString(s.computeSigBytes(assetID, expUnix))
+}
+
+func (s *Service) computeSigBytes(assetID string, expUnix int64) []byte {
+	mac := hmac.New(sha256.New, s.signKey)
+	_, _ = fmt.Fprintf(mac, "%s:%d", assetID, expUnix)
+	return mac.Sum(nil)
+}
+
+func sanitizeContentType(preferred, fallback, filenameHint string) string {
+	for _, cand := range []string{preferred, fallback} {
+		cand = strings.TrimSpace(cand)
+		if cand == "" {
+			continue
+		}
+		mediaType, _, err := mime.ParseMediaType(cand)
+		if err == nil && mediaType != "" {
+			return strings.ToLower(mediaType)
+		}
+	}
+	if ext := strings.ToLower(path.Ext(strings.TrimSpace(filenameHint))); ext != "" {
+		if mt := mime.TypeByExtension(ext); mt != "" {
+			if mediaType, _, err := mime.ParseMediaType(mt); err == nil && mediaType != "" {
+				return strings.ToLower(mediaType)
+			}
+		}
+	}
+	return "application/octet-stream"
+}
+
+func extensionForContentType(ct string) string {
+	switch strings.ToLower(ct) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "video/mp4":
+		return ".mp4"
+	case "video/webm":
+		return ".webm"
+	case "audio/mpeg", "audio/mp3":
+		return ".mp3"
+	case "audio/wav", "audio/x-wav":
+		return ".wav"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/flac":
+		return ".flac"
+	default:
+		return ".bin"
+	}
+}
+
+func mustForceAttachment(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	return strings.Contains(ct, "html") ||
+		strings.Contains(ct, "svg") ||
+		strings.Contains(ct, "javascript") ||
+		strings.Contains(ct, "xml")
+}

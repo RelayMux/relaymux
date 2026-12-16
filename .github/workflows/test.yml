@@ -44,6 +44,36 @@ jobs:
           trap 'rm -rf "$SANDBOX_HOME"' EXIT
           GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" HOME="$SANDBOX_HOME" CGO_ENABLED=1 go test -race -count=1 -v ./...
 
+  go-postgres:
+    name: Go PostgreSQL 16 Real-DB Parity Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: relaymux
+          POSTGRES_PASSWORD: relaymux_test_password
+          POSTGRES_DB: relaymux_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run store & M3 PostgreSQL parity tests
+        env:
+          RELAYMUX_TEST_POSTGRES_DSN: postgres://relaymux:relaymux_test_password@127.0.0.1:5432/relaymux_test?sslmode=disable
+        run: |
+          CGO_ENABLED=0 go test -count=1 -v ./internal/store/... ./internal/ops/... ./internal/media/...
+
   go-windows:
     name: Go Windows Vet & Tests
     runs-on: windows-latest

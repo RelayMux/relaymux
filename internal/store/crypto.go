@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,6 +29,14 @@ func deriveSecretKey(explicit string) [32]byte {
 		raw = "relaymux-local-dev-secret-key-change-in-production"
 	}
 	return sha256.Sum256([]byte(raw))
+}
+
+// DeriveSubkey returns a domain-separated 32-byte key derived from the master secret.
+func (s *Store) DeriveSubkey(purpose string) []byte {
+	mac := hmac.New(sha256.New, s.secretKey[:])
+	_, _ = mac.Write([]byte("relaymux:"))
+	_, _ = mac.Write([]byte(strings.TrimSpace(purpose)))
+	return mac.Sum(nil)
 }
 
 func (s *Store) encryptSecret(plaintext string) (string, error) {

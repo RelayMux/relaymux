@@ -209,6 +209,8 @@ type ModelRoute struct {
 	Zone               string    `json:"zone"`
 	CostRevision       int64     `json:"cost_revision"`
 	CostSpecJSON       string    `json:"cost_spec_json"`
+	PluginID           string    `json:"plugin_id"`
+	PluginConfigJSON   string    `json:"plugin_config_json"`
 	AllowLossyFailover bool      `json:"allow_lossy_failover"`
 	Enabled            bool      `json:"enabled"`
 	CreatedAt          time.Time `json:"created_at"`

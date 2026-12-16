@@ -156,6 +156,14 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusBadRequest, "content_blocked", "request or response blocked by content guardrails", reqID)
 	case errors.Is(err, domain.ErrOrderAmountMismatch):
 		writeProtocolError(w, proto, http.StatusConflict, "order_amount_mismatch", "webhook payment amount or currency does not match order", reqID)
+	case errors.Is(err, domain.ErrInvalidSignature):
+		writeProtocolError(w, proto, http.StatusForbidden, "invalid_signature", "media signature is invalid or expired", reqID)
+	case errors.Is(err, domain.ErrAsyncTaskLimit):
+		writeProtocolError(w, proto, http.StatusTooManyRequests, "async_task_limit_exceeded", "active async task limit exceeded", reqID)
+	case errors.Is(err, domain.ErrPluginError):
+		writeProtocolError(w, proto, http.StatusBadGateway, "plugin_error", err.Error(), reqID)
+	case errors.Is(err, domain.ErrMediaUnavailable):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "media_unavailable", err.Error(), reqID)
 	case errors.Is(err, domain.ErrAccountDisabled):
 		writeProtocolError(w, proto, http.StatusForbidden, "account_disabled", "account is disabled", reqID)
 	case errors.Is(err, domain.ErrForbidden):

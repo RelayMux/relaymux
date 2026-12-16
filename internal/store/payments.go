@@ -101,56 +101,11 @@ func (s *Store) SavePaymuxSettings(ctx context.Context, actor domain.Actor, cfg 
 }
 
 func (s *Store) GuardrailsSettings(ctx context.Context) (domain.GuardrailsSettings, error) {
-	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = 'guardrails'`).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.DefaultGuardrailsSettings(), nil
-	}
-	if err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	var cfg domain.GuardrailsSettings
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		return domain.GuardrailsSettings{}, fmt.Errorf("decode guardrails settings: %w", err)
-	}
-	if err := cfg.Validate(); err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	return cfg, nil
+	return s.GuardrailsSettingsWithSecret(ctx, false)
 }
 
 func (s *Store) SaveGuardrailsSettings(ctx context.Context, actor domain.Actor, cfg domain.GuardrailsSettings) (domain.GuardrailsSettings, error) {
-	if err := cfg.Validate(); err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	payload, err := json.Marshal(cfg)
-	if err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	now := s.nowParam(time.Now().UTC())
-	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO settings (key, value_json, revision, updated_by, updated_at)
-		VALUES ('guardrails', ?, 1, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET
-			value_json = excluded.value_json,
-			revision = settings.revision + 1,
-			updated_by = excluded.updated_by,
-			updated_at = excluded.updated_at
-	`), string(payload), actor.UserID, now); err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	if err := s.audit(ctx, tx, actor, "settings.guardrails.update", "guardrails", cfg); err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	return cfg, nil
+	return s.SaveGuardrailsSettingsWithSecret(ctx, actor, cfg, true)
 }
 
 func (s *Store) CreatePaymentOrder(ctx context.Context, o domain.PaymentOrder) (domain.PaymentOrder, error) {

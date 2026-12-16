@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/auth"
+	"github.com/RelayMux/relaymux/internal/brand"
 	"github.com/RelayMux/relaymux/internal/catalog"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/ledger"
+	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/RelayMux/relaymux/internal/payment"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/pricingsync"
@@ -68,6 +70,7 @@ func WithGuardrailsHook(h guardrails.Hook) Option {
 type Server struct {
 	store        Store
 	fullStore    *store.Store
+	brand        *brand.Resolver
 	egress       *egress.Pool
 	auth         *auth.Service
 	ratelimit    *ratelimit.Enforcer
@@ -78,6 +81,7 @@ type Server struct {
 	pricingsync  *pricingsync.Service
 	subscription *subscription.Service
 	payment      *payment.Service
+	media        *media.Service
 	guardrails   *guardrails.Evaluator
 	webFS        fs.FS
 	indexHTML    []byte
@@ -116,6 +120,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 
 	s := &Server{
 		store:     st,
+		brand:     brand.NewResolver(st, logger),
 		webFS:     webFS,
 		indexHTML: indexHTML,
 		version:   version,
@@ -130,6 +135,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.pricingsync = pricingsync.NewService(full, pool)
 		s.subscription = subscription.NewService(full)
 		s.payment = payment.NewService(full, payment.NewPaymuxAdapter(pool))
+		s.media = media.NewService(full, pool)
 		s.guardrails = guardrails.NewEvaluator(so.guardrailsHook, logger)
 		s.auth = auth.NewService(full)
 		s.ratelimit = ratelimit.NewEnforcer()
@@ -165,6 +171,8 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /v1beta/models/", s.handleGeminiModels)
 		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)
 		s.mux.HandleFunc("GET /v1/usage", s.handleDataUsage)
+		s.mux.HandleFunc("GET /v1/media/{id}", s.handleGetMedia)
+		s.mux.HandleFunc("HEAD /v1/media/{id}", s.handleGetMedia)
 
 		// Auth endpoints.
 		s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -332,35 +340,15 @@ func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveBrandForRequest(r *http.Request) domain.BrandConfig {
-	host := r.Host
-	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fwd != "" {
-		if first, _, ok := strings.Cut(fwd, ","); ok {
-			host = strings.TrimSpace(first)
-		} else {
-			host = fwd
-		}
-	}
-	brand, err := s.store.ResolveBrandByHost(r.Context(), host)
-	if err != nil {
-		s.logger.Warn("brand resolution failed, falling back to default", "host", host, "error", err)
-		return domain.DefaultBrand()
-	}
-	return brand
+	return s.brand.ResolveHost(r.Context(), r.Host, r.Header.Get("X-Forwarded-Host"))
 }
 
-func effectiveAPIBaseURL(brand domain.BrandConfig, r *http.Request) string {
-	if brand.APIBaseURL != "" {
-		return brand.APIBaseURL
-	}
+func effectiveAPIBaseURL(cfg domain.BrandConfig, r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
-	host := strings.TrimSpace(r.Host)
-	if host == "" {
-		host = "localhost:8080"
-	}
-	return scheme + "://" + host + "/v1"
+	return brand.EffectiveAPIBaseURL(cfg, scheme, r.Host)
 }
 
 func hasHiddenSegment(rel string) bool {

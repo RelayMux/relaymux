@@ -280,6 +280,8 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight             int    `json:"weight"`
 		Zone               string `json:"zone"`
 		CostSpecJSON       string `json:"cost_spec_json"`
+		PluginID           string `json:"plugin_id"`
+		PluginConfigJSON   string `json:"plugin_config_json"`
 		AllowLossyFailover bool   `json:"allow_lossy_failover"`
 		Enabled            *bool  `json:"enabled"`
 	}
@@ -299,6 +301,8 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight:             body.Weight,
 		Zone:               body.Zone,
 		CostSpecJSON:       body.CostSpecJSON,
+		PluginID:           body.PluginID,
+		PluginConfigJSON:   body.PluginConfigJSON,
 		AllowLossyFailover: body.AllowLossyFailover,
 		Enabled:            enabled,
 	}, false)
@@ -317,6 +321,8 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight             int    `json:"weight"`
 		Zone               string `json:"zone"`
 		CostSpecJSON       string `json:"cost_spec_json"`
+		PluginID           string `json:"plugin_id"`
+		PluginConfigJSON   string `json:"plugin_config_json"`
 		AllowLossyFailover bool   `json:"allow_lossy_failover"`
 		Enabled            *bool  `json:"enabled"`
 	}
@@ -336,6 +342,8 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight:             body.Weight,
 		Zone:               body.Zone,
 		CostSpecJSON:       body.CostSpecJSON,
+		PluginID:           body.PluginID,
+		PluginConfigJSON:   body.PluginConfigJSON,
 		AllowLossyFailover: body.AllowLossyFailover,
 		Enabled:            enabled,
 	}, true)

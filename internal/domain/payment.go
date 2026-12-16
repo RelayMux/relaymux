@@ -17,14 +17,22 @@ const (
 )
 
 type GuardrailsSettings struct {
-	Mode          string `json:"mode"`
-	FailurePolicy string `json:"failure_policy"`
+	Mode              string   `json:"mode"`
+	FailurePolicy     string   `json:"failure_policy"`
+	ExternalURL       string   `json:"external_url,omitempty"`
+	ExternalModel     string   `json:"external_model,omitempty"`
+	ExternalAPIKey    string   `json:"-"`
+	HasExternalAPIKey bool     `json:"has_external_api_key,omitempty"`
+	ExternalTimeoutMs int      `json:"external_timeout_ms,omitempty"`
+	ExemptTiers       []string `json:"exempt_tiers,omitempty"`
+	ExemptModels      []string `json:"exempt_models,omitempty"`
 }
 
 func DefaultGuardrailsSettings() GuardrailsSettings {
 	return GuardrailsSettings{
-		Mode:          GuardrailsOff,
-		FailurePolicy: GuardrailsFailOpen,
+		Mode:              GuardrailsOff,
+		FailurePolicy:     GuardrailsFailOpen,
+		ExternalTimeoutMs: 2000,
 	}
 }
 
@@ -38,6 +46,15 @@ func (g GuardrailsSettings) Validate() error {
 	case GuardrailsFailOpen, GuardrailsFailClosed:
 	default:
 		return fmt.Errorf("%w: guardrails failure_policy must be fail_open or fail_closed", ErrInvalidConfig)
+	}
+	if ep := strings.TrimSpace(g.ExternalURL); ep != "" {
+		u, err := url.Parse(ep)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%w: valid http/https external moderation url required", ErrInvalidConfig)
+		}
+	}
+	if g.ExternalTimeoutMs < 0 || g.ExternalTimeoutMs > 10_000 {
+		return fmt.Errorf("%w: external_timeout_ms must be between 0 and 10000", ErrInvalidConfig)
 	}
 	return nil
 }

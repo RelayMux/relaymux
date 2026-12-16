@@ -34,6 +34,7 @@ type Config struct {
 type Store struct {
 	db        *sql.DB
 	driver    Driver
+	dsn       string
 	secretKey [32]byte
 }
 
@@ -114,6 +115,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	s := &Store{
 		db:        db,
 		driver:    driver,
+		dsn:       dsn,
 		secretKey: deriveSecretKey(cfg.SecretKey),
 	}
 
@@ -131,6 +133,16 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 // Driver returns the active storage engine ("sqlite" or "postgres").
 func (s *Store) Driver() Driver {
 	return s.driver
+}
+
+// DSN returns the configured storage DSN (used by L0 ops backup/restore).
+func (s *Store) DSN() string {
+	return s.dsn
+}
+
+// SQLDB returns the underlying *sql.DB handle for L0 maintenance operations (backup/restore).
+func (s *Store) SQLDB() *sql.DB {
+	return s.db
 }
 
 // PingContext checks database liveness for /health probes.

@@ -29,4 +29,8 @@ var (
 	ErrWebhookSignature    = errors.New("invalid webhook signature")
 	ErrTOTPRequired        = errors.New("totp verification code required")
 	ErrInvalidTOTP         = errors.New("invalid totp verification code")
+	ErrAsyncTaskLimit      = errors.New("active async task limit exceeded")
+	ErrPluginError         = errors.New("plugin execution error")
+	ErrMediaUnavailable    = errors.New("media storage unavailable")
+	ErrInvalidSignature    = errors.New("invalid or expired signature")
 )
