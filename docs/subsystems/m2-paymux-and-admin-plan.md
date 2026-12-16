@@ -1,6 +1,6 @@
 # M2 收口实施文档：`paymux` V1 独立支付网关 + Admin 控制台补齐
 
-**状态：** 待人工确认渠道选型后执行  
+**状态：** 已全部完成实现与双二进制联调验收（`relaymux` Admin A1–A7: `dd42666`；`paymux` V1 全部 7 渠道: `1522202`）  
 **适用范围：**
 1. 独立私有仓库 `D:\AgyRepo\RelayMux\paymux`（`paymux` V1 收银台与支付通道服务）
 2. 主仓库 `relaymux` Admin 控制台（`web/src/apps/admin/`）全量后端能力补齐

@@ -23,7 +23,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 | **Mod 7 · HTTP Edge & Console** | `internal/api/`, `cmd/server/`, `web/` | `L5` | Yellow | Single-binary HTTP edge, 4-protocol data plane, Public/Portal/Admin APIs, white-label JSON firewall, `/health`, `/api/v1/brand`, `/llms.txt`, `/openapi.json`, live 3-surface React SPA | `M2 Active` |
 | **Mod 8 · Distribution & Migrator** | `cmd/migrator/`, `.github/workflows/` | `L5` / Ops | **Red (CI)** / Yellow | New API lossless migration CLI, signed cross-platform releases, nightly `LESSONS.md` loop | `M0 CI Active / M4 Migrator Planned` |
 | **Governance · Arch Ratchets** | `internal/archtest/`, `web/scripts/check-loc.mjs` | Test | **Red (CODEOWNERS)** | Mechanical `<= 600 LOC` ceiling and L0–L5 unidirectional DAG import enforcement | `M0.5 Active` |
-| **External · `paymux`** | Private repo (`D:\AgyRepo\RelayMux\paymux`) | External | Private | Payment processor SDKs (Alipay/WeChat/Stripe/crypto), checkout UI, HMAC webhook emitter | `Planned (M2 V1)` |
+| **External · `paymux`** | Private repo (`D:\AgyRepo\RelayMux\paymux`) | External | Private | Payment processor channels (`epay`/Stripe/Alipay RSA2/WeChat APIv3/Creem/NOWPayments Crypto/Sandbox), hosted checkout UI, transactional Outbox HMAC webhook emitter | `M2 V1 Active (1522202)` |
 
 ---
 
