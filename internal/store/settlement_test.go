@@ -32,12 +32,24 @@ func TestUsageAtomicRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rec := domain.UsageRecord{RequestID: hold.RequestID, UserID: u.ID, APIKeyID: k.ID, ModelID: "model", ChargeMicro: tc.charge, EstimatedFields: []string{"input_tokens"}}
+			for i := 1; i <= 2; i++ {
+				if err := st.StartAttempt(ctx, domain.SupplierAttempt{RequestID: hold.RequestID, Attempt: i, RouteID: "r", ProviderID: "p", Revision: 1, Currency: domain.USD, Snapshot: "{}", RatePPM: 7200000}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var purchase *domain.SupplierCost
+			if !tc.release {
+				purchase = &domain.SupplierCost{Attempt: 2, OriginalMicro: 10, CostMicro: 72}
+			}
+			rec := domain.UsageRecord{RouteID: "r", RequestID: hold.RequestID, UserID: u.ID, APIKeyID: k.ID, ModelID: "model", ChargeMicro: tc.charge, EstimatedFields: []string{"input_tokens"}}
 			if _, err = st.db.ExecContext(ctx, "CREATE TRIGGER fail_usage BEFORE INSERT ON usage_records BEGIN SELECT RAISE(ABORT,'forced usage error'); END"); err != nil {
 				t.Fatal(err)
 			}
-			if err = st.FinalizeUsage(ctx, rec, tc.release); err == nil {
+			if err = st.FinalizePurchase(ctx, rec, tc.release, purchase); err == nil {
 				t.Fatal("unexpected success")
+			}
+			if released, err := st.ReleaseHold(ctx, rec.RequestID, "stale release"); err != nil || released {
+				t.Fatal("original pending settlement overwritten", err)
 			}
 			pending, err := st.GetHold(ctx, rec.RequestID)
 			if err != nil || pending.Status != "held" {
@@ -69,6 +81,16 @@ func TestUsageAtomicRecovery(t *testing.T) {
 			rows, err := st.ListUsageRecords(ctx, u.ID, 10)
 			if err != nil || len(rows) != 1 || len(rows[0].EstimatedFields) != 1 || rows[0].EstimatedFields[0] != "input_tokens" {
 				t.Fatal(rows, err)
+			}
+			var unknown, settled int
+			if err = st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM supplier_attempts WHERE status='unknown' AND cost_micro IS NULL").Scan(&unknown); err != nil {
+				t.Fatal(err)
+			}
+			if err = st.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM supplier_attempts WHERE status='settled' AND original_micro=10 AND cost_micro=72 AND attempt=2").Scan(&settled); err != nil {
+				t.Fatal(err)
+			}
+			if unknown+settled != 2 || tc.release && settled != 0 || !tc.release && settled != 1 {
+				t.Fatal("attempt attribution", unknown, settled)
 			}
 			var debit, debt int64
 			if err = st.db.QueryRowContext(ctx, "SELECT wallet_debit_micro,debt_micro FROM usage_records WHERE request_id='req'").Scan(&debit, &debt); err != nil || debit != tc.debit || debt != tc.debt {

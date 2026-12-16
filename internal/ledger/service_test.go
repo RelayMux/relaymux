@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
@@ -200,7 +201,14 @@ func TestDynamicPreHoldEstimatorCJKAndMedia(t *testing.T) {
 	if inToks != 1720 {
 		t.Fatalf("EstimateRequestInputTokens = %d, want 1720 (720 CJK + 1000 image)", inToks)
 	}
-	hold := ComputeDynamicHoldMicro(model, body, 0, DefaultHoldConfig())
+	book, err := pricing.Retail(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := ComputeDynamicHoldMicro(model, book, body, inToks, DefaultHoldConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
 	// 1720 * 12 + 200 * 60 = 20_640 + 12_000 = 32_640 micro
 	if hold != 32_640 {
 		t.Fatalf("ComputeDynamicHoldMicro = %d, want 32640", hold)

@@ -253,18 +253,28 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 			fixed_micro = excluded.fixed_micro,
 			min_hold_micro = excluded.min_hold_micro,
 			retail_spec_json = excluded.retail_spec_json,
+			retail_revision = models.retail_revision + 1,
 			visible_in_storefront = excluded.visible_in_storefront,
 			enabled = excluded.enabled,
 			sort_order = excluded.sort_order,
 			updated_at = excluded.updated_at
+		WHERE models.retail_revision = ?
 	`)
-	if _, err := s.db.ExecContext(ctx, q,
+	result, err := s.db.ExecContext(ctx, q,
 		m.ID, m.DisplayName, string(m.Modality), string(m.AccessMode), string(m.RoutingStrategy),
 		m.StickyEnabled, m.StickyTTLSec, string(m.BillingMode), m.InputMicroPer1M, m.OutputMicroPer1M,
 		m.CacheReadMicroPer1M, m.CacheWriteMicroPer1M, m.FixedMicro, m.MinHoldMicro, m.RetailSpecJSON,
-		m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now),
-	); err != nil {
+		m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
+	)
+	if err != nil {
 		return domain.Model{}, classifyDBErr(err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return domain.Model{}, err
+	}
+	if n != 1 {
+		return domain.Model{}, domain.ErrConflict
 	}
 	return s.GetModel(ctx, m.ID)
 }
@@ -273,7 +283,7 @@ func (s *Store) GetModel(ctx context.Context, id string) (domain.Model, error) {
 	q := s.rebind(`
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-		       fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
+		       fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models WHERE id = ?
 	`)
 	return scanModel(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
@@ -283,7 +293,7 @@ func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Mode
 	q := `
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-		       fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
+		       fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models
 	`
 	if enabledOnly {
@@ -331,7 +341,7 @@ func scanModel(sc rowScanner) (domain.Model, error) {
 	err := sc.Scan(
 		&m.ID, &m.DisplayName, &modality, &accessMode, &strategy, &m.StickyEnabled, &m.StickyTTLSec,
 		&billMode, &m.InputMicroPer1M, &m.OutputMicroPer1M, &m.CacheReadMicroPer1M, &m.CacheWriteMicroPer1M,
-		&m.FixedMicro, &m.MinHoldMicro, &m.RetailSpecJSON, &m.VisibleInStorefront, &m.Enabled, &m.SortOrder, &ca, &ua,
+		&m.FixedMicro, &m.MinHoldMicro, &m.RetailSpecJSON, &m.VisibleInStorefront, &m.Enabled, &m.SortOrder, &ca, &ua, &m.RetailRevision,
 	)
 	if err == sql.ErrNoRows {
 		return domain.Model{}, domain.ErrNotFound
@@ -349,6 +359,24 @@ func scanModel(sc rowScanner) (domain.Model, error) {
 }
 
 func (s *Store) CreateRoute(ctx context.Context, r domain.ModelRoute) (domain.ModelRoute, error) {
+	return s.PublishRoute(ctx, r, domain.Actor{UserID: "system"}, false)
+}
+
+func (s *Store) UpdateRoute(ctx context.Context, r domain.ModelRoute) (domain.ModelRoute, error) {
+	return s.PublishRoute(ctx, r, domain.Actor{UserID: "system"}, true)
+}
+
+func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.Actor, update bool) (domain.ModelRoute, error) {
+	if update {
+		prev, err := s.GetRoute(ctx, r.ID)
+		if err != nil {
+			return domain.ModelRoute{}, err
+		}
+		if r.CostRevision != prev.CostRevision {
+			return domain.ModelRoute{}, domain.ErrConflict
+		}
+		r.ProviderID, r.ModelID = prev.ProviderID, prev.ModelID
+	}
 	r.ModelID = strings.TrimSpace(r.ModelID)
 	r.ProviderID = strings.TrimSpace(r.ProviderID)
 	r.UpstreamModel = strings.TrimSpace(r.UpstreamModel)
@@ -369,43 +397,42 @@ func (s *Store) CreateRoute(ctx context.Context, r domain.ModelRoute) (domain.Mo
 		r.CostSpecJSON = "{}"
 	}
 	now := time.Now().UTC()
-	q := s.rebind(`
-		INSERT INTO model_routes (
-			id, model_id, provider_id, upstream_model, priority, weight, zone,
-			cost_spec_json, allow_lossy_failover, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`)
-	if _, err := s.db.ExecContext(ctx, q,
-		r.ID, r.ModelID, r.ProviderID, r.UpstreamModel, r.Priority, r.Weight, r.Zone,
-		r.CostSpecJSON, r.AllowLossyFailover, r.Enabled, s.nowParam(now), s.nowParam(now),
-	); err != nil {
-		return domain.ModelRoute{}, classifyDBErr(err)
-	}
-	return s.GetRoute(ctx, r.ID)
-}
 
-func (s *Store) UpdateRoute(ctx context.Context, r domain.ModelRoute) (domain.ModelRoute, error) {
-	if _, err := s.GetRoute(ctx, r.ID); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return domain.ModelRoute{}, err
 	}
-	if r.Weight <= 0 {
-		r.Weight = 100
+	defer tx.Rollback()
+	if update {
+		result, err := tx.ExecContext(ctx, s.rebind(`UPDATE model_routes
+   SET cost_revision=cost_revision+1, upstream_model=?, priority=?,weight=?,zone=?,cost_spec_json=?,
+       allow_lossy_failover=?,enabled=?,updated_at=?
+   WHERE id=? AND cost_revision=?`), r.UpstreamModel, r.Priority, r.Weight, r.Zone, r.CostSpecJSON, r.AllowLossyFailover, r.Enabled, s.nowParam(now), r.ID, r.CostRevision)
+		if err != nil {
+			return domain.ModelRoute{}, classifyDBErr(err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return domain.ModelRoute{}, err
+		}
+		if n != 1 {
+			return domain.ModelRoute{}, domain.ErrConflict
+		}
+	} else {
+		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO model_routes (
+ id, model_id, provider_id, upstream_model, priority, weight, zone,
+ cost_spec_json, allow_lossy_failover, enabled, created_at, updated_at
+ ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			r.ID, r.ModelID, r.ProviderID, r.UpstreamModel, r.Priority, r.Weight, r.Zone, r.CostSpecJSON, r.AllowLossyFailover, r.Enabled, s.nowParam(now), s.nowParam(now))
+		if err != nil {
+			return domain.ModelRoute{}, classifyDBErr(err)
+		}
 	}
-	if r.CostSpecJSON == "" {
-		r.CostSpecJSON = "{}"
+	if err = s.audit(ctx, tx, a, "route.publish", r.ID, map[string]any{"model_id": r.ModelID, "allow_lossy_failover": r.AllowLossyFailover, "cost_revision": r.CostRevision + 1}); err != nil {
+		return domain.ModelRoute{}, err
 	}
-	now := time.Now().UTC()
-	q := s.rebind(`
-		UPDATE model_routes
-		SET upstream_model = ?, priority = ?, weight = ?, zone = ?, cost_spec_json = ?,
-		    allow_lossy_failover = ?, enabled = ?, updated_at = ?
-		WHERE id = ?
-	`)
-	if _, err := s.db.ExecContext(ctx, q,
-		strings.TrimSpace(r.UpstreamModel), r.Priority, r.Weight, strings.ToLower(strings.TrimSpace(r.Zone)),
-		r.CostSpecJSON, r.AllowLossyFailover, r.Enabled, s.nowParam(now), r.ID,
-	); err != nil {
-		return domain.ModelRoute{}, classifyDBErr(err)
+	if err = tx.Commit(); err != nil {
+		return domain.ModelRoute{}, err
 	}
 	return s.GetRoute(ctx, r.ID)
 }
@@ -425,7 +452,7 @@ func (s *Store) DeleteRoute(ctx context.Context, id string) error {
 func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, error) {
 	q := s.rebind(`
 		SELECT id, model_id, provider_id, upstream_model, priority, weight, zone,
-		       cost_spec_json, allow_lossy_failover, enabled, created_at, updated_at
+		       cost_spec_json, allow_lossy_failover, enabled, created_at, updated_at, cost_revision
 		FROM model_routes WHERE id = ?
 	`)
 	var (
@@ -434,7 +461,7 @@ func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, err
 	)
 	err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)).Scan(
 		&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
-		&r.CostSpecJSON, &r.AllowLossyFailover, &r.Enabled, &ca, &ua,
+		&r.CostSpecJSON, &r.AllowLossyFailover, &r.Enabled, &ca, &ua, &r.CostRevision,
 	)
 	if err == sql.ErrNoRows {
 		return domain.ModelRoute{}, domain.ErrNotFound
@@ -450,7 +477,7 @@ func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, err
 func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeSecrets bool) ([]domain.RouteWithProvider, error) {
 	q := s.rebind(`
 		SELECT r.id, r.model_id, r.provider_id, r.upstream_model, r.priority, r.weight, r.zone,
-		       r.cost_spec_json, r.allow_lossy_failover, r.enabled, r.created_at, r.updated_at,
+		       r.cost_spec_json, r.allow_lossy_failover, r.enabled, r.created_at, r.updated_at, r.cost_revision,
 		       p.id, p.name, p.protocol_type, p.base_url, p.api_key_enc, p.extra_headers_json,
 		       p.egress_mode, p.proxy_id, p.timeout_ms, p.max_concurrency, p.health_status,
 		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at
@@ -480,7 +507,7 @@ func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeS
 		)
 		if err := rows.Scan(
 			&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
-			&r.CostSpecJSON, &r.AllowLossyFailover, &r.Enabled, &rca, &rua,
+			&r.CostSpecJSON, &r.AllowLossyFailover, &r.Enabled, &rca, &rua, &r.CostRevision,
 			&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
 			&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
 			&pcu, &p.LastError, &p.Enabled, &pca, &pua,

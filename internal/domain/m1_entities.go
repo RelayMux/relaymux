@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type ProtocolType string
 
@@ -40,6 +43,7 @@ type BillingMode string
 const (
 	BillingPerToken BillingMode = "per_token"
 	BillingPerCall  BillingMode = "per_call"
+	BillingItems    BillingMode = "items"
 )
 
 type EgressMode string
@@ -182,6 +186,7 @@ type Model struct {
 	CacheWriteMicroPer1M int64           `json:"cache_write_micro_per_1m"`
 	FixedMicro           int64           `json:"fixed_micro"`
 	MinHoldMicro         int64           `json:"min_hold_micro"`
+	RetailRevision       int64           `json:"retail_revision"`
 	RetailSpecJSON       string          `json:"retail_spec_json"`
 	VisibleInStorefront  bool            `json:"visible_in_storefront"`
 	Enabled              bool            `json:"enabled"`
@@ -198,6 +203,7 @@ type ModelRoute struct {
 	Priority           int       `json:"priority"`
 	Weight             int       `json:"weight"`
 	Zone               string    `json:"zone"`
+	CostRevision       int64     `json:"cost_revision"`
 	CostSpecJSON       string    `json:"cost_spec_json"`
 	AllowLossyFailover bool      `json:"allow_lossy_failover"`
 	Enabled            bool      `json:"enabled"`
@@ -244,26 +250,27 @@ type UserDebt struct {
 }
 
 type UsageRecord struct {
-	RequestID         string       `json:"request_id"`
-	UserID            string       `json:"user_id"`
-	APIKeyID          string       `json:"api_key_id"`
-	ModelID           string       `json:"model_id"`
-	ProviderID        string       `json:"provider_id"`
-	RouteID           string       `json:"route_id"`
-	UpstreamModel     string       `json:"upstream_model"`
-	Protocol          ProtocolType `json:"protocol"`
-	Endpoint          string       `json:"endpoint"`
-	IsStream          bool         `json:"is_stream"`
-	InputTokens       int64        `json:"input_tokens"`
-	OutputTokens      int64        `json:"output_tokens"`
-	CachedInputTokens int64        `json:"cached_input_tokens"`
-	CacheWriteTokens  int64        `json:"cache_write_tokens"`
-	ReasoningTokens   int64        `json:"reasoning_tokens"`
-	ChargeMicro       int64        `json:"charge_micro"`
-	EstimatedFields   []string     `json:"estimated_fields,omitempty"`
-	TTFTMs            int          `json:"ttft_ms"`
-	DurationMs        int          `json:"duration_ms"`
-	StatusCode        int          `json:"status_code"`
-	ErrorCode         string       `json:"error_code"`
-	CreatedAt         time.Time    `json:"created_at"`
+	RequestID         string          `json:"request_id"`
+	UserID            string          `json:"user_id"`
+	APIKeyID          string          `json:"api_key_id"`
+	ModelID           string          `json:"model_id"`
+	ProviderID        string          `json:"provider_id"`
+	RouteID           string          `json:"route_id"`
+	UpstreamModel     string          `json:"upstream_model"`
+	Protocol          ProtocolType    `json:"protocol"`
+	Endpoint          string          `json:"endpoint"`
+	IsStream          bool            `json:"is_stream"`
+	InputTokens       int64           `json:"input_tokens"`
+	OutputTokens      int64           `json:"output_tokens"`
+	CachedInputTokens int64           `json:"cached_input_tokens"`
+	CacheWriteTokens  int64           `json:"cache_write_tokens"`
+	ReasoningTokens   int64           `json:"reasoning_tokens"`
+	ChargeMicro       int64           `json:"charge_micro"`
+	LineItems         json.RawMessage `json:"line_items,omitempty"`
+	EstimatedFields   []string        `json:"estimated_fields,omitempty"`
+	TTFTMs            int             `json:"ttft_ms"`
+	DurationMs        int             `json:"duration_ms"`
+	StatusCode        int             `json:"status_code"`
+	ErrorCode         string          `json:"error_code"`
+	CreatedAt         time.Time       `json:"created_at"`
 }

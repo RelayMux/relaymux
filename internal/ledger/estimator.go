@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/pricing"
 )
 
 const (
@@ -193,12 +194,12 @@ func numericInt64(v any) int64 {
 }
 
 // ComputeDynamicHoldMicro computes an exact int64 pre-auth hold amount for an inference request.
-func ComputeDynamicHoldMicro(model domain.Model, body map[string]any, rawBodyLen int, cfg HoldConfig) int64 {
+func ComputeDynamicHoldMicro(model domain.Model, book pricing.Book, body map[string]any, estIn int64, cfg HoldConfig) (int64, error) {
 	if model.BillingMode == domain.BillingPerCall {
 		if model.FixedMicro > 0 {
-			return model.FixedMicro
+			return model.FixedMicro, nil
 		}
-		return model.MinHoldMicro
+		return model.MinHoldMicro, nil
 	}
 	if cfg.GlobalMinMicro <= 0 {
 		cfg = DefaultHoldConfig()
@@ -210,17 +211,11 @@ func ComputeDynamicHoldMicro(model domain.Model, body map[string]any, rawBodyLen
 		cfg.GlobalMaxMicro = cfg.GlobalMinMicro
 	}
 
-	// Zero-priced models require zero hold.
-	if model.InputMicroPer1M == 0 && model.OutputMicroPer1M == 0 && model.MinHoldMicro == 0 {
-		return 0
-	}
-
 	baseStatic := model.MinHoldMicro
 	if baseStatic < cfg.GlobalMinMicro {
 		baseStatic = cfg.GlobalMinMicro
 	}
 
-	estIn := EstimateRequestInputTokens(body, rawBodyLen)
 	estOut := cfg.OutputTokenBuffer
 	if reqMax := extractRequestedMaxOutputTokens(body); reqMax > 0 {
 		if reqMax < 32 {
@@ -230,8 +225,14 @@ func ComputeDynamicHoldMicro(model domain.Model, body map[string]any, rawBodyLen
 		}
 	}
 
-	estCost := domain.ComputeTokenChargeMicro(model, estIn, estOut, 0, 0, 0)
-	clamped := estCost
+	quote, err := book.RetailQuote(pricing.TokenUsage(estIn, estOut, 0, 0, 0))
+	if err != nil {
+		return 0, err
+	}
+	if quote.Total == 0 && model.MinHoldMicro == 0 {
+		return 0, nil
+	}
+	clamped := quote.Total
 	if clamped < cfg.GlobalMinMicro {
 		clamped = cfg.GlobalMinMicro
 	}
@@ -239,7 +240,7 @@ func ComputeDynamicHoldMicro(model domain.Model, body map[string]any, rawBodyLen
 		clamped = cfg.GlobalMaxMicro
 	}
 	if baseStatic > clamped {
-		return baseStatic
+		return baseStatic, nil
 	}
-	return clamped
+	return clamped, nil
 }

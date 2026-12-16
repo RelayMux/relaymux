@@ -1,0 +1,225 @@
+package pricing
+
+import (
+	"fmt"
+	"math/big"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+// Contract keeps FX independent of the supplier's charging unit. For points,
+// each price_micro denotes micro-points. A bundle specifies whole points.
+type Contract struct {
+	Book
+	Currency     domain.Currency `json:"currency"`
+	FixedRatePPM int64           `json:"fixed_rate_ppm,omitempty"`
+	MonthlyMicro int64           `json:"monthly_fee_micro,omitempty"`
+	BundlePoints int64           `json:"bundle_points,omitempty"`
+	BundleMicro  int64           `json:"bundle_micro,omitempty"`
+}
+
+type Purchase struct {
+	Contract
+	Base domain.Currency `json:"base"`
+	Rate int64           `json:"rate_ppm"`
+	FXID string          `json:"fx_id,omitempty"`
+}
+
+func Procurement(raw string, base domain.Currency, q domain.FXQuote) (Purchase, error) {
+	p := Purchase{Base: base}
+	if err := decodeSpec(raw, &p.Contract); err != nil {
+		return p, err
+	}
+	if p.Version != 1 || !base.Valid() || !p.Currency.Valid() {
+		return p, invalid("v1 and explicit base and purchase currencies required")
+	}
+	if p.BundleMicro < 0 || p.BundlePoints < 0 || (p.BundlePoints == 0) != (p.BundleMicro == 0) {
+		return p, invalid("invalid supplier point conversion")
+	}
+	if p.MonthlyMicro < 0 || p.MonthlyMicro > 0 && (len(p.Items) > 0 || p.BundlePoints > 0) {
+		return p, invalid("invalid monthly contract")
+	}
+	if p.MonthlyMicro == 0 {
+		if err := p.Book.Validate(); err != nil {
+			return p, err
+		}
+	}
+	if base == p.Currency {
+		if p.FixedRatePPM != 0 {
+			return p, invalid("same currency requires no FX conversion")
+		}
+	} else if p.FixedRatePPM != 0 {
+		p.Rate = p.FixedRatePPM
+	} else {
+		if q.ID == "" {
+			return p, invalid("no verified exchange rate")
+		}
+		p.FXID = q.ID
+		p.Rate = q.RatePPM
+	}
+	_, err := exchange(p.Currency, p.Base, p.Rate)
+	return p, err
+}
+
+func (p Purchase) ratio(base domain.Currency) (fxRatio, error) {
+	r, err := exchange(p.Currency, base, p.Rate)
+	if err != nil {
+		return r, err
+	}
+	if p.BundlePoints != 0 {
+		r.points = p.BundlePoints
+		r.bundle = p.BundleMicro
+	}
+	return r, nil
+}
+
+func (p Purchase) Cost(u Quantities, base domain.Currency) (Quote, error) {
+	fx, err := p.ratio(base)
+	if err != nil {
+		return Quote{}, err
+	}
+	if p.MonthlyMicro > 0 {
+		return Quote{Lines: []Line{}}, nil
+	}
+	return p.Book.quote(u, fx)
+}
+
+func covers(retail, cost, floor int64) bool {
+	return new(big.Int).Mul(big.NewInt(retail), big.NewInt(10_000-floor)).Cmp(new(big.Int).Mul(big.NewInt(cost), big.NewInt(10_000))) >= 0
+}
+
+func (b Book) item(m Meter) (Item, bool) {
+	for _, i := range b.Items {
+		if i.Meter == m {
+			return i, true
+		}
+	}
+	return Item{}, false
+}
+
+// Guard checks every tier, including the more expensive of ordinary output
+// and reasoning. An unbounded mismatched meter has no safe comparison.
+func (p Purchase) Guard(retail Book, floor int64) error {
+	if err := retail.Validate(); err != nil {
+		return err
+	}
+	if p.MonthlyMicro > 0 {
+		return nil
+	}
+	fx, err := p.ratio(p.Base)
+	if err != nil {
+		return err
+	}
+	if len(retail.Items) == 1 && retail.Items[0].Meter == Calls && len(retail.Items[0].Tiers) == 1 {
+		bound := Quantities{Calls: 1}
+		for _, i := range p.Items {
+			if i.Meter == Written || i.Meter == Write5m || i.Meter == Write1h {
+				return invalid("cache write caps require matching retail meters")
+			}
+			if i.Meter == Calls {
+				if len(i.Tiers) > 1 {
+					return invalid("per-call cost needs a single bounded rate")
+				}
+				continue
+			}
+			if i.Max == 0 || len(i.Tiers) != 1 {
+				return invalid("per-call price requires bounded supplier usage")
+			}
+			bound[i.Meter] = i.Max
+		}
+		if _, ok := p.Book.item(Output); ok {
+			if _, split := p.Book.item(Reasoning); !split {
+				bound[Reasoning] = 0
+			}
+		}
+		_, err := p.Compare(retail, bound, floor)
+		return err
+	}
+	for _, cost := range p.Items {
+		targets := []Meter{cost.Meter}
+		if cost.Meter == Written {
+			if _, split := retail.item(Write5m); split {
+				targets = []Meter{Write5m, Write1h}
+			}
+		}
+		if cost.Meter == Output {
+			if _, separate := p.Book.item(Reasoning); !separate {
+				if _, ok := retail.item(Reasoning); ok {
+					targets = append(targets, Reasoning)
+				}
+			}
+		}
+		for _, meter := range targets {
+			sale, found := retail.item(meter)
+			if !found && (meter == Write5m || meter == Write1h) {
+				sale, found = retail.item(Written)
+			}
+			if !found && meter == Reasoning {
+				sale, found = retail.item(Output)
+			}
+			if !found {
+				for _, t := range cost.Tiers {
+					if *t.Price > 0 {
+						return fmt.Errorf("%w: unpriced %s", domain.ErrMarginInversion, meter)
+					}
+				}
+				continue
+			}
+			if sale.Step != cost.Step || sale.Min != cost.Min || sale.Max != cost.Max || sale.Incremental != cost.Incremental {
+				return invalid("incomparable billing steps or tier modes")
+			}
+			if err = guardTiers(sale, cost, fx, floor); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func guardTiers(sale, cost Item, fx fxRatio, floor int64) error {
+	for a, b := 0, 0; ; {
+		left, right := sale.Tiers[a], cost.Tiers[b]
+		// Compare exact rates by cross multiplication, even when quote bases differ.
+		retail := new(big.Int).Mul(big.NewInt(*left.Price), big.NewInt(cost.Basis))
+		price := new(big.Int).Mul(big.NewInt(*right.Price), big.NewInt(sale.Basis))
+		fx.scale(price, retail)
+		retail.Mul(retail, big.NewInt(10000-floor))
+		price.Mul(price, big.NewInt(10000))
+		if retail.Cmp(price) < 0 {
+			return fmt.Errorf("%w: %s", domain.ErrMarginInversion, sale.Meter)
+		}
+		if left.Through == 0 && right.Through == 0 {
+			return nil
+		}
+		if left.Through != 0 && (right.Through == 0 || left.Through <= right.Through) {
+			a++
+		}
+		if right.Through != 0 && (left.Through == 0 || right.Through <= left.Through) {
+			b++
+		}
+	}
+}
+
+type Simulation struct {
+	Retail      Quote `json:"retail"`
+	Cost        Quote `json:"cost"`
+	ProfitMicro int64 `json:"profit_micro"`
+	Allowed     bool  `json:"allowed"`
+}
+
+func (p Purchase) Compare(b Book, u Quantities, floor int64) (Simulation, error) {
+	var result Simulation
+	sale, err := b.RetailQuote(u)
+	if err != nil {
+		return result, err
+	}
+	cost, err := p.Cost(u, p.Base)
+	if err != nil {
+		return result, err
+	}
+	result = Simulation{Retail: sale, Cost: cost, ProfitMicro: sale.Total - cost.Total, Allowed: covers(sale.Total, cost.Total, floor)}
+	if !result.Allowed {
+		return result, domain.ErrMarginInversion
+	}
+	return result, nil
+}

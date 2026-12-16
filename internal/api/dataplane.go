@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/ledger"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/protocol"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
@@ -167,6 +169,11 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 	}
 	defer lease.Release()
 
+	prices, err := s.prices(r.Context(), model)
+	if err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
 	// 5. Model-First route selection (zone, failover/weighted, sticky, circuit-breaker).
 	sessionHash := router.ExtractSessionHash(r.Header, canonReq.PromptCacheKey, canonReq.MetadataUserID, ac.Key.ID)
 	zone := strings.TrimSpace(r.Header.Get("X-RelayMux-Zone"))
@@ -174,6 +181,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		Model:       model,
 		Zone:        zone,
 		SessionHash: sessionHash,
+		Evaluate:    s.evaluator(prices),
 	})
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
@@ -182,14 +190,26 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 
 	// 6. Dynamic pre-hold calculation & atomic CAS Hold.
 	estInputTokens := ledger.EstimateRequestInputTokens(canonReq.RawBodyMap, len(rawBody))
-	holdMicro := ledger.ComputeDynamicHoldMicro(model, canonReq.RawBodyMap, len(rawBody), s.ledger.HoldConfig())
+	book := prices.retail
+	holdMicro, err := ledger.ComputeDynamicHoldMicro(model, book, canonReq.RawBodyMap, estInputTokens, s.ledger.HoldConfig())
+	if err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
+	snapshot, err := json.Marshal(book)
+	if err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
 	if _, err := s.ledger.Hold(r.Context(), store.HoldRequest{
-		RequestID: reqID,
-		UserID:    ac.User.ID,
-		APIKeyID:  ac.Key.ID,
-		ModelID:   model.ID,
-		Endpoint:  r.URL.Path,
-		HoldMicro: holdMicro,
+		RequestID:      reqID,
+		UserID:         ac.User.ID,
+		APIKeyID:       ac.Key.ID,
+		ModelID:        model.ID,
+		Endpoint:       r.URL.Path,
+		HoldMicro:      holdMicro,
+		RetailSnapshot: string(snapshot),
+		RetailRevision: model.RetailRevision,
 	}); err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return
@@ -202,7 +222,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		lastRouteID    string
 		lastUpModel    string
 	)
-	for _, cand := range candidates {
+	for idx, cand := range candidates {
 		lastProviderID = cand.Provider.ID
 		lastRouteID = cand.Route.ID
 		lastUpModel = cand.Route.UpstreamModel
@@ -248,6 +268,15 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		}
 		upReq.Header = upHeaders
 
+		dispatch, err := s.startAttempt(r.Context(), reqID, idx+1, cand.Route, prices)
+		if err != nil {
+			cancel()
+			releaseSlot()
+			s.logger.Error("cannot record purchase attempt", "request_id", reqID, "error", err)
+			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, 503, "purchase_unavailable")
+			writeProtocolError(w, clientProto, 503, "purchase_unavailable", "unable to process request", reqID)
+			return
+		}
 		resp, err := s.egress.Do(upReq, egress.RequestOptions{
 			Mode:         cand.Provider.EgressMode,
 			ProxyRecord:  proxyRec,
@@ -291,7 +320,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 
 		// 2xx success: mark healthy & bind sticky affinity, then relay response and settle exact usage.
 		s.router.RecordSuccess(r.Context(), cand, model, sessionHash)
-		s.relayAndSettle(w, r, resp, reqID, ac, model, cand, clientProto, canonReq.Stream, estInputTokens, startedAt)
+		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt)
 		_ = resp.Body.Close()
 		cancel()
 		releaseSlot()
@@ -318,6 +347,7 @@ func (s *Server) relayAndSettle(
 	reqID string,
 	ac auth.AuthContext,
 	model domain.Model,
+	dispatch dispatchPrice,
 	cand router.Candidate,
 	clientProto domain.ProtocolType,
 	isStream bool,
@@ -408,15 +438,22 @@ func (s *Server) relayAndSettle(
 	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	chargeMicro := domain.ComputeTokenChargeMicro(
-		model,
-		finalUsage.InputTokens,
-		finalUsage.OutputTokens,
-		finalUsage.CachedInputTokens,
-		finalUsage.CacheWriteTokens,
-		finalUsage.ReasoningTokens,
-	)
+	quantities := pricing.TokenUsage(finalUsage.InputTokens, finalUsage.OutputTokens, finalUsage.CachedInputTokens, finalUsage.CacheWriteTokens, finalUsage.ReasoningTokens)
+	quantities[pricing.Write5m], quantities[pricing.Write1h] = finalUsage.CacheWrite5m, finalUsage.CacheWrite1h
+	quantities[pricing.Searches] = finalUsage.SearchRequests
+	quote, err := dispatch.book.RetailQuote(quantities)
+	if err != nil {
+		s.logger.Error("invalid usage for settlement", "request_id", reqID, "error", err)
+		s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, isStream, startedAt, 502, "invalid_upstream_usage")
+		return
+	}
+	lines, err := json.Marshal(quote.Lines)
+	if err != nil {
+		s.logger.Error("encode price lines", "request_id", reqID, "error", err)
+		return
+	}
 	record := domain.UsageRecord{
+		LineItems:         lines,
 		EstimatedFields:   finalUsage.EstimatedFields(),
 		RequestID:         reqID,
 		UserID:            ac.User.ID,
@@ -433,13 +470,20 @@ func (s *Server) relayAndSettle(
 		CachedInputTokens: finalUsage.CachedInputTokens,
 		CacheWriteTokens:  finalUsage.CacheWriteTokens,
 		ReasoningTokens:   finalUsage.ReasoningTokens,
-		ChargeMicro:       chargeMicro,
+		ChargeMicro:       quote.Total,
 		TTFTMs:            ttftMs,
 		DurationMs:        int(time.Since(startedAt).Milliseconds()),
 		StatusCode:        statusCode,
 		ErrorCode:         errCode,
 	}
-	s.finishUsage(settleCtx, record, false)
+	var cost *domain.SupplierCost
+	if len(record.EstimatedFields) == 0 && errCode == "" {
+		cost, err = dispatch.actualCost(quantities)
+		if err != nil {
+			s.logger.Error("purchase requires reconciliation", "request_id", reqID, "error", err)
+		}
+	}
+	s.finishUsage(settleCtx, record, false, cost)
 }
 
 func (s *Server) releaseAndRecordFailure(
@@ -471,11 +515,11 @@ func (s *Server) releaseAndRecordFailure(
 		StatusCode:    statusCode,
 		ErrorCode:     errCode,
 	}
-	s.finishUsage(ctx, record, true)
+	s.finishUsage(ctx, record, true, nil)
 }
 
-func (s *Server) finishUsage(ctx context.Context, rec domain.UsageRecord, release bool) {
-	if err := s.ledger.FinalizeUsage(ctx, rec, release); err != nil {
+func (s *Server) finishUsage(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) {
+	if err := s.ledger.FinalizeUsage(ctx, rec, release, cost); err != nil {
 		s.logger.Error("usage settlement failed", "request_id", rec.RequestID, "release", release, "error", err)
 	}
 }

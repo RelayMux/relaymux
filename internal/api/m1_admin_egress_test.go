@@ -96,13 +96,16 @@ func TestM1AdminCRUDZeroCostProbeAndFailClosedEgress(t *testing.T) {
 		t.Fatalf("zero-cost probe failed: status=%d body=%s", probeRec.Code, probeRec.Body.String())
 	}
 
+	if rec := doAdmin(http.MethodPut, "/api/v1/admin/settings", `{"revision":0,"base_currency":"CNY","margin_floor_bps":0,"sync_fx":false}`); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
 	// Create blocked-only model + route + user + key -> call MUST fail closed 503 with 0 direct hits & full Hold release!
 	if rec := doAdmin(http.MethodPost, "/api/v1/admin/models",
 		`{"id":"blocked-model","modality":"llm","access_mode":"public","billing_mode":"per_call","fixed_micro":50000,"min_hold_micro":50000,"enabled":true}`); rec.Code != http.StatusOK {
 		t.Fatalf("create model status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec := doAdmin(http.MethodPost, "/api/v1/admin/models/blocked-model/routes",
-		`{"provider_id":"`+provBlocked.ID+`","upstream_model":"raw","priority":10,"weight":100}`); rec.Code != http.StatusCreated {
+		`{"provider_id":"`+provBlocked.ID+`","upstream_model":"raw","priority":10,"weight":100,"cost_spec_json":"{\"v\":1,\"currency\":\"CNY\",\"items\":[{\"meter\":\"calls\",\"basis\":1,\"tiers\":[{\"price_micro\":10000}]}]}"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create route status=%d body=%s", rec.Code, rec.Body.String())
 	}
 

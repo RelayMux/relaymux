@@ -238,6 +238,11 @@ func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) 
 	if pathID := strings.TrimSpace(r.PathValue("id")); pathID != "" {
 		m.ID = pathID
 	}
+	m.ID = strings.TrimSpace(m.ID)
+	if err := s.validateRetail(r.Context(), m); err != nil {
+		priceError(w, err)
+		return
+	}
 	saved, err := s.fullStore.UpsertModel(r.Context(), m)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -282,7 +287,7 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 	if body.Enabled != nil {
 		enabled = *body.Enabled
 	}
-	created, err := s.fullStore.CreateRoute(r.Context(), domain.ModelRoute{
+	created, err := s.publishRoute(r, domain.ModelRoute{
 		ModelID:            r.PathValue("id"),
 		ProviderID:         body.ProviderID,
 		UpstreamModel:      body.UpstreamModel,
@@ -292,9 +297,9 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 		CostSpecJSON:       body.CostSpecJSON,
 		AllowLossyFailover: body.AllowLossyFailover,
 		Enabled:            enabled,
-	})
+	}, false)
 	if err != nil {
-		writeDomainError(w, "", err, "")
+		priceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -302,6 +307,7 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		CostRevision       int64  `json:"cost_revision"`
 		UpstreamModel      string `json:"upstream_model"`
 		Priority           int    `json:"priority"`
 		Weight             int    `json:"weight"`
@@ -318,8 +324,9 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 	if body.Enabled != nil {
 		enabled = *body.Enabled
 	}
-	updated, err := s.fullStore.UpdateRoute(r.Context(), domain.ModelRoute{
+	updated, err := s.publishRoute(r, domain.ModelRoute{
 		ID:                 r.PathValue("id"),
+		CostRevision:       body.CostRevision,
 		UpstreamModel:      body.UpstreamModel,
 		Priority:           body.Priority,
 		Weight:             body.Weight,
@@ -327,9 +334,9 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 		CostSpecJSON:       body.CostSpecJSON,
 		AllowLossyFailover: body.AllowLossyFailover,
 		Enabled:            enabled,
-	})
+	}, true)
 	if err != nil {
-		writeDomainError(w, "", err, "")
+		priceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)

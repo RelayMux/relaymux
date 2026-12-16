@@ -11,20 +11,25 @@ import (
 )
 
 type pendingUsage struct {
-	Record  domain.UsageRecord `json:"record"`
-	Release bool               `json:"release"`
+	Cost    *domain.SupplierCost `json:"cost,omitempty"`
+	Record  domain.UsageRecord   `json:"record"`
+	Release bool                 `json:"release"`
 }
 
 // Freeze final quantities before settling. A duplicate cannot overwrite an
 // earlier delivery, switch the funding source or turn a debit into a release.
 func (s *Store) FinalizeUsage(ctx context.Context, rec domain.UsageRecord, release bool) error {
-	if rec.ChargeMicro < 0 || release && rec.ChargeMicro != 0 {
+	return s.FinalizePurchase(ctx, rec, release, nil)
+}
+
+func (s *Store) FinalizePurchase(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) error {
+	if rec.ChargeMicro < 0 || release && (rec.ChargeMicro != 0 || cost != nil) || cost != nil && (cost.Attempt < 1 || cost.CostMicro < 0 || cost.OriginalMicro < 0) {
 		return domain.ErrInvalidConfig
 	}
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = time.Now().UTC()
 	}
-	pending := pendingUsage{Record: rec, Release: release}
+	pending := pendingUsage{Record: rec, Release: release, Cost: cost}
 	raw, err := json.Marshal(pending)
 	if err != nil {
 		return err
@@ -54,6 +59,7 @@ func (s *Store) FinalizeUsage(ctx context.Context, rec domain.UsageRecord, relea
 		if status != "held" {
 			return nil
 		}
+		pending = pendingUsage{}
 		if err = json.Unmarshal([]byte(data), &pending); err != nil {
 			return err
 		}
@@ -64,10 +70,10 @@ func (s *Store) FinalizeUsage(ctx context.Context, rec domain.UsageRecord, relea
 func (s *Store) applyPending(ctx context.Context, p pendingUsage) error {
 	rec := p.Record
 	if p.Release {
-		_, err := s.release(ctx, rec.RequestID, rec.ErrorCode, &rec)
+		_, err := s.release(ctx, rec.RequestID, rec.ErrorCode, &p)
 		return err
 	}
-	_, err := s.settle(ctx, rec.RequestID, rec.ChargeMicro, "inference "+rec.ModelID, &rec)
+	_, err := s.settle(ctx, rec.RequestID, rec.ChargeMicro, "inference "+rec.ModelID, &p)
 	return err
 }
 

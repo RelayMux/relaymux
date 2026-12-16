@@ -47,22 +47,50 @@ func NewFXService(st FXStore, client FXClient, logger *slog.Logger) *FXService {
 // ConvertLine rounds once, after applying the quote basis and any FX conversion.
 // Use integer intermediates of sufficient width even for MaxInt64-sized amounts.
 func ConvertLine(quantity, priceMicro, basis int64, source, base domain.Currency, ratePPM int64) (int64, error) {
-	if quantity < 0 || priceMicro < 0 || basis <= 0 || !base.Valid() || !source.Valid() {
-		return 0, fmt.Errorf("%w: invalid quantity, price, basis or currency", domain.ErrInvalidConfig)
+	ratio, err := exchange(source, base, ratePPM)
+	if err != nil {
+		return 0, err
+	}
+	return ratio.amount(quantity, priceMicro, basis)
+}
+
+type fxRatio struct{ num, den, points, bundle int64 }
+
+func (r fxRatio) scale(num, den *big.Int) {
+	if r.num != r.den {
+		num.Mul(num, big.NewInt(r.num))
+		den.Mul(den, big.NewInt(r.den))
+	}
+	if r.points != 0 {
+		num.Mul(num, big.NewInt(r.bundle))
+		den.Mul(den, big.NewInt(r.points))
+		den.Mul(den, big.NewInt(domain.MicroScale))
+	}
+}
+
+func exchange(source, base domain.Currency, ratePPM int64) (fxRatio, error) {
+	if !base.Valid() || !source.Valid() {
+		return fxRatio{}, invalid("invalid currency")
+	}
+	if source == base {
+		return fxRatio{num: 1, den: 1}, nil
+	}
+	if ratePPM < domain.FXMinPPM || ratePPM > domain.FXMaxPPM {
+		return fxRatio{}, invalid("USD/CNY quote required")
+	}
+	if source == domain.CNY {
+		return fxRatio{num: domain.FXScale, den: ratePPM}, nil
+	}
+	return fxRatio{num: ratePPM, den: domain.FXScale}, nil
+}
+
+func (r fxRatio) amount(quantity, priceMicro, basis int64) (int64, error) {
+	if quantity < 0 || priceMicro < 0 || basis <= 0 {
+		return 0, invalid("invalid price or quantity")
 	}
 	num := new(big.Int).Mul(big.NewInt(quantity), big.NewInt(priceMicro))
 	den := big.NewInt(basis)
-	if source != base {
-		if ratePPM < domain.FXMinPPM || ratePPM > domain.FXMaxPPM {
-			return 0, fmt.Errorf("%w: USD/CNY quote required", domain.ErrInvalidConfig)
-		}
-		n, d := ratePPM, domain.FXScale
-		if source == domain.CNY {
-			n, d = d, n
-		}
-		num.Mul(num, big.NewInt(n))
-		den.Mul(den, big.NewInt(d))
-	}
+	r.scale(num, den)
 	rem := new(big.Int)
 	num.QuoRem(num, den, rem)
 	if rem.Sign() > 0 {

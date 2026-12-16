@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"fmt"
+	"math/big"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
@@ -40,7 +41,12 @@ func EvaluateMargin(retailMicro, costMicro MicroUnit, minFloorBps int64) (Margin
 
 	profit := retailMicro - costMicro
 	// Floor division toward negative infinity ensures fractional deficits never round up past a floor.
-	marginBps := floorDiv(int64(profit)*10_000, int64(retailMicro))
+	ratio := new(big.Int).Mul(big.NewInt(int64(profit)), big.NewInt(10_000))
+	ratio.Div(ratio, big.NewInt(int64(retailMicro)))
+	if !ratio.IsInt64() {
+		return MarginVerdict{}, fmt.Errorf("%w: margin out of range", domain.ErrInvalidConfig)
+	}
+	marginBps := ratio.Int64()
 	allowed := marginBps >= minFloorBps
 
 	verdict := MarginVerdict{
@@ -55,13 +61,4 @@ func EvaluateMargin(retailMicro, costMicro MicroUnit, minFloorBps int64) (Margin
 		return verdict, fmt.Errorf("%w: margin %d bps below floor %d bps", domain.ErrMarginInversion, marginBps, minFloorBps)
 	}
 	return verdict, nil
-}
-
-func floorDiv(num, den int64) int64 {
-	q := num / den
-	r := num % den
-	if r != 0 && (num < 0) != (den < 0) {
-		q--
-	}
-	return q
 }

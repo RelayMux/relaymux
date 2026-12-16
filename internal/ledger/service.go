@@ -76,6 +76,6 @@ func (s *Service) BalanceSummary(ctx context.Context, userID string) (BalanceSum
 	}, nil
 }
 
-func (s *Service) FinalizeUsage(ctx context.Context, rec domain.UsageRecord, release bool) error {
-	return s.store.FinalizeUsage(ctx, rec, release)
+func (s *Service) FinalizeUsage(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) error {
+	return s.store.FinalizePurchase(ctx, rec, release, cost)
 }

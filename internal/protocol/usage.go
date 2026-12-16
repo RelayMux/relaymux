@@ -11,6 +11,7 @@ import (
 // Usage exposes disjoint billable quantities. Keep the original totals until the
 // last frame because a provider can send the breakdown separately.
 type Usage struct {
+	CacheWrite5m, CacheWrite1h, SearchRequests           int64
 	InputTokens, OutputTokens                            int64
 	CachedInputTokens, CacheWriteTokens, ReasoningTokens int64
 	Observed                                             bool
@@ -24,6 +25,7 @@ type count struct {
 }
 
 type usageCounts struct {
+	shortWrite, longWrite, searches           count
 	proto                                     domain.ProtocolType
 	input, output, cached, written, reasoning count
 }
@@ -72,14 +74,21 @@ func (u *Usage) Merge(next Usage) {
 	r.output.overlay(next.raw.output)
 	r.cached.overlay(next.raw.cached)
 	r.written.overlay(next.raw.written)
+	r.shortWrite.overlay(next.raw.shortWrite)
+	r.longWrite.overlay(next.raw.longWrite)
+	r.searches.overlay(next.raw.searches)
 	r.reasoning.overlay(next.raw.reasoning)
 	*u = r.normalized()
 }
 
 func (r usageCounts) normalized() Usage {
-	u := Usage{raw: r, Observed: r.input.present || r.output.present || r.cached.present || r.written.present || r.reasoning.present,
+	u := Usage{raw: r, Observed: r.input.present || r.output.present || r.cached.present || r.written.present || r.reasoning.present || r.shortWrite.present || r.longWrite.present || r.searches.present,
 		InputTokens: r.input.value, OutputTokens: r.output.value, CachedInputTokens: r.cached.value,
 		CacheWriteTokens: r.written.value, ReasoningTokens: r.reasoning.value}
+	u.CacheWrite5m, u.CacheWrite1h, u.SearchRequests = r.shortWrite.value, r.longWrite.value, r.searches.value
+	if !r.written.present && u.CacheWrite5m <= math.MaxInt64-u.CacheWrite1h {
+		u.CacheWriteTokens = u.CacheWrite5m + u.CacheWrite1h
+	}
 	// Anthropic reports new input separately from cache reads and writes.
 	if r.proto != domain.ProtocolAnthropic {
 		u.InputTokens = max(0, u.InputTokens-u.CachedInputTokens)
@@ -118,6 +127,11 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 		r.output = tokenCount(fields["output_tokens"])
 		r.cached = tokenCount(fields["cache_read_input_tokens"])
 		r.written = tokenCount(fields["cache_creation_input_tokens"])
+		cache, _ := fields["cache_creation"].(map[string]any)
+		r.shortWrite = tokenCount(cache["ephemeral_5m_input_tokens"])
+		r.longWrite = tokenCount(cache["ephemeral_1h_input_tokens"])
+		tools, _ := fields["server_tool_use"].(map[string]any)
+		r.searches = tokenCount(tools["web_search_requests"])
 	case domain.ProtocolGemini:
 		fields, _ = obj["usageMetadata"].(map[string]any)
 		r.input = tokenCount(fields["promptTokenCount"])

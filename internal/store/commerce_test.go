@@ -162,4 +162,65 @@ func exerciseCommerce(t *testing.T, s *Store) {
 			t.Fatalf("subscription %d err=%v", i, err)
 		}
 	}
+
+	exerciseCommerceSettlement(t, s)
+}
+
+func exerciseCommerceSettlement(t *testing.T, s *Store) {
+	ctx := t.Context()
+	m, err := s.UpsertModel(ctx, domain.Model{ID: "price", Enabled: true, BillingMode: domain.BillingPerCall, FixedMicro: 520})
+	if err != nil || m.RetailRevision != 1 {
+		t.Fatal(m, err)
+	}
+	changed, err := s.UpsertModel(ctx, m)
+	if err != nil || changed.RetailRevision != 2 {
+		t.Fatal(changed, err)
+	}
+	if _, err = s.UpsertModel(ctx, m); !errors.Is(err, domain.ErrConflict) {
+		t.Fatal("stale model revision", err)
+	}
+	p, err := s.CreateProvider(ctx, domain.Provider{Name: "source", ProtocolType: domain.ProtocolOpenAIChat, BaseURL: "https://example.test", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.CreateRoute(ctx, domain.ModelRoute{ModelID: m.ID, ProviderID: p.ID, UpstreamModel: "up", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err = s.UpdateRoute(ctx, r); err != nil || r.CostRevision != 2 {
+		t.Fatal(r, err)
+	}
+	k, err := s.CreateAPIKey(ctx, domain.APIKey{UserID: "m1", KeyHash: "unused", KeyPrefix: "test", Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.HoldBalance(ctx, HoldRequest{RequestID: "sale", UserID: "m1", APIKeyID: k.ID, ModelID: m.ID, HoldMicro: 520, RetailRevision: 2, RetailSnapshot: "{}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rate, err := s.LatestFX(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.StartAttempt(ctx, domain.SupplierAttempt{RequestID: h.RequestID, Attempt: 1, ProviderID: p.ID, RouteID: r.ID, Revision: r.CostRevision, Currency: domain.USD, FXID: rate.ID, RatePPM: rate.RatePPM, Snapshot: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := domain.UsageRecord{RequestID: h.RequestID, UserID: h.UserID, APIKeyID: k.ID, ModelID: m.ID, RouteID: r.ID, ChargeMicro: 520, StatusCode: 200, LineItems: []byte("[]")}
+	cost := &domain.SupplierCost{Attempt: 1, OriginalMicro: 50, CostMicro: 360}
+	for range 2 {
+		if err = s.FinalizePurchase(ctx, rec, false, cost); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.RecoverUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListUsageRecords(ctx, "m1", 2)
+	if err != nil || len(list) != 1 || list[0].ChargeMicro != 520 {
+		t.Fatal(list, err)
+	}
+	var amount int64
+	if err = s.db.QueryRowContext(ctx, "SELECT cost_micro FROM supplier_attempts WHERE request_id='sale' AND status='settled'").Scan(&amount); err != nil || amount != 360 {
+		t.Fatal("cost", amount, err)
+	}
 }

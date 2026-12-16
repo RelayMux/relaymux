@@ -65,3 +65,15 @@ func (q FXQuote) Validate() error {
 }
 
 func (q FXQuote) Stale(now time.Time) bool { return now.Sub(q.QuotedAt) > FXStaleAfter }
+
+type SupplierAttempt struct {
+	RequestID, RouteID, ProviderID, Snapshot, FXID string
+	Currency                                       Currency
+	Attempt                                        int
+	Revision, RatePPM                              int64
+}
+
+type SupplierCost struct {
+	Attempt                  int
+	OriginalMicro, CostMicro int64
+}
