@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+echo "[relaymux] Workspace resume"
+if git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  branch="$(git -C "$ROOT_DIR" rev-parse --abbrev-ref HEAD)"
+  head_sha="$(git -C "$ROOT_DIR" rev-parse --short HEAD)"
+  dirty_count="$(git -C "$ROOT_DIR" status --porcelain | wc -l | tr -d ' ')"
+  echo "  branch:      $branch"
+  echo "  head:        $head_sha"
+  echo "  dirty files: $dirty_count"
+else
+  echo "  branch:      (not a git worktree)"
+  echo "  head:        unknown"
+  echo "  dirty files: unknown"
+fi
+
+cursor_line=""
+if [[ -f "$ROOT_DIR/LESSONS.md" ]]; then
+  cursor_line="$(grep -m1 'reviewed-through:' "$ROOT_DIR/LESSONS.md" || true)"
+fi
+if [[ -n "$cursor_line" ]]; then
+  echo "  lessons cursor: $cursor_line"
+else
+  echo "  lessons cursor: (missing reviewed-through marker in LESSONS.md)"
+fi
+
+echo "[relaymux] Toolchains:"
+missing=0
+for tool in go node pnpm; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    case "$tool" in
+      go) echo "  go:     $(go version)" ;;
+      node) echo "  node:   $(node --version)" ;;
+      pnpm) echo "  pnpm:   $(pnpm --version)" ;;
+    esac
+  else
+    echo "  $tool:   MISSING (run .agents/setup after installing prerequisites)"
+    missing=1
+  fi
+done
+if command -v docker >/dev/null 2>&1; then
+  echo "  docker: $(docker --version 2>/dev/null || echo installed)"
+else
+  echo "  docker: not installed (optional for local container smoke tests)"
+fi
+if [[ "$missing" -ne 0 ]]; then
+  echo "[relaymux] Required toolchain missing; aborting resume checks." >&2
+  exit 1
+fi
+
+if [[ -d "$ROOT_DIR/web/node_modules" ]]; then
+  echo "[relaymux] web/node_modules present; skipping dependency hydration."
+else
+  echo "[relaymux] web/node_modules missing; installing frontend dependencies..."
+  (cd "$ROOT_DIR/web" && pnpm install --frozen-lockfile)
+fi
+
+if [[ "${RELAYMUX_RESUME_QUICK:-0}" == "1" ]]; then
+  echo "[relaymux] Skipping sanity checks (RELAYMUX_RESUME_QUICK=1)."
+else
+  echo "[relaymux] Running fast sanity checks (Go archtest, LOC and i18n ratchets)..."
+  go test -count=1 ./internal/archtest/...
+  (cd "$ROOT_DIR/web" && pnpm run check:loc && pnpm run check:i18n)
+fi
+
+echo "[relaymux] Resume complete."

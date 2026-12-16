@@ -1,0 +1,345 @@
+# RelayMux Deployment & Day-2 Operations Runbook
+
+This runbook covers a production single-node RelayMux deployment with Docker Compose (SQLite or PostgreSQL 16), HTTPS reverse proxy wiring for SSE traffic, S3/R2 media custody and backups, upgrade/rollback, security hardening, and the external Agent evolution workflow.
+
+For architecture and merge governance see [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [contributors.md](contributors.md), and [AGENTS.md](../AGENTS.md).
+
+---
+
+## 1. Single-Node SQLite Deployment (Docker Compose)
+
+Prerequisites: Docker Engine with Compose v2, `openssl`, and a checkout of this repository (or a released Compose file plus the published image).
+
+### 1.1 Prepare `.env`
+
+```bash
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 32
+```
+
+Put the generated 64-character hex value into `RELAYMUX_SECRET_KEY` in `.env`. Notes grounded in server boot behavior:
+
+- Compose requires `RELAYMUX_SECRET_KEY` to be non-empty (interpolation fails fast with `Set a >=32-byte RELAYMUX_SECRET_KEY in .env`).
+- `RELAYMUX_ENV=production` (the image default and Compose default) fails fast if the secret is missing, shorter than 32 bytes, or equal to the local development fallback key.
+- Keep the secret stable and backed up: encrypted Admin settings and Admin TOTP secrets are derived from it.
+- For the first boot only, set `RELAYMUX_ADMIN_EMAIL` and a strong `RELAYMUX_ADMIN_PASSWORD`. The bootstrap creates the admin only while the `users` table is empty; remove these two values after first login (see Section 6).
+- Default networking binds to loopback: `${RELAYMUX_BIND:-127.0.0.1}:${RELAYMUX_PORT:-8080}:8080`.
+
+### 1.2 Start and Verify
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+Verify with the server's built-in subcommands and HTTP probes (no `curl` inside the image is required):
+
+```bash
+docker compose exec relaymux /usr/local/bin/relaymux version
+docker compose exec relaymux /usr/local/bin/relaymux healthcheck
+curl -fsS http://127.0.0.1:8080/health
+```
+
+Expected behavior:
+
+- `relaymux version` prints `relaymux <version> (commit=<commit> build_time=<build_time>)`.
+- `relaymux healthcheck` probes `http://127.0.0.1:8080/health` by default (derived from `RELAYMUX_ADDR=:8080`) and exits `0` only on HTTP `200` with JSON `status` equal to `"ok"`; `--url` and `--timeout` override the target and 5s timeout.
+- `GET /health` returns `{"status":"ok","version":"...","database":"sqlite","timestamp":"..."}` with HTTP `200`. When the database ping fails it returns HTTP `503` with `"status":"degraded"`.
+
+### 1.3 Data Volume, Permissions, and Read-Only Rootfs
+
+- The container runs as non-root `nonroot` UID/GID `65532`, with a read-only root filesystem (`read_only: true`), `no-new-privileges`, and only a `/tmp` tmpfs plus the `/data` volume writable.
+- The default SQLite database is `/data/relaymux.db` inside the named volume `relaymux_data`, using WAL mode (expect `relaymux.db`, `relaymux.db-wal`, and `relaymux.db-shm` while running).
+- If you replace the named volume with a host bind mount, pre-create it with matching ownership so UID `65532` can write:
+
+```bash
+sudo mkdir -p ./data
+sudo chown -R 65532:65532 ./data
+sudo chmod 0750 ./data
+```
+
+Then mount `./data:/data` in your Compose override. Logs stream with `docker compose logs -f relaymux`. `docker compose down` stops the stack without deleting volumes; `docker compose down -v` deletes `relaymux_data` and `relaymux_pgdata` and requires a confirmed backup.
+
+---
+
+## 2. PostgreSQL 16 and External `paymux` Integration
+
+### 2.1 Switch to PostgreSQL (`--profile postgres`)
+
+The `postgres` service is behind the `postgres` Compose profile and publishes no host ports. It deliberately has no default password: starting the profile with an empty `POSTGRES_PASSWORD` fails fast.
+
+In `.env`:
+
+```dotenv
+POSTGRES_DB=relaymux
+POSTGRES_USER=relaymux
+POSTGRES_PASSWORD=<strong-random-password>
+RELAYMUX_DB_DRIVER=postgres
+RELAYMUX_DB_DSN=postgres://relaymux:<strong-random-password>@postgres:5432/relaymux?sslmode=disable
+```
+
+Start and verify:
+
+```bash
+docker compose --profile postgres up -d postgres
+docker compose --profile postgres ps          # wait for postgres healthy (pg_isready)
+docker compose --profile postgres up -d relaymux
+docker compose exec relaymux /usr/local/bin/relaymux healthcheck
+```
+
+The DSN must be a valid PostgreSQL URL (validated at startup). RelayMux applies its embedded migrations automatically on startup and `/health` reports `"database":"postgres"` once the connection succeeds. There is no `depends_on` edge to the profiled database service, so start PostgreSQL first (or rely on `restart: unless-stopped` to retry until it accepts connections).
+
+### 2.2 Wire an Externally Deployed `paymux`
+
+RelayMux never bundles payment SDKs or processor credentials; `paymux` runs as its own private stack.
+
+1. **Attach both stacks to the same private network.** This Compose project creates `${RELAYMUX_NETWORK_NAME:-relaymux_net}`. From the external `paymux` project, declare it as an external network (or connect the container directly):
+
+   ```yaml
+   # in the paymux compose project
+   networks:
+     relaymux_net:
+       external: true
+       name: relaymux_net
+   ```
+
+   ```bash
+   # alternative
+   docker network connect relaymux_net <paymux-container>
+   ```
+
+2. **Discover the subnet and allowlist only that subnet for RelayMux egress.** RelayMux outbound calls go through its SSRF-guarded egress layer, which blocks loopback and private destinations by default:
+
+   ```bash
+   docker network inspect relaymux_net -f '{{(index .IPAM.Config 0).Subnet}}'
+   # Example: 172.18.0.0/16
+   ```
+
+   Set `RELAYMUX_EGRESS_ALLOW_CIDRS=172.18.0.0/16` in `.env` using the actual discovered subnet (comma-separated CIDRs are supported), then recreate the `relaymux` service. Keep the allowlist as narrow as possible.
+
+3. **Configure Admin settings.** Open the Admin Console (or call `PUT /api/v1/admin/settings` with the current settings `revision` plus the required `base_currency`, `margin_floor_bps`, and `sync_fx` fields): enable `paymux`, set `endpoint` to the paymux base URL on the private network (for example `http://paymux:8090`; RelayMux posts checkouts to `<endpoint>/v1/checkouts` with a 15s timeout), and set the shared HMAC `secret`. Secrets are encrypted at rest and masked on `GET`.
+
+4. **Webhook from paymux to RelayMux.** Configure paymux to deliver signed payment events to:
+
+   ```text
+   POST https://<gateway-host>/api/v1/payments/paymux/webhook
+   ```
+
+   (or `http://relaymux:8080/api/v1/payments/paymux/webhook` over the private network). Required headers are `X-Paymux-Event-Id`, `X-Paymux-Timestamp`, and `X-Paymux-Signature: v1=<hex(HMAC-SHA256(secret, timestamp + "." + raw_body))>`. RelayMux rejects signatures with clock skew beyond 300 seconds and deduplicates replays by event ID.
+
+---
+
+## 3. HTTPS Reverse Proxy with SSE Streaming Protection
+
+Terminate TLS at Nginx or Caddy on the same host and proxy to `127.0.0.1:8080`. RelayMux resolves white-label branding from `Host` with `X-Forwarded-Host` preferred, builds API base URLs from `X-Forwarded-Proto`, and marks session cookies `Secure` when TLS terminates upstream (`X-Forwarded-Proto: https`). Preserve these headers.
+
+### 3.1 Nginx
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name gateway.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/gateway.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/gateway.example.com/privkey.pem;
+
+    client_max_body_size 64m;  # raise for multimodal uploads if needed
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # SSE / streaming protections: never buffer or cache streamed completions.
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        chunked_transfer_encoding on;
+    }
+}
+```
+
+### 3.2 Caddy
+
+```caddyfile
+gateway.example.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+Caddy obtains TLS certificates automatically, forwards `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and client IP headers, and `flush_interval -1` disables response buffering so SSE deltas flush immediately. RelayMux keeps `http.Server.WriteTimeout = 0` so long-lived streams survive behind the proxy.
+
+---
+
+## 4. S3/R2 Media Custody and Automated Backups / Restore Drills
+
+### 4.1 Configure Buckets in the Admin Console
+
+S3 credentials and endpoints are **not** environment variables. Configure them through the Admin Console or `PUT /api/v1/admin/settings`; they are encrypted at rest using `RELAYMUX_SECRET_KEY`, and `GET /api/v1/admin/settings` returns `has_secret` without exposing the secret value. Omitting `secret_access_key` on update preserves the stored secret.
+
+- `media_s3` (multimodal media custody): `enabled`, `endpoint` (for example `https://<account_id>.r2.cloudflarestorage.com` or AWS/MinIO endpoint), `region` (defaults to `auto`), `bucket`, `prefix`, `access_key_id`, `secret_access_key`, `force_path_style` (enable for R2/MinIO path-style addressing), `signed_url_ttl_sec`, `retention_days`, `max_stage_bytes`.
+- `backup_s3` (database backups): same connection fields plus `schedule_hours`. The background scheduler ticks every 15 minutes and runs only when `enabled` is true and `schedule_hours > 0`, skipping while the latest run is newer than the configured interval. Set `schedule_hours=0` to allow manual-only backups.
+
+Media objects are staged into the private bucket and customers receive short-lived HMAC-signed RelayMux `/v1/media/{id}` URLs, never upstream vendor URLs. Self-hosted S3/MinIO endpoints on private networks are subject to the same fail-closed egress SSRF policy as paymux; allowlist only the required subnet via `RELAYMUX_EGRESS_ALLOW_CIDRS`.
+
+### 4.2 Manual Backup Triggers and History
+
+Use the Admin Console or an authenticated admin session (cookie + CSRF token):
+
+```bash
+# Trigger a manual backup (201 Created with the run record)
+curl -fsS -X POST -H "Content-Type: application/json" -d '{}' \
+  -b cookies.txt -H "X-CSRF-Token: $CSRF" \
+  https://gateway.example.com/api/v1/admin/ops/backups/run
+
+# List recent runs ({"data":[...]}, optional ?limit=25 up to 200)
+curl -fsS -b cookies.txt \
+  "https://gateway.example.com/api/v1/admin/ops/backups?limit=25"
+```
+
+Each run record reports `id`, `trigger` (`manual` or `scheduled`), `storage_key`, `size_bytes`, `sha256`, `status` (`running`, `completed`, or `failed`), `error`, and timestamps.
+
+- **SQLite:** snapshots are created atomically with `VACUUM INTO` and uploaded as `backups/sqlite-<UTC-timestamp>-<run-id>.db` (`application/x-sqlite3`) with SHA-256 verification.
+- **PostgreSQL:** exports a repeatable-read, read-only logical snapshot of core gateway tables as `backups/pg-<UTC-timestamp>-<run-id>.json.gz` (`application/gzip`) with SHA-256 verification. For full-fidelity disaster recovery and before upgrades, also take `pg_dump` (below).
+
+### 4.3 SQLite Restore Drill
+
+1. Download the object identified by `storage_key` from the `backup_s3` bucket to an operator host.
+2. Verify the SHA-256 against the run record:
+
+   ```bash
+   sha256sum backups/sqlite-<timestamp>-<run-id>.db
+   # Must equal the run's "sha256" value from GET /api/v1/admin/ops/backups.
+   ```
+
+3. Verify SQLite file integrity before touching production:
+
+   ```bash
+   sqlite3 sqlite-<timestamp>-<run-id>.db 'PRAGMA integrity_check;'
+   # Expected output: ok
+   ```
+
+4. Stop RelayMux and keep the current database as a rollback copy, then place the verified snapshot at `/data/relaymux.db`. Remove stale WAL sidecar files because the snapshot is a standalone database file, and ensure UID/GID `65532:65532` ownership. With the default Compose project name (checkout directory `relaymux`), the named volume is `relaymux_relaymux_data`; confirm yours with `docker volume ls`:
+
+   ```bash
+   docker compose stop relaymux
+   docker run --rm -v relaymux_relaymux_data:/data -v "$PWD":/restore alpine:3.20 sh -c '
+     cp /data/relaymux.db /data/relaymux.db.pre-restore &&
+     rm -f /data/relaymux.db-wal /data/relaymux.db-shm &&
+     cp /restore/sqlite-<timestamp>-<run-id>.db /data/relaymux.db &&
+     chown 65532:65532 /data/relaymux.db && chmod 0600 /data/relaymux.db'
+   docker compose start relaymux
+   docker compose exec relaymux /usr/local/bin/relaymux healthcheck
+   ```
+
+5. Sign in and verify models, users, and recent audit/usage records. Restore is operator-driven; the HTTP API exposes backup trigger/list endpoints only.
+
+### 4.4 PostgreSQL Restore Drill
+
+- **On-host full backup with `pg_dump` (recommended for DR):**
+
+  ```bash
+  docker compose --profile postgres exec -T postgres \
+    pg_dump -U relaymux -d relaymux --format=custom > relaymux-$(date -u +%Y%m%dT%H%M%SZ).dump
+  sha256sum relaymux-*.dump > relaymux-$(date -u +%Y%m%dT%H%M%SZ).dump.sha256
+  ```
+
+  Restore into a fresh/clean database while RelayMux is stopped:
+
+  ```bash
+  docker compose stop relaymux
+  docker compose --profile postgres exec -T postgres \
+    psql -U relaymux -d postgres -c 'DROP DATABASE IF EXISTS relaymux;' -c 'CREATE DATABASE relaymux;'
+  docker compose --profile postgres exec -T postgres \
+    pg_restore -U relaymux -d relaymux --no-owner /backup/relaymux-<timestamp>.dump
+  docker compose --profile postgres start relaymux
+  docker compose --profile postgres exec relaymux /usr/local/bin/relaymux healthcheck
+  ```
+
+  (Copy or pipe the dump into the container for `pg_restore`, or restore into a staging PostgreSQL 16 service first and point a staging RelayMux at it before promoting.)
+
+- **Built-in logical S3 snapshots:** download `backups/pg-<timestamp>-<run-id>.json.gz`, verify `sha256sum`, confirm gzip integrity with `gzip -t`, and validate it decompresses to a JSON snapshot (`version`, `driver: "postgres"`, `exported_at`, `tables`). There is no automatic PostgreSQL restore API; treat these snapshots as a secondary export and perform full restores with `pg_dump`/`pg_restore`. Run a restore drill on staging before every major upgrade.
+
+---
+
+## 5. Upgrade, Graceful Drain, and Rollback
+
+### 5.1 Graceful Shutdown Behavior
+
+- On `SIGTERM` (Docker `stop`/`up`/`down`), RelayMux stops accepting new connections and waits for in-flight requests, including active SSE streams, up to `RELAYMUX_SHUTDOWN_TIMEOUT_SEC` (default `15`, clamped at `120`).
+- Compose sets `stop_grace_period: 30s` and the image declares `STOPSIGNAL SIGTERM`. If you raise `RELAYMUX_SHUTDOWN_TIMEOUT_SEC` above `30`, raise `stop_grace_period` above it so Docker does not send `SIGKILL` early.
+- The HTTP server keeps `WriteTimeout = 0`; 600s reverse-proxy read timeouts and buffering-off settings protect long streams.
+
+### 5.2 Upgrade SOP
+
+1. **Pin immutable releases.** In production `.env`, use a versioned tag or digest rather than `latest`, for example:
+
+   ```dotenv
+   RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.4.0
+   # or: RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux@sha256:<manifest-digest>
+   ```
+
+2. **Back up before changing binaries.** Trigger `POST /api/v1/admin/ops/backups/run`, confirm the run status is `completed` and record its SHA-256, and for PostgreSQL also take a `pg_dump`. Migrations are applied automatically at startup and are forward-only.
+3. **Pull and recreate RelayMux only:**
+
+   ```bash
+   docker compose pull relaymux
+   docker compose up -d --no-build relaymux
+   docker compose logs --tail=100 relaymux
+   docker compose exec relaymux /usr/local/bin/relaymux version
+   docker compose exec relaymux /usr/local/bin/relaymux healthcheck
+   ```
+
+4. Verify `/health` reports the expected version and `status: "ok"`, then smoke-check the portal/admin surfaces and one keyless `401` probe against `/v1/chat/completions`.
+
+Notes: this is a single-node deployment, so recreating the container causes a brief restart window; the reverse proxy should health-check upstream and retry transient 502/503 responses during rollout. Do not run two RelayMux containers against the same SQLite file.
+
+### 5.3 Rollback SOP
+
+1. Set `RELAYMUX_IMAGE` in `.env` back to the previous immutable tag or digest.
+2. If the failed release did **not** apply schema changes you must keep, start the previous image:
+
+   ```bash
+   docker compose pull relaymux
+   docker compose up -d --no-build relaymux
+   docker compose exec relaymux /usr/local/bin/relaymux version
+   docker compose exec relaymux /usr/local/bin/relaymux healthcheck
+   ```
+
+3. Because migrations are forward-only, if the new release migrated the schema, stop RelayMux and restore the pre-upgrade backup first (SQLite swap per Section 4.3; PostgreSQL `pg_restore` per Section 4.4), then start the previous image and verify `/health` and data integrity.
+4. Record the incident (including any rework cause) in [LESSONS.md](../LESSONS.md) when the failure was discovered post-merge.
+
+---
+
+## 6. Production Security Checklist
+
+- [ ] `RELAYMUX_ENV=production` and a unique, random `RELAYMUX_SECRET_KEY` of at least 32 bytes (64 hex chars from `openssl rand -hex 32`); never use the local development fallback. Store only in a `chmod 600` `.env` (never committed) and back up the key securely.
+- [ ] Container runs as UID/GID `65532` (`nonroot`) with `read_only: true`, `no-new-privileges`, no `curl`/`wget`/Node/npm in the runtime image, and only `/data` plus a `noexec,nosuid` `/tmp` tmpfs writable.
+- [ ] After first login, remove `RELAYMUX_ADMIN_EMAIL` and `RELAYMUX_ADMIN_PASSWORD` from `.env` and recreate the container (`docker compose up -d --no-build relaymux`); the bootstrap only applies while the users table is empty, and leaving credentials in env exposes them via container inspect.
+- [ ] Enable Admin TOTP 2FA in the Admin Console (Settings → Admin TOTP 2FA; backed by `POST /api/v1/admin/auth/totp/setup` and `/api/v1/admin/auth/totp/enable`). Subsequent admin logins require the 6-digit code.
+- [ ] Bind RelayMux to `127.0.0.1` (`RELAYMUX_BIND`) and publish only the HTTPS reverse proxy; preserve `Host`, `X-Forwarded-Host`, and `X-Forwarded-Proto` so white-label SSR branding, API base URLs, and `Secure` cookies are correct. PostgreSQL publishes no host port.
+- [ ] Enter `media_s3`, `backup_s3`, and `paymux` HMAC secrets through the Admin Console / `PUT /api/v1/admin/settings` so they are encrypted at rest; never bake payment processor credentials or S3 keys into images, Compose files, or `.env`. Keep `paymux` externally deployed.
+- [ ] Keep `RELAYMUX_EGRESS_ALLOW_CIDRS` empty unless a private-network integration (paymux or self-hosted S3) requires a narrowly scoped subnet; the default egress policy is fail-closed SSRF protection.
+- [ ] Enable scheduled S3 backups (`backup_s3.schedule_hours > 0`) with least-privilege bucket credentials, restrict bucket access, periodically verify SHA-256 records and run a restore drill; note that paymux webhook replay is idempotent and rejects clock skew over 300s.
+- [ ] Pin production images by version tag or digest, review build provenance, patch the Docker host regularly, monitor `/health` (HTTP `503` + `degraded` alerts on database ping failure), and review container logs/audit logs.
+
+---
+
+## 7. Day-2 External Agent Evolution Workflow
+
+RelayMux keeps AI-assisted evolution **outside** CI: GitHub Actions runs deterministic gates only (the `CI Iron Gate` in `.github/workflows/test.yml`, plus container/release/plugin verification workflows added in M4) with **zero LLM calls**.
+
+1. **Maintainer-hosted Agent environment.** Run a coding/review Agent (for example local OpenCode or a dedicated VPS checkout) under the maintainer's control. Configure model providers/secrets in that Agent host's own configuration — never in the repository or CI. Optionally point the Agent's OpenAI-compatible base URL at the maintainer's own deployed RelayMux gateway (`https://<gateway-host>/v1`) with a scoped virtual key (`sk-rm-*`), so Agent model usage is budgeted, rate-limited, and audited by RelayMux itself. Treat that key as a host secret.
+2. **Bootstrap and resume sessions.** External agents read `AGENTS.md` as the single universal entry index (there is intentionally no `CLAUDE.md`), warm the sandbox once with `.agents/setup` (skips Playwright downloads with `RELAYMUX_SKIP_PLAYWRIGHT_INSTALL=1`), and run `.agents/resume` each session. `resume` prints branch/HEAD/dirty status and the `LESSONS.md` cursor, checks toolchains, hydrates `web/node_modules` only if missing, and runs fast Go archtest/LOC/i18n checks (skip with `RELAYMUX_RESUME_QUICK=1`).
+3. **Lessons review cursor and 3-day promotion loop.** `LESSONS.md` starts with `<!-- reviewed-through: d02f78f (2026-12-16) -->`. A nightly/weekly review Agent reads only commits after that cursor, and appends a dated entry (Symptom, Root Cause, Structural Fix, Occurrences) whenever a merged commit caused rework, a CI failure, or a production defect. When the same mistake class recurs on 3 distinct days, promote it out of `LESSONS.md` into `docs/code-standards.md` and encode it as an automated check (Go test, ESLint rule, script, or CI step). After review, advance the cursor SHA/date in the same PR.
+4. **PR governance.** Agents open branches and pull requests; they never push to `main` directly. Human maintainers review any diff touching `.github/CODEOWNERS` redlines (`internal/ledger/`, `internal/auth/`, `internal/egress/`, `migrations/`, `internal/router/`, `internal/archtest/`, `.github/`, `LICENSE`, `AGENTS.md`, `docs/ROADMAP.md`, `docs/code-standards.md`) and apply the "look for harm first" checklist in [contributors.md](contributors.md) (CI/workflow tampering, hidden egress, credential/environment access, supply-chain risk, license contamination). No unattended auto-merge to `main`. All PRs must pass the `CI Iron Gate` and relevant M4 workflows before merge; plugin pilot PRs remain scoped to `plugins/<adapter>/{plugin.js,manifest.json,contract_test.json}`.
+5. **No secrets in agent output.** Agents run against isolated sandboxes without host credentials, never commit `.env` files or real keys, and report evidence from real local commands rather than assumptions.

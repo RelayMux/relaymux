@@ -1,5 +1,7 @@
 # LESSONS.md — Nightly Reflection & Rework Distillation Log
 
+<!-- reviewed-through: d02f78f (2026-12-16) -->
+
 This file records rework causes, subtle regressions, and verification gaps discovered during development and review.
 
 ## Promotion Rule (Magpie Loop)

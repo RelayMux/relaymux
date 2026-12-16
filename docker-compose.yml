@@ -1,0 +1,74 @@
+services:
+  relaymux:
+    image: ${RELAYMUX_IMAGE:-ghcr.io/relaymux/relaymux:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid
+    ports:
+      - "${RELAYMUX_BIND:-127.0.0.1}:${RELAYMUX_PORT:-8080}:8080"
+    environment:
+      RELAYMUX_ENV: ${RELAYMUX_ENV:-production}
+      RELAYMUX_ADDR: :8080
+      RELAYMUX_DB_DRIVER: ${RELAYMUX_DB_DRIVER:-sqlite}
+      RELAYMUX_DB_DSN: ${RELAYMUX_DB_DSN:-/data/relaymux.db}
+      RELAYMUX_SECRET_KEY: ${RELAYMUX_SECRET_KEY:?Set a >=32-byte RELAYMUX_SECRET_KEY in .env}
+      RELAYMUX_SHUTDOWN_TIMEOUT_SEC: ${RELAYMUX_SHUTDOWN_TIMEOUT_SEC:-15}
+      RELAYMUX_ADMIN_EMAIL: ${RELAYMUX_ADMIN_EMAIL:-}
+      RELAYMUX_ADMIN_PASSWORD: ${RELAYMUX_ADMIN_PASSWORD:-}
+      RELAYMUX_BRAND_SEED_JSON: ${RELAYMUX_BRAND_SEED_JSON:-}
+      RELAYMUX_EGRESS_ALLOW_CIDRS: ${RELAYMUX_EGRESS_ALLOW_CIDRS:-}
+    volumes:
+      - relaymux_data:/data
+    networks:
+      - relaymux_net
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/relaymux", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  postgres:
+    image: postgres:16-alpine
+    profiles:
+      - postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-relaymux}
+      POSTGRES_USER: ${POSTGRES_USER:-relaymux}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - relaymux_pgdata:/var/lib/postgresql/data
+    networks:
+      - relaymux_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-relaymux} -d $${POSTGRES_DB:-relaymux}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  relaymux_data:
+  relaymux_pgdata:
+
+networks:
+  # Shared bridge network for RelayMux and any externally deployed paymux stack.
+  # paymux is NOT bundled in this Compose project. To let RelayMux reach it on a
+  # private address without publishing paymux publicly, either attach paymux to
+  # this same network (in the paymux Compose project declare an external network
+  # named `${RELAYMUX_NETWORK_NAME:-relaymux_net}`, or run
+  # `docker network connect relaymux_net <paymux-container>`), then point the
+  # paymux endpoint setting at `http://<paymux-service>:<port>`. Because RelayMux
+  # egress is SSRF-guarded fail-closed, allowlist only the discovered private
+  # subnet via RELAYMUX_EGRESS_ALLOW_CIDRS (inspect with
+  # `docker network inspect relaymux_net -f '{{(index .IPAM.Config 0).Subnet}}'`).
+  relaymux_net:
+    name: ${RELAYMUX_NETWORK_NAME:-relaymux_net}
