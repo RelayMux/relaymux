@@ -166,6 +166,7 @@ type Provider struct {
 	HealthStatus     string            `json:"health_status"`
 	CircuitOpenUntil *time.Time        `json:"circuit_open_until"`
 	LastError        string            `json:"last_error"`
+	PricingSyncJSON  string            `json:"pricing_sync_json"`
 	Enabled          bool              `json:"enabled"`
 	CreatedAt        time.Time         `json:"created_at"`
 	UpdatedAt        time.Time         `json:"updated_at"`

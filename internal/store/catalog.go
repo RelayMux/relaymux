@@ -31,6 +31,9 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 	if p.HealthStatus == "" {
 		p.HealthStatus = "unknown"
 	}
+	if strings.TrimSpace(p.PricingSyncJSON) == "" {
+		p.PricingSyncJSON = "{}"
+	}
 	encKey, err := s.encryptSecret(p.APIKey)
 	if err != nil {
 		return domain.Provider{}, err
@@ -40,13 +43,13 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 		INSERT INTO providers (
 			id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 			egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
-			circuit_open_until, last_error, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)
+			circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?)
 	`)
 	if _, err := s.db.ExecContext(ctx, q,
 		p.ID, p.Name, string(p.ProtocolType), p.BaseURL, encKey, marshalStringMap(p.ExtraHeaders),
 		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, p.HealthStatus,
-		p.Enabled, s.nowParam(now), s.nowParam(now),
+		p.PricingSyncJSON, p.Enabled, s.nowParam(now), s.nowParam(now),
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
 	}
@@ -76,6 +79,13 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	if keepAPIKey {
 		apiKey = existing.APIKey
 	}
+	pricingSync := strings.TrimSpace(p.PricingSyncJSON)
+	if pricingSync == "" {
+		pricingSync = existing.PricingSyncJSON
+	}
+	if pricingSync == "" {
+		pricingSync = "{}"
+	}
 	encKey, err := s.encryptSecret(apiKey)
 	if err != nil {
 		return domain.Provider{}, err
@@ -84,12 +94,12 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	q := s.rebind(`
 		UPDATE providers
 		SET name = ?, protocol_type = ?, base_url = ?, api_key_enc = ?, extra_headers_json = ?,
-		    egress_mode = ?, proxy_id = ?, timeout_ms = ?, max_concurrency = ?, enabled = ?, updated_at = ?
+		    egress_mode = ?, proxy_id = ?, timeout_ms = ?, max_concurrency = ?, pricing_sync_json = ?, enabled = ?, updated_at = ?
 		WHERE id = ?
 	`)
 	if _, err := s.db.ExecContext(ctx, q,
 		p.Name, string(p.ProtocolType), p.BaseURL, encKey, marshalStringMap(p.ExtraHeaders),
-		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, p.Enabled, s.nowParam(now), p.ID,
+		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, pricingSync, p.Enabled, s.nowParam(now), p.ID,
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
 	}
@@ -112,7 +122,7 @@ func (s *Store) GetProvider(ctx context.Context, id string, includeSecret bool) 
 	q := s.rebind(`
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
-		       circuit_open_until, last_error, enabled, created_at, updated_at
+		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at
 		FROM providers WHERE id = ?
 	`)
 	return s.scanProvider(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)), includeSecret)
@@ -122,7 +132,7 @@ func (s *Store) ListProviders(ctx context.Context, includeSecret bool) ([]domain
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
-		       circuit_open_until, last_error, enabled, created_at, updated_at
+		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at
 		FROM providers ORDER BY name ASC
 	`)
 	if err != nil {
@@ -173,7 +183,7 @@ func (s *Store) scanProvider(sc rowScanner, includeSecret bool) (domain.Provider
 	err := sc.Scan(
 		&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
 		&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
-		&cu, &p.LastError, &p.Enabled, &ca, &ua,
+		&cu, &p.LastError, &p.PricingSyncJSON, &p.Enabled, &ca, &ua,
 	)
 	if err == sql.ErrNoRows {
 		return domain.Provider{}, domain.ErrNotFound
