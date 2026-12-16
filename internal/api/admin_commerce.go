@@ -33,6 +33,9 @@ func (s *Server) registerCommerceRoutes() {
 
 	s.mux.HandleFunc("PUT /api/v1/portal/subscription/wallet-opt-in", s.requirePortal(s.handlePortalWalletOptIn))
 	s.mux.HandleFunc("POST /api/v1/portal/redeem", s.requirePortal(s.handlePortalRedeem))
+	s.mux.HandleFunc("POST /api/v1/portal/orders", s.requirePortal(s.handlePortalCreateOrder))
+	s.mux.HandleFunc("GET /api/v1/portal/orders", s.requirePortal(s.handlePortalListOrders))
+	s.mux.HandleFunc("POST /api/v1/payments/paymux/webhook", s.handlePaymuxWebhook)
 }
 
 func (s *Server) RunCommerceWorkers(ctx context.Context) {
@@ -68,21 +71,49 @@ func adminActor(r *http.Request) domain.Actor {
 func (s *Server) handleCommerceSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut {
 		var update struct {
-			Revision     *int64          `json:"revision"`
-			BaseCurrency domain.Currency `json:"base_currency"`
-			Floor        *int64          `json:"margin_floor_bps"`
-			Sync         *bool           `json:"sync_fx"`
+			Revision     *int64                     `json:"revision"`
+			BaseCurrency domain.Currency            `json:"base_currency"`
+			Floor        *int64                     `json:"margin_floor_bps"`
+			Sync         *bool                      `json:"sync_fx"`
+			Guardrails   *domain.GuardrailsSettings `json:"guardrails,omitempty"`
+			Paymux       *struct {
+				Enabled  bool    `json:"enabled"`
+				Endpoint string  `json:"endpoint"`
+				Secret   *string `json:"secret,omitempty"`
+			} `json:"paymux,omitempty"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&update) != nil || dec.Decode(new(any)) != io.EOF || update.Revision == nil || update.Floor == nil || update.Sync == nil {
 			writeProtocolError(w, "", 400, "invalid_request", "provide revision, base_currency, margin_floor_bps and sync_fx", "")
 			return
 		}
-		cfg, err := s.fullStore.SaveCommerceSettings(r.Context(), adminActor(r), domain.CommerceSettings{Revision: *update.Revision, BaseCurrency: update.BaseCurrency, MarginFloorBPS: *update.Floor, SyncFX: *update.Sync})
+		actor := adminActor(r)
+		cfg, err := s.fullStore.SaveCommerceSettings(r.Context(), actor, domain.CommerceSettings{Revision: *update.Revision, BaseCurrency: update.BaseCurrency, MarginFloorBPS: *update.Floor, SyncFX: *update.Sync})
 		if err != nil {
 			writeDomainError(w, "", err, "")
 			return
+		}
+		if update.Guardrails != nil {
+			if _, err := s.fullStore.SaveGuardrailsSettings(r.Context(), actor, *update.Guardrails); err != nil {
+				writeDomainError(w, "", err, "")
+				return
+			}
+		}
+		if update.Paymux != nil {
+			keep := update.Paymux.Secret == nil
+			sec := ""
+			if update.Paymux.Secret != nil {
+				sec = *update.Paymux.Secret
+			}
+			if _, err := s.fullStore.SavePaymuxSettings(r.Context(), actor, domain.PaymuxSettings{
+				Enabled:  update.Paymux.Enabled,
+				Endpoint: update.Paymux.Endpoint,
+				Secret:   sec,
+			}, keep); err != nil {
+				writeDomainError(w, "", err, "")
+				return
+			}
 		}
 		writeJSON(w, 200, cfg)
 		return
@@ -92,12 +123,27 @@ func (s *Server) handleCommerceSettings(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	grCfg, err := s.fullStore.GuardrailsSettings(r.Context())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	pmCfg, err := s.fullStore.PaymuxSettings(r.Context(), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	q, err := s.fullStore.LatestFX(r.Context())
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	payload := map[string]any{"settings": cfg, "fx_status": "missing"}
+	payload := map[string]any{
+		"settings":   cfg,
+		"guardrails": grCfg,
+		"paymux":     pmCfg,
+		"fx_status":  "missing",
+	}
 	if err == nil {
 		payload["usd_cny"] = q
 		payload["fx_status"] = "current"

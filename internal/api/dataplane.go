@@ -169,6 +169,13 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 	}
 	defer lease.Release()
 
+	// 4b. Pre-dispatch content guardrails hook (default off).
+	grCfg, _ := s.fullStore.GuardrailsSettings(r.Context())
+	if err := s.guardrails.CheckPre(r.Context(), grCfg, canonReq); err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
+
 	prices, err := s.prices(r.Context(), model)
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
@@ -330,7 +337,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 
 		// 2xx success: mark healthy & bind sticky affinity, then relay response and settle exact usage.
 		s.router.RecordSuccess(r.Context(), cand, model, sessionHash)
-		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt)
+		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt, grCfg)
 		_ = resp.Body.Close()
 		cancel()
 		releaseSlot()
@@ -363,6 +370,7 @@ func (s *Server) relayAndSettle(
 	isStream bool,
 	estInputTokens int64,
 	startedAt time.Time,
+	grCfg domain.GuardrailsSettings,
 ) {
 	var (
 		finalUsage protocol.Usage
@@ -418,6 +426,11 @@ func (s *Server) relayAndSettle(
 			outBytes = rewritten
 			var text, thinking string
 			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
+				if postErr := s.guardrails.CheckPost(r.Context(), grCfg, canon); postErr != nil {
+					s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
+					writeDomainError(w, clientProto, postErr, reqID)
+					return
+				}
 				text, thinking = emittedContent(canon)
 			}
 			finalUsage = protocol.FinalizeUsage(u, estInputTokens, text, thinking, "")
@@ -426,6 +439,11 @@ func (s *Server) relayAndSettle(
 			if decErr != nil {
 				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadGateway, "decode_error")
 				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed decoding upstream response", reqID)
+				return
+			}
+			if postErr := s.guardrails.CheckPost(r.Context(), grCfg, canonResp); postErr != nil {
+				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
+				writeDomainError(w, clientProto, postErr, reqID)
 				return
 			}
 			text, thinking := emittedContent(canonResp)

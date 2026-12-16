@@ -15,7 +15,9 @@ import (
 	"github.com/RelayMux/relaymux/internal/catalog"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/ledger"
+	"github.com/RelayMux/relaymux/internal/payment"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/pricingsync"
 	"github.com/RelayMux/relaymux/internal/ratelimit"
@@ -35,8 +37,9 @@ type Store interface {
 type Option func(*serverOptions)
 
 type serverOptions struct {
-	egressOpts egress.Options
-	holdConfig ledger.HoldConfig
+	egressOpts     egress.Options
+	holdConfig     ledger.HoldConfig
+	guardrailsHook guardrails.Hook
 }
 
 // WithEgressOptions overrides the default isolated egress pool options.
@@ -50,6 +53,13 @@ func WithEgressOptions(opts egress.Options) Option {
 func WithHoldConfig(cfg ledger.HoldConfig) Option {
 	return func(o *serverOptions) {
 		o.holdConfig = cfg
+	}
+}
+
+// WithGuardrailsHook injects a custom Pre/Post content safety hook (defaults to NoopHook).
+func WithGuardrailsHook(h guardrails.Hook) Option {
+	return func(o *serverOptions) {
+		o.guardrailsHook = h
 	}
 }
 
@@ -67,6 +77,8 @@ type Server struct {
 	fx           *pricing.FXService
 	pricingsync  *pricingsync.Service
 	subscription *subscription.Service
+	payment      *payment.Service
+	guardrails   *guardrails.Evaluator
 	webFS        fs.FS
 	indexHTML    []byte
 	version      string
@@ -117,6 +129,8 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.fx = pricing.NewFXService(full, pool, logger)
 		s.pricingsync = pricingsync.NewService(full, pool)
 		s.subscription = subscription.NewService(full)
+		s.payment = payment.NewService(full, payment.NewPaymuxAdapter(pool))
+		s.guardrails = guardrails.NewEvaluator(so.guardrailsHook, logger)
 		s.auth = auth.NewService(full)
 		s.ratelimit = ratelimit.NewEnforcer()
 		s.catalog = catalog.NewService(full, pool)
