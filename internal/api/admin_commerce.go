@@ -64,9 +64,17 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 			s.multimodal.Run(ctx)
 		}
 	}()
+	bkpDone := make(chan struct{})
+	go func() {
+		defer close(bkpDone)
+		if s.backup != nil {
+			s.backup.RunScheduler(ctx)
+		}
+	}()
 	defer func() {
 		<-fxDone
 		<-mmDone
+		<-bkpDone
 	}()
 	timer := time.NewTimer(0)
 	defer timer.Stop()

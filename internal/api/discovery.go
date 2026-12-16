@@ -1,0 +1,335 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+func (s *Server) storefrontModels(ctx context.Context) ([]publicModelView, domain.Currency) {
+	if s.fullStore == nil {
+		return nil, domain.USD
+	}
+	cfg, _ := s.fullStore.CommerceSettings(ctx)
+	cur := cfg.BaseCurrency
+	if !cur.Valid() {
+		cur = domain.USD
+	}
+	models, err := s.fullStore.ListModels(ctx, true)
+	if err != nil {
+		return nil, cur
+	}
+	out := make([]publicModelView, 0, len(models))
+	for _, m := range models {
+		if !m.VisibleInStorefront {
+			continue
+		}
+		out = append(out, publicModelView{
+			ID:                   m.ID,
+			DisplayName:          m.DisplayName,
+			Modality:             m.Modality,
+			AccessMode:           m.AccessMode,
+			BillingMode:          m.BillingMode,
+			InputMicroPer1M:      m.InputMicroPer1M,
+			OutputMicroPer1M:     m.OutputMicroPer1M,
+			CacheReadMicroPer1M:  m.CacheReadMicroPer1M,
+			CacheWriteMicroPer1M: m.CacheWriteMicroPer1M,
+			FixedMicro:           m.FixedMicro,
+			RetailSpecJSON:       m.RetailSpecJSON,
+		})
+	}
+	return out, cur
+}
+
+func (s *Server) storefrontPlans(ctx context.Context) ([]domain.SubscriptionPlan, domain.Currency) {
+	if s.subscription == nil || s.fullStore == nil {
+		return nil, domain.USD
+	}
+	cfg, _ := s.fullStore.CommerceSettings(ctx)
+	cur := cfg.BaseCurrency
+	if !cur.Valid() {
+		cur = domain.USD
+	}
+	plans, err := s.subscription.ListPublicPlans(ctx)
+	if err != nil {
+		return nil, cur
+	}
+	return plans, cur
+}
+
+func formatMicroPrice(micro int64, cur domain.Currency) string {
+	symbol := "$"
+	if cur == domain.CNY {
+		symbol = "CNY "
+	}
+	return fmt.Sprintf("%s%.4f", symbol, float64(micro)/float64(domain.MicroScale))
+}
+
+func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
+	cfg := s.resolveBrandForRequest(r)
+	baseURL := effectiveAPIBaseURL(cfg, r)
+	models, cur := s.storefrontModels(r.Context())
+	plans, _ := s.storefrontPlans(r.Context())
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n> %s\n\n", cfg.BrandName, cfg.Description)
+	fmt.Fprintf(&b, "## Endpoints\n")
+	fmt.Fprintf(&b, "- Base URL: %s\n", baseURL)
+	fmt.Fprintf(&b, "- OpenAPI 3.1: /openapi.json\n")
+	fmt.Fprintf(&b, "- Read-Only MCP (JSON-RPC 2.0): /mcp\n")
+	fmt.Fprintf(&b, "- Health Probe: /health\n")
+	fmt.Fprintf(&b, "- Docs Portal: /docs\n\n")
+
+	fmt.Fprintf(&b, "## Authentication\n")
+	fmt.Fprintf(&b, "Pass your virtual API key via `Authorization: Bearer sk-rm-...`, `x-api-key`, `x-goog-api-key`, or `?key=`.\n\n")
+
+	fmt.Fprintf(&b, "## API Operations\n")
+	fmt.Fprintf(&b, "- `POST /v1/chat/completions` — Chat completions (streaming & non-streaming)\n")
+	fmt.Fprintf(&b, "- `POST /v1/responses` — Structured responses API\n")
+	fmt.Fprintf(&b, "- `POST /v1/messages` — Messages API\n")
+	fmt.Fprintf(&b, "- `POST /v1beta/models/{model}:generateContent` — Generative content & streaming\n")
+	fmt.Fprintf(&b, "- `POST /v1/images/generations` — Image generation (sync or async)\n")
+	fmt.Fprintf(&b, "- `POST /v1/videos` — Async video generation (`202 Accepted`)\n")
+	fmt.Fprintf(&b, "- `POST /v1/audio/speech` & `POST /v1/audio/transcriptions` — Speech & transcription\n")
+	fmt.Fprintf(&b, "- `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` — Async job lifecycle\n")
+	fmt.Fprintf(&b, "- `GET /v1/media/{id}?exp=&sig=` — Short-lived signed media download\n\n")
+
+	fmt.Fprintf(&b, "## Live Model Catalog (%d available)\n", len(models))
+	if len(models) == 0 {
+		fmt.Fprintf(&b, "- No public models published yet.\n")
+	} else {
+		for _, m := range models {
+			switch m.BillingMode {
+			case domain.BillingPerCall:
+				fmt.Fprintf(&b, "- `%s` (%s · %s): %s / call\n", m.ID, m.DisplayName, m.Modality, formatMicroPrice(m.FixedMicro, cur))
+			case domain.BillingItems:
+				fmt.Fprintf(&b, "- `%s` (%s · %s): metered by modality units\n", m.ID, m.DisplayName, m.Modality)
+			default:
+				fmt.Fprintf(&b, "- `%s` (%s · %s): in %s / 1M, out %s / 1M\n",
+					m.ID, m.DisplayName, m.Modality,
+					formatMicroPrice(m.InputMicroPer1M, cur),
+					formatMicroPrice(m.OutputMicroPer1M, cur),
+				)
+			}
+		}
+	}
+
+	if len(plans) > 0 {
+		fmt.Fprintf(&b, "\n## Subscription Plans\n")
+		for _, p := range plans {
+			fmt.Fprintf(&b, "- **%s** (`%s`): %s / %d days\n", p.Name, p.ID, formatMicroPrice(p.PriceMicro, cur), p.DurationDays)
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
+	cfg := s.resolveBrandForRequest(r)
+	baseURL := effectiveAPIBaseURL(cfg, r)
+	models, _ := s.storefrontModels(r.Context())
+
+	modelIDs := make([]string, 0, len(models))
+	for _, m := range models {
+		modelIDs = append(modelIDs, m.ID)
+	}
+
+	spec := map[string]any{
+		"openapi": "3.1.0",
+		"info": map[string]any{
+			"title":       cfg.BrandName + " Gateway API",
+			"version":     s.version,
+			"description": cfg.Description,
+		},
+		"servers": []map[string]any{{"url": baseURL}},
+		"paths": map[string]any{
+			"/health":                         map[string]any{"get": map[string]any{"summary": "Gateway readiness probe"}},
+			"/api/v1/brand":                   map[string]any{"get": map[string]any{"summary": "Resolve active tenant brand metadata"}},
+			"/v1/models":                      map[string]any{"get": map[string]any{"summary": "List permitted models"}},
+			"/v1/usage":                       map[string]any{"get": map[string]any{"summary": "Account balance and usage history"}},
+			"/v1/chat/completions":            map[string]any{"post": map[string]any{"summary": "Chat completions (streaming & non-streaming)"}},
+			"/v1/responses":                   map[string]any{"post": map[string]any{"summary": "Responses API"}},
+			"/v1/messages":                    map[string]any{"post": map[string]any{"summary": "Messages API"}},
+			"/v1beta/models/{model}:{action}": map[string]any{"post": map[string]any{"summary": "Generative content and stream API"}},
+			"/v1/images/generations":          map[string]any{"post": map[string]any{"summary": "Generate images (sync or async)"}},
+			"/v1/videos":                      map[string]any{"post": map[string]any{"summary": "Submit async video generation job (202 Accepted)"}},
+			"/v1/audio/speech":                map[string]any{"post": map[string]any{"summary": "Synthesize speech audio"}},
+			"/v1/audio/transcriptions":        map[string]any{"post": map[string]any{"summary": "Transcribe audio to text"}},
+			"/v1/tasks":                       map[string]any{"get": map[string]any{"summary": "List async tasks for current account"}},
+			"/v1/tasks/{id}":                  map[string]any{"get": map[string]any{"summary": "Inspect async task state and white-label result"}},
+			"/v1/tasks/{id}/cancel":           map[string]any{"post": map[string]any{"summary": "Cancel active async task and release balance hold"}},
+			"/v1/media/{id}":                  map[string]any{"get": map[string]any{"summary": "Stream short-lived signed media asset"}},
+			"/mcp":                            map[string]any{"post": map[string]any{"summary": "Read-only MCP JSON-RPC 2.0 catalog discovery"}},
+		},
+		"components": map[string]any{
+			"securitySchemes": map[string]any{
+				"bearerAuth": map[string]any{"type": "http", "scheme": "bearer"},
+			},
+			"schemas": map[string]any{
+				"ModelID": map[string]any{
+					"type": "string",
+					"enum": modelIDs,
+				},
+			},
+		},
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, spec)
+}
+
+type mcpRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
+	var req mcpRequest
+	if err := decodeJSONBody(r, &req); err != nil || req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      nil,
+			"error":   map[string]any{"code": -32600, "message": "invalid JSON-RPC 2.0 request"},
+		})
+		return
+	}
+
+	writeMCPResult := func(result any) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"result":  result,
+		})
+	}
+	writeMCPError := func(code int, msg string) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"error":   map[string]any{"code": code, "message": msg},
+		})
+	}
+
+	cfg := s.resolveBrandForRequest(r)
+
+	switch req.Method {
+	case "initialize":
+		writeMCPResult(map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo": map[string]any{
+				"name":    cfg.BrandName,
+				"version": s.version,
+			},
+		})
+	case "notifications/initialized":
+		w.WriteHeader(http.StatusNoContent)
+	case "ping":
+		writeMCPResult(map[string]any{})
+	case "tools/list":
+		writeMCPResult(map[string]any{
+			"tools": []map[string]any{
+				{
+					"name":        "list_models",
+					"description": "List published catalog models and pricing metadata (read-only).",
+					"inputSchema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"modality": map[string]any{"type": "string", "description": "Optional modality filter: llm, image, video, audio"},
+						},
+					},
+				},
+				{
+					"name":        "get_model_spec",
+					"description": "Fetch full public specification for a published model ID (read-only).",
+					"inputSchema": map[string]any{
+						"type":     "object",
+						"required": []string{"model_id"},
+						"properties": map[string]any{
+							"model_id": map[string]any{"type": "string"},
+						},
+					},
+				},
+				{
+					"name":        "list_plans",
+					"description": "List active public subscription plans and rolling allowances (read-only).",
+					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+				},
+			},
+		})
+	case "tools/call":
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			writeMCPError(-32602, "invalid tool call parameters")
+			return
+		}
+		s.handleMCPToolCall(r, params.Name, params.Arguments, writeMCPResult, writeMCPError)
+	default:
+		writeMCPError(-32601, "method not found")
+	}
+}
+
+func (s *Server) handleMCPToolCall(
+	r *http.Request,
+	name string,
+	args map[string]any,
+	writeResult func(any),
+	writeError func(int, string),
+) {
+	wrapPayload := func(data any) {
+		raw, _ := json.Marshal(data)
+		writeResult(map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(raw)}},
+			"structuredContent": data,
+		})
+	}
+
+	switch name {
+	case "list_models":
+		models, cur := s.storefrontModels(r.Context())
+		modFilter, _ := args["modality"].(string)
+		modFilter = strings.ToLower(strings.TrimSpace(modFilter))
+		filtered := make([]publicModelView, 0, len(models))
+		for _, m := range models {
+			if modFilter != "" && string(m.Modality) != modFilter {
+				continue
+			}
+			filtered = append(filtered, m)
+		}
+		wrapPayload(map[string]any{"currency": cur, "models": filtered})
+
+	case "get_model_spec":
+		modelID, _ := args["model_id"].(string)
+		modelID = strings.TrimSpace(modelID)
+		if modelID == "" {
+			writeError(-32602, "model_id is required")
+			return
+		}
+		models, cur := s.storefrontModels(r.Context())
+		for _, m := range models {
+			if m.ID == modelID {
+				wrapPayload(map[string]any{"currency": cur, "model": m})
+				return
+			}
+		}
+		writeError(-32004, "model not found")
+
+	case "list_plans":
+		plans, cur := s.storefrontPlans(r.Context())
+		wrapPayload(map[string]any{"currency": cur, "plans": plans})
+
+	default:
+		writeError(-32601, "unknown tool: "+name)
+	}
+}

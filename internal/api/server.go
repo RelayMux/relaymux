@@ -20,6 +20,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/RelayMux/relaymux/internal/multimodal"
+	"github.com/RelayMux/relaymux/internal/ops"
 	"github.com/RelayMux/relaymux/internal/payment"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/pricing"
@@ -94,6 +95,7 @@ type Server struct {
 	media        *media.Service
 	plugins      *pluginrt.Runtime
 	multimodal   *multimodal.Service
+	backup       *ops.BackupService
 	guardrails   *guardrails.Evaluator
 	webFS        fs.FS
 	indexHTML    []byte
@@ -160,6 +162,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.router = router.New(full)
 		s.ledger = ledger.NewService(full, so.holdConfig)
 		s.multimodal = multimodal.NewService(full, pool, s.catalog, s.router, s.ledger, s.media, s.plugins, logger, so.multimodalOpts...)
+		s.backup = ops.NewBackupService(full, pool, logger)
 		s.seedBuiltinPlugins(context.Background())
 	}
 	s.registerRoutes()
@@ -181,6 +184,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/brand", s.handleBrand)
 	s.mux.HandleFunc("GET /llms.txt", s.handleLLMsTxt)
 	s.mux.HandleFunc("GET /openapi.json", s.handleOpenAPI)
+	s.mux.HandleFunc("POST /mcp", s.handleMCP)
 
 	if s.fullStore != nil {
 		// Data-plane 4-protocol LLM endpoints (keyless 401 probe guard enforced on all).
@@ -256,6 +260,9 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /api/v1/admin/guardrails/rules", s.requireAdmin(s.handleAdminCreateGuardrailRule))
 		s.mux.HandleFunc("PUT /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminUpdateGuardrailRule))
 		s.mux.HandleFunc("DELETE /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminDeleteGuardrailRule))
+
+		s.mux.HandleFunc("GET /api/v1/admin/ops/backups", s.requireAdmin(s.handleAdminListBackups))
+		s.mux.HandleFunc("POST /api/v1/admin/ops/backups/run", s.requireAdmin(s.handleAdminRunBackup))
 	}
 
 	s.mux.HandleFunc("/api/", s.handleAPINotFound)
@@ -285,43 +292,6 @@ func (s *Server) handleBrand(w http.ResponseWriter, r *http.Request) {
 	brand := s.resolveBrandForRequest(r)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, brand)
-}
-
-func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
-	brand := s.resolveBrandForRequest(r)
-	baseURL := effectiveAPIBaseURL(brand, r)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, "# %s\n\n> %s\n\n## Endpoints\n- Base URL: %s\n- OpenAPI 3.1: /openapi.json\n- Health Probe: /health\n- Docs Portal: /docs\n",
-		brand.BrandName,
-		brand.Description,
-		baseURL,
-	)
-}
-
-func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
-	brand := s.resolveBrandForRequest(r)
-	baseURL := effectiveAPIBaseURL(brand, r)
-	spec := map[string]any{
-		"openapi": "3.1.0",
-		"info": map[string]any{
-			"title":       brand.BrandName + " Gateway API",
-			"version":     s.version,
-			"description": brand.Description,
-		},
-		"servers": []map[string]any{{"url": baseURL}},
-		"paths": map[string]any{
-			"/health":              map[string]any{"get": map[string]any{"summary": "Gateway readiness probe"}},
-			"/api/v1/brand":        map[string]any{"get": map[string]any{"summary": "Resolve active white-label brand configuration for Host"}},
-			"/v1/chat/completions": map[string]any{"post": map[string]any{"summary": "OpenAI Chat Completions"}},
-			"/v1/responses":        map[string]any{"post": map[string]any{"summary": "OpenAI Responses API"}},
-			"/v1/messages":         map[string]any{"post": map[string]any{"summary": "Anthropic Messages API"}},
-			"/v1/models":           map[string]any{"get": map[string]any{"summary": "List permitted models"}},
-			"/v1/usage":            map[string]any{"get": map[string]any{"summary": "Account balance and usage history"}},
-		},
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, spec)
 }
 
 func (s *Server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {
