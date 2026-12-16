@@ -53,6 +53,42 @@ func TestPurchasePointsAndTierGuard(t *testing.T) {
 	}
 }
 
+func TestSpecGuardAndMonthlyFeeBase(t *testing.T) {
+	pStd, pHD := int64(2_000_000), int64(4_000_000)
+	retail := Book{
+		Version: 1,
+		Specs:   []Options{{"quality": "standard"}, {"quality": "hd"}},
+		Items: []Item{
+			{Meter: Images, Basis: 1, When: Options{"quality": "standard"}, Tiers: []Tier{{Price: &pStd}}},
+			{Meter: Images, Basis: 1, When: Options{"quality": "hd"}, Tiers: []Tier{{Price: &pHD}}},
+		},
+	}
+	safeCost := `{"v":1,"currency":"CNY","items":[{"meter":"images","basis":1,"when":{"quality":"standard"},"tiers":[{"price_micro":1500000}]},{"meter":"images","basis":1,"when":{"quality":"hd"},"tiers":[{"price_micro":3500000}]}]}`
+	p, err := Procurement(safeCost, domain.CNY, domain.FXQuote{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Guard(retail, 0); err != nil {
+		t.Fatalf("expected safe spec guard, got %v", err)
+	}
+	invertedCost := `{"v":1,"currency":"CNY","items":[{"meter":"images","basis":1,"when":{"quality":"standard"},"tiers":[{"price_micro":1500000}]},{"meter":"images","basis":1,"when":{"quality":"hd"},"tiers":[{"price_micro":4500000}]}]}`
+	pBad, err := Procurement(invertedCost, domain.CNY, domain.FXQuote{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pBad.Guard(retail, 0); !errors.Is(err, domain.ErrMarginInversion) {
+		t.Fatalf("expected margin inversion on hd spec, got %v", err)
+	}
+	monthly, err := Procurement(`{"v":1,"currency":"USD","fixed_rate_ppm":7200000,"monthly_fee_micro":100000000}`, domain.CNY, domain.FXQuote{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feeBase, err := monthly.MonthlyFeeBase()
+	if err != nil || feeBase != 720_000_000 {
+		t.Fatalf("expected 720_000_000 base monthly fee, got %d err=%v", feeBase, err)
+	}
+}
+
 func FuzzProcurement(f *testing.F) {
 	f.Add(`{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":12000}]}]}`)
 	f.Add(`{"v":1,"currency":"CNY","monthly_fee_micro":-5}`)

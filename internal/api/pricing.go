@@ -144,9 +144,10 @@ func (s *Server) validateRetail(ctx context.Context, m domain.Model) error {
 
 func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Usage  pricing.Quantities `json:"usage"`
-		Retail *pricing.Book      `json:"retail,omitempty"`
-		Cost   json.RawMessage    `json:"cost,omitempty"`
+		Usage   pricing.Quantities `json:"usage"`
+		Options pricing.Options    `json:"options,omitempty"`
+		Retail  *pricing.Book      `json:"retail,omitempty"`
+		Cost    json.RawMessage    `json:"cost,omitempty"`
 	}
 	m, err := s.fullStore.GetModel(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -175,7 +176,7 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 	results := []map[string]any{}
 	payload := map[string]any{"base_currency": p.cfg.BaseCurrency, "retail_revision": m.RetailRevision}
 	if body.Usage != nil {
-		q, err := p.retail.RetailQuote(body.Usage)
+		q, err := p.retail.RetailQuoteWithOptions(body.Usage, body.Options)
 		if err != nil {
 			priceError(w, err)
 			return
@@ -188,7 +189,7 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 			priceError(w, err)
 			return
 		}
-		result, err := cost.Compare(p.retail, body.Usage, p.cfg.MarginFloorBPS)
+		result, err := cost.CompareWithOptions(p.retail, body.Usage, body.Options, p.cfg.MarginFloorBPS)
 		if err != nil && !errors.Is(err, domain.ErrMarginInversion) {
 			priceError(w, err)
 			return
@@ -214,7 +215,7 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 					status = "incompatible"
 				}
 				if body.Usage != nil {
-					result, err := cost.Compare(p.retail, body.Usage, p.cfg.MarginFloorBPS)
+					result, err := cost.CompareWithOptions(p.retail, body.Usage, body.Options, p.cfg.MarginFloorBPS)
 					if err != nil && !errors.Is(err, domain.ErrMarginInversion) {
 						priceError(w, err)
 						return
@@ -232,12 +233,13 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 
 type dispatchPrice struct {
 	book     pricing.Book
+	options  pricing.Options
 	purchase *pricing.Purchase
 	attempt  int
 }
 
-func (s *Server) startAttempt(ctx context.Context, reqID string, attempt int, r domain.ModelRoute, p priceContext) (dispatchPrice, error) {
-	d := dispatchPrice{book: p.retail, attempt: attempt}
+func (s *Server) startAttempt(ctx context.Context, reqID string, attempt int, r domain.ModelRoute, p priceContext, selectedBook pricing.Book, opts pricing.Options) (dispatchPrice, error) {
+	d := dispatchPrice{book: selectedBook, options: opts, attempt: attempt}
 	a := domain.SupplierAttempt{RequestID: reqID, Attempt: attempt, RouteID: r.ID, ProviderID: r.ProviderID, Revision: r.CostRevision, Snapshot: r.CostSpecJSON}
 	if r.CostSpecJSON != "{}" {
 		cost, err := p.purchase(r)
@@ -262,11 +264,11 @@ func (d dispatchPrice) actualCost(usage pricing.Quantities) (*domain.SupplierCos
 		return nil, nil
 	}
 	p := d.purchase
-	converted, err := p.Cost(usage, p.Base)
+	converted, err := p.CostWithOptions(usage, d.options, p.Base)
 	if err != nil {
 		return nil, err
 	}
-	original, err := p.Cost(usage, p.Currency)
+	original, err := p.CostWithOptions(usage, d.options, p.Currency)
 	if err != nil {
 		return nil, err
 	}

@@ -90,3 +90,51 @@ func TestDisjointCacheTiersAndTools(t *testing.T) {
 		t.Fatal("allowed billing cache writes twice")
 	}
 }
+
+func TestSpecificationMatchingValidation(t *testing.T) {
+	pStd, pHD := int64(200_000), int64(500_000)
+	book := Book{
+		Version: 1,
+		Specs: []Options{
+			{"size": "1024x1024", "quality": "standard"},
+			{"size": "1024x1024", "quality": "hd"},
+		},
+		Items: []Item{
+			{Meter: Images, Basis: 1, When: Options{"quality": "standard"}, Tiers: []Tier{{Price: &pStd}}},
+			{Meter: Images, Basis: 1, When: Options{"quality": "hd"}, Tiers: []Tier{{Price: &pHD}}},
+		},
+	}
+	q, err := book.RetailQuoteWithOptions(Quantities{Images: 2}, Options{"size": "1024x1024", "quality": "hd"})
+	if err != nil || q.Total != 1_000_000 {
+		t.Fatalf("expected 1_000_000 for hd, got %+v %v", q, err)
+	}
+	if _, err := book.RetailQuoteWithOptions(Quantities{Images: 1}, Options{"size": "1024x1024"}); err == nil {
+		t.Fatal("expected error for missing required option")
+	}
+
+	// Gap in permitted specs must be rejected.
+	gap := book
+	gap.Items = book.Items[:1]
+	if err := gap.Validate(); err == nil {
+		t.Fatal("expected gap validation error")
+	}
+	// Overlap on same meter must be rejected.
+	overlap := book
+	overlap.Items = append([]Item{}, book.Items...)
+	overlap.Items = append(overlap.Items, Item{Meter: Images, Basis: 1, When: Options{"size": "1024x1024"}, Tiers: []Tier{{Price: &pStd}}})
+	if err := overlap.Validate(); err == nil {
+		t.Fatal("expected overlap validation error")
+	}
+	// Unavailable field not declared in specs must be rejected.
+	unavail := book
+	unavail.Items = []Item{
+		{Meter: Images, Basis: 1, When: Options{"style": "vivid"}, Tiers: []Tier{{Price: &pStd}}},
+	}
+	if err := unavail.Validate(); err == nil {
+		t.Fatal("expected unavailable field validation error")
+	}
+	opts := ExtractRequestOptions(map[string]any{"quality": "hd", "size": "1024x1024", "ignored": 123})
+	if opts["quality"] != "hd" || opts["size"] != "1024x1024" || len(opts) != 2 {
+		t.Fatalf("unexpected extracted options: %+v", opts)
+	}
+}

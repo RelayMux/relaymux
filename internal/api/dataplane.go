@@ -188,9 +188,14 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		return
 	}
 
-	// 6. Dynamic pre-hold calculation & atomic CAS Hold.
+	// 6. Dynamic pre-hold calculation & atomic CAS Hold (lock matched request spec on admission).
+	reqOpts := pricing.ExtractRequestOptions(canonReq.RawBodyMap)
+	book, err := prices.retail.Select(reqOpts)
+	if err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
 	estInputTokens := ledger.EstimateRequestInputTokens(canonReq.RawBodyMap, len(rawBody))
-	book := prices.retail
 	holdMicro, err := ledger.ComputeDynamicHoldMicro(model, book, canonReq.RawBodyMap, estInputTokens, s.ledger.HoldConfig())
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
@@ -268,7 +273,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		}
 		upReq.Header = upHeaders
 
-		dispatch, err := s.startAttempt(r.Context(), reqID, idx+1, cand.Route, prices)
+		dispatch, err := s.startAttempt(r.Context(), reqID, idx+1, cand.Route, prices, book, reqOpts)
 		if err != nil {
 			cancel()
 			releaseSlot()

@@ -74,6 +74,10 @@ func (p Purchase) ratio(base domain.Currency) (fxRatio, error) {
 }
 
 func (p Purchase) Cost(u Quantities, base domain.Currency) (Quote, error) {
+	return p.CostWithOptions(u, nil, base)
+}
+
+func (p Purchase) CostWithOptions(u Quantities, opts Options, base domain.Currency) (Quote, error) {
 	fx, err := p.ratio(base)
 	if err != nil {
 		return Quote{}, err
@@ -81,7 +85,23 @@ func (p Purchase) Cost(u Quantities, base domain.Currency) (Quote, error) {
 	if p.MonthlyMicro > 0 {
 		return Quote{Lines: []Line{}}, nil
 	}
-	return p.Book.quote(u, fx)
+	selected, err := p.Book.Select(opts)
+	if err != nil {
+		return Quote{}, err
+	}
+	return selected.quote(u, fx)
+}
+
+// MonthlyFeeBase converts a monthly contract's fixed fee into the ledger base currency.
+func (p Purchase) MonthlyFeeBase() (int64, error) {
+	if p.MonthlyMicro <= 0 {
+		return 0, nil
+	}
+	fx, err := exchange(p.Currency, p.Base, p.Rate)
+	if err != nil {
+		return 0, err
+	}
+	return fx.amount(1, p.MonthlyMicro, 1)
 }
 
 func covers(retail, cost, floor int64) bool {
@@ -97,8 +117,8 @@ func (b Book) item(m Meter) (Item, bool) {
 	return Item{}, false
 }
 
-// Guard checks every tier, including the more expensive of ordinary output
-// and reasoning. An unbounded mismatched meter has no safe comparison.
+// Guard checks every tier (and every permitted specification), including the more expensive
+// of ordinary output and reasoning. An unbounded mismatched meter has no safe comparison.
 func (p Purchase) Guard(retail Book, floor int64) error {
 	if err := retail.Validate(); err != nil {
 		return err
@@ -106,6 +126,32 @@ func (p Purchase) Guard(retail Book, floor int64) error {
 	if p.MonthlyMicro > 0 {
 		return nil
 	}
+	if retail.hasSpecs() || p.Book.hasSpecs() {
+		specs, err := collectGuardSpecs(retail, p.Book)
+		if err != nil {
+			return err
+		}
+		for _, spec := range specs {
+			rSel, err := retail.Select(spec)
+			if err != nil {
+				return err
+			}
+			cSel, err := p.Book.Select(spec)
+			if err != nil {
+				return err
+			}
+			sub := p
+			sub.Book = cSel
+			if err := sub.guardFlat(rSel, floor); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return p.guardFlat(retail, floor)
+}
+
+func (p Purchase) guardFlat(retail Book, floor int64) error {
 	fx, err := p.ratio(p.Base)
 	if err != nil {
 		return err
@@ -208,12 +254,16 @@ type Simulation struct {
 }
 
 func (p Purchase) Compare(b Book, u Quantities, floor int64) (Simulation, error) {
+	return p.CompareWithOptions(b, u, nil, floor)
+}
+
+func (p Purchase) CompareWithOptions(b Book, u Quantities, opts Options, floor int64) (Simulation, error) {
 	var result Simulation
-	sale, err := b.RetailQuote(u)
+	sale, err := b.RetailQuoteWithOptions(u, opts)
 	if err != nil {
 		return result, err
 	}
-	cost, err := p.Cost(u, p.Base)
+	cost, err := p.CostWithOptions(u, opts, p.Base)
 	if err != nil {
 		return result, err
 	}

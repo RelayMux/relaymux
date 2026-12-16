@@ -77,3 +77,59 @@ type SupplierCost struct {
 	Attempt                  int
 	OriginalMicro, CostMicro int64
 }
+
+type MarginDailyPoint struct {
+	Date         string `json:"date"`
+	RevenueMicro int64  `json:"revenue_micro"`
+	CostMicro    int64  `json:"cost_micro"`
+	Requests     int64  `json:"requests"`
+}
+
+type ProviderSettlementRow struct {
+	ProviderID       string `json:"provider_id"`
+	ProviderName     string `json:"provider_name"`
+	CostMode         string `json:"cost_mode"`
+	Requests         int64  `json:"requests"`
+	RevenueMicro     int64  `json:"revenue_micro"`
+	MeteredCostMicro int64  `json:"metered_cost_micro"`
+	MonthlyFeeMicro  int64  `json:"monthly_fee_micro"`
+	TotalCostMicro   int64  `json:"total_cost_micro"`
+	UnknownCostCount int64  `json:"unknown_cost_count"`
+	MarginBPS        int64  `json:"margin_bps"`
+	ROIBPS           *int64 `json:"roi_bps,omitempty"`
+	Status           string `json:"status"`
+}
+
+type CostMixBucket struct {
+	Label     string `json:"label"`
+	CostMicro int64  `json:"cost_micro"`
+	Pct       int    `json:"pct"`
+}
+
+type MarginRouteAlert struct {
+	ModelID            string `json:"model_id"`
+	RouteID            string `json:"route_id"`
+	ProviderName       string `json:"provider_name"`
+	Status             string `json:"status"`
+	AllowLossyFailover bool   `json:"allow_lossy_failover"`
+}
+
+type MarginAnalytics struct {
+	Days                     int                     `json:"days"`
+	BaseCurrency             Currency                `json:"base_currency"`
+	MarginFloorBPS           int64                   `json:"margin_floor_bps"`
+	GrossRevenueMicro        int64                   `json:"gross_revenue_micro"`
+	PaygRevenueMicro         int64                   `json:"payg_revenue_micro"`
+	SubscriptionRevenueMicro int64                   `json:"subscription_revenue_micro"`
+	UpstreamCostMicro        int64                   `json:"upstream_cost_micro"`
+	MeteredCostMicro         int64                   `json:"metered_cost_micro"`
+	MonthlyContractCostMicro int64                   `json:"monthly_contract_cost_micro"`
+	NetProfitMicro           int64                   `json:"net_profit_micro"`
+	BlendedMarginBPS         int64                   `json:"blended_margin_bps"`
+	UnknownCostAttempts      int64                   `json:"unknown_cost_attempts"`
+	MarginGuardBlocks        int64                   `json:"margin_guard_blocks"`
+	Daily                    []MarginDailyPoint      `json:"daily"`
+	Providers                []ProviderSettlementRow `json:"providers"`
+	CostMix                  []CostMixBucket         `json:"cost_mix"`
+	Alerts                   []MarginRouteAlert      `json:"alerts"`
+}

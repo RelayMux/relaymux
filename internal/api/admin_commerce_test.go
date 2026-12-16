@@ -173,4 +173,50 @@ func TestAdminPricePublicationAndDispatch(t *testing.T) {
 	if !strings.Contains(audits, `"allow_lossy_failover":true`) {
 		t.Fatal(audits)
 	}
+
+	// Verify 30-day margin analytics aggregates metered revenue/cost and monthly contract ROI once per period.
+	pMonthly, err := st.CreateProvider(ctx, domain.Provider{Name: "monthly-pool", ProtocolType: domain.ProtocolOpenAIChat, BaseURL: up.URL, APIKey: rand.Text(), Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2 := domain.Model{ID: "monthly-test", BillingMode: domain.BillingPerCall, FixedMicro: 5_000_000, Enabled: true}
+	call("POST", "models", m2, 200)
+	call("POST", "models/monthly-test/routes", domain.ModelRoute{
+		ProviderID:    pMonthly.ID,
+		UpstreamModel: "m-up",
+		CostSpecJSON:  `{"v":1,"currency":"CNY","monthly_fee_micro":2000000}`,
+		Enabled:       true,
+	}, 201)
+	reqM := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"monthly-test","messages":[{"role":"user","content":"hi"}]}`))
+	reqM.Header.Set("Authorization", "Bearer "+key)
+	wM := httptest.NewRecorder()
+	srv.ServeHTTP(wM, reqM)
+	if wM.Code != 200 {
+		t.Fatalf("monthly dispatch failed: %d %s", wM.Code, wM.Body.String())
+	}
+
+	var analytics domain.MarginAnalytics
+	rawAnalytics := call("GET", "analytics/margin?days=30", nil, 200)
+	if err := json.Unmarshal([]byte(rawAnalytics), &analytics); err != nil {
+		t.Fatal(err)
+	}
+	if analytics.Days != 30 || analytics.BaseCurrency != domain.CNY || analytics.GrossRevenueMicro != 15_000_000 {
+		t.Fatalf("unexpected analytics totals: %+v", analytics)
+	}
+	// 2 metered calls (2 * 3,600,000 = 7,200,000) + 1 monthly fee (2,000,000 accounted once) = 9,200,000.
+	if analytics.MeteredCostMicro != 7_200_000 || analytics.MonthlyContractCostMicro != 2_000_000 || analytics.UpstreamCostMicro != 9_200_000 {
+		t.Fatalf("unexpected cost breakdown: %+v", analytics)
+	}
+	var foundMonthly bool
+	for _, row := range analytics.Providers {
+		if row.ProviderID == pMonthly.ID {
+			foundMonthly = true
+			if row.ROIBPS == nil || *row.ROIBPS != 25000 {
+				t.Fatalf("expected 2.5x (25000 bps) ROI for monthly pool, got %+v", row)
+			}
+		}
+	}
+	if !foundMonthly {
+		t.Fatalf("expected monthly provider row in analytics: %+v", analytics.Providers)
+	}
 }

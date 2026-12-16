@@ -33,24 +33,28 @@ const (
 
 type Quantities map[Meter]int64
 
+type Options map[string]string
+
 type Tier struct {
 	Through int64  `json:"through"`
 	Price   *int64 `json:"price_micro"`
 }
 
 type Item struct {
-	Meter       Meter  `json:"meter"`
-	Basis       int64  `json:"basis"`
-	Min         int64  `json:"min,omitempty"`
-	Max         int64  `json:"max,omitempty"`
-	Step        int64  `json:"step,omitempty"`
-	Incremental bool   `json:"incremental,omitempty"`
-	Tiers       []Tier `json:"tiers"`
+	Meter       Meter   `json:"meter"`
+	Basis       int64   `json:"basis"`
+	Min         int64   `json:"min,omitempty"`
+	Max         int64   `json:"max,omitempty"`
+	Step        int64   `json:"step,omitempty"`
+	Incremental bool    `json:"incremental,omitempty"`
+	When        Options `json:"when,omitempty"`
+	Tiers       []Tier  `json:"tiers"`
 }
 
 type Book struct {
-	Version int    `json:"v"`
-	Items   []Item `json:"items"`
+	Version int       `json:"v"`
+	Specs   []Options `json:"specs,omitempty"`
+	Items   []Item    `json:"items"`
 }
 
 type Line struct {
@@ -86,13 +90,13 @@ func (m Meter) valid() bool {
 }
 
 func (b Book) Validate() error {
-	if b.Version != 1 || len(b.Items) == 0 || len(b.Items) > 32 {
-		return invalid("expected v1 price book with 1 to 32 items")
+	if b.Version != 1 || len(b.Items) == 0 || len(b.Items) > 64 {
+		return invalid("expected v1 price book with 1 to 64 items")
 	}
 	seen := map[Meter]bool{}
 	for _, i := range b.Items {
-		if !i.Meter.valid() || seen[i.Meter] {
-			return invalid("unknown or duplicate meter")
+		if !i.Meter.valid() {
+			return invalid("unknown meter")
 		}
 		seen[i.Meter] = true
 		if i.Basis <= 0 || i.Min < 0 || i.Step < 0 || i.Max < 0 || i.Max > 0 && i.Min > i.Max {
@@ -115,6 +119,9 @@ func (b Book) Validate() error {
 			}
 			prev = t.Through
 		}
+	}
+	if err := b.validateSpecs(); err != nil {
+		return err
 	}
 	if seen[Write5m] != seen[Write1h] || seen[Write5m] && seen[Written] {
 		return invalid("price both cache lifetimes or only the aggregate")
@@ -189,11 +196,19 @@ func (q *Quote) add(i Item, price, quantity int64, fx fxRatio) error {
 // Whole-request tiers use full input context. Incremental tiers charge only
 // the quantity in each successive bracket of the selected meter.
 func (b Book) Evaluate(usage Quantities, source, base domain.Currency, rate int64) (Quote, error) {
+	return b.EvaluateWithOptions(usage, nil, source, base, rate)
+}
+
+func (b Book) EvaluateWithOptions(usage Quantities, opts Options, source, base domain.Currency, rate int64) (Quote, error) {
 	fx, err := exchange(source, base, rate)
 	if err != nil {
 		return Quote{}, err
 	}
-	return b.quote(usage, fx)
+	selected, err := b.Select(opts)
+	if err != nil {
+		return Quote{}, err
+	}
+	return selected.quote(usage, fx)
 }
 
 func (b Book) quote(usage Quantities, fx fxRatio) (Quote, error) {
@@ -277,7 +292,15 @@ func TokenUsage(input, output, cached, written, reasoning int64) Quantities {
 }
 
 func (b Book) RetailQuote(usage Quantities) (Quote, error) {
+	return b.RetailQuoteWithOptions(usage, nil)
+}
+
+func (b Book) RetailQuoteWithOptions(usage Quantities, opts Options) (Quote, error) {
 	// Retail is already denominated in micro-credits. Same-unit arithmetic
 	// leaves the deployment's currency choice out of the quote.
-	return b.quote(usage, fxRatio{num: 1, den: 1})
+	selected, err := b.Select(opts)
+	if err != nil {
+		return Quote{}, err
+	}
+	return selected.quote(usage, fxRatio{num: 1, den: 1})
 }
