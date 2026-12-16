@@ -340,14 +340,33 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     // Sign out customer before signing into Admin.
     await page.evaluate(() => fetch("/api/v1/auth/logout", { method: "POST", credentials: "include" }));
 
-    // 2. Admin in Dark mode: live Models & Routes + Margin Guard + live Margin Analytics.
+    // 2. Admin in Dark mode: live Models & Routes + Price Simulator + Margin Guard + live Margin Analytics.
     await page.goto("/admin?theme=dark", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await signInViaUI(page, ADMIN_EMAIL, ADMIN_PASS);
     await expect(page.getByText("Lossy Override")).toBeVisible();
+    await page.getByTestId("open-simulator-btn").click();
+    await expect(page.getByTestId("price-simulator-panel")).toBeVisible();
+    await page.getByTestId("run-simulation-btn").click();
+    await expect(page.getByTestId("simulation-result")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     const mobileTrigger = page.getByTestId("mobile-menu-trigger");
+    if (await mobileTrigger.isVisible()) {
+      await mobileTrigger.click();
+    }
+    await page.getByRole("button", { name: "Providers & Costs" }).click();
+    await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    if (await mobileTrigger.isVisible()) {
+      await mobileTrigger.click();
+    }
+    await page.getByRole("button", { name: "Plans & Users" }).click();
+    await page.getByRole("tab", { name: "Access Tiers & Keys" }).click();
+    await expect(page.getByText("Global Virtual API Keys")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
     if (await mobileTrigger.isVisible()) {
       await mobileTrigger.click();
     }

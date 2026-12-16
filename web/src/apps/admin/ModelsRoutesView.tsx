@@ -1,5 +1,5 @@
-import { Activity, GripVertical, Plus, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Activity, Calculator, GripVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
   Button,
@@ -7,7 +7,6 @@ import {
   EmptyState,
   Input,
   MetricStrip,
-  Panel,
   SplitInspector,
   StatusDot,
   type ColumnDef,
@@ -15,6 +14,9 @@ import {
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { AdminMessageKey } from "./i18n";
+import { ModelFormPanel } from "./ModelFormPanel";
+import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
+import { RouteFormPanel } from "./RouteFormPanel";
 import type {
   AdminModel,
   AdminProvider,
@@ -24,7 +26,7 @@ import type {
 
 interface RouteRow {
   id: string;
-  providerId: string;
+  rawRoute: AdminRouteWithProvider["route"];
   priority: string;
   weight: string;
   providerName: string;
@@ -34,6 +36,8 @@ interface RouteRow {
   override: boolean;
   health: "healthy" | "warning" | "danger";
 }
+
+type ActivePanel = "none" | "createModel" | "editModel" | "attachRoute" | "editRoute" | "simulate";
 
 export function ModelsRoutesView({
   ta,
@@ -51,29 +55,10 @@ export function ModelsRoutesView({
   const [routes, setRoutes] = useState<AdminRouteWithProvider[]>([]);
   const [margins, setMargins] = useState<Record<string, RouteMarginInfo>>({});
 
-  const [showModelForm, setShowModelForm] = useState(false);
-  const [showRouteForm, setShowRouteForm] = useState(false);
+  const [panel, setPanel] = useState<ActivePanel>("none");
+  const [editingRoute, setEditingRoute] = useState<AdminRouteWithProvider["route"] | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
-
-  // Model form fields
-  const [mId, setMId] = useState("");
-  const [mModality, setMModality] = useState("llm");
-  const [mBilling, setMBilling] = useState("per_token");
-  const [mInPrice, setMInPrice] = useState("10");
-  const [mOutPrice, setMOutPrice] = useState("40");
-  const [mFixedPrice, setMFixedPrice] = useState("1");
-
-  // Route form fields
-  const [rProviderId, setRProviderId] = useState("");
-  const [rUpstreamModel, setRUpstreamModel] = useState("");
-  const [rPriority, setRPriority] = useState("10");
-  const [rWeight, setRWeight] = useState("100");
-  const [rZone, setRZone] = useState("");
-  const [rCostSpec, setRCostSpec] = useState(
-    '{"v":1,"currency":"CNY","items":[{"meter":"input_tokens","basis":1000000,"tiers":[{"price_micro":5000000}]},{"meter":"output_tokens","basis":1000000,"tiers":[{"price_micro":20000000}]}]}',
-  );
-  const [rAllowLossy, setRAllowLossy] = useState(false);
 
   const loadCatalog = useCallback(async () => {
     const [mRes, pRes, sRes] = await Promise.all([
@@ -82,17 +67,15 @@ export function ModelsRoutesView({
       apiRequest<{ settings: { base_currency: string } }>("/api/v1/admin/settings"),
     ]);
     const list = mRes.data ?? [];
-    const provs = pRes.data ?? [];
     setModels(list);
-    setProviders(provs);
+    setProviders(pRes.data ?? []);
     setCurrency(sRes.settings?.base_currency || "");
-    if (provs.length > 0 && !rProviderId) {
-      setRProviderId(provs[0].id);
-    }
     if (list.length > 0) {
       setSelectedModelId((prev) => (prev && list.some((m) => m.id === prev) ? prev : list[0].id));
+    } else {
+      setSelectedModelId("");
     }
-  }, [rProviderId]);
+  }, []);
 
   const loadRoutes = useCallback(async (modelId: string) => {
     if (!modelId) {
@@ -118,14 +101,16 @@ export function ModelsRoutesView({
 
   useEffect(() => {
     if (createSignal > 0) {
-      setShowModelForm(true);
-      setShowRouteForm(false);
+      setPanel("createModel");
     }
   }, [createSignal]);
 
   useEffect(() => {
     if (selectedModelId) {
       void loadRoutes(selectedModelId);
+    } else {
+      setRoutes([]);
+      setMargins({});
     }
   }, [selectedModelId, loadRoutes]);
 
@@ -141,64 +126,16 @@ export function ModelsRoutesView({
   const activeModel =
     models.find((m) => m.id === selectedModelId) ?? filteredModels[0] ?? models[0] ?? null;
 
-  async function handleSaveModel(e: FormEvent) {
-    e.preventDefault();
+  async function handleDeleteModel(id: string) {
     setErrorMsg("");
     setStatusMsg("");
     try {
-      const existing = models.find((m) => m.id === mId.trim());
-      await apiRequest<AdminModel>("/api/v1/admin/models", {
-        method: "POST",
-        body: {
-          id: mId.trim(),
-          display_name: mId.trim(),
-          modality: mModality,
-          access_mode: "public",
-          routing_strategy: "failover",
-          sticky_enabled: true,
-          billing_mode: mBilling,
-          input_micro_per_1m: Math.round(Number(mInPrice || 0) * 1_000_000),
-          output_micro_per_1m: Math.round(Number(mOutPrice || 0) * 1_000_000),
-          fixed_micro: Math.round(Number(mFixedPrice || 0) * 1_000_000),
-          retail_revision: existing?.retail_revision ?? 0,
-          visible_in_storefront: true,
-          enabled: true,
-        },
-      });
-      setShowModelForm(false);
-      setSelectedModelId(mId.trim());
-      setStatusMsg(`Saved model ${mId.trim()}.`);
+      await apiRequest(`/api/v1/admin/models/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setStatusMsg(`Deleted model ${id}.`);
+      setPanel("none");
       await loadCatalog();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to save model");
-    }
-  }
-
-  async function handleAttachRoute(e: FormEvent) {
-    e.preventDefault();
-    if (!activeModel) return;
-    setErrorMsg("");
-    setStatusMsg("");
-    try {
-      await apiRequest(`/api/v1/admin/models/${encodeURIComponent(activeModel.id)}/routes`, {
-        method: "POST",
-        body: {
-          provider_id: rProviderId,
-          upstream_model: rUpstreamModel.trim(),
-          priority: Number(rPriority || 10),
-          weight: Number(rWeight || 100),
-          zone: rZone.trim(),
-          cost_spec_json: rCostSpec.trim(),
-          allow_lossy_failover: rAllowLossy,
-          enabled: true,
-        },
-      });
-      setShowRouteForm(false);
-      setRUpstreamModel("");
-      setStatusMsg("Route attached and verified by Margin Guard.");
-      await loadRoutes(activeModel.id);
-    } catch (err) {
-      setErrorMsg(err instanceof ApiError ? `${err.code}: ${err.message}` : "Failed to attach route");
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete model");
     }
   }
 
@@ -239,7 +176,7 @@ export function ModelsRoutesView({
     const mStatus = mg?.status ?? "ok";
     return {
       id: rp.route.id,
-      providerId: rp.provider.id,
+      rawRoute: rp.route,
       priority: `P${rp.route.priority}`,
       weight: `${rp.route.weight}`,
       providerName: rp.provider.name,
@@ -260,17 +197,8 @@ export function ModelsRoutesView({
     { key: "drag", header: "", cell: () => <GripVertical className="h-3.5 w-3.5 text-tertiary" /> },
     { key: "priority", header: "Priority", mono: true, cell: (r) => r.priority },
     { key: "weight", header: "Weight", mono: true, align: "right", cell: (r) => r.weight },
-    {
-      key: "provider",
-      header: "Provider",
-      cell: (r) => <span className="font-medium text-primary">{r.providerName}</span>,
-    },
-    {
-      key: "upstreamModel",
-      header: "Upstream Model",
-      mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.upstreamModel}</span>,
-    },
+    { key: "provider", header: "Provider", cell: (r) => <span className="font-medium text-primary">{r.providerName}</span> },
+    { key: "upstreamModel", header: "Upstream Model", mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.upstreamModel}</span> },
     { key: "zone", header: "Zone", cell: (r) => <span className="text-secondary">{r.zone}</span> },
     {
       key: "margin",
@@ -287,20 +215,28 @@ export function ModelsRoutesView({
           <Badge tone="healthy">Protected</Badge>
         ),
     },
+    { key: "health", header: "Health", align: "right", cell: (r) => <StatusDot tone={r.health} /> },
     {
-      key: "health",
-      header: "Health",
-      align: "right",
-      cell: (r) => <StatusDot tone={r.health} />,
-    },
-    {
-      key: "del",
+      key: "actions",
       header: "",
       align: "right",
       cell: (r) => (
-        <Button size="sm" variant="ghost" onClick={() => void handleDeleteRoute(r.id)}>
-          <Trash2 className="h-3.5 w-3.5 text-danger" />
-        </Button>
+        <div className="flex items-center justify-end gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Edit route ${r.id}`}
+            onClick={() => {
+              setEditingRoute(r.rawRoute);
+              setPanel("editRoute");
+            }}
+          >
+            <Pencil className="h-3.5 w-3.5 text-secondary" />
+          </Button>
+          <Button size="sm" variant="ghost" aria-label={`Delete route ${r.id}`} onClick={() => void handleDeleteRoute(r.id)}>
+            <Trash2 className="h-3.5 w-3.5 text-danger" />
+          </Button>
+        </div>
       ),
     },
   ];
@@ -308,7 +244,9 @@ export function ModelsRoutesView({
   const retailSummary = activeModel
     ? activeModel.billing_mode === "per_call"
       ? `${formatMicroAmount(activeModel.fixed_micro, currency)} / call`
-      : `${formatMicroAmount(activeModel.input_micro_per_1m, currency)} / 1M in | ${formatMicroAmount(activeModel.output_micro_per_1m, currency)} / 1M out`
+      : activeModel.billing_mode === "items"
+        ? "Tiered / Spec Book"
+        : `${formatMicroAmount(activeModel.input_micro_per_1m, currency)} / 1M in | ${formatMicroAmount(activeModel.output_micro_per_1m, currency)} / 1M out`
     : "";
 
   return (
@@ -348,7 +286,10 @@ export function ModelsRoutesView({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setSelectedModelId(m.id)}
+                  onClick={() => {
+                    setSelectedModelId(m.id);
+                    setPanel("none");
+                  }}
                   className={cn(
                     "flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors cursor-pointer",
                     selected ? "border-l-2 border-l-accent bg-elevated" : "hover:bg-elevated",
@@ -356,9 +297,7 @@ export function ModelsRoutesView({
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <StatusDot tone={m.enabled ? "healthy" : "neutral"} />
-                    <span className="truncate text-[12px] font-medium text-primary tabular-mono">
-                      {m.id}
-                    </span>
+                    <span className="truncate text-[12px] font-medium text-primary tabular-mono">{m.id}</span>
                   </div>
                   <Badge>{m.modality.toUpperCase()}</Badge>
                 </button>
@@ -378,118 +317,68 @@ export function ModelsRoutesView({
             </div>
           ) : null}
           {errorMsg ? (
-            <div
-              role="alert"
-              className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
-            >
+            <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
               {errorMsg}
             </div>
           ) : null}
 
-          {showModelForm ? (
-            <Panel className="p-4">
-              <h2 className="text-[14px] font-medium text-primary">Create / Update Model</h2>
-              <form onSubmit={handleSaveModel} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-                <Input label="Model ID" value={mId} onChange={(e) => setMId(e.target.value)} placeholder="gpt-5.2" required className="tabular-mono" />
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[12px] font-medium text-secondary">Modality</label>
-                  <select
-                    value={mModality}
-                    onChange={(e) => setMModality(e.target.value)}
-                    className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-                  >
-                    <option value="llm">LLM</option>
-                    <option value="image">Image</option>
-                    <option value="video">Video</option>
-                    <option value="audio">Audio</option>
-                  </select>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[12px] font-medium text-secondary">Billing Mode</label>
-                  <select
-                    value={mBilling}
-                    onChange={(e) => setMBilling(e.target.value)}
-                    className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-                  >
-                    <option value="per_token">Per Token</option>
-                    <option value="per_call">Per Call</option>
-                  </select>
-                </div>
-                {mBilling === "per_call" ? (
-                  <Input label={`Fixed Price (${currency || "Credits"})`} value={mFixedPrice} onChange={(e) => setMFixedPrice(e.target.value)} className="tabular-mono" />
-                ) : (
-                  <>
-                    <Input label={`Input / 1M (${currency || "Credits"})`} value={mInPrice} onChange={(e) => setMInPrice(e.target.value)} className="tabular-mono" />
-                    <Input label={`Output / 1M (${currency || "Credits"})`} value={mOutPrice} onChange={(e) => setMOutPrice(e.target.value)} className="tabular-mono" />
-                  </>
-                )}
-                <div className="md:col-span-3 flex justify-end gap-2">
-                  <Button type="button" variant="ghost" onClick={() => setShowModelForm(false)}>Cancel</Button>
-                  <Button type="submit" variant="primary">Save Model</Button>
-                </div>
-              </form>
-            </Panel>
+          {panel === "createModel" || (panel === "editModel" && activeModel) ? (
+            <ModelFormPanel
+              key={panel === "editModel" ? activeModel?.id : "new"}
+              initial={panel === "editModel" ? activeModel : null}
+              currency={currency}
+              onClose={() => setPanel("none")}
+              onSaved={async (id) => {
+                setPanel("none");
+                setSelectedModelId(id);
+                setStatusMsg(`Saved model ${id}.`);
+                await loadCatalog();
+              }}
+            />
           ) : null}
 
-          {showRouteForm && activeModel ? (
-            <Panel className="p-4">
-              <h2 className="text-[14px] font-medium text-primary">Attach Provider Route to {activeModel.id}</h2>
-              <form onSubmit={handleAttachRoute} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[12px] font-medium text-secondary">Provider</label>
-                  <select
-                    value={rProviderId}
-                    onChange={(e) => setRProviderId(e.target.value)}
-                    className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-                    required
-                  >
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <Input label="Upstream Model" value={rUpstreamModel} onChange={(e) => setRUpstreamModel(e.target.value)} placeholder="claude-sonnet-4-6" required className="tabular-mono" />
-                <Input label="Zone" value={rZone} onChange={(e) => setRZone(e.target.value)} placeholder="global / cn" />
-                <Input label="Priority" type="number" value={rPriority} onChange={(e) => setRPriority(e.target.value)} className="tabular-mono" />
-                <Input label="Weight" type="number" value={rWeight} onChange={(e) => setRWeight(e.target.value)} className="tabular-mono" />
-                <label className="flex items-center gap-2 pt-5 text-[12px] text-secondary">
-                  <input type="checkbox" checked={rAllowLossy} onChange={(e) => setRAllowLossy(e.target.checked)} />
-                  <span>Audited allow_lossy_failover</span>
-                </label>
-                <div className="md:col-span-3 flex flex-col gap-1.5">
-                  <label className="text-[12px] font-medium text-secondary">Procurement cost_spec_json</label>
-                  <textarea
-                    rows={3}
-                    value={rCostSpec}
-                    onChange={(e) => setRCostSpec(e.target.value)}
-                    className="rounded-control border border-hairline bg-panel p-2 text-[12px] text-primary tabular-mono"
-                    required
-                  />
-                </div>
-                <div className="md:col-span-3 flex justify-end gap-2">
-                  <Button type="button" variant="ghost" onClick={() => setShowRouteForm(false)}>Cancel</Button>
-                  <Button type="submit" variant="primary">Publish Route</Button>
-                </div>
-              </form>
-            </Panel>
+          {(panel === "attachRoute" || panel === "editRoute") && activeModel ? (
+            <RouteFormPanel
+              key={panel === "editRoute" ? editingRoute?.id : "new-route"}
+              modelId={activeModel.id}
+              providers={providers}
+              editing={panel === "editRoute" ? editingRoute : null}
+              onClose={() => setPanel("none")}
+              onSaved={async () => {
+                setPanel("none");
+                setEditingRoute(null);
+                setStatusMsg("Route published and verified by Margin Guard.");
+                await loadRoutes(activeModel.id);
+              }}
+            />
+          ) : null}
+
+          {panel === "simulate" && activeModel ? (
+            <PriceSimulatorPanel modelId={activeModel.id} onClose={() => setPanel("none")} />
           ) : null}
 
           {activeModel ? (
             <>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-primary tabular-mono">
-                    {activeModel.id}
-                  </h1>
-                  <Badge>{activeModel.modality.toUpperCase()}</Badge>
-                  <Badge tone="accent">{currency || "UNSET"} · Rev {activeModel.retail_revision}</Badge>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-primary tabular-mono">
+                      {activeModel.id}
+                    </h1>
+                    <Badge>{activeModel.modality.toUpperCase()}</Badge>
+                    <Badge tone="accent">{currency || "UNSET"} · Rev {activeModel.retail_revision}</Badge>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-[13px] text-secondary tabular-mono">
+                    <span>{retailSummary}</span>
+                    <Badge tone="healthy">
+                      <StatusDot tone="healthy" label={activeModel.routing_strategy} />
+                    </Badge>
+                  </div>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-[13px] text-secondary tabular-mono">
-                  <span>{retailSummary}</span>
-                  <Badge tone="healthy">
-                    <StatusDot tone="healthy" label={activeModel.routing_strategy} />
-                  </Badge>
-                </div>
+                <Button size="sm" variant="ghost" onClick={() => void handleDeleteModel(activeModel.id)}>
+                  <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  <span className="text-danger">Delete Model</span>
+                </Button>
               </div>
 
               <MetricStrip
@@ -514,7 +403,7 @@ export function ModelsRoutesView({
               title="No models configured"
               description="Create your first model and attach an upstream provider route to start serving traffic."
               action={
-                <Button variant="primary" onClick={() => setShowModelForm(true)}>
+                <Button variant="primary" onClick={() => setPanel("createModel")}>
                   {ta("addModel")}
                 </Button>
               }
@@ -532,22 +421,31 @@ export function ModelsRoutesView({
             <Button
               variant="secondary"
               size="default"
-              onClick={() => {
-                if (activeModel) {
-                  setMId(activeModel.id);
-                  setMModality(activeModel.modality);
-                  setMBilling(activeModel.billing_mode);
-                  setMInPrice(String(activeModel.input_micro_per_1m / 1_000_000));
-                  setMOutPrice(String(activeModel.output_micro_per_1m / 1_000_000));
-                  setMFixedPrice(String(activeModel.fixed_micro / 1_000_000));
-                }
-                setShowModelForm(true);
-              }}
+              disabled={!activeModel}
+              onClick={() => setPanel((p) => (p === "simulate" ? "none" : "simulate"))}
+              data-testid="open-simulator-btn"
+            >
+              <Calculator className="h-3.5 w-3.5" />
+              <span>{ta("simulatePricing")}</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="default"
+              disabled={!activeModel}
+              onClick={() => setPanel("editModel")}
             >
               {ta("editRetailPricing")}
             </Button>
           </div>
-          <Button variant="primary" size="default" onClick={() => setShowRouteForm((v) => !v)}>
+          <Button
+            variant="primary"
+            size="default"
+            disabled={!activeModel}
+            onClick={() => {
+              setEditingRoute(null);
+              setPanel((p) => (p === "attachRoute" ? "none" : "attachRoute"));
+            }}
+          >
             <Plus className="h-3.5 w-3.5" />
             <span>{ta("attachRoute")}</span>
           </Button>

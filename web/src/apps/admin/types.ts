@@ -177,3 +177,80 @@ export interface AuditLogEntry {
   target: string;
   created_at: string;
 }
+
+export interface AdminProxy {
+  id: string;
+  name: string;
+  protocol: string;
+  host: string;
+  port: number;
+  username: string;
+  has_password: boolean;
+  enabled: boolean;
+}
+
+export interface AdminAccessTier {
+  id: string;
+  slug: string;
+  name: string;
+  allowed_models: string[];
+  rpm_limit: number;
+  max_concurrency: number;
+  max_async_tasks: number;
+  is_default: boolean;
+  sort_order: number;
+}
+
+export interface AdminApiKey {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  allowed_models: string[];
+  rpm_limit: number | null;
+  max_concurrency: number | null;
+  budget_micro: number | null;
+  held_micro: number;
+  spent_micro: number;
+  status: string;
+}
+
+export interface AdminBrandConfig {
+  host: string;
+  brandName: string;
+  subtitle: string;
+  description: string;
+  accentDark: string;
+  accentLight: string;
+  faviconUrl: string;
+  defaultTheme: "dark" | "light";
+  apiBaseUrl: string;
+  commercialLicense: boolean;
+}
+
+export interface PriceSimulationResponse {
+  base_currency: string;
+  retail_revision: number;
+  quote?: {
+    total_micro: number;
+    lines: Array<{ meter: string; quantity: number; amount_micro: number }>;
+  };
+  simulation?: {
+    retail: { total_micro: number };
+    cost: { total_micro: number };
+    profit_micro: number;
+    allowed: boolean;
+  };
+  routes?: Array<{
+    route_id: string;
+    status: string;
+    override: boolean;
+    cost_revision: number;
+    simulation?: {
+      retail: { total_micro: number };
+      cost: { total_micro: number };
+      profit_micro: number;
+      allowed: boolean;
+    };
+  }>;
+}

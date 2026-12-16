@@ -12,6 +12,7 @@ export const adminEn = {
   testRouteProbe: "Test Route Probe",
   editRetailPricing: "Edit Retail Pricing",
   attachRoute: "Attach Provider Route",
+  simulatePricing: "Price Simulator",
   signInTitle: "Operator Control Plane",
   signInSubtitle: "Sign in with an administrator account to manage routing and commerce",
 } as const;
@@ -30,6 +31,7 @@ export const adminZhCN: Record<AdminMessageKey, string> = {
   testRouteProbe: "探测路由健康",
   editRetailPricing: "编辑零售价",
   attachRoute: "挂载供应商路由",
+  simulatePricing: "毛利模拟器",
   signInTitle: "运营控制平面",
   signInSubtitle: "使用管理员账号登录以管理模型路由与商业配置",
 };

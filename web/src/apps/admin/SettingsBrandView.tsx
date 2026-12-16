@@ -10,18 +10,7 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
-import type { AdminSettingsPayload, AuditLogEntry } from "./types";
-
-interface BrandRow {
-  host: string;
-  brandName: string;
-  subtitle: string;
-  description: string;
-  accentDark: string;
-  accentLight: string;
-  defaultTheme: string;
-  apiBaseUrl: string;
-}
+import type { AdminBrandConfig, AdminSettingsPayload, AuditLogEntry } from "./types";
 
 export function SettingsBrandView({
   totpEnabled,
@@ -32,6 +21,8 @@ export function SettingsBrandView({
 }) {
   const [data, setData] = useState<AdminSettingsPayload | null>(null);
   const [audits, setAudits] = useState<AuditLogEntry[]>([]);
+  const [brands, setBrands] = useState<AdminBrandConfig[]>([]);
+
   const [currency, setCurrency] = useState("CNY");
   const [floorBps, setFloorBps] = useState("0");
   const [syncFx, setSyncFx] = useState(false);
@@ -46,20 +37,39 @@ export function SettingsBrandView({
   const [totpUri, setTotpUri] = useState("");
   const [totpCode, setTotpCode] = useState("");
 
-  // Brand state
+  // Multi-Host White-Label Brand editor state
   const [brandHost, setBrandHost] = useState("default");
   const [brandName, setBrandName] = useState("RelayMux");
   const [brandSubtitle, setBrandSubtitle] = useState("");
   const [brandDesc, setBrandDesc] = useState("");
+  const [accentDark, setAccentDark] = useState("");
+  const [accentLight, setAccentLight] = useState("");
+  const [defaultTheme, setDefaultTheme] = useState<"dark" | "light">("dark");
+  const [faviconUrl, setFaviconUrl] = useState("");
+  const [apiBaseUrl, setApiBaseUrl] = useState("");
+  const [commercialLicense, setCommercialLicense] = useState(false);
 
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
+
+  const selectBrand = useCallback((b: AdminBrandConfig) => {
+    setBrandHost(b.host);
+    setBrandName(b.brandName);
+    setBrandSubtitle(b.subtitle);
+    setBrandDesc(b.description);
+    setAccentDark(b.accentDark);
+    setAccentLight(b.accentLight);
+    setDefaultTheme(b.defaultTheme === "light" ? "light" : "dark");
+    setFaviconUrl(b.faviconUrl || "");
+    setApiBaseUrl(b.apiBaseUrl || "");
+    setCommercialLicense(Boolean(b.commercialLicense));
+  }, []);
 
   const load = useCallback(async () => {
     const [sRes, aRes, bRes] = await Promise.all([
       apiRequest<AdminSettingsPayload>("/api/v1/admin/settings"),
       apiRequest<{ data: AuditLogEntry[] }>("/api/v1/admin/audit-logs?limit=30"),
-      apiRequest<{ data: BrandRow[] }>("/api/v1/admin/brands"),
+      apiRequest<{ data: AdminBrandConfig[] }>("/api/v1/admin/brands"),
     ]);
     setData(sRes);
     setCurrency(sRes.settings.base_currency || "CNY");
@@ -70,14 +80,12 @@ export function SettingsBrandView({
     setPmEnabled(Boolean(sRes.paymux?.enabled));
     setPmEndpoint(sRes.paymux?.endpoint || "");
     setAudits(aRes.data ?? []);
-    const firstBrand = bRes.data?.[0];
-    if (firstBrand) {
-      setBrandHost(firstBrand.host);
-      setBrandName(firstBrand.brandName);
-      setBrandSubtitle(firstBrand.subtitle);
-      setBrandDesc(firstBrand.description);
+    const list = bRes.data ?? [];
+    setBrands(list);
+    if (list.length > 0) {
+      selectBrand(list[0]);
     }
-  }, []);
+  }, [selectBrand]);
 
   useEffect(() => {
     void load();
@@ -168,6 +176,12 @@ export function SettingsBrandView({
           brandName: brandName.trim(),
           subtitle: brandSubtitle.trim(),
           description: brandDesc.trim(),
+          accentDark: accentDark.trim(),
+          accentLight: accentLight.trim(),
+          defaultTheme,
+          faviconUrl: faviconUrl.trim(),
+          apiBaseUrl: apiBaseUrl.trim(),
+          commercialLicense,
         },
       });
       setMsg(`Brand "${brandHost}" saved.`);
@@ -186,12 +200,8 @@ export function SettingsBrandView({
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
-      {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div>
-      ) : null}
-      {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div>
-      ) : null}
+      {msg ? <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div> : null}
 
       <Panel className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -208,11 +218,7 @@ export function SettingsBrandView({
         <form onSubmit={handleSaveSettings} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
           <div className="flex flex-col gap-1.5">
             <label className="text-[12px] font-medium text-secondary">Base Currency</label>
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-            >
+            <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
               <option value="CNY">CNY</option>
               <option value="USD">USD</option>
             </select>
@@ -225,11 +231,7 @@ export function SettingsBrandView({
 
           <div className="flex flex-col gap-1.5">
             <label className="text-[12px] font-medium text-secondary">Guardrails Mode</label>
-            <select
-              value={grMode}
-              onChange={(e) => setGrMode(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-            >
+            <select value={grMode} onChange={(e) => setGrMode(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
               <option value="off">off (default)</option>
               <option value="shadow">shadow</option>
               <option value="enforce">enforce</option>
@@ -237,11 +239,7 @@ export function SettingsBrandView({
           </div>
           <div className="flex flex-col gap-1.5">
             <label className="text-[12px] font-medium text-secondary">Guardrails Failure Policy</label>
-            <select
-              value={grPolicy}
-              onChange={(e) => setGrPolicy(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-            >
+            <select value={grPolicy} onChange={(e) => setGrPolicy(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
               <option value="fail_open">fail_open</option>
               <option value="fail_closed">fail_closed</option>
             </select>
@@ -252,13 +250,7 @@ export function SettingsBrandView({
           </label>
 
           <Input label="Paymux Endpoint" value={pmEndpoint} onChange={(e) => setPmEndpoint(e.target.value)} placeholder="https://paymux.internal" className="tabular-mono" containerClassName="md:col-span-2" />
-          <Input
-            label={data?.paymux?.has_secret ? "Webhook Secret (saved; blank keeps)" : "Webhook Secret"}
-            type="password"
-            value={pmSecret}
-            onChange={(e) => setPmSecret(e.target.value)}
-            placeholder="whsec_..."
-          />
+          <Input label={data?.paymux?.has_secret ? "Webhook Secret (saved; blank keeps)" : "Webhook Secret"} type="password" value={pmSecret} onChange={(e) => setPmSecret(e.target.value)} placeholder="whsec_..." />
 
           <div className="md:col-span-3 flex justify-end">
             <Button type="submit" variant="primary">Save Configuration</Button>
@@ -289,14 +281,7 @@ export function SettingsBrandView({
             ) : null}
             {totpSecret || totpEnabled ? (
               <div className="flex items-end gap-2">
-                <Input
-                  label="6-Digit Verification Code"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  maxLength={6}
-                  placeholder="123456"
-                  className="tabular-mono"
-                />
+                <Input label="6-Digit Verification Code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} maxLength={6} placeholder="123456" className="tabular-mono" />
                 <Button size="default" variant="primary" onClick={() => void handleToggleTotp(!totpEnabled)}>
                   {totpEnabled ? "Disable 2FA" : "Enable 2FA"}
                 </Button>
@@ -306,13 +291,42 @@ export function SettingsBrandView({
         </Panel>
 
         <Panel className="p-5">
-          <h2 className="text-[14px] font-medium text-primary">White-Label Brand (SSR)</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[14px] font-medium text-primary">Multi-Host White-Label Brand (SSR)</h2>
+            <div className="flex flex-wrap gap-1">
+              {brands.map((b) => (
+                <Button
+                  key={b.host}
+                  size="sm"
+                  variant={b.host === brandHost ? "primary" : "secondary"}
+                  onClick={() => selectBrand(b)}
+                >
+                  {b.host}
+                </Button>
+              ))}
+            </div>
+          </div>
           <form onSubmit={handleSaveBrand} className="mt-3 grid grid-cols-2 gap-3">
-            <Input label="Host" value={brandHost} onChange={(e) => setBrandHost(e.target.value)} className="tabular-mono" />
+            <Input label="Host" value={brandHost} onChange={(e) => setBrandHost(e.target.value)} placeholder="default or api.brand.com" className="tabular-mono" />
             <Input label="Brand Name" value={brandName} onChange={(e) => setBrandName(e.target.value)} required />
             <Input label="Subtitle" value={brandSubtitle} onChange={(e) => setBrandSubtitle(e.target.value)} containerClassName="col-span-2" />
             <Input label="Description" value={brandDesc} onChange={(e) => setBrandDesc(e.target.value)} containerClassName="col-span-2" />
-            <div className="col-span-2 flex justify-end">
+            <Input label="Accent Dark Token" value={accentDark} onChange={(e) => setAccentDark(e.target.value)} placeholder="Hex dark accent" className="tabular-mono" />
+            <Input label="Accent Light Token" value={accentLight} onChange={(e) => setAccentLight(e.target.value)} placeholder="Hex light accent" className="tabular-mono" />
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[12px] font-medium text-secondary">Default Theme</label>
+              <select value={defaultTheme} onChange={(e) => setDefaultTheme(e.target.value as "dark" | "light")} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
+                <option value="dark">dark</option>
+                <option value="light">light</option>
+              </select>
+            </div>
+            <Input label="API Base URL" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="https://api.brand.com/v1" className="tabular-mono" />
+            <Input label="Favicon URL" value={faviconUrl} onChange={(e) => setFaviconUrl(e.target.value)} placeholder="https://brand.com/favicon.svg" className="tabular-mono" containerClassName="col-span-2" />
+            <div className="col-span-2 flex items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-[12px] text-secondary">
+                <input type="checkbox" checked={commercialLicense} onChange={(e) => setCommercialLicense(e.target.checked)} />
+                <span>Commercial license (hide AGPL attribution)</span>
+              </label>
               <Button type="submit" variant="secondary">Save Brand</Button>
             </div>
           </form>
