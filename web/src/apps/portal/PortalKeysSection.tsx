@@ -1,4 +1,4 @@
-import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import {
   Badge,
@@ -10,7 +10,9 @@ import {
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
+import { useI18n } from "@/i18n";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { PortalEditKeyModal } from "./PortalEditKeyModal";
 import type { PortalApiKey } from "./types";
 
 export function PortalKeysSection({
@@ -22,6 +24,7 @@ export function PortalKeysSection({
   currency: string;
   onReload: () => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [modelsRaw, setModelsRaw] = useState("*");
   const [budgetInput, setBudgetInput] = useState("");
@@ -30,18 +33,15 @@ export function PortalKeysSection({
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [editingKey, setEditingKey] = useState<PortalApiKey | null>(null);
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
     setErrorMsg("");
     setBusy(true);
     try {
-      const allowedModels = modelsRaw
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const budgetMicro =
-        budgetInput.trim() !== "" ? Math.round(Number(budgetInput) * 1_000_000) : null;
+      const allowedModels = modelsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      const budgetMicro = budgetInput.trim() !== "" ? Math.round(Number(budgetInput) * 1_000_000) : null;
       const rpmLimit = rpmInput.trim() !== "" ? Number(rpmInput) : null;
       const res = await apiRequest<{ key: PortalApiKey; secret: string }>("/api/v1/portal/keys", {
         method: "POST",
@@ -130,14 +130,25 @@ export function PortalKeysSection({
       align: "right",
       cell: (r) =>
         r.status === "active" ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => handleRevoke(r.id)}
-            aria-label={`Revoke ${r.name}`}
-          >
-            <Trash2 className="h-3.5 w-3.5 text-danger" />
-          </Button>
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditingKey(r)}
+              aria-label={`${t("common.edit")} ${r.name}`}
+              data-testid="portal-edit-key-btn"
+            >
+              <Pencil className="h-3.5 w-3.5 text-secondary" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => handleRevoke(r.id)}
+              aria-label={`Revoke ${r.name}`}
+            >
+              <Trash2 className="h-3.5 w-3.5 text-danger" />
+            </Button>
+          </div>
         ) : null,
     },
   ];
@@ -184,7 +195,7 @@ export function PortalKeysSection({
             placeholder="Optional"
             className="tabular-mono"
           />
-          <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-4">
             {errorMsg ? <span className="text-[12px] text-danger">{errorMsg}</span> : <span />}
             <Button type="submit" variant="primary" disabled={busy} data-testid="portal-create-key-btn">
               <Plus className="h-3.5 w-3.5" />
@@ -229,6 +240,16 @@ export function PortalKeysSection({
           />
         </div>
       </Panel>
+
+      {editingKey ? (
+        <PortalEditKeyModal
+          key={editingKey.id}
+          keyItem={editingKey}
+          currency={currency}
+          onClose={() => setEditingKey(null)}
+          onSaved={onReload}
+        />
+      ) : null}
     </div>
   );
 }

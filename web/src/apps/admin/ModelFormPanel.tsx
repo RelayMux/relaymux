@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { Button, Input, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import type { AdminModel } from "./types";
 
 export function ModelFormPanel({
@@ -14,6 +15,7 @@ export function ModelFormPanel({
   onSaved: (modelId: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const ta = useAdminText();
   const [mId, setMId] = useState(initial?.id ?? "");
   const [displayName, setDisplayName] = useState(initial?.display_name ?? "");
   const [modality, setModality] = useState(initial?.modality ?? "llm");
@@ -26,6 +28,8 @@ export function ModelFormPanel({
   const [cacheRead, setCacheRead] = useState(String((initial?.cache_read_micro_per_1m ?? 0) / 1_000_000));
   const [cacheWrite, setCacheWrite] = useState(String((initial?.cache_write_micro_per_1m ?? 0) / 1_000_000));
   const [fixedPrice, setFixedPrice] = useState(String((initial?.fixed_micro ?? 1_000_000) / 1_000_000));
+  const [minHold, setMinHold] = useState(String((initial?.min_hold_micro ?? 0) / 1_000_000));
+  const [sortOrder, setSortOrder] = useState(String(initial?.sort_order ?? 0));
   const [retailSpec, setRetailSpec] = useState(initial?.retail_spec_json || "{}");
   const [visible, setVisible] = useState(initial?.visible_in_storefront ?? true);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
@@ -54,8 +58,10 @@ export function ModelFormPanel({
           cache_read_micro_per_1m: Math.round(Number(cacheRead || 0) * 1_000_000),
           cache_write_micro_per_1m: Math.round(Number(cacheWrite || 0) * 1_000_000),
           fixed_micro: Math.round(Number(fixedPrice || 0) * 1_000_000),
+          min_hold_micro: Math.round(Number(minHold || 0) * 1_000_000),
+          sort_order: Number(sortOrder || 0),
           retail_revision: initial?.retail_revision ?? 0,
-          retail_spec_json: billing === "items" ? retailSpec.trim() : "{}",
+          retail_spec_json: retailSpec.trim() || "{}",
           visible_in_storefront: visible,
           enabled,
         },
@@ -148,6 +154,20 @@ export function ModelFormPanel({
             <Input label={`Cache Write / 1M (${currency || "Base"})`} value={cacheWrite} onChange={(e) => setCacheWrite(e.target.value)} className="tabular-mono" />
           </>
         )}
+
+        <Input
+          label={`${ta("minHold")} (${currency || "Base"})`}
+          value={minHold}
+          onChange={(e) => setMinHold(e.target.value)}
+          className="tabular-mono"
+        />
+        <Input
+          label={ta("sortOrder")}
+          type="number"
+          value={sortOrder}
+          onChange={(e) => setSortOrder(e.target.value)}
+          className="tabular-mono"
+        />
 
         <div className="md:col-span-3 flex flex-wrap items-center gap-5 text-[12px] text-secondary">
           <label className="flex items-center gap-2">

@@ -13,10 +13,11 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { AppShell, type NavItem } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
-import { Button, Panel, SkeletonBar } from "@/components/ui";
+import { Button, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
+import { buildSurfacePath, resolveSubSection } from "@/lib/router";
 import { GuardrailsOpsView } from "./GuardrailsOpsView";
 import { adminText, type AdminMessageKey } from "./i18n";
 import { MarginAnalyticsView } from "./MarginAnalyticsView";
@@ -26,20 +27,36 @@ import { PluginsTasksView } from "./PluginsTasksView";
 import { ProvidersView } from "./ProvidersView";
 import { SettingsBrandView } from "./SettingsBrandView";
 
+const ADMIN_SECTIONS = [
+  "models",
+  "providers",
+  "analytics",
+  "plugins",
+  "guardrails",
+  "plans",
+  "settings",
+] as const;
+
 export default function AdminApp({
   brand,
+  pathname,
   onNavigate,
 }: {
   brand: BrandConfig;
+  pathname: string;
   onNavigate: (path: string) => void;
 }) {
   const { locale, t } = useI18n();
   const ta = (key: AdminMessageKey) => adminText(locale, key);
+  const section = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "models");
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [section, setSection] = useState("models");
   const [createModelSignal, setCreateModelSignal] = useState(0);
   const [exportCsvSignal, setExportCsvSignal] = useState(0);
+
+  function navigateSection(id: string) {
+    onNavigate(buildSurfacePath("admin", id, "models"));
+  }
 
   const reloadSession = useCallback(async () => {
     const s = await fetchSession();
@@ -109,6 +126,30 @@ export default function AdminApp({
 
   const activeNav = navItems.find((n) => n.id === section) ?? navItems[0];
 
+  const commandItems: CommandPaletteItem[] = [
+    ...navItems.map((item) => ({
+      id: `admin-${item.id}`,
+      label: item.label,
+      group: ta("commandNavGroup"),
+      keywords: [item.id],
+      onSelect: () => navigateSection(item.id),
+    })),
+    {
+      id: "admin-goto-portal",
+      label: t("common.portal"),
+      group: ta("commandNavGroup"),
+      keywords: ["portal"],
+      onSelect: () => onNavigate("/portal"),
+    },
+    {
+      id: "admin-goto-docs",
+      label: t("common.docs"),
+      group: ta("commandNavGroup"),
+      keywords: ["docs"],
+      onSelect: () => onNavigate("/docs"),
+    },
+  ];
+
   return (
     <AppShell
       brand={brand}
@@ -117,9 +158,10 @@ export default function AdminApp({
       breadcrumbCurrent={activeNav.label}
       navItems={navItems}
       activeNavId={section}
-      onSelectNav={setSection}
+      onSelectNav={navigateSection}
       searchPlaceholder="Search models, routes, providers..."
       onNavigateSurface={onNavigate}
+      commandItems={commandItems}
       topRightSlot={
         section === "analytics" ? (
           <Button variant="primary" size="default" onClick={() => setExportCsvSignal((n) => n + 1)}>
@@ -131,7 +173,7 @@ export default function AdminApp({
             variant="primary"
             size="default"
             onClick={() => {
-              setSection("models");
+              navigateSection("models");
               setCreateModelSignal((n) => n + 1);
             }}
           >
@@ -141,14 +183,24 @@ export default function AdminApp({
         )
       }
       sidebarFooter={
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
-            <div className="truncate text-[11px] text-tertiary">Administrator</div>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
+              <div className="truncate text-[11px] text-tertiary">Administrator</div>
+            </div>
+            <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
+              <LogOut className="h-3.5 w-3.5" />
+            </Button>
           </div>
-          <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
-            <LogOut className="h-3.5 w-3.5" />
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="secondary" className="flex-1" onClick={() => onNavigate("/portal")}>
+              {t("common.portal")}
+            </Button>
+            <Button size="sm" variant="secondary" className="flex-1" onClick={() => onNavigate("/docs")}>
+              {t("common.docs")}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -168,6 +220,7 @@ export default function AdminApp({
         <SettingsBrandView
           totpEnabled={session.user.totp_enabled}
           onTotpChanged={reloadSession}
+          onOpenGuardrails={() => navigateSection("guardrails")}
         />
       )}
     </AppShell>

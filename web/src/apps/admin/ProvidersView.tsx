@@ -11,8 +11,29 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import { ProxiesPanel } from "./ProxiesPanel";
-import type { AdminProvider, AdminProxy } from "./types";
+import type { AdminProvider, AdminProxy, ProbeResult } from "./types";
+
+function headersToText(headers?: Record<string, string> | null): string {
+  return Object.entries(headers ?? {})
+    .map(([key, value]) => `${key}: ${value}`)
+    .join("\n");
+}
+
+function parseExtraHeaders(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const rawLine of raw.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const idx = line.indexOf(":");
+    if (idx <= 0) throw new Error("invalid_header");
+    const key = line.slice(0, idx).trim();
+    if (!key) throw new Error("invalid_header");
+    out[key] = line.slice(idx + 1).trim();
+  }
+  return out;
+}
 
 interface PricingSyncDiff {
   route_id: string;
@@ -33,9 +54,11 @@ interface PricingSyncPreview {
 }
 
 export function ProvidersView() {
+  const ta = useAdminText();
   const [providers, setProviders] = useState<AdminProvider[]>([]);
   const [proxies, setProxies] = useState<AdminProxy[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [probeResults, setProbeResults] = useState<Record<string, ProbeResult>>({});
 
   const [name, setName] = useState("");
   const [proto, setProto] = useState("openai_chat");
@@ -45,6 +68,7 @@ export function ProvidersView() {
   const [proxyId, setProxyId] = useState("");
   const [timeoutMs, setTimeoutMs] = useState("120000");
   const [maxConc, setMaxConc] = useState("20");
+  const [extraHeaders, setExtraHeaders] = useState("");
   const [pricingSyncJSON, setPricingSyncJSON] = useState('{"currency":"USD"}');
   const [enabled, setEnabled] = useState(true);
 
@@ -76,6 +100,7 @@ export function ProvidersView() {
     setProxyId(p.proxy_id ?? "");
     setTimeoutMs(String(p.timeout_ms || 120000));
     setMaxConc(String(p.max_concurrency || 20));
+    setExtraHeaders(headersToText(p.extra_headers));
     setPricingSyncJSON(p.pricing_sync_json || "{}");
     setEnabled(p.enabled);
   }
@@ -90,6 +115,7 @@ export function ProvidersView() {
     setProxyId("");
     setTimeoutMs("120000");
     setMaxConc("20");
+    setExtraHeaders("");
     setPricingSyncJSON('{"currency":"USD"}');
     setEnabled(true);
   }
@@ -98,11 +124,19 @@ export function ProvidersView() {
     e.preventDefault();
     setErrMsg("");
     setMsg("");
+    let extraHeadersMap: Record<string, string>;
+    try {
+      extraHeadersMap = parseExtraHeaders(extraHeaders);
+    } catch {
+      setErrMsg(ta("extraHeadersInvalid"));
+      return;
+    }
     try {
       const payload = {
         name: name.trim(),
         protocol_type: proto,
         base_url: baseUrl.trim(),
+        extra_headers: extraHeadersMap,
         egress_mode: egressMode,
         proxy_id: proxyId ? proxyId : null,
         timeout_ms: Number(timeoutMs || 120000),
@@ -127,9 +161,17 @@ export function ProvidersView() {
 
   async function handleProbe(id: string) {
     setErrMsg("");
+    setMsg("");
     try {
-      await apiRequest(`/api/v1/admin/providers/${id}/probe`, { method: "POST" });
-      setMsg("Provider probed.");
+      const res = await apiRequest<ProbeResult>(`/api/v1/admin/providers/${id}/probe`, {
+        method: "POST",
+      });
+      setProbeResults((prev) => ({ ...prev, [id]: res }));
+      setMsg(
+        res.ok
+          ? `${ta("probeSucceededMsg")} HTTP ${res.status_code ?? 200} · ${res.latency_ms ?? 0}ms`
+          : `${ta("probeFailedMsg")} ${res.error ?? `HTTP ${res.status_code ?? 0}`}`,
+      );
       await load();
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : "Probe failed");
@@ -218,6 +260,33 @@ export function ProvidersView() {
       ),
     },
     {
+      key: "probe",
+      header: ta("probeResult"),
+      cell: (r) => {
+        const result = probeResults[r.id];
+        if (!result) return <span className="text-[12px] text-tertiary">--</span>;
+        return (
+          <div className="flex flex-col items-start gap-0.5" data-testid={`provider-probe-result-${r.id}`}>
+            <Badge tone={result.ok ? "healthy" : "danger"}>
+              {result.ok ? ta("probeOk") : ta("probeFailed")}
+              {typeof result.status_code === "number" && result.status_code > 0
+                ? ` · HTTP ${result.status_code}`
+                : ""}
+            </Badge>
+            <span
+              className="max-w-[200px] truncate text-[11px] text-tertiary tabular-mono"
+              title={result.error ?? undefined}
+            >
+              {typeof result.latency_ms === "number" ? `${result.latency_ms}ms` : ""}
+              {!result.ok && result.error
+                ? `${typeof result.latency_ms === "number" ? " · " : ""}${result.error}`
+                : ""}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
       key: "actions",
       header: "Actions",
       align: "right",
@@ -286,6 +355,20 @@ export function ProvidersView() {
           </div>
           <Input label="Timeout (ms)" type="number" value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} className="tabular-mono" />
           <Input label="Max Concurrency" type="number" value={maxConc} onChange={(e) => setMaxConc(e.target.value)} className="tabular-mono" />
+
+          <div className="flex flex-col gap-1.5 md:col-span-2">
+            <label htmlFor="provider-extra-headers" className="text-[12px] font-medium text-secondary">
+              {ta("extraHeadersLabel")}
+            </label>
+            <textarea
+              id="provider-extra-headers"
+              rows={3}
+              value={extraHeaders}
+              onChange={(e) => setExtraHeaders(e.target.value)}
+              placeholder="X-Custom-Header: value"
+              className="rounded-control border border-hairline bg-panel p-2 text-[12px] text-primary tabular-mono"
+            />
+          </div>
 
           <div className="md:col-span-4 flex flex-col gap-1.5">
             <label className="text-[12px] font-medium text-secondary">

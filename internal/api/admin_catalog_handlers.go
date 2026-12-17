@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -153,17 +154,17 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Name            string            `json:"name"`
-		ProtocolType    string            `json:"protocol_type"`
-		BaseURL         string            `json:"base_url"`
-		APIKey          *string           `json:"api_key"`
-		ExtraHeaders    map[string]string `json:"extra_headers"`
-		EgressMode      string            `json:"egress_mode"`
-		ProxyID         *string           `json:"proxy_id"`
-		TimeoutMs       int               `json:"timeout_ms"`
-		MaxConcurrency  int               `json:"max_concurrency"`
-		PricingSyncJSON string            `json:"pricing_sync_json"`
-		Enabled         *bool             `json:"enabled"`
+		Name            string             `json:"name"`
+		ProtocolType    string             `json:"protocol_type"`
+		BaseURL         string             `json:"base_url"`
+		APIKey          *string            `json:"api_key"`
+		ExtraHeaders    *map[string]string `json:"extra_headers"`
+		EgressMode      string             `json:"egress_mode"`
+		ProxyID         *string            `json:"proxy_id"`
+		TimeoutMs       int                `json:"timeout_ms"`
+		MaxConcurrency  int                `json:"max_concurrency"`
+		PricingSyncJSON string             `json:"pricing_sync_json"`
+		Enabled         *bool              `json:"enabled"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
@@ -178,13 +179,22 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 	if body.APIKey != nil {
 		keyVal = *body.APIKey
 	}
+	extraHeaders := body.ExtraHeaders
+	if extraHeaders == nil {
+		existing, err := s.fullStore.GetProvider(r.Context(), id, false)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		extraHeaders = &existing.ExtraHeaders
+	}
 	updated, err := s.fullStore.UpdateProvider(r.Context(), domain.Provider{
 		ID:              id,
 		Name:            body.Name,
 		ProtocolType:    domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
 		BaseURL:         body.BaseURL,
 		APIKey:          keyVal,
-		ExtraHeaders:    body.ExtraHeaders,
+		ExtraHeaders:    *extraHeaders,
 		EgressMode:      domain.EgressMode(strings.TrimSpace(body.EgressMode)),
 		ProxyID:         body.ProxyID,
 		TimeoutMs:       body.TimeoutMs,
@@ -234,15 +244,24 @@ func (s *Server) handleAdminListModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) {
-	var m domain.Model
-	if err := decodeJSONBody(r, &m); err != nil {
+	var req modelUpsertRequest
+	if err := decodeJSONBody(r, &req); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid model payload", "")
 		return
 	}
+	mID := strings.TrimSpace(req.ID)
 	if pathID := strings.TrimSpace(r.PathValue("id")); pathID != "" {
-		m.ID = pathID
+		mID = pathID
 	}
-	m.ID = strings.TrimSpace(m.ID)
+	req.ID = mID
+	var existing *domain.Model
+	if cur, err := s.fullStore.GetModel(r.Context(), mID); err == nil {
+		existing = &cur
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	m := req.toDomain(existing)
 	if err := s.validateRetail(r.Context(), m); err != nil {
 		priceError(w, err)
 		return

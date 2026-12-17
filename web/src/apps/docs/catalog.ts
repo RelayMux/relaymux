@@ -1,4 +1,9 @@
 import { formatMicroAmount } from "@/lib/api";
+import { parseRetailSpec } from "@/lib/retail-spec";
+
+export { parseRetailSpec };
+
+export type Modality = "LLM" | "Image" | "Video" | "Audio" | "Embedding";
 
 export interface PublicModel {
   id: string;
@@ -28,15 +33,18 @@ export interface PublicPlan {
 export interface CatalogRow {
   id: string;
   displayName: string;
-  modality: "LLM" | "Image" | "Video" | "Audio";
+  modality: Modality;
   endpoint: string;
   priceLabel: string;
+  priceDetails?: string[];
   capabilities: string[];
   params: Array<{ name: string; type: string; desc: string }>;
 }
 
-function normalizeModality(raw: string): "LLM" | "Image" | "Video" | "Audio" {
+function normalizeModality(raw: string): Modality {
   switch (raw.toLowerCase()) {
+    case "embedding":
+      return "Embedding";
     case "image":
       return "Image";
     case "video":
@@ -48,8 +56,10 @@ function normalizeModality(raw: string): "LLM" | "Image" | "Video" | "Audio" {
   }
 }
 
-function endpointForModality(mod: "LLM" | "Image" | "Video" | "Audio"): string {
+function endpointForModality(mod: Modality): string {
   switch (mod) {
+    case "Embedding":
+      return "POST /v1/embeddings";
     case "Image":
       return "POST /v1/images/generations";
     case "Video":
@@ -61,7 +71,13 @@ function endpointForModality(mod: "LLM" | "Image" | "Video" | "Audio"): string {
   }
 }
 
-function paramsForModality(mod: "LLM" | "Image" | "Video" | "Audio") {
+function paramsForModality(mod: Modality) {
+  if (mod === "Embedding") {
+    return [
+      { name: "model", type: "string", desc: "Embedding model identifier from catalog" },
+      { name: "input", type: "string | array", desc: "Text or token array to embed" },
+    ];
+  }
   if (mod === "Image") {
     return [
       { name: "model", type: "string", desc: "Image model identifier from catalog" },
@@ -91,24 +107,27 @@ function paramsForModality(mod: "LLM" | "Image" | "Video" | "Audio") {
   ];
 }
 
-function formatModelPrice(m: PublicModel, currency: string): string {
+function formatModelPrice(m: PublicModel, currency: string, details: string[]): string {
   if (m.billing_mode === "per_call") {
     return `${formatMicroAmount(m.fixed_micro, currency)} / call`;
   }
   if (m.billing_mode === "items") {
-    return "Tiered / Itemized";
+    return details.length > 0 ? details.join(" · ") : "Tiered / Itemized";
   }
   return `${formatMicroAmount(m.input_micro_per_1m, currency)} / ${formatMicroAmount(m.output_micro_per_1m, currency)} per 1M`;
 }
 
 export function toCatalogRow(m: PublicModel, currency: string): CatalogRow {
   const mod = normalizeModality(m.modality);
+  const priceDetails = parseRetailSpec(m.retail_spec_json || "", currency);
   const caps: string[] = [];
   if (mod === "LLM") {
     caps.push("Streaming", "Chat / Responses / Messages");
     if (m.cache_read_micro_per_1m > 0 || m.cache_write_micro_per_1m > 0) {
       caps.push("Prompt Cache");
     }
+  } else if (mod === "Embedding") {
+    caps.push("Embeddings", "Vector Output");
   } else if (mod === "Video") {
     caps.push("Async", "Webhook");
   } else {
@@ -122,7 +141,8 @@ export function toCatalogRow(m: PublicModel, currency: string): CatalogRow {
     displayName: m.display_name || m.id,
     modality: mod,
     endpoint: endpointForModality(mod),
-    priceLabel: formatModelPrice(m, currency),
+    priceLabel: formatModelPrice(m, currency, priceDetails),
+    priceDetails: priceDetails.length > 0 ? priceDetails : undefined,
     capabilities: caps,
     params: paramsForModality(mod),
   };
@@ -131,15 +151,30 @@ export function toCatalogRow(m: PublicModel, currency: string): CatalogRow {
 export function buildSnippets(baseUrl: string, model: CatalogRow) {
   const path = model.endpoint.replace(/^POST\s+/, "").replace(/^\/v1/, "");
   const fullUrl = `${baseUrl}${path}`;
+  const isEmbedding = model.modality === "Embedding";
+  const isLlm = model.modality === "LLM";
 
-  const curl =
-    model.modality === "LLM"
-      ? `curl ${fullUrl} \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${model.id}",\n    "max_tokens": 1024,\n    "stream": true,\n    "messages": [\n      {"role": "user", "content": "Summarize API response latency."}\n    ]\n  }'`
-      : `curl ${fullUrl} \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${model.id}",\n    "prompt": "Minimal architectural wireframe diagram"\n  }'`;
+  const curlBody = isEmbedding
+    ? `{\n    "model": "${model.id}",\n    "input": "Embed this support ticket for semantic search."\n  }`
+    : isLlm
+      ? `{\n    "model": "${model.id}",\n    "max_tokens": 1024,\n    "stream": true,\n    "messages": [\n      {"role": "user", "content": "Summarize API response latency."}\n    ]\n  }`
+      : `{\n    "model": "${model.id}",\n    "prompt": "Minimal architectural wireframe diagram"\n  }`;
 
-  const python = `import requests\n\nresp = requests.post(\n    "${fullUrl}",\n    headers={"Authorization": "Bearer " + API_KEY},\n    json={"model": "${model.id}", "stream": False},\n    timeout=30,\n)\nprint(resp.json())`;
+  const curl = `curl ${fullUrl} \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${curlBody}'`;
 
-  const typescript = `const res = await fetch("${fullUrl}", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.GATEWAY_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify({ model: "${model.id}" }),\n});\nconst data = await res.json();`;
+  const pythonJson = isEmbedding
+    ? `{"model": "${model.id}", "input": "Embed text for semantic search"}`
+    : isLlm
+      ? `{"model": "${model.id}", "stream": False, "messages": [{"role": "user", "content": "Ping"}]}`
+      : `{"model": "${model.id}", "prompt": "Minimal architectural wireframe diagram"}`;
+  const python = `import requests\n\nresp = requests.post(\n    "${fullUrl}",\n    headers={"Authorization": "Bearer " + API_KEY},\n    json=${pythonJson},\n    timeout=30,\n)\nprint(resp.json())`;
+
+  const typescriptBody = isEmbedding
+    ? `{ model: "${model.id}", input: "Embed text for semantic search" }`
+    : isLlm
+      ? `{ model: "${model.id}", messages: [{ role: "user", content: "Ping" }] }`
+      : `{ model: "${model.id}", prompt: "Minimal architectural wireframe diagram" }`;
+  const typescript = `const res = await fetch("${fullUrl}", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.GATEWAY_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${typescriptBody}),\n});\nconst data = await res.json();`;
 
   return { curl, python, typescript };
 }

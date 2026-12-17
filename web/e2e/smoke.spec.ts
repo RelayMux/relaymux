@@ -312,6 +312,13 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByText("kling-v2-master").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // M5-1: Embedding modality tab + Quickstart MCP discovery strip.
+    await expect(page.getByRole("tab", { name: "Embedding" })).toBeVisible();
+    await page.goto("/docs/quickstart?theme=light", { waitUntil: "networkidle" });
+    await expect(page.getByTestId("docs-mcp-discovery")).toBeVisible();
+    await expect(page.getByText("POST /mcp").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
     // 2. Live Customer Portal login, subscription view, key creation & voucher redeem.
     await page.goto("/portal?theme=light", { waitUntil: "networkidle" });
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
@@ -323,10 +330,32 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     if (await mobileTrigger.isVisible()) {
       await mobileTrigger.click();
     }
+    const healthRow = page.locator('[data-testid="shell-health-status"]:visible');
+    await expect(healthRow).toBeVisible();
+    await expect(healthRow).toContainText("System Operational");
     await page.getByRole("button", { name: "API Keys" }).click();
     await page.locator("#portal-key-name").fill("e2e-live-key");
     await page.getByTestId("portal-create-key-btn").click();
     await expect(page.getByTestId("minted-key-secret")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // M5-1: edit minted key via PUT /portal/keys/{id}.
+    await page.getByTestId("portal-edit-key-btn").first().click();
+    await page.locator("#portal-edit-key-name").fill("e2e-renamed-key");
+    await page.getByTestId("portal-save-key-btn").click();
+    await expect(page.getByText("e2e-renamed-key").first()).toBeVisible();
+
+    // M5-1: Cmd+K command palette navigates to /portal/usage and survives reload.
+    await page.getByTestId("command-palette-trigger").click();
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await page.getByTestId("command-palette-input").fill("usage");
+    await page.getByTestId("command-palette-input").press("Enter");
+    await expect(page.getByTestId("command-palette")).toBeHidden();
+    expect(new URL(page.url()).pathname).toBe("/portal/usage");
+    await expect(page.locator("main").getByText("Usage Ledger").first()).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    expect(new URL(page.url()).pathname).toBe("/portal/usage");
+    await expect(page.locator("main").getByText("Usage Ledger").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     if (seededRedeemCode) {
@@ -383,6 +412,26 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertNoHorizontalOverflow(page);
 
     const mobileTrigger = page.getByTestId("mobile-menu-trigger");
+    // M5-1: live /health indicator renders alongside admin sidebar footer.
+    if (await mobileTrigger.isVisible()) {
+      await mobileTrigger.click();
+    }
+    const healthRow = page.locator('[data-testid="shell-health-status"]:visible');
+    await expect(healthRow).toBeVisible();
+    await expect(healthRow).toContainText("System Operational");
+    if (await mobileTrigger.isVisible()) {
+      await page.getByRole("button", { name: "Close menu" }).click();
+    }
+
+    // M5-1: Cmd+K opens command palette and navigates to /admin/providers.
+    await page.getByTestId("command-palette-trigger").click();
+    await expect(page.getByTestId("command-palette")).toBeVisible();
+    await page.getByTestId("command-palette-input").fill("providers");
+    await page.getByTestId("command-palette-input").press("Enter");
+    await expect(page.getByTestId("command-palette")).toBeHidden();
+    expect(new URL(page.url()).pathname).toBe("/admin/providers");
+    await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
+
     if (await mobileTrigger.isVisible()) {
       await mobileTrigger.click();
     }

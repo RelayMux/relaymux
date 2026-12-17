@@ -26,6 +26,7 @@ export interface AdminProvider {
   protocol_type: string;
   base_url: string;
   has_api_key: boolean;
+  extra_headers?: Record<string, string> | null;
   egress_mode: string;
   proxy_id: string | null;
   timeout_ms: number;
@@ -161,6 +162,11 @@ export interface AdminS3Config {
   schedule_hours?: number;
 }
 
+export interface AdminConsoleConfig {
+  registration_enabled?: boolean;
+  portal_modules?: Record<string, boolean>;
+}
+
 export interface AdminSettingsPayload {
   settings: {
     revision: number;
@@ -185,6 +191,7 @@ export interface AdminSettingsPayload {
   };
   media_s3?: AdminS3Config;
   backup_s3?: AdminS3Config;
+  console_config?: AdminConsoleConfig;
   fx_status: string;
   usd_cny?: {
     id: string;
@@ -192,6 +199,14 @@ export interface AdminSettingsPayload {
     source: string;
     quoted_at: string;
   };
+}
+
+export interface ProbeResult {
+  provider_id?: string;
+  ok: boolean;
+  status_code?: number;
+  latency_ms?: number;
+  error?: string;
 }
 
 export interface AdminPluginBundle {

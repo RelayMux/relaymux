@@ -19,8 +19,12 @@ type storedPaymuxSettings struct {
 }
 
 func (s *Store) PaymuxSettings(ctx context.Context, includeSecret bool) (domain.PaymuxSettings, error) {
+	return s.loadPaymuxSettingFrom(ctx, s.db, includeSecret)
+}
+
+func (s *Store) loadPaymuxSettingFrom(ctx context.Context, db rowReader, includeSecret bool) (domain.PaymuxSettings, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = 'paymux'`).Scan(&raw)
+	err := db.QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = 'paymux'`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.PaymuxSettings{}, nil
 	}

@@ -6,7 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(__dirname, "..");
 
 const MAX_LOC = 600;
-const SCAN_ROOTS = ["src/apps", "src/components"];
+const SCAN_ROOTS = ["src/apps", "src/components", "src/lib", "src/i18n"];
 const ALLOWED_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css"]);
 
 // Explicit allowlist for temporary >600 LOC production files (must stay empty unless justified).

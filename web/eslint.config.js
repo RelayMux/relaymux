@@ -25,7 +25,7 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": [
         "warn",
-        { allowConstantExport: true, allowExportNames: ["useTheme", "useI18n"] },
+        { allowConstantExport: true, allowExportNames: ["useTheme", "useI18n", "useToast"] },
       ],
       "relaymux-design/no-hardcoded-colors": "error",
       "relaymux-design/no-banned-visuals": "error",

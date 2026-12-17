@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -33,12 +35,49 @@ func (s *Server) handleAdminCreateTier(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminUpdateTier(w http.ResponseWriter, r *http.Request) {
-	var t domain.AccessTier
-	if err := decodeJSONBody(r, &t); err != nil {
+	var body struct {
+		Slug           *string   `json:"slug"`
+		Name           *string   `json:"name"`
+		AllowedModels  *[]string `json:"allowed_models"`
+		RPMLimit       *int      `json:"rpm_limit"`
+		MaxConcurrency *int      `json:"max_concurrency"`
+		MaxAsyncTasks  *int      `json:"max_async_tasks"`
+		IsDefault      *bool     `json:"is_default"`
+		SortOrder      *int      `json:"sort_order"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid access tier payload", "")
 		return
 	}
-	t.ID = r.PathValue("id")
+	t, err := s.fullStore.GetAccessTier(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	if body.Slug != nil {
+		t.Slug = *body.Slug
+	}
+	if body.Name != nil {
+		t.Name = *body.Name
+	}
+	if body.AllowedModels != nil {
+		t.AllowedModels = *body.AllowedModels
+	}
+	if body.RPMLimit != nil {
+		t.RPMLimit = *body.RPMLimit
+	}
+	if body.MaxConcurrency != nil {
+		t.MaxConcurrency = *body.MaxConcurrency
+	}
+	if body.MaxAsyncTasks != nil {
+		t.MaxAsyncTasks = *body.MaxAsyncTasks
+	}
+	if body.IsDefault != nil {
+		t.IsDefault = *body.IsDefault
+	}
+	if body.SortOrder != nil {
+		t.SortOrder = *body.SortOrder
+	}
 	updated, err := s.fullStore.UpdateAccessTier(r.Context(), t)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -81,31 +120,71 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminSetUserTier(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		TierID                 string `json:"tier_id"`
-		RPMLimitOverride       *int   `json:"rpm_limit_override"`
-		MaxConcurrencyOverride *int   `json:"max_concurrency_override"`
-		MaxAsyncTasksOverride  *int   `json:"max_async_tasks_override"`
-		BypassRateLimits       bool   `json:"bypass_rate_limits"`
+		TierID                 string      `json:"tier_id"`
+		RPMLimitOverride       optionalInt `json:"rpm_limit_override"`
+		MaxConcurrencyOverride optionalInt `json:"max_concurrency_override"`
+		MaxAsyncTasksOverride  optionalInt `json:"max_async_tasks_override"`
+		BypassRateLimits       *bool       `json:"bypass_rate_limits"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid user tier payload", "")
 		return
 	}
+	userID := r.PathValue("id")
 	actor := sessionUser(r.Context())
-	ov, err := s.fullStore.UpsertUserTierOverride(r.Context(), domain.UserTierOverride{
-		UserID:                 r.PathValue("id"),
-		TierID:                 body.TierID,
-		RPMLimitOverride:       body.RPMLimitOverride,
-		MaxConcurrencyOverride: body.MaxConcurrencyOverride,
-		MaxAsyncTasksOverride:  body.MaxAsyncTasksOverride,
-		BypassRateLimits:       body.BypassRateLimits,
-		UpdatedBy:              actor.Email,
-	})
+	ov := domain.UserTierOverride{
+		UserID:    userID,
+		TierID:    body.TierID,
+		UpdatedBy: actor.Email,
+	}
+	existing, hasExisting, err := s.fullStore.GetUserTierOverride(r.Context(), userID)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, ov)
+	if hasExisting {
+		ov.RPMLimitOverride = existing.RPMLimitOverride
+		ov.MaxConcurrencyOverride = existing.MaxConcurrencyOverride
+		ov.MaxAsyncTasksOverride = existing.MaxAsyncTasksOverride
+		ov.BypassRateLimits = existing.BypassRateLimits
+	}
+	if body.RPMLimitOverride.Set {
+		ov.RPMLimitOverride = body.RPMLimitOverride.Val
+	}
+	if body.MaxConcurrencyOverride.Set {
+		ov.MaxConcurrencyOverride = body.MaxConcurrencyOverride.Val
+	}
+	if body.MaxAsyncTasksOverride.Set {
+		ov.MaxAsyncTasksOverride = body.MaxAsyncTasksOverride.Val
+	}
+	if body.BypassRateLimits != nil {
+		ov.BypassRateLimits = *body.BypassRateLimits
+	}
+	updated, err := s.fullStore.UpsertUserTierOverride(r.Context(), ov)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+type optionalInt struct {
+	Set bool
+	Val *int
+}
+
+func (o *optionalInt) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		o.Val = nil
+		return nil
+	}
+	var v int
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	o.Val = &v
+	return nil
 }
 
 func (s *Server) handleAdminAdjustBalance(w http.ResponseWriter, r *http.Request) {

@@ -69,7 +69,7 @@ func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 		Quota7dMicro *int64   `json:"quota_7d_micro"`
 		ModelScope   []string `json:"model_scope"`
 		Enabled      *bool    `json:"enabled"`
-		SortOrder    int      `json:"sort_order"`
+		SortOrder    *int     `json:"sort_order"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -81,6 +81,17 @@ func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 	if body.Enabled != nil {
 		enabled = *body.Enabled
 	}
+	sortOrder := 0
+	if body.SortOrder != nil {
+		sortOrder = *body.SortOrder
+	} else {
+		existing, err := s.fullStore.GetLatestPlan(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		sortOrder = existing.SortOrder
+	}
 	updated, err := s.subscription.UpdatePlan(r.Context(), adminActor(r), domain.SubscriptionPlan{
 		ID:           r.PathValue("id"),
 		Revision:     body.Revision,
@@ -91,7 +102,7 @@ func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 		Quota7dMicro: body.Quota7dMicro,
 		ModelScope:   body.ModelScope,
 		Enabled:      enabled,
-		SortOrder:    body.SortOrder,
+		SortOrder:    sortOrder,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")

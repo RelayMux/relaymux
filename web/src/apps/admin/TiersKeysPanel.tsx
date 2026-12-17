@@ -11,7 +11,15 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import type { AdminAccessTier, AdminApiKey, AdminUser } from "./types";
+
+function parseNullableInt(raw: string): number | null {
+  const value = raw.trim();
+  if (value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
 
 export function TiersKeysPanel({
   tiers,
@@ -26,6 +34,7 @@ export function TiersKeysPanel({
   currency: string;
   onReload: () => Promise<void>;
 }) {
+  const ta = useAdminText();
   // Tier form
   const [editTierId, setEditTierId] = useState<string | null>(null);
   const [tSlug, setTSlug] = useState("");
@@ -33,10 +42,16 @@ export function TiersKeysPanel({
   const [tModels, setTModels] = useState("*");
   const [tRpm, setTRpm] = useState("120");
   const [tConc, setTConc] = useState("10");
+  const [tAsync, setTAsync] = useState("5");
+  const [tDefault, setTDefault] = useState(false);
+  const [tSort, setTSort] = useState("0");
 
   // User tier override
   const [ovUserId, setOvUserId] = useState(users[0]?.id ?? "");
   const [ovTierId, setOvTierId] = useState(tiers[0]?.id ?? "");
+  const [ovRpm, setOvRpm] = useState("");
+  const [ovConc, setOvConc] = useState("");
+  const [ovAsync, setOvAsync] = useState("");
   const [ovBypass, setOvBypass] = useState(false);
 
   // Admin key issuance
@@ -56,6 +71,9 @@ export function TiersKeysPanel({
     setTModels(t.allowed_models.join(","));
     setTRpm(String(t.rpm_limit));
     setTConc(String(t.max_concurrency));
+    setTAsync(String(t.max_async_tasks));
+    setTDefault(Boolean(t.is_default));
+    setTSort(String(t.sort_order));
   }
 
   async function handleSaveTier(e: FormEvent) {
@@ -70,7 +88,9 @@ export function TiersKeysPanel({
         allowed_models: allowed.length ? allowed : ["*"],
         rpm_limit: Number(tRpm || 60),
         max_concurrency: Number(tConc || 5),
-        max_async_tasks: 5,
+        max_async_tasks: Number(tAsync || 0),
+        is_default: tDefault,
+        sort_order: Number(tSort || 0),
       };
       if (editTierId) {
         await apiRequest(`/api/v1/admin/tiers/${editTierId}`, { method: "PUT", body });
@@ -98,7 +118,13 @@ export function TiersKeysPanel({
     try {
       await apiRequest(`/api/v1/admin/users/${uid}/tier`, {
         method: "PUT",
-        body: { tier_id: tid, bypass_rate_limits: ovBypass },
+        body: {
+          tier_id: tid,
+          rpm_limit_override: parseNullableInt(ovRpm),
+          max_concurrency_override: parseNullableInt(ovConc),
+          max_async_tasks_override: parseNullableInt(ovAsync),
+          bypass_rate_limits: ovBypass,
+        },
       });
       setMsg("Assigned access tier override to user.");
       await onReload();
@@ -146,9 +172,17 @@ export function TiersKeysPanel({
   }
 
   const tierCols: ColumnDef<AdminAccessTier>[] = [
-    { key: "name", header: "Access Tier", cell: (r) => <span className="font-medium text-primary">{r.name} ({r.slug})</span> },
+    {
+      key: "name",
+      header: "Access Tier",
+      cell: (r) => (
+        <span className="font-medium text-primary">
+          {r.name} ({r.slug}){r.is_default ? " · default" : ""}
+        </span>
+      ),
+    },
     { key: "models", header: "Allowed Models", mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.allowed_models.join(", ")}</span> },
-    { key: "rpm", header: "RPM / Conc", mono: true, align: "right", cell: (r) => `${r.rpm_limit} / ${r.max_concurrency}` },
+    { key: "rpm", header: "RPM / Conc / Async", mono: true, align: "right", cell: (r) => `${r.rpm_limit} / ${r.max_concurrency} / ${r.max_async_tasks} · #${r.sort_order}` },
     {
       key: "edit",
       header: "",
@@ -193,18 +227,26 @@ export function TiersKeysPanel({
       <Panel>
         <PanelHeader title="Access Tiers (Model Eligibility — Physically Separate from Subscriptions)" />
         <div className="space-y-4 p-4">
-          <form onSubmit={handleSaveTier} className="grid grid-cols-1 gap-3 md:grid-cols-5">
+          <form onSubmit={handleSaveTier} className="grid grid-cols-1 gap-3 md:grid-cols-4">
             <Input label="Slug" value={tSlug} onChange={(e) => setTSlug(e.target.value)} placeholder="enterprise" required className="tabular-mono" />
             <Input label="Display Name" value={tName} onChange={(e) => setTName(e.target.value)} placeholder="Enterprise" required />
             <Input label="Allowed Models" value={tModels} onChange={(e) => setTModels(e.target.value)} placeholder="*,claude-sonnet-4-6" className="tabular-mono" />
             <Input label="RPM Limit" type="number" value={tRpm} onChange={(e) => setTRpm(e.target.value)} className="tabular-mono" />
             <Input label="Max Concurrency" type="number" value={tConc} onChange={(e) => setTConc(e.target.value)} className="tabular-mono" />
-            <div className="md:col-span-5 flex justify-end gap-2">
-              {editTierId ? <Button type="button" size="sm" variant="ghost" onClick={() => setEditTierId(null)}>Cancel</Button> : null}
-              <Button type="submit" size="sm" variant="primary" data-testid="save-tier-btn">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>{editTierId ? "Update Tier" : "Create Access Tier"}</span>
-              </Button>
+            <Input label={ta("tierMaxAsyncTasks")} type="number" value={tAsync} onChange={(e) => setTAsync(e.target.value)} className="tabular-mono" />
+            <Input label={ta("sortOrder")} type="number" value={tSort} onChange={(e) => setTSort(e.target.value)} className="tabular-mono" />
+            <div className="flex items-end justify-between gap-2">
+              <label className="flex h-8 items-center gap-2 text-[12px] text-secondary">
+                <input type="checkbox" checked={tDefault} onChange={(e) => setTDefault(e.target.checked)} />
+                <span>{ta("tierIsDefault")}</span>
+              </label>
+              <div className="flex items-center gap-2">
+                {editTierId ? <Button type="button" size="sm" variant="ghost" onClick={() => setEditTierId(null)}>Cancel</Button> : null}
+                <Button type="submit" size="sm" variant="primary" data-testid="save-tier-btn">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>{editTierId ? "Update Tier" : "Create Access Tier"}</span>
+                </Button>
+              </div>
             </div>
           </form>
 
@@ -221,6 +263,36 @@ export function TiersKeysPanel({
                 {tiers.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.slug})</option>)}
               </select>
             </div>
+            <Input
+              label={ta("overrideRpm")}
+              type="number"
+              min="1"
+              value={ovRpm}
+              onChange={(e) => setOvRpm(e.target.value)}
+              placeholder={ta("overridePlaceholder")}
+              containerClassName="w-32"
+              className="tabular-mono"
+            />
+            <Input
+              label={ta("overrideConcurrency")}
+              type="number"
+              min="1"
+              value={ovConc}
+              onChange={(e) => setOvConc(e.target.value)}
+              placeholder={ta("overridePlaceholder")}
+              containerClassName="w-32"
+              className="tabular-mono"
+            />
+            <Input
+              label={ta("overrideAsync")}
+              type="number"
+              min="1"
+              value={ovAsync}
+              onChange={(e) => setOvAsync(e.target.value)}
+              placeholder={ta("overridePlaceholder")}
+              containerClassName="w-32"
+              className="tabular-mono"
+            />
             <label className="flex items-center gap-2 pb-1.5 text-[12px] text-secondary">
               <input type="checkbox" checked={ovBypass} onChange={(e) => setOvBypass(e.target.checked)} />
               <span>bypass_rate_limits</span>

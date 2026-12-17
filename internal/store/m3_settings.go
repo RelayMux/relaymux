@@ -28,8 +28,12 @@ type storedS3Config struct {
 }
 
 func (s *Store) loadS3Setting(ctx context.Context, key string, includeSecret bool) (domain.S3Config, error) {
+	return s.loadS3SettingFrom(ctx, s.db, key, includeSecret)
+}
+
+func (s *Store) loadS3SettingFrom(ctx context.Context, db rowReader, key string, includeSecret bool) (domain.S3Config, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT value_json FROM settings WHERE key = ?`), key).Scan(&raw)
+	err := db.QueryRowContext(ctx, s.rebind(`SELECT value_json FROM settings WHERE key = ?`), key).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.S3Config{ForcePathStyle: true}.Normalized(), nil
 	}
@@ -157,8 +161,12 @@ type storedGuardrailsSettings struct {
 }
 
 func (s *Store) GuardrailsSettingsWithSecret(ctx context.Context, includeSecret bool) (domain.GuardrailsSettings, error) {
+	return s.loadGuardrailsSettingFrom(ctx, s.db, includeSecret)
+}
+
+func (s *Store) loadGuardrailsSettingFrom(ctx context.Context, db rowReader, includeSecret bool) (domain.GuardrailsSettings, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = 'guardrails'`).Scan(&raw)
+	err := db.QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = 'guardrails'`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.DefaultGuardrailsSettings(), nil
 	}

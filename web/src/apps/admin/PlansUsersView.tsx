@@ -15,6 +15,7 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import { TiersKeysPanel } from "./TiersKeysPanel";
 import type {
   AdminAccessTier,
@@ -25,6 +26,7 @@ import type {
 } from "./types";
 
 export function PlansUsersView() {
+  const ta = useAdminText();
   const [plans, setPlans] = useState<AdminPlan[]>([]);
   const [batches, setBatches] = useState<AdminRedeemBatch[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -42,6 +44,7 @@ export function PlansUsersView() {
   const [p5h, setP5h] = useState("10");
   const [p7d, setP7d] = useState("80");
   const [pScope, setPScope] = useState("*");
+  const [pSort, setPSort] = useState("100");
   const [pEnabled, setPEnabled] = useState(true);
 
   // Redeem batch
@@ -49,6 +52,7 @@ export function PlansUsersView() {
   const [bAmount, setBAmount] = useState("10");
   const [bPlanId, setBPlanId] = useState("");
   const [bCount, setBCount] = useState("5");
+  const [bExpires, setBExpires] = useState("");
   const [mintedCsv, setMintedCsv] = useState("");
 
   // User create + adjust + grant
@@ -98,6 +102,7 @@ export function PlansUsersView() {
     setP5h(p.quota_5h_micro ? String(p.quota_5h_micro / 1_000_000) : "");
     setP7d(p.quota_7d_micro ? String(p.quota_7d_micro / 1_000_000) : "");
     setPScope(p.model_scope.join(","));
+    setPSort(String(p.sort_order ?? 0));
     setPEnabled(p.enabled);
   }
 
@@ -109,6 +114,7 @@ export function PlansUsersView() {
     setP5h("10");
     setP7d("80");
     setPScope("*");
+    setPSort("100");
     setPEnabled(true);
   }
 
@@ -126,6 +132,7 @@ export function PlansUsersView() {
         quota_7d_micro: p7d.trim() ? Math.round(Number(p7d) * 1_000_000) : null,
         model_scope: scope.length ? scope : ["*"],
         enabled: pEnabled,
+        sort_order: Number(pSort || 0),
         ...(editPlan ? { revision: editPlan.revision } : {}),
       };
       if (editPlan) {
@@ -147,13 +154,23 @@ export function PlansUsersView() {
     setErrMsg("");
     setMsg("");
     try {
+      const expiresDate = new Date(bExpires);
+      const codeExpiresAt =
+        bExpires.trim() !== "" && !Number.isNaN(expiresDate.getTime())
+          ? expiresDate.toISOString()
+          : undefined;
+      const common = {
+        code_count: Number(bCount),
+        ...(codeExpiresAt ? { code_expires_at: codeExpiresAt } : {}),
+      };
       const res = await apiRequest<{ csv: string; codes: string[] }>("/api/v1/admin/redeem-batches", {
         method: "POST",
         body:
           bKind === "wallet"
-            ? { kind: "wallet", amount_micro: Math.round(Number(bAmount) * 1_000_000), code_count: Number(bCount) }
-            : { kind: "plan", plan_id: bPlanId, code_count: Number(bCount) },
+            ? { kind: "wallet", amount_micro: Math.round(Number(bAmount) * 1_000_000), ...common }
+            : { kind: "plan", plan_id: bPlanId, ...common },
       });
+      setBExpires("");
       setMintedCsv(res.csv);
       setMsg(`Generated ${res.codes.length} redemption code(s). Copy the CSV below now — plaintext is shown once.`);
       await load();
@@ -303,7 +320,8 @@ export function PlansUsersView() {
                 <Input label="Duration (Days)" type="number" value={pDays} onChange={(e) => setPDays(e.target.value)} className="tabular-mono" required />
                 <Input label="5h Quota" value={p5h} onChange={(e) => setP5h(e.target.value)} className="tabular-mono" />
                 <Input label="7d Quota" value={p7d} onChange={(e) => setP7d(e.target.value)} className="tabular-mono" />
-                <Input label="Model Scope" value={pScope} onChange={(e) => setPScope(e.target.value)} placeholder="* or model-a,model-b" className="tabular-mono" containerClassName="col-span-2" />
+                <Input label="Model Scope" value={pScope} onChange={(e) => setPScope(e.target.value)} placeholder="* or model-a,model-b" className="tabular-mono" />
+                <Input label={ta("sortOrder")} type="number" value={pSort} onChange={(e) => setPSort(e.target.value)} className="tabular-mono" />
                 <div className="col-span-2 flex items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-[12px] text-secondary">
                     <input type="checkbox" checked={pEnabled} onChange={(e) => setPEnabled(e.target.checked)} />
@@ -334,6 +352,7 @@ export function PlansUsersView() {
                   </select>
                 </div>
                 <Input label="Code Count" type="number" min="1" max="1000" value={bCount} onChange={(e) => setBCount(e.target.value)} className="tabular-mono" required />
+                <Input label={ta("codeExpiresAt")} type="datetime-local" value={bExpires} onChange={(e) => setBExpires(e.target.value)} className="tabular-mono" containerClassName="col-span-2" />
                 {bKind === "wallet" ? (
                   <Input label={`Amount (${currency || "Base"})`} value={bAmount} onChange={(e) => setBAmount(e.target.value)} className="tabular-mono" containerClassName="col-span-2" required />
                 ) : (

@@ -1,0 +1,113 @@
+package domain
+
+type PortalModulesConfig struct {
+	Overview   bool `json:"overview"`
+	Models     bool `json:"models"`
+	Keys       bool `json:"keys"`
+	Usage      bool `json:"usage"`
+	Tasks      bool `json:"tasks"`
+	Billing    bool `json:"billing"`
+	Playground bool `json:"playground"`
+}
+
+type ConsoleConfig struct {
+	RegistrationEnabled bool                `json:"registration_enabled"`
+	PortalModules       PortalModulesConfig `json:"portal_modules"`
+}
+
+func DefaultConsoleConfig() ConsoleConfig {
+	return ConsoleConfig{
+		RegistrationEnabled: false,
+		PortalModules: PortalModulesConfig{
+			Overview:   true,
+			Models:     true,
+			Keys:       true,
+			Usage:      true,
+			Tasks:      true,
+			Billing:    true,
+			Playground: true,
+		},
+	}
+}
+
+func (c ConsoleConfig) Validate() error {
+	return nil
+}
+
+// CommerceSettingsPatch merges onto stored commerce settings; nil fields keep stored values.
+type CommerceSettingsPatch struct {
+	Revision       *int64    `json:"revision"`
+	BaseCurrency   *Currency `json:"base_currency"`
+	MarginFloorBPS *int64    `json:"margin_floor_bps"`
+	SyncFX         *bool     `json:"sync_fx"`
+}
+
+type GuardrailsSettingsPatch struct {
+	Mode              *string   `json:"mode"`
+	FailurePolicy     *string   `json:"failure_policy"`
+	ExternalURL       *string   `json:"external_url"`
+	ExternalModel     *string   `json:"external_model"`
+	ExternalAPIKey    *string   `json:"external_api_key"`
+	ExternalTimeoutMs *int      `json:"external_timeout_ms"`
+	ExemptTiers       *[]string `json:"exempt_tiers"`
+	ExemptModels      *[]string `json:"exempt_models"`
+}
+
+type PaymuxSettingsPatch struct {
+	Enabled  *bool   `json:"enabled"`
+	Endpoint *string `json:"endpoint"`
+	Secret   *string `json:"secret"`
+}
+
+type S3SettingsPatch struct {
+	Enabled         *bool   `json:"enabled"`
+	Endpoint        *string `json:"endpoint"`
+	Region          *string `json:"region"`
+	Bucket          *string `json:"bucket"`
+	Prefix          *string `json:"prefix"`
+	AccessKeyID     *string `json:"access_key_id"`
+	SecretAccessKey *string `json:"secret_access_key"`
+	ForcePathStyle  *bool   `json:"force_path_style"`
+	SignedURLTTLSec *int    `json:"signed_url_ttl_sec"`
+	RetentionDays   *int    `json:"retention_days"`
+	MaxStageBytes   *int64  `json:"max_stage_bytes"`
+	ScheduleHours   *int    `json:"schedule_hours"`
+}
+
+type PortalModulesPatch struct {
+	Overview   *bool `json:"overview"`
+	Models     *bool `json:"models"`
+	Keys       *bool `json:"keys"`
+	Usage      *bool `json:"usage"`
+	Tasks      *bool `json:"tasks"`
+	Billing    *bool `json:"billing"`
+	Playground *bool `json:"playground"`
+}
+
+type ConsoleConfigPatch struct {
+	RegistrationEnabled *bool               `json:"registration_enabled"`
+	PortalModules       *PortalModulesPatch `json:"portal_modules"`
+}
+
+type SettingsAtomicPatch struct {
+	Commerce      *CommerceSettingsPatch   `json:"commerce"`
+	Guardrails    *GuardrailsSettingsPatch `json:"guardrails"`
+	Paymux        *PaymuxSettingsPatch     `json:"paymux"`
+	MediaS3       *S3SettingsPatch         `json:"media_s3"`
+	BackupS3      *S3SettingsPatch         `json:"backup_s3"`
+	ConsoleConfig *ConsoleConfigPatch      `json:"console_config"`
+}
+
+func (p SettingsAtomicPatch) IsEmpty() bool {
+	return p.Commerce == nil && p.Guardrails == nil && p.Paymux == nil &&
+		p.MediaS3 == nil && p.BackupS3 == nil && p.ConsoleConfig == nil
+}
+
+type SettingsSnapshot struct {
+	Settings      CommerceSettings   `json:"settings"`
+	Guardrails    GuardrailsSettings `json:"guardrails"`
+	Paymux        PaymuxSettings     `json:"paymux"`
+	MediaS3       S3Config           `json:"media_s3"`
+	BackupS3      S3Config           `json:"backup_s3"`
+	ConsoleConfig ConsoleConfig      `json:"console_config"`
+}

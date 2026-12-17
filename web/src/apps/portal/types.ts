@@ -66,6 +66,7 @@ export interface PortalApiKey {
   held_micro: number;
   spent_micro: number;
   status: string;
+  expires_at?: string | null;
   last_used_at: string | null;
   created_at: string;
 }
@@ -79,6 +80,7 @@ export interface PortalUsageRow {
   is_stream: boolean;
   input_tokens: number;
   output_tokens: number;
+  cached_input_tokens: number;
   charge_micro: number;
   funding_source: string;
   wallet_debit_micro: number;
@@ -111,4 +113,5 @@ export interface PortalPublicModel {
   input_micro_per_1m: number;
   output_micro_per_1m: number;
   fixed_micro: number;
+  retail_spec_json?: string;
 }

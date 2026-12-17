@@ -48,9 +48,12 @@ const sharedEn = extractKeys(path.join(root, "src/i18n/en.ts"), /export const en
 const sharedZh = extractKeys(path.join(root, "src/i18n/zh-CN.ts"), /export const zhCN[^=]*=/);
 assertParity("shared/docs/portal", sharedEn, sharedZh);
 
-const adminEn = extractKeys(path.join(root, "src/apps/admin/i18n.ts"), /export const adminEn\s*=/);
+const adminEn = extractKeys(
+  path.join(root, "src/apps/admin/i18n/en.ts"),
+  /export const adminEn\s*=/,
+);
 const adminZh = extractKeys(
-  path.join(root, "src/apps/admin/i18n.ts"),
+  path.join(root, "src/apps/admin/i18n/zh-CN.ts"),
   /export const adminZhCN[^=]*=/,
 );
 assertParity("admin", adminEn, adminZh);

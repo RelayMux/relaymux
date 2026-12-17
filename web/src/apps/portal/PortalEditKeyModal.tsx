@@ -1,0 +1,175 @@
+import { type FormEvent, useState } from "react";
+import { Button, Input, Modal, useToast } from "@/components/ui";
+import { useI18n } from "@/i18n";
+import { ApiError, apiRequest } from "@/lib/api";
+import type { PortalApiKey } from "./types";
+
+function toLocalDateTimeInput(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function parseNullableInt(raw: string): number | null {
+  const value = raw.trim();
+  if (value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+}
+
+export function PortalEditKeyModal({
+  keyItem,
+  currency,
+  onClose,
+  onSaved,
+}: {
+  keyItem: PortalApiKey;
+  currency: string;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const { pushToast } = useToast();
+  const [name, setName] = useState(keyItem.name);
+  const [models, setModels] = useState(keyItem.allowed_models.join(","));
+  const [rpm, setRpm] = useState(keyItem.rpm_limit !== null ? String(keyItem.rpm_limit) : "");
+  const [conc, setConc] = useState(
+    keyItem.max_concurrency !== null ? String(keyItem.max_concurrency) : "",
+  );
+  const [budget, setBudget] = useState(
+    keyItem.budget_micro !== null ? String(keyItem.budget_micro / 1_000_000) : "",
+  );
+  const [expires, setExpires] = useState(toLocalDateTimeInput(keyItem.expires_at));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const allowedModels = models.split(",").map((s) => s.trim()).filter(Boolean);
+      const budgetMicro = budget.trim() !== "" ? Math.round(Number(budget) * 1_000_000) : null;
+      const expiresDate = new Date(expires);
+      const expiresAt =
+        expires.trim() !== "" && !Number.isNaN(expiresDate.getTime())
+          ? expiresDate.toISOString()
+          : null;
+      await apiRequest<PortalApiKey>(`/api/v1/portal/keys/${keyItem.id}`, {
+        method: "PUT",
+        body: {
+          name: name.trim() || keyItem.name,
+          allowed_models: allowedModels.length > 0 ? allowedModels : ["*"],
+          rpm_limit: parseNullableInt(rpm),
+          max_concurrency: parseNullableInt(conc),
+          budget_micro: budgetMicro !== null && budgetMicro >= 0 ? budgetMicro : null,
+          expires_at: expiresAt,
+        },
+      });
+      pushToast({ title: t("portal.keyUpdatedToast"), tone: "healthy" });
+      onClose();
+      await onSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("portal.keyUpdateFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={t("portal.editKeyTitle")}
+      description={t("portal.editKeySubtitle")}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            form="portal-edit-key-form"
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            data-testid="portal-save-key-btn"
+          >
+            {busy ? t("common.loading") : t("common.saveChanges")}
+          </Button>
+        </>
+      }
+    >
+      <form id="portal-edit-key-form" onSubmit={handleSubmit} className="space-y-3">
+        <Input
+          id="portal-edit-key-name"
+          label={t("portal.keyName")}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+        />
+        <Input
+          id="portal-edit-key-models"
+          label={t("portal.keyModels")}
+          value={models}
+          onChange={(e) => setModels(e.target.value)}
+          placeholder="* or model-a,model-b"
+          className="tabular-mono"
+        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input
+            id="portal-edit-key-rpm"
+            label={t("portal.keyRpmCap")}
+            type="number"
+            min="1"
+            value={rpm}
+            onChange={(e) => setRpm(e.target.value)}
+            placeholder={t("common.optional")}
+            className="tabular-mono"
+          />
+          <Input
+            id="portal-edit-key-conc"
+            label={t("portal.keyMaxConcurrency")}
+            type="number"
+            min="1"
+            value={conc}
+            onChange={(e) => setConc(e.target.value)}
+            placeholder={t("common.optional")}
+            className="tabular-mono"
+          />
+          <Input
+            id="portal-edit-key-budget"
+            label={`${t("portal.keyBudgetCap")} (${currency || "Credits"})`}
+            type="number"
+            step="0.01"
+            min="0"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+            placeholder={t("common.optional")}
+            className="tabular-mono"
+          />
+          <Input
+            id="portal-edit-key-expires"
+            label={t("portal.keyExpiresAt")}
+            type="datetime-local"
+            value={expires}
+            onChange={(e) => setExpires(e.target.value)}
+            className="tabular-mono"
+          />
+        </div>
+        {error ? (
+          <div
+            role="alert"
+            className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
+          >
+            {error}
+          </div>
+        ) : null}
+      </form>
+    </Modal>
+  );
+}

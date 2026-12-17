@@ -1,16 +1,6 @@
 import { Activity, Calculator, GripVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Badge,
-  Button,
-  DataTable,
-  EmptyState,
-  Input,
-  MetricStrip,
-  SplitInspector,
-  StatusDot,
-  type ColumnDef,
-} from "@/components/ui";
+import { Badge, Button, DataTable, EmptyState, Input, MetricStrip, SplitInspector, StatusDot, type ColumnDef } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { AdminMessageKey } from "./i18n";

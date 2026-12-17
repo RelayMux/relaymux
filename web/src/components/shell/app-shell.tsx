@@ -1,6 +1,14 @@
 import { Contrast, Menu, Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { Button, Dialog, DrawerContent, StatusDot } from "@/components/ui";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  Button,
+  CommandPalette,
+  Dialog,
+  DrawerContent,
+  StatusDot,
+  type CommandPaletteItem,
+  type SignalTone,
+} from "@/components/ui";
 import { useI18n } from "@/i18n";
 import type { BrandConfig } from "@/lib/brand";
 import { cn } from "@/lib/cn";
@@ -10,6 +18,12 @@ export interface NavItem {
   id: string;
   label: string;
   icon: ReactNode;
+}
+
+interface HealthState {
+  ok: boolean;
+  database?: string;
+  offline?: boolean;
 }
 
 export function AppShell({
@@ -24,6 +38,7 @@ export function AppShell({
   topRightSlot,
   sidebarFooter,
   onNavigateSurface,
+  commandItems = [],
   children,
 }: {
   brand: BrandConfig;
@@ -37,11 +52,71 @@ export function AppShell({
   topRightSlot?: ReactNode;
   sidebarFooter?: ReactNode;
   onNavigateSurface?: (path: string) => void;
+  commandItems?: CommandPaletteItem[];
   children: ReactNode;
 }) {
   const { toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [health, setHealth] = useState<HealthState | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function pollHealth() {
+      try {
+        const res = await fetch("/health", { cache: "no-store" });
+        let data: { status?: string; database?: string } | null = null;
+        try {
+          data = (await res.json()) as { status?: string; database?: string };
+        } catch {
+          data = null;
+        }
+        if (!active) return;
+        if (res.ok && data?.status === "ok") {
+          setHealth({ ok: true, database: data.database });
+        } else {
+          setHealth({ ok: false, database: data?.database, offline: false });
+        }
+      } catch {
+        if (active) setHealth({ ok: false, offline: true });
+      }
+    }
+    void pollHealth();
+    const timer = window.setInterval(() => {
+      void pollHealth();
+    }, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const healthTone: SignalTone = !health
+    ? "neutral"
+    : health.ok
+      ? "healthy"
+      : health.offline
+        ? "danger"
+        : "warning";
+  const healthLabel = !health
+    ? t("common.healthChecking")
+    : health.ok
+      ? t("common.systemOperational")
+      : health.offline
+        ? t("common.systemOffline")
+        : t("common.systemDegraded");
 
   const navList = (
     <nav className="flex flex-col gap-0.5 px-2.5 py-3" aria-label={consoleLabel}>
@@ -79,11 +154,14 @@ export function AppShell({
 
   const footerContent = (
     <div className="border-t border-hairline px-3 py-3">
-      {sidebarFooter ?? (
-        <div className="flex items-center justify-between rounded-control border border-hairline bg-canvas px-2.5 py-1.5">
-          <StatusDot tone="healthy" label={t("common.systemOperational")} className="text-secondary" />
-        </div>
-      )}
+      <div
+        data-testid="shell-health-status"
+        title={health?.database ? `database: ${health.database}` : undefined}
+        className="flex items-center justify-between rounded-control border border-hairline bg-canvas px-2.5 py-1.5"
+      >
+        <StatusDot tone={healthTone} label={healthLabel} className="text-secondary" />
+      </div>
+      {sidebarFooter ? <div className="mt-2">{sidebarFooter}</div> : null}
       {!brand.hideAttribution ? (
         <div className="mt-2.5 flex items-center justify-between px-1 text-[11px] text-tertiary">
           <span>{t("common.poweredBy")}</span>
@@ -155,17 +233,23 @@ export function AppShell({
             </div>
           </div>
 
-          {searchPlaceholder ? (
-            <div className="hidden h-8 w-72 items-center justify-between gap-2 rounded-control border border-hairline bg-canvas px-2.5 text-[12px] text-tertiary lg:flex">
-              <span className="flex min-w-0 items-center gap-2">
-                <Search className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate whitespace-nowrap">{searchPlaceholder}</span>
+          <button
+            type="button"
+            data-testid="command-palette-trigger"
+            onClick={() => setPaletteOpen(true)}
+            aria-label={searchPlaceholder ?? t("common.searchPlaceholder")}
+            className="flex h-8 shrink-0 items-center justify-between gap-2 rounded-control border border-hairline bg-canvas px-2 text-[12px] text-tertiary transition-colors hover:border-strong hover:text-primary cursor-pointer lg:w-72 lg:px-2.5"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden truncate whitespace-nowrap lg:inline">
+                {searchPlaceholder ?? t("common.searchPlaceholder")}
               </span>
-              <kbd className="shrink-0 rounded-control border border-hairline bg-panel px-1.5 py-0.5 text-[10px] text-secondary tabular-mono">
-                Cmd+K
-              </kbd>
-            </div>
-          ) : null}
+            </span>
+            <kbd className="hidden shrink-0 rounded-control border border-hairline bg-panel px-1.5 py-0.5 text-[10px] text-secondary tabular-mono sm:inline">
+              Cmd+K
+            </kbd>
+          </button>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
@@ -192,6 +276,15 @@ export function AppShell({
 
         <main className="min-w-0 flex-1">{children}</main>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        items={commandItems}
+        placeholder={searchPlaceholder ?? t("common.searchPlaceholder")}
+        emptyText={t("common.commandEmpty")}
+        title={t("common.commandTitle")}
+      />
     </div>
   );
 }

@@ -10,15 +10,19 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import type { AdminBrandConfig, AdminSettingsPayload, AuditLogEntry } from "./types";
 
 export function SettingsBrandView({
   totpEnabled,
   onTotpChanged,
+  onOpenGuardrails,
 }: {
   totpEnabled: boolean;
   onTotpChanged: () => Promise<void>;
+  onOpenGuardrails?: () => void;
 }) {
+  const ta = useAdminText();
   const [data, setData] = useState<AdminSettingsPayload | null>(null);
   const [audits, setAudits] = useState<AuditLogEntry[]>([]);
   const [brands, setBrands] = useState<AdminBrandConfig[]>([]);
@@ -26,8 +30,6 @@ export function SettingsBrandView({
   const [currency, setCurrency] = useState("CNY");
   const [floorBps, setFloorBps] = useState("0");
   const [syncFx, setSyncFx] = useState(false);
-  const [grMode, setGrMode] = useState("off");
-  const [grPolicy, setGrPolicy] = useState("fail_open");
   const [pmEnabled, setPmEnabled] = useState(false);
   const [pmEndpoint, setPmEndpoint] = useState("");
   const [pmSecret, setPmSecret] = useState("");
@@ -75,8 +77,6 @@ export function SettingsBrandView({
     setCurrency(sRes.settings.base_currency || "CNY");
     setFloorBps(String(sRes.settings.margin_floor_bps));
     setSyncFx(sRes.settings.sync_fx);
-    setGrMode(sRes.guardrails?.mode || "off");
-    setGrPolicy(sRes.guardrails?.failure_policy || "fail_open");
     setPmEnabled(Boolean(sRes.paymux?.enabled));
     setPmEndpoint(sRes.paymux?.endpoint || "");
     setAudits(aRes.data ?? []);
@@ -100,11 +100,12 @@ export function SettingsBrandView({
       await apiRequest("/api/v1/admin/settings", {
         method: "PUT",
         body: {
-          revision: data.settings.revision,
-          base_currency: currency,
-          margin_floor_bps: Number(floorBps || 0),
-          sync_fx: syncFx,
-          guardrails: { mode: grMode, failure_policy: grPolicy },
+          commerce: {
+            revision: data.settings.revision,
+            base_currency: currency,
+            margin_floor_bps: Number(floorBps ?? 0),
+            sync_fx: syncFx,
+          },
           paymux: {
             enabled: pmEnabled,
             endpoint: pmEndpoint.trim(),
@@ -113,7 +114,7 @@ export function SettingsBrandView({
         },
       });
       setPmSecret("");
-      setMsg("Commerce, guardrails, and payment settings saved.");
+      setMsg("Commerce and payment settings saved.");
       await load();
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : "Failed to save settings");
@@ -205,7 +206,7 @@ export function SettingsBrandView({
 
       <Panel className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[14px] font-medium text-primary">Commerce, FX, Guardrails & Paymux</h2>
+          <h2 className="text-[14px] font-medium text-primary">Commerce, FX & Paymux</h2>
           <Button size="sm" variant="secondary" onClick={() => void handleSyncFx()}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>
@@ -228,22 +229,6 @@ export function SettingsBrandView({
             <input type="checkbox" checked={syncFx} onChange={(e) => setSyncFx(e.target.checked)} />
             <span>Auto-poll bank FX every 6h</span>
           </label>
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">Guardrails Mode</label>
-            <select value={grMode} onChange={(e) => setGrMode(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-              <option value="off">off (default)</option>
-              <option value="shadow">shadow</option>
-              <option value="enforce">enforce</option>
-            </select>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">Guardrails Failure Policy</label>
-            <select value={grPolicy} onChange={(e) => setGrPolicy(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-              <option value="fail_open">fail_open</option>
-              <option value="fail_closed">fail_closed</option>
-            </select>
-          </div>
           <label className="flex items-center gap-2 pt-5 text-[12px] text-secondary">
             <input type="checkbox" checked={pmEnabled} onChange={(e) => setPmEnabled(e.target.checked)} />
             <span>Enable external paymux checkouts</span>
@@ -256,6 +241,14 @@ export function SettingsBrandView({
             <Button type="submit" variant="primary">Save Configuration</Button>
           </div>
         </form>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 text-[12px] text-secondary">
+          <span>{ta("settingsGuardrailsMoved")}</span>
+          {onOpenGuardrails ? (
+            <Button type="button" size="sm" variant="secondary" onClick={onOpenGuardrails}>
+              {ta("settingsOpenGuardrails")}
+            </Button>
+          ) : null}
+        </div>
       </Panel>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
