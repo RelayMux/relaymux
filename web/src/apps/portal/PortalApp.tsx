@@ -116,7 +116,7 @@ export default function PortalApp({
   if (checkingAuth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-arco-fill-1 p-6">
-        <Panel className="w-full max-w-[360px]">
+        <Panel className="w-full max-w-[360px]" bodyPadding="default">
           <div className="space-y-3">
             <SkeletonBar className="h-5 w-1/2" />
             <SkeletonBar className="h-8 w-full" />

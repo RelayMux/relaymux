@@ -149,7 +149,7 @@ export function PortalOnboarding({
   }
 
   return (
-    <Panel data-testid="portal-onboarding" className="min-w-0">
+    <Panel data-testid="portal-onboarding" className="min-w-0" bodyPadding="default">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

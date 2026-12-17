@@ -141,7 +141,7 @@ export function PortalTaskDrawer({
       ) : null}
       {detail ? (
         <div className="space-y-5">
-          <Panel>
+          <Panel bodyPadding="default">
             <div className="mb-2 flex justify-end">
               <Badge tone={statusTone(detail.status)} className="text-[12px]">
                 {statusLabel(detail.status, tx)}

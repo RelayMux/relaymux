@@ -15,9 +15,10 @@ export function Pagination({
 }) {
   const safePageSize = Math.max(1, pageSize);
   const safeTotal = Math.max(0, total);
-  const totalPages = Math.max(1, Math.ceil(safeTotal / safePageSize));
+  if (safeTotal === 0) return null;
+  const totalPages = Math.ceil(safeTotal / safePageSize);
   const current = Math.min(Math.max(1, page), totalPages);
-  const start = safeTotal === 0 ? 0 : (current - 1) * safePageSize + 1;
+  const start = (current - 1) * safePageSize + 1;
   const end = Math.min(safeTotal, current * safePageSize);
   const label = summaryLabel ?? `${start}-${end} / ${safeTotal}`;
 

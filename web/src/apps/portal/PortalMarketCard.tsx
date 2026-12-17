@@ -32,8 +32,12 @@ export function PortalMarketCard({
   const displayName = model.display_name || model.id;
 
   return (
-    <Panel className="h-full min-w-0">
-      <div className="flex h-full min-w-0 flex-col gap-3">
+    <Panel
+      className="flex h-full min-w-0 flex-col"
+      bodyPadding="default"
+      bodyStyle={{ display: "flex", flexDirection: "column", flex: 1 }}
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="m-0 break-words text-[16px] font-semibold text-arco-text-1">{displayName}</h3>

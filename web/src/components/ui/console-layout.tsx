@@ -74,7 +74,7 @@ export function ConsoleContent({
 
 export function ConsoleSider({
   collapsed = false,
-  width = 200,
+  width = 220,
   collapsedWidth = 48,
   className,
   style,

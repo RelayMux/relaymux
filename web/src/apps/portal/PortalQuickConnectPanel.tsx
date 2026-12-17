@@ -29,7 +29,7 @@ export function PortalQuickConnectPanel({
   }
 
   return (
-    <Panel className="min-w-0">
+    <Panel className="min-w-0" bodyPadding="default">
       <div className="flex min-w-0 flex-col gap-3">
         <h2 className="m-0 text-[16px] font-medium leading-6 text-arco-text-1">
           {t("portal.quickConnect")}

@@ -1,4 +1,4 @@
-import { Button, Input, Panel } from "@/components/ui";
+import { Button, Input } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import type { AdminMessageKey } from "./i18n";
 import {
@@ -52,51 +52,58 @@ export function RequestLogsFilters({
   const summary = logsRangeSummary(range);
 
   return (
-    <Panel className="min-w-0 p-4 md:p-5">
+    <form className="min-w-0" onSubmit={(event) => event.preventDefault()}>
       <div className="space-y-4">
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-arco-text-2">{ta("logsDays")}</span>
-            <div
-              role="group"
-              aria-label={ta("logsDays")}
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {LOG_DAY_PRESETS.map((d) => (
-                <Button
-                  key={d}
-                  size="sm"
-                  variant={!customRange && range.days === d ? "primary" : "secondary"}
-                  aria-pressed={!customRange && range.days === d}
-                  onClick={() => onDays(d)}
-                >
-                  {ta("dayShort").replace("{d}", String(d))}
-                </Button>
-              ))}
-              {customRange ? (
-                <Button size="sm" variant="ghost" onClick={onClearRange}>
-                  {ta("logsDateClear")}
-                </Button>
-              ) : null}
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-end gap-3">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <span
+                id="logs-days-label"
+                className="text-[14px] leading-[1.5715] text-arco-text-2"
+              >
+                {ta("logsDays")}
+              </span>
+              <div
+                role="group"
+                aria-labelledby="logs-days-label"
+                className="flex flex-wrap items-center gap-2"
+              >
+                {LOG_DAY_PRESETS.map((d) => (
+                  <Button
+                    key={d}
+                    variant={!customRange && range.days === d ? "primary" : "secondary"}
+                    aria-pressed={!customRange && range.days === d}
+                    onClick={() => onDays(d)}
+                  >
+                    {ta("dayShort").replace("{d}", String(d))}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="w-full min-w-0 sm:w-[180px]">
+              <Select
+                id="logs-status-filter"
+                label={ta("logsStatus")}
+                className="w-full min-w-0"
+                value={status}
+                onChange={(value) => onStatusChange(String(value))}
+              >
+                <SelectOption value="all">{ta("logsAll")}</SelectOption>
+                <SelectOption value="ok">{ta("logsOk")}</SelectOption>
+                <SelectOption value="error">{ta("logsError")}</SelectOption>
+              </Select>
             </div>
           </div>
 
-          <div className="w-full min-w-0 sm:w-[176px]">
-            <Select
-              id="logs-status-filter"
-              label={ta("logsStatus")}
-              className="w-full"
-              value={status}
-              onChange={(value) => onStatusChange(String(value))}
-            >
-              <SelectOption value="all">{ta("logsAll")}</SelectOption>
-              <SelectOption value="ok">{ta("logsOk")}</SelectOption>
-              <SelectOption value="error">{ta("logsError")}</SelectOption>
-            </Select>
-          </div>
+          {customRange ? (
+            <Button variant="ghost" className="ml-auto" onClick={onClearRange}>
+              {ta("logsDateClear")}
+            </Button>
+          ) : null}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Input
             id="logs-date-from"
             type="date"
@@ -135,19 +142,6 @@ export function RequestLogsFilters({
             onChange={(e) => onTimeTo(e.target.value)}
             containerClassName="min-w-0"
           />
-        </div>
-
-        {customRange && summary ? (
-          <div
-            data-testid="logs-active-range"
-            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 rounded-arco-medium bg-arco-fill-1 px-3 py-2 text-[12px] text-arco-text-2"
-          >
-            <span className="font-medium">{ta("logsActiveRange")}</span>
-            <span className="min-w-0 break-all font-mono tabular-nums text-arco-text-1">{summary}</span>
-          </div>
-        ) : null}
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Input
             label={ta("logsUserId")}
             value={userId}
@@ -182,8 +176,20 @@ export function RequestLogsFilters({
           />
         </div>
 
+        {customRange && summary ? (
+          <div
+            data-testid="logs-active-range"
+            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 rounded-arco-medium bg-arco-fill-1 px-3 py-2 text-[12px] text-arco-text-2"
+          >
+            <span className="font-medium">{ta("logsActiveRange")}</span>
+            <span className="min-w-0 break-all font-mono tabular-nums text-arco-text-1">
+              {summary}
+            </span>
+          </div>
+        ) : null}
+
         <p className="text-[12px] leading-5 text-arco-text-3">{ta("logsTimeStepHint")}</p>
       </div>
-    </Panel>
+    </form>
   );
 }

@@ -156,7 +156,7 @@ export function PortalOverviewSection({
         ]}
       />
 
-      <Panel className="min-w-0">
+      <Panel className="min-w-0" bodyPadding="default">
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">

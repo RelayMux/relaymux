@@ -216,7 +216,7 @@ export function PortalTasksSection() {
         </div>
       ) : null}
 
-      <Panel className="min-w-0">
+      <Panel className="min-w-0" bodyPadding="default">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Select
             id="portal-tasks-status"

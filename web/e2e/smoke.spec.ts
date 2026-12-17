@@ -37,6 +37,62 @@ async function readComputedBackground(locator: Locator): Promise<string> {
   return locator.evaluate((el) => getComputedStyle(el).backgroundColor);
 }
 
+async function assertPortalPlanCardLayout(page: Page): Promise<void> {
+  const planCard = page
+    .getByTestId("portal-plan-card")
+    .filter({ hasText: "Pro Monthly" })
+    .first();
+  await expect(planCard).toBeVisible();
+  await expect(planCard).toContainText("Pro Monthly");
+  const cardBody = planCard.locator(".arco-card-body").first();
+  await expect(cardBody).toBeVisible();
+  const layout = await cardBody.evaluate((el) => {
+    const bodyRect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const padding = {
+      top: Number.parseFloat(style.paddingTop),
+      right: Number.parseFloat(style.paddingRight),
+      bottom: Number.parseFloat(style.paddingBottom),
+      left: Number.parseFloat(style.paddingLeft),
+    };
+    const action = el.querySelector<HTMLElement>("button");
+    if (!action) {
+      throw new Error("Portal plan card is missing its purchase action");
+    }
+    const actionRect = action.getBoundingClientRect();
+    const overlaps = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    let minInset = Math.min(
+      actionRect.left - bodyRect.left,
+      bodyRect.right - actionRect.right,
+      actionRect.top - bodyRect.top,
+      bodyRect.bottom - actionRect.bottom,
+    );
+    let overlapsAction = false;
+    for (const node of Array.from(el.querySelectorAll<HTMLElement>("*"))) {
+      if (node === action || action.contains(node) || node.contains(action)) continue;
+      if (!(node.textContent ?? "").trim()) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      minInset = Math.min(
+        minInset,
+        rect.left - bodyRect.left,
+        bodyRect.right - rect.right,
+        rect.top - bodyRect.top,
+        bodyRect.bottom - rect.bottom,
+      );
+      if (overlaps(rect, actionRect)) overlapsAction = true;
+    }
+    return { padding, minInset, overlapsAction };
+  });
+  expect(layout.padding.top).toBeGreaterThanOrEqual(12);
+  expect(layout.padding.right).toBeGreaterThanOrEqual(12);
+  expect(layout.padding.bottom).toBeGreaterThanOrEqual(12);
+  expect(layout.padding.left).toBeGreaterThanOrEqual(12);
+  expect(layout.minInset).toBeGreaterThanOrEqual(12);
+  expect(layout.overlapsAction).toBe(false);
+}
+
 let seededRedeemCode = "";
 let seededOnce = false;
 
@@ -655,6 +711,12 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     // M6-1: Portal InteractiveTrendChart legend toggles, mode switch, tooltip, and reduced motion.
     const spendChart = page.getByTestId("portal-spend-chart");
     await expect(spendChart).toBeVisible();
+    const spendCanvas = spendChart.locator("canvas").first();
+    await expect(spendCanvas).toBeVisible();
+    const spendCanvasBox = await spendCanvas.boundingBox();
+    expect(spendCanvasBox).not.toBeNull();
+    expect(spendCanvasBox!.width).toBeGreaterThan(0);
+    expect(spendCanvasBox!.height).toBeGreaterThan(0);
     const llmLegend = spendChart.getByRole("button", { name: "LLM Spend", exact: true });
     const multimodalLegend = spendChart.getByRole("button", { name: "Multimodal Spend", exact: true });
     await expect(llmLegend).toHaveAttribute("aria-pressed", "true");
@@ -930,15 +992,16 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("portal-account-section")).toContainText(BUYER_EMAIL);
     await assertNoHorizontalOverflow(page);
 
+    await openPortalSection("Billing & Subscriptions");
+    await expect(page.locator("main").getByText("Subscription History").first()).toBeVisible();
+    await assertPortalPlanCardLayout(page);
     if (seededRedeemCode) {
-      await openPortalSection("Billing & Subscriptions");
-      await expect(page.locator("main").getByText("Subscription History").first()).toBeVisible();
       await page.locator("#portal-redeem-input").fill(seededRedeemCode);
       await page.getByTestId("portal-redeem-btn").click();
       await expect(page.getByTestId("portal-billing-status")).toBeVisible();
       seededRedeemCode = "";
-      await assertNoHorizontalOverflow(page);
     }
+    await assertNoHorizontalOverflow(page);
 
     expect(errors).toEqual([]);
   });

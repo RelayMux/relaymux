@@ -1,8 +1,16 @@
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { IPieChartSpec } from "@visactor/vchart";
+import { useState, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { formatCompactNumber, chartToneColor, type ChartTone } from "./chart-tones";
+import {
+  resolveArcoColor,
+  resolveChartToneColor,
+  useArcoThemeMode,
+  useReducedMotion,
+} from "./chart-runtime";
+import { chartToneColor, formatCompactNumber, type ChartTone } from "./chart-tones";
+import { VChartPlot } from "./VChartPlot";
 
 export interface DonutSlice {
   id: string;
@@ -19,8 +27,33 @@ export interface DonutShareChartProps {
   className?: string;
 }
 
-const RADIUS = 56;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+function safeValue(value: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, value)
+    : 0;
+}
+
+function sliceIdFromEvent(params: unknown): string | null {
+  if (!params || typeof params !== "object") return null;
+  const record = params as { datum?: unknown; data?: unknown; item?: unknown };
+  const itemDatum =
+    record.item && typeof record.item === "object"
+      ? (record.item as { datum?: unknown }).datum
+      : undefined;
+  for (const candidate of [record.datum, record.data, itemDatum]) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const id = (candidate as { id?: unknown }).id;
+    if (typeof id === "string") return id;
+  }
+  return null;
+}
+
+function isTouchEvent(params: unknown): boolean {
+  if (!params || typeof params !== "object") return false;
+  const event = (params as { event?: unknown }).event;
+  if (!event || typeof event !== "object") return false;
+  return (event as { pointerType?: unknown }).pointerType === "touch";
+}
 
 export function DonutShareChart({
   slices,
@@ -30,8 +63,10 @@ export function DonutShareChart({
   className,
 }: DonutShareChartProps) {
   const { t } = useI18n();
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const total = slices.reduce((sum, slice) => sum + Math.max(0, slice.value), 0);
+  const themeMode = useArcoThemeMode();
+  const reducedMotion = useReducedMotion();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
 
   if (slices.length === 0) {
     return (
@@ -46,103 +81,176 @@ export function DonutShareChart({
     );
   }
 
-  const activeSlice = slices.find((slice) => slice.id === activeId) ?? null;
-  const activePct = activeSlice && total > 0 ? (Math.max(0, activeSlice.value) / total) * 100 : 0;
-  let offset = 0;
-  const arcs = slices.map((slice) => {
-    const value = Math.max(0, slice.value);
+  const total = slices.reduce((sum, slice) => sum + safeValue(slice.value), 0);
+  const chartSlices = slices.map((slice) => {
+    const value = safeValue(slice.value);
     const pct = total > 0 ? (value / total) * 100 : 0;
-    const dash = (pct / 100) * CIRCUMFERENCE;
-    const arc = { slice, pct, dash, offset };
-    offset += dash;
-    return arc;
+    return {
+      id: slice.id,
+      label: slice.label,
+      value,
+      tone: slice.tone ?? "accent",
+      formattedValue: formatValue(slice.value),
+      percentText: `${pct.toFixed(1)}%`,
+    };
   });
+  const activeId = hoverId ?? selectedId;
+  const activeSlice = chartSlices.find((slice) => slice.id === activeId) ?? null;
+  const activePct =
+    activeSlice && total > 0 ? (activeSlice.value / total) * 100 : 0;
+  const sliceColors = chartSlices.map((slice) =>
+    resolveChartToneColor(slice.tone, themeMode),
+  );
+  const emptyCircleFill = resolveArcoColor("--color-fill-3");
 
   function toggleSlice(id: string) {
-    setActiveId((prev) => (prev === id ? null : id));
+    if (!chartSlices.some((slice) => slice.id === id)) return;
+    setSelectedId((prev) => (prev === id ? null : id));
   }
 
-  function handlePointerEnter(event: PointerEvent<Element>, id: string) {
-    if (event.pointerType !== "touch") setActiveId(id);
+  function previewSlice(id: string | null) {
+    setHoverId(id);
   }
 
-  function handlePointerLeave(event: PointerEvent<Element>, id: string) {
+  function handleChartPointerTap(params: unknown) {
+    const id = sliceIdFromEvent(params);
+    if (id) toggleSlice(id);
+  }
+
+  function handleChartPointerOver(params: unknown) {
+    if (isTouchEvent(params)) return;
+    const id = sliceIdFromEvent(params);
+    if (id && chartSlices.some((slice) => slice.id === id)) previewSlice(id);
+  }
+
+  function handleChartPointerOut(params: unknown) {
+    if (isTouchEvent(params)) return;
+    const id = sliceIdFromEvent(params);
+    if (id) setHoverId((prev) => (prev === id ? null : prev));
+  }
+
+  function handleButtonPointerEnter(
+    event: PointerEvent<HTMLButtonElement>,
+    id: string,
+  ) {
+    if (event.pointerType !== "touch") previewSlice(id);
+  }
+
+  function handleButtonPointerLeave(
+    event: PointerEvent<HTMLButtonElement>,
+    id: string,
+  ) {
     if (event.pointerType !== "touch") {
-      setActiveId((prev) => (prev === id ? null : prev));
+      setHoverId((prev) => (prev === id ? null : prev));
     }
   }
 
-  function handleArcKeyDown(event: KeyboardEvent<SVGCircleElement>, id: string) {
-    if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
-      event.preventDefault();
-      toggleSlice(id);
-    }
-  }
+  const spec: IPieChartSpec = {
+    type: "pie",
+    data: [
+      {
+        id: "share",
+        values: chartSlices.map((slice) => ({
+          id: slice.id,
+          label: slice.label,
+          value: slice.value,
+          formattedValue: slice.formattedValue,
+          percentText: slice.percentText,
+          tone: slice.tone,
+        })),
+      },
+    ],
+    categoryField: "id",
+    valueField: "value",
+    outerRadius: 0.86,
+    innerRadius: 0.62,
+    padding: 0,
+    background: "transparent",
+    color: {
+      type: "ordinal",
+      domain: chartSlices.map((slice) => slice.id),
+      range: sliceColors,
+    },
+    label: { visible: false },
+    legends: { visible: false },
+    pie: {
+      style: {
+        opacity: (datum) => {
+          if (activeId === null) return 1;
+          return datum?.id === activeId ? 1 : 0.3;
+        },
+      },
+    },
+    emptyPlaceholder: {
+      showEmptyCircle: true,
+      ...(emptyCircleFill
+        ? { emptyCircle: { style: { fill: emptyCircleFill } } }
+        : {}),
+    },
+    tooltip: {
+      confine: true,
+      mark: {
+        title: { visible: false },
+        content: [
+          {
+            key: (datum) => String(datum?.label ?? ""),
+            value: (datum) => {
+              const formatted =
+                datum?.formattedValue == null
+                  ? ""
+                  : String(datum.formattedValue);
+              const share =
+                datum?.percentText == null ? "" : String(datum.percentText);
+              return share ? `${formatted} · ${share}` : formatted;
+            },
+          },
+        ],
+      },
+    },
+    animation: !reducedMotion,
+  };
+
+  const events = {
+    pointertap: handleChartPointerTap,
+    pointerover: handleChartPointerOver,
+    pointerout: handleChartPointerOut,
+  };
 
   return (
     <div className={cn("flex flex-wrap items-center gap-4", className)}>
       <div className="relative h-36 w-36 shrink-0">
-        <svg
-          viewBox="0 0 160 160"
-          className="h-full w-full -rotate-90"
+        <div
           role="img"
           aria-label={centerLabel ?? t("charts.shareAria")}
+          className="h-full w-full"
         >
-          <circle
-            cx="80"
-            cy="80"
-            r={RADIUS}
-            fill="none"
-            strokeWidth="16"
-            style={{ stroke: "var(--color-fill-3)" }}
+          <VChartPlot
+            spec={spec}
+            events={events}
+            style={{ width: "100%", height: "100%" }}
           />
-          {arcs.map(({ slice, pct, dash, offset: dashOffset }) => {
-            const active = activeId === slice.id;
-            const dimmed = activeId !== null && !active;
-            return (
-              <circle
-                key={slice.id}
-                cx="80"
-                cy="80"
-                r={RADIUS}
-                fill="none"
-                strokeWidth="16"
-                strokeDasharray={`${dash} ${CIRCUMFERENCE - dash}`}
-                strokeDashoffset={-dashOffset}
-                role="button"
-                tabIndex={0}
-                aria-label={`${slice.label}: ${formatValue(slice.value)} (${pct.toFixed(1)}%)`}
-                aria-pressed={active}
-                onPointerEnter={(event) => handlePointerEnter(event, slice.id)}
-                onPointerLeave={(event) => handlePointerLeave(event, slice.id)}
-                onFocus={() => setActiveId(slice.id)}
-                onBlur={() => setActiveId((prev) => (prev === slice.id ? null : prev))}
-                onClick={() => toggleSlice(slice.id)}
-                onKeyDown={(event) => handleArcKeyDown(event, slice.id)}
-                className={cn(
-                  "cursor-pointer outline-none transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-arco-primary-6",
-                  dimmed ? "opacity-30" : "opacity-100",
-                )}
-                style={{ stroke: chartToneColor(slice.tone) }}
-              />
-            );
-          })}
-        </svg>
+        </div>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
           {activeSlice ? (
             <>
-              <span className="max-w-full truncate text-[12px] text-arco-text-2">{activeSlice.label}</span>
-              <span className="text-[14px] font-semibold text-arco-text-1 tabular-mono">
-                {formatValue(activeSlice.value)}
+              <span className="max-w-full truncate text-[12px] text-arco-text-2">
+                {activeSlice.label}
               </span>
-              <span className="text-[12px] text-arco-text-3 tabular-mono">{activePct.toFixed(1)}%</span>
+              <span className="font-mono text-[14px] font-semibold tabular-nums text-arco-text-1">
+                {activeSlice.formattedValue}
+              </span>
+              <span className="font-mono text-[12px] tabular-nums text-arco-text-3">
+                {activePct.toFixed(1)}%
+              </span>
             </>
           ) : (
             <>
               {centerLabel ? (
-                <span className="max-w-full truncate text-[12px] text-arco-text-2">{centerLabel}</span>
+                <span className="max-w-full truncate text-[12px] text-arco-text-2">
+                  {centerLabel}
+                </span>
               ) : null}
-              <span className="text-[14px] font-semibold text-arco-text-1 tabular-mono">
+              <span className="font-mono text-[14px] font-semibold tabular-nums text-arco-text-1">
                 {formatValue(total)}
               </span>
             </>
@@ -150,19 +258,25 @@ export function DonutShareChart({
         </div>
       </div>
       <div className="flex min-w-[168px] flex-1 flex-col gap-1">
-        {arcs.map(({ slice, pct }) => {
+        {chartSlices.map((slice) => {
           const active = activeId === slice.id;
-          const tone = slice.tone ?? "accent";
+          const selected = selectedId === slice.id;
           return (
             <Button
               key={slice.id}
               size="sm"
               variant={active ? "secondary" : "ghost"}
-              aria-pressed={active}
-              onPointerEnter={(event) => handlePointerEnter(event, slice.id)}
-              onPointerLeave={(event) => handlePointerLeave(event, slice.id)}
-              onFocus={() => setActiveId(slice.id)}
-              onBlur={() => setActiveId((prev) => (prev === slice.id ? null : prev))}
+              aria-pressed={selected}
+              onPointerEnter={(event) =>
+                handleButtonPointerEnter(event, slice.id)
+              }
+              onPointerLeave={(event) =>
+                handleButtonPointerLeave(event, slice.id)
+              }
+              onFocus={() => previewSlice(slice.id)}
+              onBlur={() =>
+                setHoverId((prev) => (prev === slice.id ? null : prev))
+              }
               onClick={() => toggleSlice(slice.id)}
               className="w-full"
             >
@@ -171,12 +285,14 @@ export function DonutShareChart({
                   <span
                     aria-hidden="true"
                     className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: chartToneColor(tone) }}
+                    style={{ backgroundColor: chartToneColor(slice.tone) }}
                   />
-                  <span className="truncate text-[12px] text-arco-text-1">{slice.label}</span>
+                  <span className="truncate text-[12px] text-arco-text-1">
+                    {slice.label}
+                  </span>
                 </span>
-                <span className="shrink-0 text-[12px] text-arco-text-2 tabular-mono">
-                  {formatValue(slice.value)} · {pct.toFixed(1)}%
+                <span className="shrink-0 font-mono text-[12px] tabular-nums text-arco-text-2">
+                  {slice.formattedValue} · {slice.percentText}
                 </span>
               </span>
             </Button>

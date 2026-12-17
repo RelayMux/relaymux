@@ -19,7 +19,7 @@ M7 uses [Arco Design Pro 2.0](https://github.com/arco-design/arco-design-pro), t
 
 - Use `@arco-design/web-react` in `web/src/components/ui/`. Business pages and shells use those shared components rather than importing external UI kits. Arco Table, Pagination, Card, Tabs, Menu, Drawer, Modal, Input, Select, Checkbox, Skeleton and Empty are the implementation, not a second visual theme over the previous toolkit.
 - Use native semantic elements for links and structural markup where appropriate. Keep page styling to structure and layout. Do not override Arco component styles from business pages or rebuild buttons, dropdowns, focus traps, and overlays with page-level CSS. Preserve key labels, keyboard traversal, close behavior and focus restoration.
-- Keep the existing accessible SVG charts localized. Apply semantic colors, necessary tooltips, readable axis labels and reduced-motion behavior; distinct units get distinct plots.
+- Render charts with VChart React components and its official Arco theme. Keep chart data, keyboard readout, tooltips, readable axes, and reduced-motion behavior. Distinct units get distinct plots. Do not implement chart marks or axes in application SVG.
 - Keep a safe scroll container around tables on narrow screens. Navigation moves into an accessible drawer; the document itself must not scroll horizontally. States are labeled, not communicated by color alone.
 
 ## 4. Enforced constraints

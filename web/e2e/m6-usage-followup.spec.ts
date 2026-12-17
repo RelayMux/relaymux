@@ -146,6 +146,12 @@ function adminTelemetryFixture(bucket: "hour" | "day" = "hour") {
 
 async function assertTrendTabsAndSemantics(page: Page, charts: Locator) {
   await expect(charts).toBeVisible();
+  const canvas = charts.locator("canvas").first();
+  await expect(canvas).toBeVisible();
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox).not.toBeNull();
+  expect(canvasBox!.width).toBeGreaterThan(0);
+  expect(canvasBox!.height).toBeGreaterThan(0);
   await expect(charts.getByTestId("usage-trend-tab-traffic")).toBeVisible();
   await expect(charts.getByTestId("usage-trend-tab-cache")).toBeVisible();
   await expect(charts.getByTestId("usage-trend-tab-performance")).toBeVisible();

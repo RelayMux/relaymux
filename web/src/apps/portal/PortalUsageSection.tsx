@@ -376,7 +376,7 @@ export function PortalUsageSection({
       />
 
       {trendPending ? (
-        <Panel>
+        <Panel bodyPadding="default">
           <div className="space-y-3">
             <SkeletonBar className="h-5 w-40" />
             <SkeletonBar className="h-56 w-full" />

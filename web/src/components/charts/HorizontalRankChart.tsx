@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { chartToneColor, type ChartTone } from "./chart-tones";
@@ -33,6 +34,12 @@ const ROW_BUTTON_LAYOUT: CSSProperties = {
   textAlign: "left",
 };
 
+function sortableValue(value: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : Number.NEGATIVE_INFINITY;
+}
+
 export function HorizontalRankChart({
   items,
   onSelect,
@@ -53,31 +60,51 @@ export function HorizontalRankChart({
     );
   }
 
-  const maxValue = Math.max(1, ...items.map((item) => Math.max(0, item.value)));
-  const ranked = [...items].sort((left, right) => right.value - left.value);
+  const maxValue = Math.max(
+    1,
+    ...items.map((item) =>
+      Number.isFinite(item.value) ? Math.max(0, item.value) : 0,
+    ),
+  );
+  const ranked = [...items].sort(
+    (left, right) => sortableValue(right.value) - sortableValue(left.value),
+  );
 
   return (
     <div className={cn("flex flex-col gap-1", className)}>
       {ranked.map((item, index) => {
-        const pct = Math.max(0, Math.min(100, (Math.max(0, item.value) / maxValue) * 100));
+        const safeValue = Number.isFinite(item.value)
+          ? Math.max(0, item.value)
+          : 0;
+        const pct = Math.max(0, Math.min(100, (safeValue / maxValue) * 100));
         const tone = item.tone ?? "accent";
         const rowClass = "block w-full px-2.5 py-1.5 text-left";
         const body = (
           <span className="flex w-full min-w-0 flex-col gap-1.5 text-left">
             <span className="flex items-center justify-between gap-3">
               <span className="flex min-w-0 items-center gap-2">
-                <span className="w-5 shrink-0 text-[12px] text-arco-text-3 tabular-mono">{index + 1}</span>
-                <span className="truncate text-[14px] font-medium text-arco-text-1">{item.label}</span>
+                <span className="w-5 shrink-0 font-mono text-[12px] tabular-nums text-arco-text-3">
+                  {index + 1}
+                </span>
+                <span className="truncate text-[14px] font-medium text-arco-text-1">
+                  {item.label}
+                </span>
                 {item.secondaryLabel ? (
-                  <span className="truncate text-[12px] text-arco-text-3">{item.secondaryLabel}</span>
+                  <span className="truncate text-[12px] text-arco-text-3">
+                    {item.secondaryLabel}
+                  </span>
                 ) : null}
               </span>
-              <span className="shrink-0 text-[13px] font-medium text-arco-text-1 tabular-mono">{item.formattedValue}</span>
+              <span className="shrink-0 font-mono text-[13px] font-medium tabular-nums text-arco-text-1">
+                {item.formattedValue}
+              </span>
             </span>
-            <span className="block h-1.5 w-full overflow-hidden rounded-full bg-arco-fill-2">
-              <span
-                className="block h-full rounded-full transition-[width] duration-200"
-                style={{ width: `${pct}%`, backgroundColor: chartToneColor(tone) }}
+            <span className="block w-full">
+              <Progress
+                percent={pct}
+                showText={false}
+                size="small"
+                color={chartToneColor(tone)}
               />
             </span>
             {item.meta ? (

@@ -285,7 +285,7 @@ export function AppShell({
   return (
     <>
       <ConsoleLayout className="rm-shell min-h-screen w-full bg-arco-bg-1 text-arco-text-1">
-        <ConsoleHeader className="sticky top-0 z-30 flex h-[60px] items-center justify-between gap-3 border-b border-arco-border-2 bg-arco-bg-2 px-4 md:px-5">
+        <ConsoleHeader className="sticky top-0 z-30 flex h-[60px] items-center justify-between gap-3 border-b border-arco-border-2 bg-arco-bg-2 px-4 py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {isMobile ? (
               <ConsoleIconButton
@@ -447,8 +447,10 @@ export function AppShell({
           ) : null}
 
           <ConsoleContent className="flex min-w-0 flex-1 flex-col bg-arco-bg-1">
-            <div className="mx-auto flex w-full max-w-[1320px] flex-wrap items-center justify-between gap-2 px-4 pt-4 md:px-6 md:pt-5">
-              <ConsoleBreadcrumb items={[breadcrumbRoot, breadcrumbCurrent]} />
+            <div className="flex w-full flex-wrap items-start justify-between gap-2 px-5 pt-4">
+              <div className="flex h-6 min-w-0 items-center">
+                <ConsoleBreadcrumb items={[breadcrumbRoot, breadcrumbCurrent]} className="h-6" />
+              </div>
               {isMobile && topRightSlot ? (
                 <div className="flex flex-wrap items-center gap-2">{topRightSlot}</div>
               ) : null}

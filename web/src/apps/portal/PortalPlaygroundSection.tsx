@@ -78,7 +78,7 @@ export function PortalPlaygroundSection() {
         </div>
       </Panel>
 
-      <Panel className="min-w-0">
+      <Panel className="min-w-0" bodyPadding="default">
         <Tabs defaultValue="chat">
           <TabsList>
             <TabsTrigger value="chat">{t("portal.playgroundChatTab")}</TabsTrigger>

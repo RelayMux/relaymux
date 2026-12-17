@@ -43,7 +43,7 @@ export function PortalUsageFilters({
   const [calendarOpen, setCalendarOpen] = useState(false);
 
   return (
-    <Panel className="min-w-0">
+    <Panel className="min-w-0" bodyPadding="default">
       <div className="space-y-4">
         <UsageTimeFilter
           value={usageWindow}

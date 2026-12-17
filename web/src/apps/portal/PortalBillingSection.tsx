@@ -12,6 +12,11 @@ import {
 import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
+import {
+  BillingPlanCard,
+  BillingPlanColumn,
+  BillingPlanGrid,
+} from "@/components/ui/portal-billing";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
@@ -279,52 +284,56 @@ export function PortalBillingSection({
       <PortalSubscriptionHistory currency={currency} refreshKey={reloadTick} />
 
       {plans.length > 0 ? (
-        <section className="space-y-2">
+        <section className="space-y-3">
           <h2 className="m-0 text-[16px] font-medium text-arco-text-1">{t("portal.plansAvailable")}</h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <BillingPlanGrid>
             {plans.map((p) => (
-              <Panel key={`${p.id}-${p.revision}`} className="h-full min-w-0">
-                <div className="flex h-full flex-col justify-between gap-4">
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[14px] font-semibold text-arco-text-1">{p.name}</span>
-                      <Badge tone="accent" className="text-[12px]">
-                        {tx("surface.planDays").replace("{days}", String(p.duration_days))}
-                      </Badge>
-                    </div>
-                    <div className="mt-1.5 text-[20px] font-semibold text-arco-text-1 tabular-mono">
-                      {formatMicroAmount(p.price_micro, currency)}
-                    </div>
-                    <div className="mt-3 space-y-1.5 text-[13px] text-arco-text-2">
-                      {p.quota_5h_micro ? (
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{t("docs.planWindow5h")}</span>
-                          <span className="tabular-mono text-arco-text-1">
-                            {formatMicroAmount(p.quota_5h_micro, currency)}
-                          </span>
-                        </div>
-                      ) : null}
-                      {p.quota_7d_micro ? (
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{t("docs.planWindow7d")}</span>
-                          <span className="tabular-mono text-arco-text-1">
-                            {formatMicroAmount(p.quota_7d_micro, currency)}
-                          </span>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => void createOrder({ kind: "plan", plan_id: p.id })}
-                  >
-                    {t("portal.purchasePlan")}
-                  </Button>
-                </div>
-              </Panel>
+              <BillingPlanColumn key={`${p.id}-${p.revision}`}>
+                <BillingPlanCard
+                  data-testid="portal-plan-card"
+                  title={p.name}
+                  extra={
+                    <Badge tone="accent" className="text-[12px]">
+                      {tx("surface.planDays").replace("{days}", String(p.duration_days))}
+                    </Badge>
+                  }
+                  price={formatMicroAmount(p.price_micro, currency)}
+                  quotas={[
+                    {
+                      label: t("docs.planWindow5h"),
+                      value: (
+                        <span className="tabular-mono">
+                          {p.quota_5h_micro
+                            ? formatMicroAmount(p.quota_5h_micro, currency)
+                            : "--"}
+                        </span>
+                      ),
+                    },
+                    {
+                      label: t("docs.planWindow7d"),
+                      value: (
+                        <span className="tabular-mono">
+                          {p.quota_7d_micro
+                            ? formatMicroAmount(p.quota_7d_micro, currency)
+                            : "--"}
+                        </span>
+                      ),
+                    },
+                  ]}
+                  action={
+                    <Button
+                      className="w-full"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void createOrder({ kind: "plan", plan_id: p.id })}
+                    >
+                      {t("portal.purchasePlan")}
+                    </Button>
+                  }
+                />
+              </BillingPlanColumn>
             ))}
-          </div>
+          </BillingPlanGrid>
         </section>
       ) : null}
 

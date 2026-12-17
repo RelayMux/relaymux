@@ -109,7 +109,7 @@ function EndpointCard({ endpoint }: { endpoint: EndpointCardModel }) {
     : "";
 
   return (
-    <Panel data-testid="portal-gateway-endpoint" className="h-full min-w-0">
+    <Panel data-testid="portal-gateway-endpoint" className="h-full min-w-0" bodyPadding="default">
       <div className="flex h-full min-w-0 flex-col gap-3">
         <div className="min-w-0">
           <h3 className="m-0 break-words text-[14px] font-semibold text-arco-text-1 [overflow-wrap:anywhere]">

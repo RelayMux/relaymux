@@ -4,9 +4,8 @@ import {
   Button,
   DataTable,
   MetricStrip,
-  Panel,
-  PanelHeader,
   Pagination,
+  Panel,
   SkeletonBar,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
@@ -151,112 +150,129 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       : "--";
 
   return (
-    <div data-testid="admin-request-logs" className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
-      <AdminPageHeader
-        section="logs"
-        actions={
-          <Button variant="secondary" loading={loading} onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>{ta("refresh")}</span>
-          </Button>
-        }
-      />
-
-      {errMsg ? (
-        <div
-          role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
-        >
-          <span className="break-words">{errMsg}</span>
-        </div>
-      ) : null}
-
-      <MetricStrip
-        items={[
-          { label: ta("logsRequests"), value: (summary?.requests ?? 0).toLocaleString() },
-          {
-            label: ta("logsErrors"),
-            value: (summary?.errors ?? 0).toLocaleString(),
-            tone: (summary?.errors ?? 0) > 0 ? "warning" : "default",
-          },
-          {
-            label: ta("logsTokens"),
-            value: `${(summary?.input_tokens ?? 0).toLocaleString()} / ${(summary?.output_tokens ?? 0).toLocaleString()}`,
-          },
-          {
-            label: ta("logsCharge"),
-            value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
-            tone: "accent",
-          },
-          {
-            label: ta("logsAvgTotalDuration"),
-            value: avgDuration,
-          },
-        ]}
-      />
-
-      <RequestLogsFilters
-        ta={ta}
-        range={range}
-        onDays={applyDays}
-        onDateFrom={(value) => updateRange({ dateFrom: value })}
-        onDateTo={(value) => updateRange({ dateTo: value })}
-        onTimeFrom={(value) => updateRange({ timeFrom: value })}
-        onTimeTo={(value) => updateRange({ timeTo: value })}
-        onClearRange={clearRange}
-        status={status}
-        onStatusChange={(value) => applyFilter(setStatus, value)}
-        userId={userId}
-        onUserIdChange={(value) => applyFilter(setUserId, value)}
-        modelId={modelId}
-        onModelIdChange={(value) => applyFilter(setModelId, value)}
-        providerId={providerId}
-        onProviderIdChange={(value) => applyFilter(setProviderId, value)}
-        errorCode={errorCode}
-        onErrorCodeChange={(value) => applyFilter(setErrorCode, value)}
-      />
-
-      <Panel aria-busy={loading} className="min-w-0">
-        <PanelHeader
-          title={ta("logsTableTitle")}
-          action={
-            <span className="text-[12px] text-arco-text-3">
-              <span className="font-mono tabular-nums">{(data?.total ?? 0).toLocaleString()}</span> {ta("logsRecordsHint")}
-            </span>
-          }
-        />
-        {loading && !data ? (
-          <div className="space-y-3 p-4 md:p-5">
-            <SkeletonBar className="h-8 w-1/3" />
-            <SkeletonBar className="h-40 w-full" />
-          </div>
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={data?.data ?? []}
-            rowKey={(r) => r.request_id}
-            selectedKey={selectedId ?? undefined}
-            onRowSelect={(row) => setSelectedId(row.request_id)}
-            emptyMessage={ta("logsEmpty")}
-            enableColumnToggle
-            pageSize={limit}
-            pageSizeOptions={[20, 50, 100]}
-            onPageSizeChange={(size) => {
-              setLimit(size);
-              setOffset(0);
-            }}
-            onResetFilters={resetFilters}
-            hasActiveFilters={hasActiveFilters}
-            toolbarRight={<span className="text-[12px] text-arco-text-3">{ta("tableSortScopeHint")}</span>}
-            framed={false}
+    <div data-testid="admin-request-logs" className="mx-5 mt-4 mb-6 min-w-0">
+      <Panel
+        data-testid="logs-query-workspace"
+        style={{ borderRadius: "var(--border-radius-medium)" }}
+        className="min-w-0 overflow-hidden"
+      >
+        <div className="px-4">
+          <AdminPageHeader
+            section="logs"
+            actions={
+              <Button variant="secondary" loading={loading} onClick={() => void load()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{ta("refresh")}</span>
+              </Button>
+            }
           />
-        )}
-        <Pagination
-          page={Math.floor(offset / limit) + 1}
-          pageSize={limit}
-          total={data?.total ?? 0}
-          onPageChange={(p) => setOffset((p - 1) * limit)}
-        />
+        </div>
+
+        {errMsg ? (
+          <div className="px-4 pb-3">
+            <div
+              role="alert"
+              className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            >
+              <span className="break-words">{errMsg}</span>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="space-y-4 px-4 pb-4">
+          <MetricStrip
+            compact
+            framed={false}
+            className="grid-cols-2 p-0 sm:grid-cols-2 md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 [&>*:nth-child(3)]:col-span-2 sm:[&>*:nth-child(3)]:col-span-1"
+            items={[
+              { label: ta("logsRequests"), value: (summary?.requests ?? 0).toLocaleString() },
+              {
+                label: ta("logsErrors"),
+                value: (summary?.errors ?? 0).toLocaleString(),
+                tone: (summary?.errors ?? 0) > 0 ? "warning" : "default",
+              },
+              {
+                label: ta("logsTokens"),
+                value: `${(summary?.input_tokens ?? 0).toLocaleString()} / ${(summary?.output_tokens ?? 0).toLocaleString()}`,
+              },
+              {
+                label: ta("logsCharge"),
+                value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
+                tone: "accent",
+              },
+              {
+                label: ta("logsAvgTotalDuration"),
+                value: avgDuration,
+              },
+            ]}
+          />
+
+          <RequestLogsFilters
+            ta={ta}
+            range={range}
+            onDays={applyDays}
+            onDateFrom={(value) => updateRange({ dateFrom: value })}
+            onDateTo={(value) => updateRange({ dateTo: value })}
+            onTimeFrom={(value) => updateRange({ timeFrom: value })}
+            onTimeTo={(value) => updateRange({ timeTo: value })}
+            onClearRange={clearRange}
+            status={status}
+            onStatusChange={(value) => applyFilter(setStatus, value)}
+            userId={userId}
+            onUserIdChange={(value) => applyFilter(setUserId, value)}
+            modelId={modelId}
+            onModelIdChange={(value) => applyFilter(setModelId, value)}
+            providerId={providerId}
+            onProviderIdChange={(value) => applyFilter(setProviderId, value)}
+            errorCode={errorCode}
+            onErrorCodeChange={(value) => applyFilter(setErrorCode, value)}
+          />
+        </div>
+
+        <div role="separator" aria-hidden="true" className="border-t border-arco-border-2" />
+
+        <section aria-label={ta("logsTableTitle")} className="min-w-0">
+          {loading && !data ? (
+            <div className="space-y-3 p-4">
+              <SkeletonBar className="h-8 w-1/3" />
+              <SkeletonBar className="h-40 w-full" />
+            </div>
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={data?.data ?? []}
+              rowKey={(r) => r.request_id}
+              selectedKey={selectedId ?? undefined}
+              onRowSelect={(row) => setSelectedId(row.request_id)}
+              emptyMessage={ta("logsEmpty")}
+              enableColumnToggle
+              pageSize={limit}
+              pageSizeOptions={[20, 50, 100]}
+              onPageSizeChange={(size) => {
+                setLimit(size);
+                setOffset(0);
+              }}
+              onResetFilters={resetFilters}
+              hasActiveFilters={hasActiveFilters}
+              toolbarRight={
+                <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-arco-text-3">
+                  <span>
+                    <span className="font-mono tabular-nums">{(data?.total ?? 0).toLocaleString()}</span>{" "}
+                    {ta("logsRecordsHint")}
+                  </span>
+                  <span>{ta("tableSortScopeHint")}</span>
+                </span>
+              }
+              framed={false}
+            />
+          )}
+          <Pagination
+            page={Math.floor(offset / limit) + 1}
+            pageSize={limit}
+            total={data?.total ?? 0}
+            onPageChange={(p) => setOffset((p - 1) * limit)}
+          />
+        </section>
       </Panel>
 
       <RequestDetailDrawer
