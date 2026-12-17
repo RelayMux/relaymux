@@ -1,3 +1,4 @@
+import { Card } from "@arco-design/web-react";
 import { Check, Copy, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n";
@@ -50,11 +51,9 @@ export function CodeBlock({
   const label = copied ? resolvedCopiedLabel : failed ? resolvedFailedLabel : resolvedCopyLabel;
 
   return (
-    <div
-      className={cn(
-        "relative overflow-hidden rounded-control border border-hairline bg-code",
-        className,
-      )}
+    <Card
+      className={cn("relative overflow-hidden", className)}
+      bodyStyle={{ padding: 0 }}
     >
       <div className="absolute top-2 right-2 z-10">
         <Button
@@ -65,18 +64,20 @@ export function CodeBlock({
           className="transition-all"
         >
           {copied ? (
-            <Check className="h-3.5 w-3.5 text-healthy transition-all" />
+            <Check className="h-3.5 w-3.5 text-arco-success-6 transition-all" />
           ) : failed ? (
-            <X className="h-3.5 w-3.5 text-danger transition-all" />
+            <X className="h-3.5 w-3.5 text-arco-danger-6 transition-all" />
           ) : (
             <Copy className="h-3.5 w-3.5 transition-all" />
           )}
           <span aria-live="polite">{label}</span>
         </Button>
       </div>
-      <pre className="overflow-x-auto p-3.5 pr-20 text-[12px] leading-5 text-primary tabular-mono">
-        <code>{code}</code>
-      </pre>
-    </div>
+      <div className="bg-arco-fill-2 text-arco-text-1">
+        <pre className="overflow-x-auto p-4 pr-20">
+          <code>{code}</code>
+        </pre>
+      </div>
+    </Card>
   );
 }

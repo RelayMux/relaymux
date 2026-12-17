@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Input, Modal } from "@/components/ui";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
-import { CommerceSelect } from "./CommerceSelect";
 import { useCommerceText } from "./commerceI18n";
 import type { AdminAccessTier, AdminUser } from "./types";
 
@@ -107,38 +107,38 @@ export function TierAssignModal({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
       ) : null}
       <form id="tier-assign-form" onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <CommerceSelect
+        <Select
           id="tier-assign-user"
           label={ta("userLabel")}
           value={userId}
-          onChange={(e) => setUserId(e.target.value)}
+          onChange={setUserId}
           disabled={users.length === 0}
         >
           {users.map((u) => (
-            <option key={u.id} value={u.id}>
+            <SelectOption key={u.id} value={u.id}>
               {u.email}
-            </option>
+            </SelectOption>
           ))}
-        </CommerceSelect>
-        <CommerceSelect
+        </Select>
+        <Select
           id="tier-assign-tier"
           label={ta("accessTierLabel")}
           value={tierId}
-          onChange={(e) => setTierId(e.target.value)}
+          onChange={setTierId}
           disabled={tiers.length === 0}
         >
           {tiers.map((t) => (
-            <option key={t.id} value={t.id}>
+            <SelectOption key={t.id} value={t.id}>
               {t.name} ({t.slug})
-            </option>
+            </SelectOption>
           ))}
-        </CommerceSelect>
+        </Select>
         <Input
           id="tier-assign-rpm"
           label={ta("overrideRpm")}
@@ -169,15 +169,11 @@ export function TierAssignModal({
           placeholder={ta("overridePlaceholder")}
           className="tabular-mono"
         />
-        <label className="flex items-center gap-2 self-end pb-2 text-[14px] text-secondary">
-          <input
-            id="tier-assign-bypass"
-            type="checkbox"
-            checked={bypass}
-            onChange={(e) => setBypass(e.target.checked)}
-          />
-          <span>{ta("commerceBypassRateLimits")}</span>
-        </label>
+        <div className="flex items-end pb-1.5">
+          <Checkbox checked={bypass} onChange={(e) => setBypass(e.target.checked)}>
+            {ta("commerceBypassRateLimits")}
+          </Checkbox>
+        </div>
       </form>
     </Modal>
   );

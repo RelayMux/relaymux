@@ -7,7 +7,6 @@ import {
   GitBranch,
   LayoutDashboard,
   LogOut,
-  Plus,
   ScrollText,
   Server,
   Settings,
@@ -85,6 +84,7 @@ export default function AdminApp({
   }
 
   const handleCreateModelHandled = useCallback(() => setCreateModelSignal(0), []);
+  const handleExportHandled = useCallback(() => setExportCsvSignal(0), []);
 
   function handleTelemetryDrilldown(drilldown: LogsDrilldownInput) {
     setLogsDrilldown((prev) => ({ ...drilldown, id: (prev?.id ?? 0) + 1 }));
@@ -125,10 +125,12 @@ export default function AdminApp({
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
-        <Panel className="w-full max-w-[360px] space-y-3 p-5">
-          <SkeletonBar className="h-5 w-1/2" />
-          <SkeletonBar className="h-8 w-full" />
+      <div className="flex min-h-screen items-center justify-center bg-arco-bg-1 p-6">
+        <Panel className="w-full max-w-[360px] p-5">
+          <div className="space-y-3">
+            <SkeletonBar className="h-5 w-1/2" />
+            <SkeletonBar className="h-8 w-full" />
+          </div>
         </Panel>
       </div>
     );
@@ -220,31 +222,12 @@ export default function AdminApp({
       searchPlaceholder={ta("searchPlaceholder")}
       onNavigateSurface={onNavigate}
       commandItems={commandItems}
-      topRightSlot={
-        section === "analytics" ? (
-          <Button variant="primary" size="default" onClick={() => setExportCsvSignal((n) => n + 1)}>
-            <span>{ta("exportCsv")}</span>
-          </Button>
-        ) : section === "models" ? (
-          <Button
-            variant="primary"
-            size="default"
-            onClick={() => {
-              navigateSection("models");
-              setCreateModelSignal((n) => n + 1);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{ta("addModel")}</span>
-          </Button>
-        ) : undefined
-      }
       sidebarFooter={
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[12px] text-primary">{session.user.email}</div>
-              <div className="truncate text-[12px] text-tertiary">{ta("adminRole")}</div>
+              <div className="truncate text-[12px] text-arco-text-1">{session.user.email}</div>
+              <div className="truncate text-[12px] text-arco-text-3">{ta("adminRole")}</div>
             </div>
             <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
               <LogOut className="h-3.5 w-3.5" />
@@ -264,7 +247,10 @@ export default function AdminApp({
       {section === "dashboard" ? (
         <DashboardView ta={ta} onNavigateSection={navigateSection} />
       ) : section === "analytics" ? (
-        <MarginAnalyticsView exportSignal={exportCsvSignal} />
+        <MarginAnalyticsView
+          exportSignal={exportCsvSignal}
+          onExportHandled={handleExportHandled}
+        />
       ) : section === "telemetry" ? (
         <ModelTelemetryView onOpenLogs={handleTelemetryDrilldown} />
       ) : section === "logs" ? (

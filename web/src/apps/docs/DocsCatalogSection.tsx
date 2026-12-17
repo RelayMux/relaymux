@@ -4,15 +4,15 @@ import {
   Badge,
   Button,
   DataTable,
-  EmptyState,
-  FilterBar,
-  Panel,
+  Pagination,
   SkeletonBar,
   type ColumnDef,
 } from "@/components/ui";
+import { DocsEmpty, DocsWorkArea } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import type { CatalogRow } from "./catalog";
+import { DocsCatalogToolbar } from "./DocsCatalogToolbar";
 import { DocsMetricBadges } from "./DocsMetricBadges";
 import { DocsModelCard } from "./DocsModelCard";
 import { DocsModelDrawer } from "./DocsModelDrawer";
@@ -22,6 +22,7 @@ import { priceSortValue } from "./m6-pricing";
 import type { CatalogView, PriceUnit, PublicModelMetric } from "./m6-types";
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
+const CARD_PAGE_SIZE = 20;
 
 export function DocsCatalogSection({
   models,
@@ -47,6 +48,7 @@ export function DocsCatalogSection({
   const [query, setQuery] = useState("");
   const [view, setView] = useState<CatalogView>("table");
   const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
+  const [cardPage, setCardPage] = useState(1);
   const [detailId, setDetailId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -66,12 +68,21 @@ export function DocsCatalogSection({
   function resetFilters() {
     setQuery("");
     setModality("all");
+    setCardPage(1);
   }
+
+  const cardPageCount = Math.max(1, Math.ceil(filtered.length / CARD_PAGE_SIZE));
+  const currentCardPage = Math.min(cardPage, cardPageCount);
+  const cardRows = filtered.slice(
+    (currentCardPage - 1) * CARD_PAGE_SIZE,
+    currentCardPage * CARD_PAGE_SIZE,
+  );
 
   const columns: ColumnDef<CatalogRow>[] = [
     {
       key: "id",
       header: t("common.modelId"),
+      width: 308,
       sortable: true,
       sortValue: (row) => row.id,
       cell: (row) => {
@@ -79,9 +90,11 @@ export function DocsCatalogSection({
         return (
           <div className="flex min-w-0 flex-col gap-1.5">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="break-all font-medium text-primary tabular-mono">{row.id}</span>
+              <span className="break-all font-medium text-arco-text-1 tabular-mono">
+                {row.id}
+              </span>
               {row.displayName && row.displayName !== row.id ? (
-                <span className="text-[12px] text-secondary">{row.displayName}</span>
+                <span className="text-[12px] text-arco-text-2">{row.displayName}</span>
               ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-1">
@@ -97,7 +110,7 @@ export function DocsCatalogSection({
                 data-testid={`docs-copy-model-${row.id}`}
               >
                 {copied ? (
-                  <Check className="h-3.5 w-3.5 text-healthy" />
+                  <Check className="h-3.5 w-3.5 text-arco-success-6" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -126,6 +139,7 @@ export function DocsCatalogSection({
     {
       key: "modality",
       header: t("common.modality"),
+      width: 112,
       sortable: true,
       sortValue: (row) => row.modality,
       cell: (row) => <Badge className="text-[12px]">{row.modality}</Badge>,
@@ -133,10 +147,11 @@ export function DocsCatalogSection({
     {
       key: "endpoint",
       header: t("docs.endpoint"),
+      width: 238,
       sortable: true,
       sortValue: (row) => row.endpoint,
       cell: (row) => (
-        <span className="whitespace-nowrap text-[12px] text-secondary tabular-mono">
+        <span className="block break-all text-[12px] text-arco-text-3 tabular-mono">
           {row.endpoint}
         </span>
       ),
@@ -144,6 +159,7 @@ export function DocsCatalogSection({
     {
       key: "price",
       header: currency ? `${t("docs.price")} (${currency})` : t("docs.priceCredits"),
+      width: 212,
       sortable: true,
       sortValue: priceSortValue,
       align: "right",
@@ -154,10 +170,11 @@ export function DocsCatalogSection({
     {
       key: "capabilities",
       header: t("docs.capabilities"),
+      width: 336,
       sortable: true,
       sortValue: (row) => row.capabilities.map((cap) => tx(cap)).join(", "),
       cell: (row) => (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex min-w-0 max-w-full flex-wrap gap-1">
           {row.capabilities.map((cap) => (
             <Badge key={cap} tone="neutral" className="text-[12px]">
               {tx(cap)}
@@ -170,133 +187,110 @@ export function DocsCatalogSection({
 
   if (loading) {
     return (
-      <Panel className="space-y-3 p-5">
-        <SkeletonBar className="h-5 w-1/3" />
-        <SkeletonBar className="h-9 w-full" />
-        <SkeletonBar className="h-9 w-full" />
-      </Panel>
+      <div id="catalog-table" className="min-w-0">
+        <DocsWorkArea>
+          <div className="space-y-3 p-5">
+            <SkeletonBar className="h-5 w-1/3" />
+            <SkeletonBar className="h-9 w-full" />
+            <SkeletonBar className="h-9 w-full" />
+          </div>
+        </DocsWorkArea>
+      </div>
     );
   }
 
   if (models.length === 0) {
-    return <EmptyState title={t("docs.emptyCatalog")} description={emptyDescription} />;
+    return (
+      <div id="catalog-table" className="min-w-0">
+        <DocsWorkArea>
+          <div className="p-5">
+            <DocsEmpty title={t("docs.emptyCatalog")} description={emptyDescription} />
+          </div>
+        </DocsWorkArea>
+      </div>
+    );
   }
 
   const detailModel = detailId ? models.find((model) => model.id === detailId) ?? null : null;
 
   return (
-    <div id="catalog-table" className="min-w-0 space-y-6">
-      <Panel className="p-5">
-        <FilterBar
-          query={query}
-          onQueryChange={setQuery}
-          placeholder={t("docs.filterModels")}
-          activeValue={modality}
-          onValueChange={setModality}
-          options={[
-            { value: "all", label: t("common.all") },
-            { value: "LLM", label: "LLM" },
-            { value: "Image", label: "Image" },
-            { value: "Video", label: "Video" },
-            { value: "Audio", label: "Audio" },
-            { value: "Embedding", label: "Embedding" },
-          ]}
-        />
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-            aria-label={t("docs.viewMode")}
-          >
-            <Button
-              size="sm"
-              variant={view === "table" ? "primary" : "secondary"}
-              aria-pressed={view === "table"}
-              onClick={() => setView("table")}
-              data-testid="docs-view-table"
-            >
-              {t("docs.viewTable")}
-            </Button>
-            <Button
-              size="sm"
-              variant={view === "cards" ? "primary" : "secondary"}
-              aria-pressed={view === "cards"}
-              onClick={() => setView("cards")}
-              data-testid="docs-view-cards"
-            >
-              {t("docs.viewCards")}
-            </Button>
-          </div>
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-            aria-label={t("docs.priceUnit")}
-          >
-            <Button
-              size="sm"
-              variant={priceUnit === "1m" ? "primary" : "secondary"}
-              aria-pressed={priceUnit === "1m"}
-              onClick={() => setPriceUnit("1m")}
-              data-testid="docs-unit-1m"
-            >
-              /1M
-            </Button>
-            <Button
-              size="sm"
-              variant={priceUnit === "1k" ? "primary" : "secondary"}
-              aria-pressed={priceUnit === "1k"}
-              onClick={() => setPriceUnit("1k")}
-              data-testid="docs-unit-1k"
-            >
-              /1K
-            </Button>
-          </div>
+    <div id="catalog-table" className="min-w-0">
+      <DocsWorkArea>
+        <div className="border-b border-arco-border-2 p-4 md:p-5">
+          <DocsCatalogToolbar
+            query={query}
+            onQueryChange={(value) => {
+              setQuery(value);
+              setCardPage(1);
+            }}
+            modality={modality}
+            onModalityChange={(value) => {
+              setModality(value);
+              setCardPage(1);
+            }}
+            view={view}
+            onViewChange={setView}
+            priceUnit={priceUnit}
+            onPriceUnitChange={setPriceUnit}
+            searchPlaceholder={t("docs.filterModels")}
+          />
         </div>
-      </Panel>
 
-      {view === "table" ? (
-        <DataTable
-          columns={columns}
-          rows={filtered}
-          rowKey={(row) => row.id}
-          selectedKey={selectedId}
-          onRowSelect={(row) => onSelectModel(row.id)}
-          emptyMessage={t("docs.noMatchingModels")}
-          enableColumnToggle
-          pageSizeOptions={PAGE_SIZE_OPTIONS}
-          onResetFilters={resetFilters}
-          hasActiveFilters={query.trim() !== "" || modality !== "all"}
-        />
-      ) : filtered.length === 0 ? (
-        <EmptyState title={t("docs.noMatchingModels")} description={emptyDescription} />
-      ) : (
-        <div
-          data-testid="docs-model-cards"
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
-        >
-          {filtered.map((row) => (
-            <DocsModelCard
-              key={row.id}
-              model={row}
-              metric={metrics[row.id]}
-              currency={currency}
-              priceUnit={priceUnit}
-              selected={row.id === selectedId}
-              copied={copiedKey === `model-${row.id}`}
-              onCopyId={() => void copyText(`model-${row.id}`, row.id)}
-              onSelect={() => onSelectModel(row.id)}
-              onOpenDetails={() => setDetailId(row.id)}
+        {view === "table" ? (
+          <DataTable
+            framed={false}
+            columns={columns}
+            rows={filtered}
+            rowKey={(row) => row.id}
+            selectedKey={selectedId || undefined}
+            onRowSelect={(row) => onSelectModel(row.id)}
+            emptyMessage={t("docs.noMatchingModels")}
+            enableColumnToggle
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            onResetFilters={resetFilters}
+            hasActiveFilters={query.trim() !== "" || modality !== "all"}
+          />
+        ) : filtered.length === 0 ? (
+          <div className="p-4 md:p-5">
+            <DocsEmpty title={t("docs.noMatchingModels")} description={emptyDescription} />
+          </div>
+        ) : (
+          <>
+            <div
+              data-testid="docs-model-cards"
+              className="grid grid-cols-1 gap-4 bg-arco-fill-1 p-4 md:grid-cols-2 md:p-5 xl:grid-cols-3"
+            >
+              {cardRows.map((row) => (
+                <DocsModelCard
+                  key={row.id}
+                  model={row}
+                  metric={metrics[row.id]}
+                  currency={currency}
+                  priceUnit={priceUnit}
+                  selected={Boolean(selectedId) && row.id === selectedId}
+                  copied={copiedKey === `model-${row.id}`}
+                  onCopyId={() => void copyText(`model-${row.id}`, row.id)}
+                  onSelect={() => onSelectModel(row.id)}
+                  onOpenDetails={() => setDetailId(row.id)}
+                />
+              ))}
+            </div>
+            <Pagination
+              page={currentCardPage}
+              pageSize={CARD_PAGE_SIZE}
+              total={filtered.length}
+              onPageChange={setCardPage}
             />
-          ))}
-        </div>
-      )}
+          </>
+        )}
 
-      <DocsModelDrawer
-        model={detailModel}
-        metric={detailModel ? metrics[detailModel.id] : undefined}
-        currency={currency}
-        onClose={() => setDetailId(null)}
-      />
+        <DocsModelDrawer
+          model={detailModel}
+          metric={detailModel ? metrics[detailModel.id] : undefined}
+          currency={currency}
+          onClose={() => setDetailId(null)}
+        />
+      </DocsWorkArea>
     </div>
   );
 }

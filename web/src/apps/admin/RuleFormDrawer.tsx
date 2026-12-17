@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
@@ -111,7 +112,7 @@ export function RuleFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
@@ -124,18 +125,15 @@ export function RuleFormDrawer({
           placeholder={ta("ruleNamePlaceholder")}
           required
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="rule-kind" className="text-[12px] font-medium text-secondary">{ta("kindLabel")}</label>
-          <select
-            id="rule-kind"
-            value={ruleKind}
-            onChange={(e) => setRuleKind(e.target.value as "keyword" | "regex")}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="keyword">{ta("ruleKindKeyword")}</option>
-            <option value="regex">{ta("ruleKindRegex")}</option>
-          </select>
-        </div>
+        <Select
+          id="rule-kind"
+          label={ta("kindLabel")}
+          value={ruleKind}
+          onChange={(value) => setRuleKind(value as "keyword" | "regex")}
+        >
+          <SelectOption value="keyword">{ta("ruleKindKeyword")}</SelectOption>
+          <SelectOption value="regex">{ta("ruleKindRegex")}</SelectOption>
+        </Select>
         <Input
           id="rule-pattern"
           label={ta("patternLabel")}
@@ -153,40 +151,30 @@ export function RuleFormDrawer({
           onChange={(e) => setRuleCategory(e.target.value)}
           placeholder={tc("catalogRuleCategoryPlaceholder")}
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="rule-scope" className="text-[12px] font-medium text-secondary">{ta("scopeActionLabel")}</label>
-          <div className="flex gap-1.5">
-            <select
-              id="rule-scope"
-              value={ruleScope}
-              onChange={(e) => setRuleScope(e.target.value as "pre" | "post" | "both")}
-              aria-label={ta("scopeCol")}
-              className="h-9 w-1/2 rounded-control border border-hairline bg-panel px-2 text-[14px] text-primary"
-            >
-              <option value="both">{ta("ruleScopeBoth")}</option>
-              <option value="pre">{ta("ruleScopePre")}</option>
-              <option value="post">{ta("ruleScopePost")}</option>
-            </select>
-            <select
-              id="rule-action"
-              value={ruleAction}
-              onChange={(e) => setRuleAction(e.target.value as "shadow" | "enforce")}
-              aria-label={ta("actionCol")}
-              className="h-9 w-1/2 rounded-control border border-hairline bg-panel px-2 text-[14px] text-primary"
-            >
-              <option value="enforce">{ta("ruleActionEnforce")}</option>
-              <option value="shadow">{ta("ruleActionShadow")}</option>
-            </select>
-          </div>
+        <Select
+          id="rule-scope"
+          label={ta("scopeCol")}
+          value={ruleScope}
+          onChange={(value) => setRuleScope(value as "pre" | "post" | "both")}
+        >
+          <SelectOption value="both">{ta("ruleScopeBoth")}</SelectOption>
+          <SelectOption value="pre">{ta("ruleScopePre")}</SelectOption>
+          <SelectOption value="post">{ta("ruleScopePost")}</SelectOption>
+        </Select>
+        <Select
+          id="rule-action"
+          label={ta("actionCol")}
+          value={ruleAction}
+          onChange={(value) => setRuleAction(value as "shadow" | "enforce")}
+        >
+          <SelectOption value="enforce">{ta("ruleActionEnforce")}</SelectOption>
+          <SelectOption value="shadow">{ta("ruleActionShadow")}</SelectOption>
+        </Select>
+        <div className="flex items-end pb-2">
+          <Checkbox checked={ruleEnabled} onChange={(e) => setRuleEnabled(e.target.checked)}>
+            {ta("ruleEnabled")}
+          </Checkbox>
         </div>
-        <label className="flex items-center gap-2 text-[14px] text-secondary sm:col-span-2">
-          <input
-            type="checkbox"
-            checked={ruleEnabled}
-            onChange={(e) => setRuleEnabled(e.target.checked)}
-          />
-          <span>{ta("ruleEnabled")}</span>
-        </label>
       </form>
     </Drawer>
   );

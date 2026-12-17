@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
@@ -125,7 +126,7 @@ export function ProxyFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
@@ -138,19 +139,11 @@ export function ProxyFormDrawer({
           placeholder="jp-socks5"
           required
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="proxy-protocol" className="text-[12px] font-medium text-secondary">{ta("protocolLabel")}</label>
-          <select
-            id="proxy-protocol"
-            value={protocol}
-            onChange={(e) => setProtocol(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="socks5h">socks5h</option>
-            <option value="http">http</option>
-            <option value="https">https</option>
-          </select>
-        </div>
+        <Select id="proxy-protocol" label={ta("protocolLabel")} value={protocol} onChange={setProtocol}>
+          <SelectOption value="socks5h">socks5h</SelectOption>
+          <SelectOption value="http">http</SelectOption>
+          <SelectOption value="https">https</SelectOption>
+        </Select>
         <Input
           id="proxy-host"
           label={ta("hostLabel")}
@@ -186,10 +179,11 @@ export function ProxyFormDrawer({
           onChange={(e) => setPassword(e.target.value)}
           placeholder={ta("optional")}
         />
-        <label className="flex items-center gap-2 text-[14px] text-secondary sm:col-span-2">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          <span>{ta("proxyEnabledFailClosed")}</span>
-        </label>
+        <div className="sm:col-span-2">
+          <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
+            {ta("proxyEnabledFailClosed")}
+          </Checkbox>
+        </div>
       </form>
     </Drawer>
   );

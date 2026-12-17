@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { Button, Input, Panel, PanelHeader } from "@/components/ui";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
@@ -77,54 +78,98 @@ export function CommerceSettingsPanel() {
   return (
     <div className="space-y-4">
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div>
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+        >
+          {msg}
+        </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div>
+        <div
+          role="alert"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+        >
+          {errMsg}
+        </div>
       ) : null}
 
-      <Panel className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[16px] font-semibold text-primary">{ta("commerceTitle")}</h2>
-          <Button size="sm" variant="secondary" onClick={() => void handleSyncFx()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>
-              {ta("syncFxBtn")} ({adminEnumLabel(ta, data?.fx_status ?? "missing")}
-              {data?.usd_cny ? ` · ${(data.usd_cny.rate_ppm / 1_000_000).toFixed(4)}` : ""})
-            </span>
-          </Button>
-        </div>
-
-        <form onSubmit={handleSave} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="commerce-currency" className="text-[12px] font-medium text-secondary">{ta("baseCurrencyLabel")}</label>
-            <select
+      <Panel>
+        <PanelHeader
+          title={ta("commerceTitle")}
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void handleSyncFx()}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {ta("syncFxBtn")} ({adminEnumLabel(ta, data?.fx_status ?? "missing")}
+                {data?.usd_cny ? ` · ${(data.usd_cny.rate_ppm / 1_000_000).toFixed(4)}` : ""})
+              </span>
+            </Button>
+          }
+        />
+        <div className="p-4 md:p-5">
+          <form onSubmit={handleSave} className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <Select
               id="commerce-currency"
+              label={ta("baseCurrencyLabel")}
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+              onChange={setCurrency}
             >
-              <option value="CNY">CNY</option>
-              <option value="USD">USD</option>
-            </select>
+              <SelectOption value="CNY">CNY</SelectOption>
+              <SelectOption value="USD">USD</SelectOption>
+            </Select>
+            <Input
+              id="commerce-margin-floor"
+              label={ta("marginFloorLabel")}
+              type="number"
+              min="0"
+              max="10000"
+              value={floorBps}
+              onChange={(e) => setFloorBps(e.target.value)}
+              className="tabular-mono"
+            />
+            <div className="flex items-end pb-1.5">
+              <Checkbox checked={syncFx} onChange={(e) => setSyncFx(e.target.checked)}>
+                {ta("syncFxCheckboxLabel")}
+              </Checkbox>
+            </div>
+            <div className="flex items-end pb-1.5">
+              <Checkbox checked={pmEnabled} onChange={(e) => setPmEnabled(e.target.checked)}>
+                {ta("paymuxEnabledLabel")}
+              </Checkbox>
+            </div>
+            <Input
+              id="commerce-paymux-endpoint"
+              label={ta("paymuxEndpointLabel")}
+              value={pmEndpoint}
+              onChange={(e) => setPmEndpoint(e.target.value)}
+              placeholder="https://paymux.internal"
+              className="tabular-mono"
+              containerClassName="md:col-span-2"
+            />
+            <Input
+              id="commerce-paymux-secret"
+              label={
+                data?.paymux?.has_secret
+                  ? `${ta("webhookSecretLabel")} (${ta("savedWord")}; ${ta("blankKeepsHint")})`
+                  : ta("webhookSecretLabel")
+              }
+              type="password"
+              value={pmSecret}
+              onChange={(e) => setPmSecret(e.target.value)}
+              placeholder="whsec_..."
+              containerClassName="md:col-span-3"
+            />
+            <div className="flex justify-end md:col-span-3">
+              <Button type="submit" variant="primary">
+                {ta("saveConfigBtn")}
+              </Button>
+            </div>
+          </form>
+          <div className="mt-4 border-t border-arco-border-2 pt-3 text-[14px] leading-5 text-arco-text-2">
+            {ta("settingsGuardrailsMoved")}
           </div>
-          <Input label={ta("marginFloorLabel")} type="number" min="0" max="10000" value={floorBps} onChange={(e) => setFloorBps(e.target.value)} className="tabular-mono" />
-          <label className="flex items-center gap-2 pt-5 text-[14px] text-secondary">
-            <input type="checkbox" checked={syncFx} onChange={(e) => setSyncFx(e.target.checked)} />
-            <span>{ta("syncFxCheckboxLabel")}</span>
-          </label>
-          <label className="flex items-center gap-2 text-[14px] text-secondary">
-            <input type="checkbox" checked={pmEnabled} onChange={(e) => setPmEnabled(e.target.checked)} />
-            <span>{ta("paymuxEnabledLabel")}</span>
-          </label>
-          <Input label={ta("paymuxEndpointLabel")} value={pmEndpoint} onChange={(e) => setPmEndpoint(e.target.value)} placeholder="https://paymux.internal" className="tabular-mono" containerClassName="md:col-span-2" />
-          <Input label={data?.paymux?.has_secret ? `${ta("webhookSecretLabel")} (${ta("savedWord")}; ${ta("blankKeepsHint")})` : ta("webhookSecretLabel")} type="password" value={pmSecret} onChange={(e) => setPmSecret(e.target.value)} placeholder="whsec_..." containerClassName="md:col-span-3" />
-          <div className="flex justify-end md:col-span-3">
-            <Button type="submit" variant="primary">{ta("saveConfigBtn")}</Button>
-          </div>
-        </form>
-        <div className="mt-4 border-t border-hairline pt-3 text-[14px] leading-5 text-secondary">
-          {ta("settingsGuardrailsMoved")}
         </div>
       </Panel>
     </div>

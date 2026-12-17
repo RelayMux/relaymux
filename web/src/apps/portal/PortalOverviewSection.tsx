@@ -1,5 +1,15 @@
 import { ArrowRight, Plus, ShieldCheck } from "lucide-react";
-import { Badge, Button, DataTable, Panel, PanelHeader, StatusDot, type ColumnDef } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  DataTable,
+  MetricStrip,
+  Panel,
+  PanelHeader,
+  StatusDot,
+  type ColumnDef,
+} from "@/components/ui";
+import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
@@ -41,6 +51,8 @@ export function PortalOverviewSection({
   const { t } = useI18n();
   const tx = useSurfaceText();
   const sampleModel = models[0]?.id ?? "gpt-5.2";
+  const heldMicro = overview?.held_micro ?? 0;
+  const debtMicro = overview?.debt_micro ?? 0;
 
   const keyPreviewColumns: ColumnDef<PortalApiKey>[] = [
     {
@@ -48,14 +60,14 @@ export function PortalOverviewSection({
       header: t("portal.colName"),
       sortable: true,
       sortValue: (r) => r.name || t("portal.untitled"),
-      cell: (r) => <span className="font-medium text-primary">{r.name || t("portal.untitled")}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.name || t("portal.untitled")}</span>,
     },
     {
       key: "prefix",
       header: t("portal.colKeyPrefix"),
       sortable: true,
       sortValue: (r) => r.key_prefix,
-      cell: (r) => <span className="text-secondary tabular-mono">{r.key_prefix}...</span>,
+      cell: (r) => <span className="text-arco-text-2 tabular-mono">{r.key_prefix}...</span>,
     },
     {
       key: "budget",
@@ -67,7 +79,7 @@ export function PortalOverviewSection({
         r.budget_micro !== null ? (
           <span className="whitespace-nowrap">
             <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
-            <span className="text-tertiary"> / </span>
+            <span className="text-arco-text-3"> / </span>
             <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
           </span>
         ) : (
@@ -92,19 +104,63 @@ export function PortalOverviewSection({
   ];
 
   return (
-    <div className="space-y-6">
-      <header className="min-w-0">
-        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.overview")}</h1>
-        <p className="mt-1 text-[14px] text-secondary">{tx("surface.overviewSubtitle")}</p>
-      </header>
+    <div className="space-y-4">
+      <PageHeader
+        title={t("portal.overview")}
+        subtitle={tx("surface.overviewSubtitle")}
+        actions={
+          <Button variant="primary" onClick={() => onNavigateSection("keys")}>
+            <Plus className="h-4 w-4" />
+            <span>{t("portal.createKey")}</span>
+          </Button>
+        }
+      />
 
       <PortalAnnouncementsBanner />
 
-      <Panel className="grid grid-cols-1 divide-y divide-hairline overflow-hidden lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
-        <div className="flex flex-col justify-between gap-5 p-5">
+      <MetricStrip
+        items={[
+          {
+            label: t("portal.walletBalance"),
+            value: (
+              <span data-testid="portal-wallet-balance">
+                {formatMicroAmount(overview?.balance_micro ?? 0, currency)}
+              </span>
+            ),
+            meta: (
+              <>
+                {t("portal.held")}{" "}
+                <span className="tabular-mono">{formatMicroAmount(heldMicro, currency)}</span>
+                {debtMicro > 0 ? (
+                  <>
+                    {" · "}
+                    {t("portal.debt")}{" "}
+                    <span className="tabular-mono">{formatMicroAmount(debtMicro, currency)}</span>
+                  </>
+                ) : null}
+              </>
+            ),
+          },
+          {
+            label: t("portal.todaySpend"),
+            value: formatMicroAmount(overview?.today_spend_micro ?? 0, currency),
+          },
+          {
+            label: t("portal.chartTotal"),
+            value: formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency),
+          },
+          {
+            label: t("portal.activeKeys"),
+            value: activeKeys.length.toLocaleString(),
+          },
+        ]}
+      />
+
+      <Panel className="min-w-0">
+        <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-tertiary">
+              <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
                 {t("portal.activePlan")}
               </span>
               <Badge tone={activeSub ? "healthy" : "neutral"} className="text-[12px]">
@@ -115,37 +171,38 @@ export function PortalOverviewSection({
               </Badge>
             </div>
             {activeSub ? (
-              <span className="text-[12px] text-secondary">
-                {t("portal.expires")} {new Date(activeSub.subscription.expires_at).toLocaleDateString()}
+              <span className="text-[12px] text-arco-text-3">
+                {t("portal.expires")}{" "}
+                <span className="tabular-mono text-arco-text-2">
+                  {new Date(activeSub.subscription.expires_at).toLocaleDateString()}
+                </span>
               </span>
             ) : null}
           </div>
 
           {activeSub ? (
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {activeSub.window_5h ? <PortalWindowBar w={activeSub.window_5h} currency={currency} /> : null}
               {activeSub.window_7d ? <PortalWindowBar w={activeSub.window_7d} currency={currency} /> : null}
             </div>
           ) : (
-            <div className="text-[14px] text-secondary">
-              {t("portal.paygDescription")}
-            </div>
+            <p className="m-0 text-[14px] leading-6 text-arco-text-2">{t("portal.paygDescription")}</p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-arco-border-2 pt-3">
             {activeSub ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 disabled={optInBusy}
                 onClick={onToggleWalletOptIn}
-                className="inline-flex h-9 items-center gap-1.5 text-secondary hover:text-primary disabled:opacity-50 cursor-pointer"
                 data-testid="wallet-opt-in-toggle"
               >
                 <ShieldCheck
                   className={
                     activeSub.subscription.wallet_opt_in
-                      ? "h-3.5 w-3.5 text-healthy"
-                      : "h-3.5 w-3.5 text-tertiary"
+                      ? "h-3.5 w-3.5 text-arco-success-6"
+                      : "h-3.5 w-3.5 text-arco-text-3"
                   }
                 />
                 <span>
@@ -153,103 +210,52 @@ export function PortalOverviewSection({
                     ? t("portal.autoFallback")
                     : t("portal.autoFallbackOff")}
                 </span>
-              </button>
+              </Button>
             ) : (
-              <span className="inline-flex h-9 items-center text-tertiary">{t("portal.paygMode")}</span>
+              <span className="inline-flex h-8 items-center text-[12px] text-arco-text-3">
+                {t("portal.paygMode")}
+              </span>
             )}
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => onNavigateSection("billing")}
-              className="inline-flex h-9 items-center font-medium text-accent hover:underline cursor-pointer"
             >
-              {t("portal.managePlan")}
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-col justify-between gap-5 p-5">
-          <div className="grid grid-cols-2 gap-5">
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-tertiary">
-                {t("portal.walletBalance")}
-              </div>
-              <div
-                data-testid="portal-wallet-balance"
-                className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-primary tabular-mono"
-              >
-                {formatMicroAmount(overview?.balance_micro ?? 0, currency)}
-              </div>
-              <div className="mt-1 text-[12px] text-tertiary">
-                {t("portal.held")}{" "}
-                <span className="tabular-mono">{formatMicroAmount(overview?.held_micro ?? 0, currency)}</span>
-                {(overview?.debt_micro ?? 0) > 0 ? (
-                  <>
-                    {" · "}
-                    {t("portal.debt")}{" "}
-                    <span className="tabular-mono">{formatMicroAmount(overview?.debt_micro ?? 0, currency)}</span>
-                  </>
-                ) : null}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-tertiary">
-                {t("portal.todaySpend")}
-              </div>
-              <div className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-primary tabular-mono">
-                {formatMicroAmount(overview?.today_spend_micro ?? 0, currency)}
-              </div>
-              <div className="mt-1 text-[12px] text-secondary">
-                {t("portal.sevenDayPrefix")}{" "}
-                <span className="tabular-mono">{formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency)}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end">
-            <Button variant="secondary" onClick={() => onNavigateSection("usage")}>
-              <span>{t("portal.viewUsageLedger")}</span>
-              <ArrowRight className="h-4 w-4" />
+              <span>{t("portal.managePlan")}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
             </Button>
           </div>
         </div>
       </Panel>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <PortalSpendChart daily={overview?.daily_usage ?? []} currency={currency} />
         <PortalQuickConnectPanel brand={brand} sampleModel={sampleModel} />
       </div>
 
-      <PortalModelShare currency={currency} />
-
-      <Panel>
+      <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
         <PanelHeader
           title={
             <div className="flex items-center gap-2">
-              <h2 className="text-[16px] font-semibold text-primary">{t("portal.activeKeys")}</h2>
+              <span>{t("portal.activeKeys")}</span>
               <Badge className="text-[12px]">
-                {activeKeys.length} {t("portal.activeLabel")}
+                <span className="tabular-mono">{activeKeys.length}</span> {t("portal.activeLabel")}
               </Badge>
             </div>
           }
-          action={
-            <Button variant="primary" onClick={() => onNavigateSection("keys")}>
-              <Plus className="h-4 w-4" />
-              <span>{t("portal.createKey")}</span>
-            </Button>
-          }
         />
-        <div className="p-5">
-          <DataTable
-            columns={keyPreviewColumns}
-            rows={activeKeys}
-            rowKey={(r) => r.id}
-            emptyMessage={t("portal.noActiveKeys")}
-            framed={false}
-            enableColumnToggle
-            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
-          />
-        </div>
+        <DataTable
+          columns={keyPreviewColumns}
+          rows={activeKeys}
+          rowKey={(r) => r.id}
+          emptyMessage={t("portal.noActiveKeys")}
+          framed={false}
+          enableColumnToggle
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+        />
       </Panel>
+
+      <PortalModelShare currency={currency} />
     </div>
   );
 }

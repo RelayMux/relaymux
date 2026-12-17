@@ -1,0 +1,95 @@
+diff --git a/es/Trigger/index.js b/es/Trigger/index.js
+index c913613a73f9ca2a84d2ac5d79fe571305938250..9b479c1a126bda89983258de848ef000f503134f 100644
+--- a/es/Trigger/index.js
++++ b/es/Trigger/index.js
+@@ -30,7 +30,7 @@ import { CSSTransition } from 'react-transition-group';
+ import shallowEqual from 'shallowequal';
+ import { callbackOriginRef, findDOMNode } from '../_util/react-dom';
+ import { on, off, contains, getScrollElements, isScrollElement } from '../_util/dom';
+-import { isFunction, isObject, isArray, supportRef } from '../_util/is';
++import { isFunction, isObject, isArray, isReact19, supportRef } from '../_util/is';
+ import { pickDataAttributes } from '../_util/pick';
+ import { Esc } from '../_util/keycode';
+ import Portal from './portal';
+@@ -938,7 +938,7 @@ var Trigger = /** @class */ (function (_super) {
+                 React.createElement("span", __assign({ ref: this.triggerRef, "trigger-placement": this.realPosition, style: __assign(__assign(__assign({ width: autoAlignPopupWidth && (style === null || style === void 0 ? void 0 : style.width) === undefined
+                             ? (_d = this.childrenDomSize) === null || _d === void 0 ? void 0 : _d.width
+                             : '' }, popupStyle), { position: 'absolute', zIndex: zIndex || '' }), style) }, popupEventProps, { className: popupClassName }, pickDataAttributes(this.props)),
+-                    React.createElement(popupChildren.type, __assign({ ref: popupChildren.ref }, popupChildren.props, { style: __assign(__assign({}, popupChildren.props.style), dropdownPopupStyle) })),
++                    React.createElement(popupChildren.type, __assign(isReact19 ? {} : { ref: popupChildren.ref }, popupChildren.props, { style: __assign(__assign({}, popupChildren.props.style), dropdownPopupStyle) })),
+                     (showArrow || arrowProps) && (React.createElement("div", { className: cs(prefixCls + "-arrow-container", (_b = {},
+                             _b[childrenPrefix + "-arrow-container"] = childrenPrefix,
+                             _b)) },
+diff --git a/es/_util/react-dom.js b/es/_util/react-dom.js
+index 8155d849d04f167f1ba559884aa9b474def1fe73..b515325f85de36157fc0ca2109cba5a1dc37216a 100644
+--- a/es/_util/react-dom.js
++++ b/es/_util/react-dom.js
+@@ -1,6 +1,6 @@
+ import { Component } from 'react';
+ import ReactDOM from 'react-dom';
+-import { isObject, isFunction, isReact18 } from './is';
++import { isObject, isFunction, isReact18, isReact19 } from './is';
+ import warning from './warning';
+ var __SECRET_INTERNALS__ = '__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED';
+ var CopyReactDOM = ReactDOM;
+@@ -95,12 +95,16 @@ export var findDOMNode = function (element, instance) {
+ };
+ // 回调children的原始 ref ，适配函数 ref or ref.current 场景
+ export var callbackOriginRef = function (children, node) {
+-    if (children && children.ref) {
+-        if (isFunction(children.ref)) {
+-            children === null || children === void 0 ? void 0 : children.ref(node);
++    if (!children) {
++        return;
++    }
++    var ref = isReact19 ? children.props && children.props.ref : children.ref;
++    if (ref) {
++        if (isFunction(ref)) {
++            ref(node);
+         }
+-        if ('current' in children.ref) {
+-            children.ref.current = node;
++        if ('current' in ref) {
++            ref.current = node;
+         }
+     }
+ };
+diff --git a/lib/Trigger/index.js b/lib/Trigger/index.js
+index deb85aa7e825bb43f9a7b4ee069d37a0fa2ffe41..d42d7d134cf4436a9c635649237aab0977d5ef9b 100644
+--- a/lib/Trigger/index.js
++++ b/lib/Trigger/index.js
+@@ -963,7 +963,7 @@ var Trigger = /** @class */ (function (_super) {
+                 react_1.default.createElement("span", __assign({ ref: this.triggerRef, "trigger-placement": this.realPosition, style: __assign(__assign(__assign({ width: autoAlignPopupWidth && (style === null || style === void 0 ? void 0 : style.width) === undefined
+                             ? (_d = this.childrenDomSize) === null || _d === void 0 ? void 0 : _d.width
+                             : '' }, popupStyle), { position: 'absolute', zIndex: zIndex || '' }), style) }, popupEventProps, { className: popupClassName }, (0, pick_1.pickDataAttributes)(this.props)),
+-                    react_1.default.createElement(popupChildren.type, __assign({ ref: popupChildren.ref }, popupChildren.props, { style: __assign(__assign({}, popupChildren.props.style), dropdownPopupStyle) })),
++                    react_1.default.createElement(popupChildren.type, __assign(is_1.isReact19 ? {} : { ref: popupChildren.ref }, popupChildren.props, { style: __assign(__assign({}, popupChildren.props.style), dropdownPopupStyle) })),
+                     (showArrow || arrowProps) && (react_1.default.createElement("div", { className: (0, classNames_1.default)(prefixCls + "-arrow-container", (_b = {},
+                             _b[childrenPrefix + "-arrow-container"] = childrenPrefix,
+                             _b)) },
+diff --git a/lib/_util/react-dom.js b/lib/_util/react-dom.js
+index 994deffb8f90ef071501488ec60d14e953b2999f..2043abf4e2764d852dd088b7478a7abb9b1a3fa0 100644
+--- a/lib/_util/react-dom.js
++++ b/lib/_util/react-dom.js
+@@ -102,12 +102,16 @@ var findDOMNode = function (element, instance) {
+ exports.findDOMNode = findDOMNode;
+ // 回调children的原始 ref ，适配函数 ref or ref.current 场景
+ var callbackOriginRef = function (children, node) {
+-    if (children && children.ref) {
+-        if ((0, is_1.isFunction)(children.ref)) {
+-            children === null || children === void 0 ? void 0 : children.ref(node);
++    if (!children) {
++        return;
++    }
++    var ref = is_1.isReact19 ? children.props && children.props.ref : children.ref;
++    if (ref) {
++        if ((0, is_1.isFunction)(ref)) {
++            ref(node);
+         }
+-        if ('current' in children.ref) {
+-            children.ref.current = node;
++        if ('current' in ref) {
++            ref.current = node;
+         }
+     }
+ };

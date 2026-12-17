@@ -13,13 +13,13 @@ import type { PortalUsageRow } from "./types";
 
 function MetaRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-2 text-[14px] last:border-b-0">
-      <span className="shrink-0 text-secondary">{label}</span>
+    <div className="flex items-baseline justify-between gap-3 border-b border-arco-border-2 py-2 text-[14px] last:border-b-0">
+      <span className="shrink-0 text-arco-text-2">{label}</span>
       <span
         className={
           mono
-            ? "min-w-0 truncate text-right text-primary tabular-mono"
-            : "min-w-0 break-words text-right text-primary"
+            ? "min-w-0 truncate text-right text-arco-text-1 tabular-mono"
+            : "min-w-0 break-words text-right text-arco-text-1"
         }
       >
         {value || "--"}
@@ -78,8 +78,8 @@ export function PortalUsageDrawer({
             />
           </div>
           <div>
-            <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-2 text-[14px]">
-              <span className="shrink-0 text-secondary">{t("portal.usageFunding")}</span>
+            <div className="flex items-baseline justify-between gap-3 border-b border-arco-border-2 py-2 text-[14px]">
+              <span className="shrink-0 text-arco-text-2">{t("portal.usageFunding")}</span>
               <Badge className="text-[12px]">{fundingLabel(row.funding_source || "wallet", tx)}</Badge>
             </div>
             <MetaRow label={t("portal.usageCharge")} value={formatMicroAmount(row.charge_micro, currency, 4)} mono />

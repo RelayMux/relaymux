@@ -29,6 +29,8 @@ func NewResolver(st Store, logger *slog.Logger) *Resolver {
 
 // ResolveHost selects the effective Host (preferring the leftmost X-Forwarded-Host entry)
 // and resolves its BrandConfig, falling back to domain.DefaultBrand on storage error.
+// Normalization ensures a persisted legacy "default" row always resolves to stock Arco
+// accents while named hosts retain explicit custom accents.
 func (r *Resolver) ResolveHost(ctx context.Context, hostHeader, forwardedHost string) domain.BrandConfig {
 	host := ExtractRequestHost(hostHeader, forwardedHost)
 	if r == nil || r.store == nil {
@@ -39,7 +41,7 @@ func (r *Resolver) ResolveHost(ctx context.Context, hostHeader, forwardedHost st
 		r.logger.Warn("brand resolution failed, falling back to default", "host", host, "error", err)
 		return domain.DefaultBrand()
 	}
-	return cfg
+	return cfg.Normalized()
 }
 
 // ExtractRequestHost returns the first forwarded host or falls back to the request Host header.

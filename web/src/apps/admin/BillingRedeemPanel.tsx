@@ -11,9 +11,9 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
-import { CommerceSelect } from "./CommerceSelect";
 import { useCommerceText } from "./commerceI18n";
 import { RedeemCodeRowsPanel } from "./RedeemCodeRowsPanel";
 import type { AdminPlan, AdminRedeemBatch } from "./types";
@@ -206,7 +206,7 @@ export function BillingRedeemPanel({
           aria-label={ta("revokeBtn")}
           onClick={() => void handleRevokeBatch(r.id)}
         >
-          <Ban className="h-3.5 w-3.5 text-danger" />
+          <Ban className="h-3.5 w-3.5 text-arco-danger-6" />
         </Button>
       ),
     },
@@ -220,7 +220,7 @@ export function BillingRedeemPanel({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
         >
           {msg}
         </div>
@@ -228,28 +228,28 @@ export function BillingRedeemPanel({
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
       ) : null}
 
       {mintedCsv ? (
-        <Panel className="p-5">
-          <h2 className="text-[16px] font-semibold text-primary">
-            {ta("commerceMintOneTimeTitle")}
-          </h2>
-          <p className="mt-1 text-[14px] leading-5 text-secondary">
-            {ta("commerceMintOneTimeDesc")}
-          </p>
-          <div className="mt-3">
-            <CodeBlock
-              code={mintedCsv}
-              copyLabel={ta("copyCsvLabel")}
-              copiedLabel={ta("copiedLabel")}
-            />
+        <section className="space-y-2">
+          <div>
+            <h2 className="text-[16px] font-semibold text-arco-text-1">
+              {ta("commerceMintOneTimeTitle")}
+            </h2>
+            <p className="mt-0.5 text-[13px] leading-5 text-arco-text-2">
+              {ta("commerceMintOneTimeDesc")}
+            </p>
           </div>
-        </Panel>
+          <CodeBlock
+            code={mintedCsv}
+            copyLabel={ta("copyCsvLabel")}
+            copiedLabel={ta("copiedLabel")}
+          />
+        </section>
       ) : null}
 
       <Panel>
@@ -267,7 +267,7 @@ export function BillingRedeemPanel({
             </Button>
           }
         />
-        <div className="overflow-x-auto p-4 md:p-5">
+        <div className="p-4 md:p-5">
           <DataTable
             columns={batchCols}
             rows={batches}
@@ -311,21 +311,21 @@ export function BillingRedeemPanel({
         {mintErr ? (
           <div
             role="alert"
-            className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+            className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
           >
             {mintErr}
           </div>
         ) : null}
         <form id="redeem-batch-form" onSubmit={handleCreateBatch} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <CommerceSelect
+          <Select
             id="redeem-kind"
             label={ta("kindLabel")}
             value={bKind}
-            onChange={(e) => setBKind(e.target.value as "wallet" | "plan")}
+            onChange={(value) => setBKind(value as "wallet" | "plan")}
           >
-            <option value="wallet">{ta("walletCreditsOption")}</option>
-            <option value="plan">{ta("subscriptionPlanOption")}</option>
-          </CommerceSelect>
+            <SelectOption value="wallet">{ta("walletCreditsOption")}</SelectOption>
+            <SelectOption value="plan">{ta("subscriptionPlanOption")}</SelectOption>
+          </Select>
           <Input
             id="redeem-count"
             label={ta("codeCountLabel")}
@@ -356,20 +356,21 @@ export function BillingRedeemPanel({
               containerClassName="sm:col-span-2"
             />
           ) : (
-            <CommerceSelect
-              id="redeem-plan"
-              label={ta("targetPlanLabel")}
-              value={targetPlan}
-              onChange={(e) => setBPlanId(e.target.value)}
-              containerClassName="sm:col-span-2"
-              disabled={plans.length === 0}
-            >
-              {plans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} (v{p.revision})
-                </option>
-              ))}
-            </CommerceSelect>
+            <div className="sm:col-span-2">
+              <Select
+                id="redeem-plan"
+                label={ta("targetPlanLabel")}
+                value={targetPlan}
+                onChange={setBPlanId}
+                disabled={plans.length === 0}
+              >
+                {plans.map((p) => (
+                  <SelectOption key={p.id} value={p.id}>
+                    {p.name} (v{p.revision})
+                  </SelectOption>
+                ))}
+              </Select>
+            </div>
           )}
         </form>
       </Drawer>

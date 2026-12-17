@@ -1,30 +1,44 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import { Card, Typography } from "@arco-design/web-react";
+import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/cn";
+
+const SURFACE_STYLE: Record<
+  NonNullable<PanelProps["surface"]>,
+  CSSProperties | undefined
+> = {
+  panel: undefined,
+  elevated: { backgroundColor: "var(--color-bg-3)" },
+  canvas: { backgroundColor: "var(--color-fill-1)" },
+};
 
 export interface PanelProps extends HTMLAttributes<HTMLDivElement> {
   surface?: "panel" | "elevated" | "canvas";
+  /**
+   * Arco Card content padding. Defaults to "none" (edge-to-edge) so composed
+   * PanelHeader + padded sections render correctly; use "default" for stock padding.
+   */
+  bodyPadding?: "default" | "none";
+  bodyStyle?: CSSProperties;
 }
-
-const SURFACE_MAP = {
-  panel: "bg-panel",
-  elevated: "bg-elevated",
-  canvas: "bg-canvas",
-};
 
 export function Panel({
   surface = "panel",
+  bodyPadding = "none",
+  bodyStyle,
+  style,
   className,
+  children,
   ...props
 }: PanelProps) {
   return (
-    <div
-      className={cn(
-        "rounded-panel border border-hairline shadow-panel",
-        SURFACE_MAP[surface],
-        className,
-      )}
+    <Card
       {...props}
-    />
+      style={{ ...SURFACE_STYLE[surface], ...style }}
+      className={className}
+      bodyStyle={bodyPadding === "none" ? { ...bodyStyle, padding: 0 } : bodyStyle}
+    >
+      {children}
+    </Card>
   );
 }
 
@@ -42,19 +56,36 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-5 py-4",
+        "flex flex-wrap items-start justify-between gap-2 border-b border-arco-border-2 px-4 py-3",
         className,
       )}
     >
       <div className="min-w-0">
-        <div className="text-[16px] font-semibold tracking-[-0.01em] text-primary">
-          {title}
-        </div>
+        {typeof title === "string" ? (
+          <Typography.Title
+            heading={6}
+            aria-level={2}
+            style={{ margin: 0 }}
+          >
+            {title}
+          </Typography.Title>
+        ) : (
+          <div
+            className="arco-typography-h6 text-arco-text-1"
+            style={{ margin: 0 }}
+          >
+            {title}
+          </div>
+        )}
         {subtitle ? (
-          <div className="mt-0.5 text-[13px] text-secondary">{subtitle}</div>
+          <Typography.Text type="secondary" className="mt-0.5 block">
+            {subtitle}
+          </Typography.Text>
         ) : null}
       </div>
-      {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+      {action ? (
+        <div className="flex shrink-0 items-center gap-2">{action}</div>
+      ) : null}
     </div>
   );
 }

@@ -1,7 +1,17 @@
 import { KeyRound, Shield } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { SessionDevices } from "@/components/shell/session-devices";
-import { Badge, Button, Input, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Input,
+  Panel,
+  PanelHeader,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { AnnouncementsPanel } from "./AnnouncementsPanel";
@@ -95,7 +105,7 @@ export function SettingsTabsView({
   }
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="settings" />
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>
@@ -117,41 +127,53 @@ export function SettingsTabsView({
         <TabsContent value="security">
           <div className="space-y-4">
             {secMsg ? (
-              <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+              >
                 {secMsg}
               </div>
             ) : null}
             {secErr ? (
-              <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
+              <div
+                role="alert"
+                className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+              >
                 {secErr}
               </div>
             ) : null}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <Panel className="p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Shield className="h-4 w-4 text-accent" />
-                    <h2 className="text-[16px] font-semibold text-primary">{ta("totpTitle")}</h2>
-                  </div>
-                  <Badge tone={totpEnabled ? "healthy" : "neutral"}>
-                    {totpEnabled ? ta("enabledLabel") : ta("disabledLabel")}
-                  </Badge>
-                </div>
-                <div className="mt-3 space-y-3 text-[14px] text-secondary">
+              <Panel>
+                <PanelHeader
+                  title={
+                    <span className="inline-flex items-center gap-2">
+                      <Shield className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+                      <span>{ta("totpTitle")}</span>
+                    </span>
+                  }
+                  action={
+                    <Badge tone={totpEnabled ? "healthy" : "neutral"}>
+                      {totpEnabled ? ta("enabledLabel") : ta("disabledLabel")}
+                    </Badge>
+                  }
+                />
+                <div className="space-y-3 p-4 text-[14px] text-arco-text-2 md:p-5">
                   {!totpEnabled && !totpSecret ? (
                     <Button size="sm" variant="secondary" onClick={() => void handleSetupTotp()}>
                       {ta("totpGenerateBtn")}
                     </Button>
                   ) : null}
                   {totpSecret ? (
-                    <div className="space-y-2 rounded-control border border-hairline bg-canvas p-3 tabular-mono">
-                      <div className="break-all text-primary">{ta("totpSecretPrefix")} {totpSecret}</div>
-                      <div className="break-all text-[12px] text-tertiary">{totpUri}</div>
+                    <div className="space-y-1.5 rounded-arco-medium bg-arco-fill-1 p-3 tabular-mono">
+                      <div className="break-all text-arco-text-1">{ta("totpSecretPrefix")} {totpSecret}</div>
+                      <div className="break-all text-[12px] text-arco-text-3">{totpUri}</div>
                     </div>
                   ) : null}
                   {totpSecret || totpEnabled ? (
                     <div className="flex flex-wrap items-end gap-2">
                       <Input
+                        id="admin-totp-code"
                         label={ta("totpCodeLabel")}
                         value={totpCode}
                         onChange={(e) => setTotpCode(e.target.value)}
@@ -172,16 +194,19 @@ export function SettingsTabsView({
                 </div>
               </Panel>
 
-              <Panel className="p-5">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-accent" />
-                  <h2 className="text-[16px] font-semibold text-primary">{ta("adminPasswordTitle")}</h2>
-                </div>
-                <p className="mt-1 text-[14px] leading-5 text-secondary">
-                  {ta("adminPasswordDesc")}
-                </p>
-                <form onSubmit={handleChangePassword} className="mt-3 space-y-3">
+              <Panel>
+                <PanelHeader
+                  title={
+                    <span className="inline-flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+                      <span>{ta("adminPasswordTitle")}</span>
+                    </span>
+                  }
+                  subtitle={ta("adminPasswordDesc")}
+                />
+                <form onSubmit={handleChangePassword} className="space-y-4 p-4 md:p-5">
                   <Input
+                    id="admin-current-password"
                     label={ta("currentPasswordLabel")}
                     type="password"
                     value={currentPassword}
@@ -189,6 +214,7 @@ export function SettingsTabsView({
                     required
                   />
                   <Input
+                    id="admin-new-password"
                     label={ta("newPasswordLabel")}
                     type="password"
                     value={newPassword}

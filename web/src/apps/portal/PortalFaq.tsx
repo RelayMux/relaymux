@@ -15,7 +15,7 @@ export function PortalFaq({ items }: { items: PortalFaqItem[] }) {
     id: `portal-faq-${index}`,
     title: item.question,
     content: (
-      <p className="whitespace-pre-wrap break-words text-[14px] text-secondary [overflow-wrap:anywhere]">
+      <p className="whitespace-pre-wrap break-words text-[14px] text-arco-text-2 [overflow-wrap:anywhere]">
         {item.answer}
       </p>
     ),
@@ -24,10 +24,10 @@ export function PortalFaq({ items }: { items: PortalFaqItem[] }) {
   return (
     <section data-testid="portal-faq" className="min-w-0 space-y-3">
       <div className="min-w-0">
-        <h2 className="break-words text-[16px] font-semibold text-primary [overflow-wrap:anywhere]">
+        <h2 className="break-words text-[16px] font-semibold text-arco-text-1 [overflow-wrap:anywhere]">
           {tx("faqTitle")}
         </h2>
-        <p className="mt-1 break-words text-[14px] text-secondary [overflow-wrap:anywhere]">
+        <p className="mt-1 break-words text-[14px] text-arco-text-2 [overflow-wrap:anywhere]">
           {tx("faqSubtitle")}
         </p>
       </div>
@@ -109,52 +109,54 @@ function EndpointCard({ endpoint }: { endpoint: EndpointCardModel }) {
     : "";
 
   return (
-    <Panel data-testid="portal-gateway-endpoint" className="flex min-w-0 flex-col gap-3 p-5">
-      <div className="min-w-0">
-        <h3 className="break-words text-[14px] font-semibold text-primary [overflow-wrap:anywhere]">
-          {endpoint.name}
-        </h3>
-        {endpoint.description ? (
-          <p className="mt-1 break-words text-[14px] text-secondary [overflow-wrap:anywhere]">
-            {endpoint.description}
-          </p>
-        ) : null}
-        <a
-          href={endpoint.url}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="mt-2 block break-all text-[12px] text-accent tabular-mono hover:underline"
-        >
-          {endpoint.url}
-        </a>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
-        <span className="min-w-0 break-words text-[12px] text-tertiary [overflow-wrap:anywhere]">
-          {tx("endpointLatencyHint")}
-        </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {result ? (
-            <span
-              role="status"
-              data-testid="portal-endpoint-latency-result"
-              className={
-                result.kind === "ok"
-                  ? "text-[12px] font-medium text-healthy tabular-mono"
-                  : "text-[12px] font-medium text-danger"
-              }
-            >
-              {resultText}
-            </span>
+    <Panel data-testid="portal-gateway-endpoint" className="h-full min-w-0">
+      <div className="flex h-full min-w-0 flex-col gap-3">
+        <div className="min-w-0">
+          <h3 className="m-0 break-words text-[14px] font-semibold text-arco-text-1 [overflow-wrap:anywhere]">
+            {endpoint.name}
+          </h3>
+          {endpoint.description ? (
+            <p className="mt-1 break-words text-[14px] text-arco-text-2 [overflow-wrap:anywhere]">
+              {endpoint.description}
+            </p>
           ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={testing}
-            onClick={() => void runLatencyTest()}
-            data-testid="portal-endpoint-latency-test"
+          <a
+            href={endpoint.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="mt-2 block break-all text-[12px] text-arco-primary-6 tabular-mono hover:underline"
           >
-            {testing ? tx("endpointTesting") : tx("endpointTestLatency")}
-          </Button>
+            {endpoint.url}
+          </a>
+        </div>
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 break-words text-[12px] text-arco-text-3 [overflow-wrap:anywhere]">
+            {tx("endpointLatencyHint")}
+          </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {result ? (
+              <span
+                role="status"
+                data-testid="portal-endpoint-latency-result"
+                className={
+                  result.kind === "ok"
+                    ? "text-[12px] font-medium text-arco-success-6 tabular-mono"
+                    : "text-[12px] font-medium text-arco-danger-6"
+                }
+              >
+                {resultText}
+              </span>
+            ) : null}
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={testing}
+              onClick={() => void runLatencyTest()}
+              data-testid="portal-endpoint-latency-test"
+            >
+              {testing ? tx("endpointTesting") : tx("endpointTestLatency")}
+            </Button>
+          </div>
         </div>
       </div>
     </Panel>
@@ -199,10 +201,10 @@ export function PortalGatewayEndpoints({
   return (
     <section data-testid="portal-gateway-endpoints" className="min-w-0 space-y-3">
       <div className="min-w-0">
-        <h2 className="break-words text-[16px] font-semibold text-primary [overflow-wrap:anywhere]">
+        <h2 className="break-words text-[16px] font-semibold text-arco-text-1 [overflow-wrap:anywhere]">
           {tx("endpointsTitle")}
         </h2>
-        <p className="mt-1 break-words text-[14px] text-secondary [overflow-wrap:anywhere]">
+        <p className="mt-1 break-words text-[14px] text-arco-text-2 [overflow-wrap:anywhere]">
           {tx("endpointsSubtitle")}
         </p>
       </div>

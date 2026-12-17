@@ -4,12 +4,14 @@ import {
   Badge,
   Button,
   DataTable,
+  Drawer,
   Input,
-  Panel,
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
+import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
+import { useOnboardingText } from "@/i18n/onboarding";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
@@ -28,6 +30,8 @@ export function PortalKeysSection({
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
+  const onboardingTx = useOnboardingText();
+  const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [modelsRaw, setModelsRaw] = useState("*");
   const [budgetInput, setBudgetInput] = useState("");
@@ -81,6 +85,7 @@ export function PortalKeysSection({
         },
       });
       setMintedSecret(res.secret);
+      setCreateOpen(false);
       setName("");
       setBudgetInput("");
       setRpmInput("");
@@ -136,21 +141,21 @@ export function PortalKeysSection({
       header: t("portal.colName"),
       sortable: true,
       sortValue: (r) => r.name || t("portal.untitled"),
-      cell: (r) => <span className="font-medium text-primary">{r.name || t("portal.untitled")}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.name || t("portal.untitled")}</span>,
     },
     {
       key: "prefix",
       header: t("portal.colKeyPrefix"),
       sortable: true,
       sortValue: (r) => r.key_prefix,
-      cell: (r) => <span className="text-secondary tabular-mono">{r.key_prefix}...</span>,
+      cell: (r) => <span className="text-arco-text-2 tabular-mono">{r.key_prefix}...</span>,
     },
     {
       key: "scopes",
       header: t("portal.keyModels"),
       sortable: true,
-      sortValue: (r) => r.allowed_models.join(", "),
-      cell: (r) => <span className="text-[12px] text-secondary tabular-mono">{r.allowed_models.join(", ")}</span>,
+      sortValue: (r) => r.allowed_models.join(","),
+      cell: (r) => <span className="text-[12px] text-arco-text-2 tabular-mono">{r.allowed_models.join(",")}</span>,
     },
     {
       key: "budget",
@@ -161,7 +166,7 @@ export function PortalKeysSection({
       cell: (r) => (
         <span className="whitespace-nowrap">
           <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
-          <span className="text-tertiary"> / </span>
+          <span className="text-arco-text-3"> / </span>
           {r.budget_micro !== null ? (
             <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
           ) : (
@@ -192,7 +197,7 @@ export function PortalKeysSection({
       hideable: false,
       cell: (r) => {
         if (r.status === "revoked") {
-          return <span className="text-[12px] text-tertiary">--</span>;
+          return <span className="text-[12px] text-arco-text-3">--</span>;
         }
         const displayName = r.name || t("portal.untitled");
         const toggleLabel = `${r.status === "active" ? tx("surface.keyPause") : tx("surface.keyResume")} ${displayName}`;
@@ -208,9 +213,9 @@ export function PortalKeysSection({
               data-testid="portal-key-toggle"
             >
               {r.status === "active" ? (
-                <Pause className="h-3.5 w-3.5 text-secondary" />
+                <Pause className="h-3.5 w-3.5 text-arco-text-2" />
               ) : (
-                <Play className="h-3.5 w-3.5 text-secondary" />
+                <Play className="h-3.5 w-3.5 text-arco-text-2" />
               )}
             </Button>
             <Button
@@ -220,7 +225,7 @@ export function PortalKeysSection({
               aria-label={`${t("common.edit")} ${displayName}`}
               data-testid="portal-edit-key-btn"
             >
-              <Pencil className="h-3.5 w-3.5 text-secondary" />
+              <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
             </Button>
             <Button
               size="icon"
@@ -228,7 +233,7 @@ export function PortalKeysSection({
               onClick={() => void handleRevoke(r.id)}
               aria-label={`${t("portal.revoke")} ${displayName}`}
             >
-              <Trash2 className="h-3.5 w-3.5 text-danger" />
+              <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
             </Button>
           </div>
         );
@@ -239,66 +244,33 @@ export function PortalKeysSection({
   const activeCount = effectiveKeys.filter((k) => k.status === "active").length;
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.apiKeys")}</h1>
-        <Badge className="text-[12px]">
-          {activeCount} {t("portal.activeLabel")}
-        </Badge>
-      </header>
-
-      <Panel className="p-5">
-        <h2 className="text-[16px] font-semibold text-primary">{t("portal.createKeyTitle")}</h2>
-        <form onSubmit={handleCreate} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
-          <Input
-            id="portal-key-name"
-            label={t("portal.keyName")}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="prod-gateway"
-            required
-          />
-          <Input
-            id="portal-key-models"
-            label={t("portal.keyModels")}
-            value={modelsRaw}
-            onChange={(e) => setModelsRaw(e.target.value)}
-            placeholder={t("portal.keyModelsPlaceholder")}
-            className="tabular-mono"
-          />
-          <Input
-            id="portal-key-budget"
-            label={`${t("portal.keyBudgetCap")} (${currency || t("portal.credits")})`}
-            type="number"
-            step="0.01"
-            min="0"
-            value={budgetInput}
-            onChange={(e) => setBudgetInput(e.target.value)}
-            placeholder={t("portal.optionalCap")}
-            className="tabular-mono"
-          />
-          <Input
-            id="portal-key-rpm"
-            label={t("portal.keyRpmCap")}
-            type="number"
-            min="1"
-            value={rpmInput}
-            onChange={(e) => setRpmInput(e.target.value)}
-            placeholder={t("common.optional")}
-            className="tabular-mono"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-4">
-            {errorMsg ? <span className="text-[14px] text-danger">{errorMsg}</span> : <span />}
-            <Button type="submit" variant="primary" disabled={busy} data-testid="portal-create-key-btn">
+    <div className="space-y-4">
+      <PageHeader
+        title={t("portal.apiKeys")}
+        subtitle={onboardingTx("onboardingStep1Desc")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge className="text-[12px]">
+              <span className="tabular-mono">{activeCount}</span> {t("portal.activeLabel")}
+            </Badge>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                setErrorMsg("");
+                setCreateOpen(true);
+              }}
+              data-testid="portal-open-create-key"
+            >
               <Plus className="h-4 w-4" />
-              <span>{busy ? t("portal.creatingKey") : t("portal.createKeySubmit")}</span>
+              <span>{t("portal.createKey")}</span>
             </Button>
           </div>
-        </form>
-      </Panel>
+        }
+      />
 
       {tableError ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
+        <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
           {tableError}
         </div>
       ) : null}
@@ -311,6 +283,89 @@ export function PortalKeysSection({
         enableColumnToggle
         pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
       />
+
+      {createOpen && !mintedSecret ? (
+        <Drawer
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) {
+              setCreateOpen(false);
+              setErrorMsg("");
+            }
+          }}
+          title={t("portal.createKeyTitle")}
+          footer={
+            <>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setCreateOpen(false);
+                  setErrorMsg("");
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                form="portal-create-key-form"
+                variant="primary"
+                disabled={busy}
+                data-testid="portal-create-key-btn"
+              >
+                {busy ? t("portal.creatingKey") : t("portal.createKeySubmit")}
+              </Button>
+            </>
+          }
+        >
+          <form id="portal-create-key-form" onSubmit={handleCreate} className="space-y-4">
+            <Input
+              id="portal-key-name"
+              label={t("portal.keyName")}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="prod-gateway"
+              required
+            />
+            <Input
+              id="portal-key-models"
+              label={t("portal.keyModels")}
+              value={modelsRaw}
+              onChange={(e) => setModelsRaw(e.target.value)}
+              placeholder={t("portal.keyModelsPlaceholder")}
+              className="tabular-mono"
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                id="portal-key-budget"
+                label={`${t("portal.keyBudgetCap")} (${currency || t("portal.credits")})`}
+                type="number"
+                step="0.01"
+                min="0"
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(e.target.value)}
+                placeholder={t("portal.optionalCap")}
+                className="tabular-mono"
+              />
+              <Input
+                id="portal-key-rpm"
+                label={t("portal.keyRpmCap")}
+                type="number"
+                min="1"
+                value={rpmInput}
+                onChange={(e) => setRpmInput(e.target.value)}
+                placeholder={t("common.optional")}
+                className="tabular-mono"
+              />
+            </div>
+            {errorMsg ? (
+              <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+                {errorMsg}
+              </div>
+            ) : null}
+          </form>
+        </Drawer>
+      ) : null}
 
       {mintedSecret ? (
         <PortalMintedKeyDialog secret={mintedSecret} onClose={() => setMintedSecret(null)} />

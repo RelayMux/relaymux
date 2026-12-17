@@ -22,9 +22,14 @@ export function buildRequestLogColumns({
       header: ta("logsColTime"),
       sortable: true,
       sortValue: (r) => new Date(r.created_at).getTime(),
+      className: "whitespace-nowrap",
       cell: (r) => {
         const iso = new Date(r.created_at).toISOString();
-        return <span title={iso}>{new Date(r.created_at).toLocaleString()}</span>;
+        return (
+          <span className="font-mono tabular-nums text-arco-text-2" title={iso}>
+            {new Date(r.created_at).toLocaleString()}
+          </span>
+        );
       },
     },
     {
@@ -34,7 +39,7 @@ export function buildRequestLogColumns({
       sortable: true,
       sortValue: (r) => r.request_id,
       cell: (r) => (
-        <span className="font-medium text-primary" title={r.request_id}>
+        <span className="font-medium text-arco-text-1" title={r.request_id}>
           {r.request_id.slice(0, 14)}
         </span>
       ),
@@ -45,7 +50,11 @@ export function buildRequestLogColumns({
       mono: true,
       sortable: true,
       sortValue: (r) => r.model_id,
-      cell: (r) => r.model_id,
+      cell: (r) => (
+        <span className="block max-w-[220px] truncate" title={r.model_id}>
+          {r.model_id}
+        </span>
+      ),
     },
     {
       key: "user",
@@ -54,7 +63,7 @@ export function buildRequestLogColumns({
       sortable: true,
       sortValue: (r) => r.user_id,
       cell: (r) => (
-        <span className="text-secondary" title={r.user_id}>
+        <span className="text-arco-text-2" title={r.user_id}>
           {r.user_id.slice(0, 10)}
         </span>
       ),
@@ -66,7 +75,10 @@ export function buildRequestLogColumns({
       sortable: true,
       sortValue: (r) => r.provider_id || "",
       cell: (r) => (
-        <span className="text-secondary" title={r.provider_id || undefined}>
+        <span
+          className="block max-w-[180px] truncate text-arco-text-2"
+          title={r.provider_id || undefined}
+        >
           {r.provider_id || "--"}
         </span>
       ),
@@ -91,7 +103,11 @@ export function buildRequestLogColumns({
       align: "right",
       sortable: true,
       sortValue: (r) => r.input_tokens + r.output_tokens,
-      cell: (r) => `${formatCount(r.input_tokens)} / ${formatCount(r.output_tokens)}`,
+      cell: (r) => (
+        <span className="whitespace-nowrap">
+          {formatCount(r.input_tokens)} / {formatCount(r.output_tokens)}
+        </span>
+      ),
     },
     {
       key: "cacheRead",
@@ -153,7 +169,11 @@ export function buildRequestLogColumns({
       align: "right",
       sortable: true,
       sortValue: (r) => r.charge_micro,
-      cell: (r) => formatMicroAmount(r.charge_micro, currency),
+      cell: (r) => (
+        <span className="whitespace-nowrap font-medium text-arco-text-1">
+          {formatMicroAmount(r.charge_micro, currency)}
+        </span>
+      ),
     },
   ];
 }

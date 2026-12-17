@@ -1,6 +1,6 @@
 import { Globe, HelpCircle, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Panel } from "@/components/ui";
+import { Badge, Button, Panel, PanelHeader } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import {
   FAQItemDrawer,
@@ -172,8 +172,8 @@ export function ConsoleResourcesPanel() {
     <div className="space-y-4" data-testid="console-resources-panel">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold text-primary">{tr("resourcesTitle")}</h2>
-          <p className="mt-1 text-[14px] leading-5 text-secondary">{tr("resourcesSubtitle")}</p>
+          <h2 className="text-[16px] font-semibold text-arco-text-1">{tr("resourcesTitle")}</h2>
+          <p className="mt-1 text-[14px] leading-5 text-arco-text-2">{tr("resourcesSubtitle")}</p>
         </div>
         <Button
           size="sm"
@@ -183,7 +183,7 @@ export function ConsoleResourcesPanel() {
           aria-label={ta("refresh")}
         >
           <RefreshCw
-            className={loading ? "rm-spin h-3.5 w-3.5" : "h-3.5 w-3.5"}
+            className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"}
             aria-hidden="true"
           />
           <span>{ta("refresh")}</span>
@@ -193,7 +193,7 @@ export function ConsoleResourcesPanel() {
       {loadErr ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[14px] text-arco-danger-6"
         >
           {loadErr}
         </div>
@@ -201,7 +201,7 @@ export function ConsoleResourcesPanel() {
       {msg ? (
         <div
           role="status"
-          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[14px] text-healthy"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-1.5 text-[14px] text-arco-success-6"
         >
           {msg}
         </div>
@@ -209,157 +209,165 @@ export function ConsoleResourcesPanel() {
       {err ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[14px] text-arco-danger-6"
         >
           {err}
         </div>
       ) : null}
 
-      <Panel className="p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <HelpCircle className="h-4 w-4 text-accent" aria-hidden="true" />
-              <h3 className="text-[15px] font-semibold text-primary">{tr("resourcesFaqTitle")}</h3>
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <HelpCircle className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+              <span>{tr("resourcesFaqTitle")}</span>
               <Badge tone="neutral">
                 {tr("resourcesFaqCount")
                   .replace("{count}", String(faqItems.length))
                   .replace("{max}", String(MAX_FAQ_ITEMS))}
               </Badge>
-            </div>
-            <p className="mt-1 text-[13px] leading-5 text-secondary">{tr("resourcesFaqDesc")}</p>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => openFaqEditor(null)}
-            disabled={locked || faqAtLimit}
-            data-testid="add-faq-item"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{tr("resourcesAddFaq")}</span>
-          </Button>
-        </div>
-        {faqItems.length === 0 ? (
-          <p className="mt-4 text-[14px] text-secondary">
-            {loading ? tr("resourcesLoading") : tr("resourcesFaqEmpty")}
-          </p>
-        ) : (
-          <ul
-            aria-label={tr("resourcesFaqTitle")}
-            className="mt-4 divide-y divide-hairline border-t border-hairline"
-          >
-            {faqItems.map((item, index) => (
-              <li key={`${index}-${item.question}`} className="flex items-start justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <div className="break-words text-[14px] font-medium text-primary">{item.question}</div>
-                  <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-secondary">
-                    {item.answer}
+            </span>
+          }
+          subtitle={tr("resourcesFaqDesc")}
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => openFaqEditor(null)}
+              disabled={locked || faqAtLimit}
+              data-testid="add-faq-item"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr("resourcesAddFaq")}</span>
+            </Button>
+          }
+        />
+        <div className="p-4 md:p-5">
+          {faqItems.length === 0 ? (
+            <p className="text-[14px] text-arco-text-2">
+              {loading ? tr("resourcesLoading") : tr("resourcesFaqEmpty")}
+            </p>
+          ) : (
+            <ul aria-label={tr("resourcesFaqTitle")} className="divide-y divide-arco-border-2">
+              {faqItems.map((item, index) => (
+                <li
+                  key={`${index}-${item.question}`}
+                  className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="break-words text-[14px] font-medium text-arco-text-1">{item.question}</div>
+                    <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-arco-text-2">
+                      {item.answer}
+                    </div>
                   </div>
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={locked}
-                    aria-label={tr("resourcesFaqEditAria").replace("{name}", item.question)}
-                    onClick={() => openFaqEditor(index)}
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={locked}
-                    aria-label={tr("resourcesFaqDeleteAria").replace("{name}", item.question)}
-                    onClick={() => void handleFaqDelete(index)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {faqAtLimit ? (
-          <p className="mt-3 text-[12px] text-tertiary">{tr("resourcesFaqLimitHint")}</p>
-        ) : null}
+                  <div className="flex shrink-0 gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={locked}
+                      aria-label={tr("resourcesFaqEditAria").replace("{name}", item.question)}
+                      onClick={() => openFaqEditor(index)}
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-arco-text-2" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={locked}
+                      aria-label={tr("resourcesFaqDeleteAria").replace("{name}", item.question)}
+                      onClick={() => void handleFaqDelete(index)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {faqAtLimit ? (
+            <p className="mt-3 text-[12px] text-arco-text-3">{tr("resourcesFaqLimitHint")}</p>
+          ) : null}
+        </div>
       </Panel>
 
-      <Panel className="p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <Globe className="h-4 w-4 text-accent" aria-hidden="true" />
-              <h3 className="text-[15px] font-semibold text-primary">{tr("resourcesEndpointTitle")}</h3>
+      <Panel>
+        <PanelHeader
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <Globe className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+              <span>{tr("resourcesEndpointTitle")}</span>
               <Badge tone="neutral">
                 {tr("resourcesEndpointCount")
                   .replace("{count}", String(endpoints.length))
                   .replace("{max}", String(MAX_GATEWAY_ENDPOINTS))}
               </Badge>
-            </div>
-            <p className="mt-1 text-[13px] leading-5 text-secondary">{tr("resourcesEndpointDesc")}</p>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => openEndpointEditor(null)}
-            disabled={locked || endpointAtLimit}
-            data-testid="add-gateway-endpoint"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{tr("resourcesAddEndpoint")}</span>
-          </Button>
-        </div>
-        {endpoints.length === 0 ? (
-          <p className="mt-4 text-[14px] text-secondary">
-            {loading ? tr("resourcesLoading") : tr("resourcesEndpointEmpty")}
-          </p>
-        ) : (
-          <ul
-            aria-label={tr("resourcesEndpointTitle")}
-            className="mt-4 divide-y divide-hairline border-t border-hairline"
-          >
-            {endpoints.map((endpoint, index) => (
-              <li key={`${index}-${endpoint.url}`} className="flex items-start justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <div className="break-words text-[14px] font-medium text-primary">
-                    {endpoint.name}
-                  </div>
-                  {endpoint.description ? (
-                    <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-secondary">
-                      {endpoint.description}
+            </span>
+          }
+          subtitle={tr("resourcesEndpointDesc")}
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => openEndpointEditor(null)}
+              disabled={locked || endpointAtLimit}
+              data-testid="add-gateway-endpoint"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr("resourcesAddEndpoint")}</span>
+            </Button>
+          }
+        />
+        <div className="p-4 md:p-5">
+          {endpoints.length === 0 ? (
+            <p className="text-[14px] text-arco-text-2">
+              {loading ? tr("resourcesLoading") : tr("resourcesEndpointEmpty")}
+            </p>
+          ) : (
+            <ul aria-label={tr("resourcesEndpointTitle")} className="divide-y divide-arco-border-2">
+              {endpoints.map((endpoint, index) => (
+                <li
+                  key={`${index}-${endpoint.url}`}
+                  className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="break-words text-[14px] font-medium text-arco-text-1">
+                      {endpoint.name}
                     </div>
-                  ) : null}
-                  <div className="mt-0.5 break-all text-[12px] text-tertiary">{endpoint.url}</div>
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={locked}
-                    aria-label={tr("resourcesEndpointEditAria").replace("{name}", endpoint.name)}
-                    onClick={() => openEndpointEditor(index)}
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={locked}
-                    aria-label={tr("resourcesEndpointDeleteAria").replace("{name}", endpoint.name)}
-                    onClick={() => void handleEndpointDelete(index)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {endpointAtLimit ? (
-          <p className="mt-3 text-[12px] text-tertiary">{tr("resourcesEndpointLimitHint")}</p>
-        ) : null}
+                    {endpoint.description ? (
+                      <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-arco-text-2">
+                        {endpoint.description}
+                      </div>
+                    ) : null}
+                    <div className="mt-0.5 break-all text-[12px] text-arco-text-3">{endpoint.url}</div>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={locked}
+                      aria-label={tr("resourcesEndpointEditAria").replace("{name}", endpoint.name)}
+                      onClick={() => openEndpointEditor(index)}
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-arco-text-2" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={locked}
+                      aria-label={tr("resourcesEndpointDeleteAria").replace("{name}", endpoint.name)}
+                      onClick={() => void handleEndpointDelete(index)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {endpointAtLimit ? (
+            <p className="mt-3 text-[12px] text-arco-text-3">{tr("resourcesEndpointLimitHint")}</p>
+          ) : null}
+        </div>
       </Panel>
 
       <FAQItemDrawer

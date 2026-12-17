@@ -195,9 +195,9 @@ export function UsageTimeFilter({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex flex-col gap-1.5">
-          <span id={presetsLabelId} className="text-[12px] font-medium text-secondary">
+      <div className="flex flex-col gap-3 rounded-arco-medium border border-arco-border-2 bg-arco-fill-1 px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+          <span id={presetsLabelId} className="shrink-0 text-[12px] font-medium text-arco-text-2">
             {u("usage.filterPresets")}
           </span>
           <div
@@ -226,8 +226,8 @@ export function UsageTimeFilter({
             })}
           </div>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <span id={bucketLabelId} className="text-[12px] font-medium text-secondary">
+        <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+          <span id={bucketLabelId} className="shrink-0 text-[12px] font-medium text-arco-text-2">
             {u("usage.filterBucket")}
           </span>
           <div
@@ -293,7 +293,7 @@ export function UsageTimeFilter({
             containerClassName="min-w-0"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1 lg:justify-end">
           <Button
             variant="primary"
             data-testid={`${prefix}-apply`}
@@ -315,13 +315,13 @@ export function UsageTimeFilter({
         <div
           role="alert"
           data-testid={`${prefix}-error`}
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
+          className="rounded-arco-medium border border-arco-danger-light-4 bg-arco-danger-light-1 px-3 py-2 text-[12px] leading-5 text-arco-danger-6"
         >
           {error}
         </div>
       ) : null}
 
-      <p className="text-[12px] text-tertiary">{u("usage.filterHint")}</p>
+      <p className="text-[12px] leading-5 text-arco-text-3">{u("usage.filterHint")}</p>
     </div>
   );
 }

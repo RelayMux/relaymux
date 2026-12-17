@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { Button, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminText } from "./i18n";
 import type { AdminAccessTier, AdminUserDetailResponse } from "./types";
@@ -65,75 +66,107 @@ export function UserTierSection({
   }
 
   return (
-    <Panel className="p-5">
-      <h3 className="text-[14px] font-semibold text-primary">{ta("tierOverrideTitle")}</h3>
+    <section className="space-y-3 border-t border-arco-border-2 pt-4">
+      <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("tierOverrideTitle")}</h3>
       {msg ? (
-        <div className="mt-2 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[12px] text-healthy">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-1.5 text-[12px] text-arco-success-6"
+        >
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="mt-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div
+          role="alert"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+        >
           {errMsg}
         </div>
       ) : null}
-      <div className="mt-2 space-y-1.5 text-[12px]">
-        <div className="text-secondary">
+      <div className="space-y-1.5 text-[12px]">
+        <div className="text-arco-text-2">
           {ta("explicitOverrideLabel")}{" "}
-          <span className="text-primary">
+          <span className="text-arco-text-1">
             {ov
               ? `${ovTierName} · RPM ${ov.rpm_limit_override ?? ta("tierDefaultWord")} · ${ta("tierFieldConc")} ${ov.max_concurrency_override ?? ta("tierDefaultWord")} · ${ta("tierFieldAsync")} ${ov.max_async_tasks_override ?? ta("tierDefaultWord")} · ${ta("bypassLabel")} ${ov.bypass_rate_limits ? ta("yesLabel") : ta("noLabel")}`
               : ta("noOverrideInherit")}
           </span>
         </div>
-        <div className="text-secondary">
+        <div className="text-arco-text-2">
           {ta("effectiveTierLabel")}{" "}
-          <span className="text-primary">
+          <span className="text-arco-text-1">
             {tierLabel} · {limits?.rpm_limit ?? detail.effective_tier?.rpm_limit ?? 0} RPM ·{" "}
             {limits?.max_concurrency ?? detail.effective_tier?.max_concurrency ?? 0} {ta("tierFieldConc")} ·{" "}
             {limits?.max_async_tasks ?? detail.effective_tier?.max_async_tasks ?? 0} {ta("tierFieldAsync")} · {ta("bypassLabel")}{" "}
             {limits?.bypass_rate_limits ? ta("yesLabel") : ta("noLabel")}
           </span>
         </div>
-        <div className="break-words text-[12px] text-tertiary tabular-mono">
+        <div className="break-words text-[12px] text-arco-text-3 tabular-mono">
           {ta("allowedModelsColon")}{" "}
           {(limits?.allowed_models ?? detail.effective_tier?.allowed_models ?? []).join(", ") || "*"}
         </div>
       </div>
-      <form onSubmit={handleSaveOverride} className="mt-3 grid grid-cols-2 gap-2 border-t border-hairline pt-3">
-        <div className="col-span-2 flex flex-col gap-1.5">
-          <label htmlFor="user-override-tier" className="text-[12px] font-medium text-secondary">
-            {ta("overrideTierLabel")}
-          </label>
-          <select
+      <form onSubmit={handleSaveOverride} className="grid grid-cols-1 gap-3 border-t border-arco-border-2 pt-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <Select
             id="user-override-tier"
+            label={ta("overrideTierLabel")}
             value={tierId}
-            onChange={(e) => setTierId(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+            onChange={setTierId}
           >
             {tiers.length === 0 && detail.effective_tier ? (
-              <option value={detail.effective_tier.id}>{detail.effective_tier.name}</option>
+              <SelectOption value={detail.effective_tier.id}>{detail.effective_tier.name}</SelectOption>
             ) : null}
             {tiers.map((t) => (
-              <option key={t.id} value={t.id}>
+              <SelectOption key={t.id} value={t.id}>
                 {t.name} ({t.slug})
-              </option>
+              </SelectOption>
             ))}
-          </select>
+          </Select>
         </div>
-        <Input label={ta("overrideRpm")} type="number" min="1" value={ovRpm} onChange={(e) => setOvRpm(e.target.value)} placeholder={ta("overridePlaceholder")} className="tabular-mono" />
-        <Input label={ta("overrideConcurrency")} type="number" min="1" value={ovConc} onChange={(e) => setOvConc(e.target.value)} placeholder={ta("overridePlaceholder")} className="tabular-mono" />
-        <Input label={ta("overrideAsync")} type="number" min="1" value={ovAsync} onChange={(e) => setOvAsync(e.target.value)} placeholder={ta("overridePlaceholder")} className="tabular-mono" />
-        <label className="flex items-end gap-2 pb-1.5 text-[14px] text-secondary">
-          <input type="checkbox" checked={ovBypass} onChange={(e) => setOvBypass(e.target.checked)} />
-          <span>bypass_rate_limits</span>
-        </label>
-        <div className="col-span-2 flex justify-end">
+        <Input
+          id="user-override-rpm"
+          label={ta("overrideRpm")}
+          type="number"
+          min="1"
+          value={ovRpm}
+          onChange={(e) => setOvRpm(e.target.value)}
+          placeholder={ta("overridePlaceholder")}
+          className="tabular-mono"
+        />
+        <Input
+          id="user-override-concurrency"
+          label={ta("overrideConcurrency")}
+          type="number"
+          min="1"
+          value={ovConc}
+          onChange={(e) => setOvConc(e.target.value)}
+          placeholder={ta("overridePlaceholder")}
+          className="tabular-mono"
+        />
+        <Input
+          id="user-override-async"
+          label={ta("overrideAsync")}
+          type="number"
+          min="1"
+          value={ovAsync}
+          onChange={(e) => setOvAsync(e.target.value)}
+          placeholder={ta("overridePlaceholder")}
+          className="tabular-mono"
+        />
+        <div className="flex items-end pb-1.5">
+          <Checkbox checked={ovBypass} onChange={(e) => setOvBypass(e.target.checked)}>
+            bypass_rate_limits
+          </Checkbox>
+        </div>
+        <div className="flex justify-end sm:col-span-2">
           <Button type="submit" size="sm" variant="primary" disabled={busy}>
             {ta("applyTierOverrideBtn")}
           </Button>
         </div>
       </form>
-    </Panel>
+    </section>
   );
 }

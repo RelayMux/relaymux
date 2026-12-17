@@ -1,6 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useI18n } from "@/i18n";
-import { Button } from "./button";
+import { Pagination as ArcoPagination } from "@arco-design/web-react";
 
 export function Pagination({
   page,
@@ -15,42 +13,22 @@ export function Pagination({
   onPageChange: (page: number) => void;
   summaryLabel?: string;
 }) {
-  const { t } = useI18n();
   const safePageSize = Math.max(1, pageSize);
-  const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+  const safeTotal = Math.max(0, total);
+  const totalPages = Math.max(1, Math.ceil(safeTotal / safePageSize));
   const current = Math.min(Math.max(1, page), totalPages);
-  const start = total === 0 ? 0 : (current - 1) * safePageSize + 1;
-  const end = Math.min(total, current * safePageSize);
-  const label = summaryLabel ?? `${start}-${end} / ${total}`;
+  const start = safeTotal === 0 ? 0 : (current - 1) * safePageSize + 1;
+  const end = Math.min(safeTotal, current * safePageSize);
+  const label = summaryLabel ?? `${start}-${end} / ${safeTotal}`;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2.5 text-[12px] text-secondary">
-      <span className="tabular-mono">{label}</span>
-      <div className="flex items-center gap-1.5">
-        <span className="tabular-mono text-tertiary">
-          {current} / {totalPages}
-        </span>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={current <= 1}
-          onClick={() => onPageChange(current - 1)}
-          aria-label={t("common.previousPage")}
-          data-testid="pagination-prev"
-        >
-          <ChevronLeft className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={current >= totalPages}
-          onClick={() => onPageChange(current + 1)}
-          aria-label={t("common.nextPage")}
-          data-testid="pagination-next"
-        >
-          <ChevronRight className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-    </div>
+    <ArcoPagination
+      current={current}
+      pageSize={safePageSize}
+      total={safeTotal}
+      showTotal={() => <span className="tabular-mono">{label}</span>}
+      onChange={(pageNumber) => onPageChange(pageNumber)}
+      className="w-full min-w-0 flex-wrap justify-between gap-2 px-4 py-3"
+    />
   );
 }

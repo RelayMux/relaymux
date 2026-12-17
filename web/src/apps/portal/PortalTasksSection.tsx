@@ -9,6 +9,8 @@ import {
   SkeletonBar,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
+import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -25,14 +27,7 @@ function statusTone(status: string): "healthy" | "danger" | "neutral" | "warning
   return "accent";
 }
 
-const STATUS_FILTERS = [
-  "all",
-  "queued",
-  "submitting",
-  "in_progress",
-  "completed",
-  "failed",
-  "cancelled",
+const STATUS_FILTERS = ["all", "queued", "submitting", "in_progress", "completed", "failed", "cancelled",
 ];
 
 export function PortalTasksSection() {
@@ -117,7 +112,7 @@ export function PortalTasksSection() {
       mono: true,
       sortable: true,
       sortValue: (r) => r.id.slice(0, 16),
-      cell: (r) => <span className="font-medium text-primary">{r.id.slice(0, 16)}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.id.slice(0, 16)}</span>,
     },
     {
       key: "model",
@@ -125,7 +120,7 @@ export function PortalTasksSection() {
       mono: true,
       sortable: true,
       sortValue: (r) => r.model,
-      cell: (r) => <span className="text-secondary">{r.model}</span>,
+      cell: (r) => <span className="text-arco-text-2">{r.model}</span>,
     },
     {
       key: "modality",
@@ -154,7 +149,7 @@ export function PortalTasksSection() {
       cell: (r) => {
         const ms = resolveTaskDurationMs(r);
         return (
-          <span className="whitespace-nowrap text-secondary tabular-mono" title={`${ms} ms`}>
+          <span className="whitespace-nowrap text-arco-text-2 tabular-mono" title={`${ms} ms`}>
             {formatDurationMs(ms)}
           </span>
         );
@@ -175,7 +170,7 @@ export function PortalTasksSection() {
       sortable: true,
       sortValue: (r) => new Date(r.created_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-secondary">
+        <span className="whitespace-nowrap text-arco-text-2">
           {new Date(r.created_at).toLocaleString()}
         </span>
       ),
@@ -198,42 +193,44 @@ export function PortalTasksSection() {
             {cancellingId === r.id ? t("portal.taskCancelling") : t("portal.taskCancel")}
           </Button>
         ) : (
-          <span className="text-[12px] text-tertiary">--</span>
+          <span className="text-[12px] text-arco-text-3">--</span>
         ),
     },
   ];
 
   return (
-    <div data-testid="portal-tasks-section" className="space-y-6">
-      <header className="min-w-0">
-        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.tasks")}</h1>
-      </header>
+    <div data-testid="portal-tasks-section" className="space-y-4">
+      <PageHeader
+        title={t("portal.tasks")}
+        actions={
+          <Button variant="secondary" loading={loading} onClick={() => void load()}>
+            {loading ? null : <RefreshCw className="h-3.5 w-3.5" />}
+            <span>{t("portal.refresh")}</span>
+          </Button>
+        }
+      />
 
       {errorMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
+        <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
           {errorMsg}
         </div>
       ) : null}
 
-      <Panel className="p-5">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <label htmlFor="portal-tasks-status" className="text-[12px] font-medium text-secondary">
-              {t("portal.tasksStatus")}
-            </label>
-            <select
-              id="portal-tasks-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="h-9 w-full min-w-0 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              {STATUS_FILTERS.map((value) => (
-                <option key={value} value={value}>
-                  {value === "all" ? t("portal.tasksAll") : statusLabel(value, tx)}
-                </option>
-              ))}
-            </select>
-          </div>
+      <Panel className="min-w-0">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Select
+            id="portal-tasks-status"
+            label={t("portal.tasksStatus")}
+            value={status}
+            onChange={(value) => setStatus(String(value))}
+            className="w-full min-w-0"
+          >
+            {STATUS_FILTERS.map((value) => (
+              <SelectOption key={value} value={value}>
+                {value === "all" ? t("portal.tasksAll") : statusLabel(value, tx)}
+              </SelectOption>
+            ))}
+          </Select>
           <Input
             id="portal-task-id"
             label={t("portal.taskId")}
@@ -265,17 +262,13 @@ export function PortalTasksSection() {
             data-testid="portal-task-to"
           />
         </div>
-        <div className="mt-4 flex justify-end">
-          <Button variant="secondary" onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>{t("portal.refresh")}</span>
-          </Button>
-        </div>
       </Panel>
 
-      <Panel className="p-5">
+      <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
         {loading && tasks.length === 0 ? (
-          <SkeletonBar className="h-32 w-full" />
+          <div className="p-4">
+            <SkeletonBar className="h-32 w-full" />
+          </div>
         ) : (
           <DataTable
             columns={columns}
@@ -290,7 +283,7 @@ export function PortalTasksSection() {
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
             toolbarRight={
-              <span className="text-[12px] text-tertiary">
+              <span className="text-[12px] text-arco-text-3">
                 <span className="tabular-mono">{tasks.length.toLocaleString()}</span> {t("portal.records")}
               </span>
             }

@@ -1,4 +1,4 @@
-import { Badge, Button, CodeBlock, Drawer, Panel } from "@/components/ui";
+import { Badge, Button, CodeBlock, Drawer, Panel, PanelHeader } from "@/components/ui";
 import { adminModalityLabel } from "./adminEnums";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText, type AdminMessageKey } from "./i18n";
@@ -26,9 +26,9 @@ function prettyJSON(raw: string | undefined, emptyLabel: string): string {
 
 function MetaRow({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-1.5 text-[14px] last:border-b-0">
-      <span className="shrink-0 text-secondary">{label}</span>
-      <span className={mono ? "min-w-0 truncate text-right text-primary tabular-mono" : "min-w-0 truncate text-right text-primary"}>
+    <div className="flex items-baseline justify-between gap-3 border-b border-arco-border-2 py-2 text-[14px] last:border-b-0">
+      <span className="shrink-0 text-arco-text-2">{label}</span>
+      <span className={mono ? "min-w-0 truncate text-right text-arco-text-1 tabular-mono" : "min-w-0 truncate text-right text-arco-text-1"}>
         {value || "--"}
       </span>
     </div>
@@ -70,40 +70,44 @@ export function TaskDetailDrawer({
       }
     >
       {task ? (
-        <div className="space-y-4">
-          <Panel className="p-5">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-[14px] font-semibold text-primary">{ta("taskMetadataTitle")}</span>
-              <Badge tone={task.status === "completed" ? "healthy" : task.status === "failed" ? "danger" : task.status === "cancelled" ? "neutral" : "accent"}>
-                {statusKey ? ta(statusKey) : task.status}
-              </Badge>
+        <div className="space-y-5">
+          <Panel>
+            <PanelHeader
+              title={ta("taskMetadataTitle")}
+              action={
+                <Badge tone={task.status === "completed" ? "healthy" : task.status === "failed" ? "danger" : task.status === "cancelled" ? "neutral" : "accent"}>
+                  {statusKey ? ta(statusKey) : task.status}
+                </Badge>
+              }
+            />
+            <div className="px-4 py-2 md:px-5">
+              <MetaRow label={ta("taskColId")} value={task.id} />
+              <MetaRow label={ta("logsColRequestId")} value={task.request_id} />
+              <MetaRow label={ta("logsUserId")} value={task.user_id} />
+              <MetaRow label={ta("logsModelId")} value={task.model_id} />
+              <MetaRow label={ta("pluginIdLabel")} value={task.plugin_id} />
+              <MetaRow label={ta("pluginModality")} value={adminModalityLabel(ta, task.modality)} mono={false} />
+              <MetaRow label={ta("taskProviderRoute")} value={`${task.provider_id || "--"} / ${task.route_id || "--"}`} />
+              <MetaRow label={ta("endpointLabel")} value={task.endpoint || "--"} />
+              <MetaRow label={ta("taskUpstreamId")} value={task.upstream_task_id || "--"} />
+              <MetaRow label={ta("taskPollAttempts")} value={String(task.poll_attempts)} />
+              <MetaRow label={tc("catalogTaskDuration")} value={`${task.duration_ms ?? 0}ms`} />
+              <MetaRow label={ta("createdAtLabel")} value={new Date(task.created_at).toLocaleString()} mono={false} />
+              <MetaRow label={ta("updatedAtLabel")} value={new Date(task.updated_at).toLocaleString()} mono={false} />
+              <MetaRow label={ta("completedAtLabel")} value={task.completed_at ? new Date(task.completed_at).toLocaleString() : "--"} mono={false} />
+              <MetaRow label={ta("logsErrorCode")} value={task.error_code || "--"} />
+              <MetaRow label={ta("taskErrorMessage")} value={task.error_message || "--"} mono={false} />
             </div>
-            <MetaRow label={ta("taskColId")} value={task.id} />
-            <MetaRow label={ta("logsColRequestId")} value={task.request_id} />
-            <MetaRow label={ta("logsUserId")} value={task.user_id} />
-            <MetaRow label={ta("logsModelId")} value={task.model_id} />
-            <MetaRow label={ta("pluginIdLabel")} value={task.plugin_id} />
-            <MetaRow label={ta("pluginModality")} value={adminModalityLabel(ta, task.modality)} mono={false} />
-            <MetaRow label={ta("taskProviderRoute")} value={`${task.provider_id || "--"} / ${task.route_id || "--"}`} />
-            <MetaRow label={ta("endpointLabel")} value={task.endpoint || "--"} />
-            <MetaRow label={ta("taskUpstreamId")} value={task.upstream_task_id || "--"} />
-            <MetaRow label={ta("taskPollAttempts")} value={String(task.poll_attempts)} />
-            <MetaRow label={tc("catalogTaskDuration")} value={`${task.duration_ms ?? 0}ms`} />
-            <MetaRow label={ta("createdAtLabel")} value={new Date(task.created_at).toLocaleString()} mono={false} />
-            <MetaRow label={ta("updatedAtLabel")} value={new Date(task.updated_at).toLocaleString()} mono={false} />
-            <MetaRow label={ta("completedAtLabel")} value={task.completed_at ? new Date(task.completed_at).toLocaleString() : "--"} mono={false} />
-            <MetaRow label={ta("logsErrorCode")} value={task.error_code || "--"} />
-            <MetaRow label={ta("taskErrorMessage")} value={task.error_message || "--"} mono={false} />
           </Panel>
 
-          <div>
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">{ta("taskRequestJson")}</h3>
+          <section>
+            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">{ta("taskRequestJson")}</h3>
             <CodeBlock code={prettyJSON(task.request_json, ta("taskEmptyJson"))} copyLabel={ta("copyJsonLabel")} copiedLabel={ta("copiedLabel")} />
-          </div>
-          <div>
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">{ta("taskResultJson")}</h3>
+          </section>
+          <section>
+            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">{ta("taskResultJson")}</h3>
             <CodeBlock code={prettyJSON(task.result_json, ta("taskEmptyJson"))} copyLabel={ta("copyJsonLabel")} copiedLabel={ta("copiedLabel")} />
-          </div>
+          </section>
         </div>
       ) : null}
     </Drawer>

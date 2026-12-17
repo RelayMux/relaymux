@@ -53,8 +53,8 @@ export function PortalSubscriptionHistory({
       sortValue: (r) => r.plan_name || r.plan_id,
       cell: (r) => (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-primary">{r.plan_name || r.plan_id}</span>
-          <span className="text-[12px] text-tertiary">
+          <span className="font-medium text-arco-text-1">{r.plan_name || r.plan_id}</span>
+          <span className="text-[12px] text-arco-text-3">
             {tx("surface.planDays").replace("{days}", String(r.duration_days))} ·{" "}
             <span className="tabular-mono">{formatMicroAmount(r.price_micro, currency)}</span>
           </span>
@@ -80,8 +80,7 @@ export function PortalSubscriptionHistory({
       sortValue: (r) => r.quota_5h_micro ?? -1,
       align: "right",
       cell: (r) =>
-        `${r.quota_5h_micro ? formatMicroAmount(r.quota_5h_micro, currency) : "--"} / ${
-          r.quota_7d_micro ? formatMicroAmount(r.quota_7d_micro, currency) : "--"
+        `${r.quota_5h_micro ? formatMicroAmount(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? formatMicroAmount(r.quota_7d_micro, currency) : "--"
         }`,
     },
     {
@@ -90,7 +89,7 @@ export function PortalSubscriptionHistory({
       sortable: true,
       sortValue: (r) => new Date(r.starts_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-secondary">
+        <span className="whitespace-nowrap text-arco-text-2">
           {new Date(r.starts_at).toLocaleDateString()}
         </span>
       ),
@@ -101,7 +100,7 @@ export function PortalSubscriptionHistory({
       sortable: true,
       sortValue: (r) => new Date(r.expires_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-secondary">
+        <span className="whitespace-nowrap text-arco-text-2">
           {new Date(r.expires_at).toLocaleDateString()}
         </span>
       ),
@@ -121,35 +120,35 @@ export function PortalSubscriptionHistory({
   ];
 
   return (
-    <Panel>
+    <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
       <PanelHeader
-        title={<h2 className="text-[16px] font-semibold text-primary">{t("portal.billingSubsTitle")}</h2>}
+        title={t("portal.billingSubsTitle")}
         action={
-          <span className="text-[12px] text-tertiary">
+          <span className="text-[12px] text-arco-text-3">
             <span className="tabular-mono">{items.length.toLocaleString()}</span> {t("portal.records")}
           </span>
         }
       />
-      <div className="p-5">
-        {errorMsg ? (
-          <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
-            {errorMsg === "load_failed" ? t("portal.loadingFailed") : errorMsg}
-          </div>
-        ) : null}
-        {loading && items.length === 0 ? (
+      {errorMsg ? (
+        <div role="alert" className="m-4 rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+          {errorMsg === "load_failed" ? t("portal.loadingFailed") : errorMsg}
+        </div>
+      ) : null}
+      {loading && items.length === 0 ? (
+        <div className="p-4">
           <SkeletonBar className="h-28 w-full" />
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={items}
-            rowKey={(r) => r.id}
-            emptyMessage={t("portal.billingSubsEmpty")}
-            framed={false}
-            enableColumnToggle
-            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
-          />
-        )}
-      </div>
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          rows={items}
+          rowKey={(r) => r.id}
+          emptyMessage={t("portal.billingSubsEmpty")}
+          framed={false}
+          enableColumnToggle
+          pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+        />
+      )}
     </Panel>
   );
 }

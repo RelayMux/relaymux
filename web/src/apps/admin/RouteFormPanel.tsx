@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
@@ -124,8 +125,14 @@ export function RouteFormPanel({
     setBuilderMsg(ta("routeBuilderApplied"));
   }
 
+  const routeCanSubmit = Boolean(editing) || providers.some((p) => p.id === providerId);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!routeCanSubmit) {
+      setErrMsg(providers.length === 0 ? ta("providersEmpty") : "");
+      return;
+    }
     if (busyRef.current) return;
     setErrMsg("");
     busyRef.current = true;
@@ -191,32 +198,44 @@ export function RouteFormPanel({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             {ta("cancel")}
           </Button>
-          <Button type="submit" form="route-form" variant="primary" loading={busy} disabled={busy}>
+          <Button
+            type="submit"
+            form="route-form"
+            variant="primary"
+            loading={busy}
+            disabled={busy || !routeCanSubmit}
+          >
             {editing ? ta("routeUpdateBtn") : ta("routePublishBtn")}
           </Button>
         </>
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
       <form id="route-form" onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {!editing ? (
-          <div className="flex flex-col gap-1.5 sm:col-span-2">
-            <label htmlFor="route-provider" className="text-[12px] font-medium text-secondary">{ta("providerLabel")}</label>
-            <select
+          <div className="sm:col-span-2">
+            <Select
               id="route-provider"
+              label={ta("providerLabel")}
               value={providerId}
-              onChange={(e) => setProviderId(e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+              onChange={setProviderId}
+              placeholder={ta("providerLabel")}
+              aria-invalid={!routeCanSubmit ? true : undefined}
               required
             >
               {providers.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
+                <SelectOption key={p.id} value={p.id}>
+                  {p.name}
+                </SelectOption>
               ))}
-            </select>
+            </Select>
+            {!editing && providers.length === 0 ? (
+              <p className="mt-1 text-[12px] text-arco-warning-6">{ta("providersEmpty")}</p>
+            ) : null}
           </div>
         ) : null}
         <Input
@@ -267,48 +286,40 @@ export function RouteFormPanel({
           placeholder="{}"
           className="tabular-mono"
         />
-        <div className="flex flex-wrap items-center gap-4 text-[14px] text-secondary sm:col-span-2">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)} />
-            <span>{tc("catalogRouteAllowLossy")}</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>{ta("enabledLabel")}</span>
-          </label>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-arco-border-2 pt-3 sm:col-span-2">
+          <Checkbox checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)}>
+            {tc("catalogRouteAllowLossy")}
+          </Checkbox>
+          <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
+            {ta("enabledLabel")}
+          </Checkbox>
         </div>
 
-        <div className="rounded-control border border-hairline bg-canvas p-4 sm:col-span-2">
+        <div className="rounded-arco-medium bg-arco-fill-1 p-4 sm:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[14px] font-medium text-primary">{ta("routeBuilderTitle")}</span>
-            <span className="text-[12px] text-tertiary">{ta("routeBuilderHint")}</span>
+            <span className="text-[14px] font-medium text-arco-text-1">{ta("routeBuilderTitle")}</span>
+            <span className="text-[12px] text-arco-text-3">{ta("routeBuilderHint")}</span>
           </div>
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="cost-builder-mode" className="text-[12px] font-medium text-secondary">{ta("routeBuilderMode")}</label>
-              <select
-                id="cost-builder-mode"
-                value={builderMode}
-                onChange={(e) => setBuilderMode(e.target.value as CostBuilderMode)}
-                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-              >
-                <option value="token">{ta("routeModeToken")}</option>
-                <option value="fixed">{ta("routeModeFixed")}</option>
-                <option value="monthly">{ta("routeModeMonthly")}</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="cost-builder-currency" className="text-[12px] font-medium text-secondary">{ta("currencyLabel")}</label>
-              <select
-                id="cost-builder-currency"
-                value={builderCurrency}
-                onChange={(e) => setBuilderCurrency(e.target.value as "CNY" | "USD")}
-                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-              >
-                <option value="CNY">CNY</option>
-                <option value="USD">USD</option>
-              </select>
-            </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Select
+              id="cost-builder-mode"
+              label={ta("routeBuilderMode")}
+              value={builderMode}
+              onChange={(value) => setBuilderMode(value as CostBuilderMode)}
+            >
+              <SelectOption value="token">{ta("routeModeToken")}</SelectOption>
+              <SelectOption value="fixed">{ta("routeModeFixed")}</SelectOption>
+              <SelectOption value="monthly">{ta("routeModeMonthly")}</SelectOption>
+            </Select>
+            <Select
+              id="cost-builder-currency"
+              label={ta("currencyLabel")}
+              value={builderCurrency}
+              onChange={(value) => setBuilderCurrency(value as "CNY" | "USD")}
+            >
+              <SelectOption value="CNY">CNY</SelectOption>
+              <SelectOption value="USD">USD</SelectOption>
+            </Select>
             {builderMode === "token" ? (
               <>
                 <Input
@@ -343,23 +354,23 @@ export function RouteFormPanel({
                 className="tabular-mono"
               />
             )}
-            <div className="flex items-end">
-              <Button type="button" size="sm" variant="secondary" data-testid="apply-cost-builder-btn" onClick={applyBuilder}>
-                {ta("routeBuilderApply")}
-              </Button>
-            </div>
           </div>
-          {builderMsg ? <div className="mt-2 text-[12px] text-healthy">{builderMsg}</div> : null}
+          <div className="mt-3 flex justify-end">
+            <Button type="button" size="sm" variant="secondary" data-testid="apply-cost-builder-btn" onClick={applyBuilder}>
+              {ta("routeBuilderApply")}
+            </Button>
+          </div>
+          {builderMsg ? <div className="mt-2 text-[12px] text-arco-success-6">{builderMsg}</div> : null}
         </div>
 
-        <div className="flex flex-col gap-1.5 sm:col-span-2">
-          <label htmlFor="route-cost-spec" className="text-[12px] font-medium text-secondary">{ta("routeCostSpecLabel")}</label>
-          <textarea
+        <div className="sm:col-span-2">
+          <TextArea
             id="route-cost-spec"
-            rows={3}
+            label={ta("routeCostSpecLabel")}
+            rows={4}
             value={costSpec}
             onChange={(e) => setCostSpec(e.target.value)}
-            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary tabular-mono"
+            className="tabular-mono"
             required
           />
         </div>

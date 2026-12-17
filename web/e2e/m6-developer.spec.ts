@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseSelectOption } from "./arco";
 import {
   ADMIN_EMAIL,
   ADMIN_PASS,
@@ -266,16 +267,23 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await firstQuestion.scrollIntoViewIfNeeded();
       await firstQuestion.click();
       await expect(firstQuestion).toHaveAttribute("aria-expanded", "true");
-      await expect(docsFaq.locator('[role="region"][data-state="open"]')).toContainText(
-        faqItems[0].answer,
-      );
+      const firstFaqItem = docsFaq
+        .locator(".arco-collapse-item")
+        .filter({ hasText: faqItems[0].question });
+      const firstFaqRegion = firstFaqItem.getByRole("region");
+      await expect(firstFaqRegion).toContainText(faqItems[0].answer);
+      await expect(firstFaqRegion).toHaveClass(/arco-collapse-item-content-expanded/);
       const secondQuestion = docsFaq.getByRole("button", { name: faqItems[1].question });
       await secondQuestion.click();
       await expect(firstQuestion).toHaveAttribute("aria-expanded", "false");
       await expect(secondQuestion).toHaveAttribute("aria-expanded", "true");
-      await expect(docsFaq.locator('[role="region"][data-state="open"]')).toContainText(
-        faqItems[1].answer,
-      );
+      await expect(firstFaqRegion).not.toHaveClass(/arco-collapse-item-content-expanded/);
+      const secondFaqItem = docsFaq
+        .locator(".arco-collapse-item")
+        .filter({ hasText: faqItems[1].question });
+      const secondFaqRegion = secondFaqItem.getByRole("region");
+      await expect(secondFaqRegion).toContainText(faqItems[1].answer);
+      await expect(secondFaqRegion).toHaveClass(/arco-collapse-item-content-expanded/);
       await assertNoHorizontalOverflow(page);
 
       await page.goto("/docs/quickstart?theme=light", { waitUntil: "networkidle" });
@@ -412,7 +420,9 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       const progress = page.getByTestId("portal-onboarding-progress");
       await expect(progress).toContainText("0 of 3 completed");
       const onboardingModel = page.getByTestId("portal-onboarding-model-select");
-      await onboardingModel.selectOption(FAKE_MODEL_IDS.llm);
+      await expect(onboardingModel).toHaveAttribute("role", "combobox");
+      await chooseSelectOption(page, onboardingModel, FAKE_MODEL_IDS.llm);
+      await expect(onboardingModel).toContainText(FAKE_MODEL_IDS.llm);
       await expect(progress).toContainText("1 of 3 completed");
       await expect(onboarding).toContainText("Selected model:");
       await expect(onboarding).toContainText(FAKE_MODEL_IDS.llm);
@@ -442,7 +452,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       );
       await expect(page.locator("#portal-onboarding-steps")).toHaveCount(0);
       await page.getByTestId("portal-onboarding-toggle").click();
-      await expect(page.getByTestId("portal-onboarding-model-select")).toHaveValue(
+      await expect(page.getByTestId("portal-onboarding-model-select")).toContainText(
         FAKE_MODEL_IDS.llm,
       );
 
@@ -452,9 +462,12 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await portalFaqTrigger.scrollIntoViewIfNeeded();
       await portalFaqTrigger.click();
       await expect(portalFaqTrigger).toHaveAttribute("aria-expanded", "true");
-      await expect(portalFaq.locator('[role="region"][data-state="open"]')).toContainText(
-        faqItems[0].answer,
-      );
+      const portalFaqRegion = portalFaq
+        .locator(".arco-collapse-item")
+        .filter({ hasText: faqItems[0].question })
+        .getByRole("region");
+      await expect(portalFaqRegion).toContainText(faqItems[0].answer);
+      await expect(portalFaqRegion).toHaveClass(/arco-collapse-item-content-expanded/);
 
       const endpointCards = page.getByTestId("portal-gateway-endpoints");
       await expect(endpointCards).toBeVisible();
@@ -585,7 +598,9 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       const playground = page.getByTestId("portal-playground");
       await expect(playground).toBeVisible();
       await expect(page.getByTestId("playground-memory-note")).toContainText("Memory-only key");
-      await expect(page.getByTestId("playground-chat-model")).toHaveValue(FAKE_MODEL_IDS.llm);
+      const playgroundModel = page.getByTestId("playground-chat-model");
+      await expect(playgroundModel).toHaveAttribute("role", "combobox");
+      await expect(playgroundModel).toContainText(FAKE_MODEL_IDS.llm);
 
       const memoryKey = `sk-rm-${runId}-memory-only`;
       await page.getByTestId("playground-api-key").fill(memoryKey);

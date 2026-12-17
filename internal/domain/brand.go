@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	DefaultBrandHost   = "default"
-	DefaultAccentDark  = "#4C86C6"
-	DefaultAccentLight = "#2E64A4"
+	DefaultBrandHost = "default"
+	// Stock Arco Design primary accents (--arcoblue-6) for dark and light themes.
+	DefaultAccentDark  = "#3C7EFF"
+	DefaultAccentLight = "#165DFF"
 )
 
 // ThemeMode defines the supported UI color schemes.
@@ -113,8 +114,16 @@ func (b BrandConfig) Normalized() BrandConfig {
 	if out.Description == "" {
 		out.Description = DefaultBrand().Description
 	}
-	out.AccentDark = SanitizeHexColor(out.AccentDark, DefaultAccentDark)
-	out.AccentLight = SanitizeHexColor(out.AccentLight, DefaultAccentLight)
+	// The fallback host always uses Arco's stock primary palette so historical
+	// seeded default-row accents cannot leak into unconfigured hosts or SSR.
+	// Explicitly configured named hosts keep their sanitized custom accents.
+	if out.Host == DefaultBrandHost {
+		out.AccentDark = DefaultAccentDark
+		out.AccentLight = DefaultAccentLight
+	} else {
+		out.AccentDark = SanitizeHexColor(out.AccentDark, DefaultAccentDark)
+		out.AccentLight = SanitizeHexColor(out.AccentLight, DefaultAccentLight)
+	}
 	out.FaviconURL = SanitizeFaviconURL(out.FaviconURL)
 	if out.DefaultTheme != ThemeLight && out.DefaultTheme != ThemeDark {
 		out.DefaultTheme = ThemeDark

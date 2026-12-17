@@ -13,12 +13,12 @@ import {
   TabsTrigger,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { BillingPlanDrawer } from "./BillingPlanDrawer";
 import { BillingRedeemPanel } from "./BillingRedeemPanel";
 import { BillingSubsOrdersPanel } from "./BillingSubsOrdersPanel";
-import { CommerceSelect } from "./CommerceSelect";
 import { useCommerceText } from "./commerceI18n";
 import type { AdminPlan, AdminUser } from "./types";
 
@@ -137,8 +137,8 @@ export function BillingOpsView() {
       sortable: true,
       sortValue: (r) => r.name,
       cell: (r) => (
-        <span className="font-medium text-primary">
-          {r.name} <span className="text-tertiary tabular-mono">v{r.revision}</span>
+        <span className="font-medium text-arco-text-1">
+          {r.name} <span className="text-arco-text-3 tabular-mono">v{r.revision}</span>
         </span>
       ),
     },
@@ -183,20 +183,20 @@ export function BillingOpsView() {
           aria-label={ta("ariaEditPlan").replace("{name}", r.name)}
           onClick={() => openEditPlan(r)}
         >
-          <Pencil className="h-3.5 w-3.5 text-secondary" />
+          <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
         </Button>
       ),
     },
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="billing" />
       {msg ? (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
         >
           {msg}
         </div>
@@ -204,7 +204,7 @@ export function BillingOpsView() {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
@@ -245,7 +245,7 @@ export function BillingOpsView() {
                 </>
               }
             />
-            <div className="overflow-x-auto p-4 md:p-5">
+            <div className="p-4 md:p-5">
               <DataTable
                 columns={planCols}
                 rows={plans}
@@ -305,38 +305,38 @@ export function BillingOpsView() {
         {grantErr ? (
           <div
             role="alert"
-            className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+            className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
           >
             {grantErr}
           </div>
         ) : null}
         <form id="grant-plan-form" onSubmit={handleGrantSub} className="space-y-4">
-          <CommerceSelect
+          <Select
             id="grant-user-select"
             label={ta("userLabel")}
             value={grantUserId}
-            onChange={(e) => setGrantUserId(e.target.value)}
+            onChange={setGrantUserId}
             disabled={granting}
           >
             {users.map((u) => (
-              <option key={u.id} value={u.id}>
+              <SelectOption key={u.id} value={u.id}>
                 {u.email}
-              </option>
+              </SelectOption>
             ))}
-          </CommerceSelect>
-          <CommerceSelect
+          </Select>
+          <Select
             id="grant-plan-select"
             label={ta("planLabel")}
             value={grantPlanId}
-            onChange={(e) => setGrantPlanId(e.target.value)}
+            onChange={setGrantPlanId}
             disabled={granting}
           >
             {plans.map((p) => (
-              <option key={p.id} value={p.id}>
+              <SelectOption key={p.id} value={p.id}>
                 {p.name} (v{p.revision})
-              </option>
+              </SelectOption>
             ))}
-          </CommerceSelect>
+          </Select>
         </form>
       </Modal>
     </div>

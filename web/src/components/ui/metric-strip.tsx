@@ -1,3 +1,4 @@
+import { Card, Statistic, Typography } from "@arco-design/web-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
@@ -8,13 +9,18 @@ export interface MetricItem {
   tone?: "default" | "accent" | "healthy" | "warning" | "danger";
 }
 
-const VALUE_TONE = {
-  default: "text-primary",
-  accent: "text-accent",
-  healthy: "text-healthy",
-  warning: "text-warning",
-  danger: "text-danger",
+const VALUE_TONE: Record<
+  NonNullable<MetricItem["tone"]>,
+  "primary" | "success" | "warning" | "error" | undefined
+> = {
+  default: undefined,
+  accent: "primary",
+  healthy: "success",
+  warning: "warning",
+  danger: "error",
 };
+
+const GRID_CLASS = "grid grid-cols-2 sm:grid-cols-4 md:flex";
 
 export function MetricStrip({
   items,
@@ -27,43 +33,35 @@ export function MetricStrip({
   framed?: boolean;
   className?: string;
 }) {
-  return (
-    <div
-      className={cn(
-        "grid grid-cols-2 overflow-hidden sm:grid-cols-4 md:flex",
-        framed
-          ? "divide-y divide-hairline rounded-panel border border-hairline bg-panel shadow-panel md:divide-x md:divide-y-0"
-          : undefined,
-        className,
-      )}
-    >
-      {items.map((item) => (
-        <div
-          key={item.label}
-          className={cn(
-            "min-w-0 flex-1",
-            compact ? "px-4 py-3" : "px-5 py-4",
-          )}
-        >
-          <div className="truncate text-[12px] font-medium text-secondary">
-            {item.label}
-          </div>
-          <div
-            className={cn(
-              "mt-1 truncate tabular-mono font-medium",
-              compact ? "text-[14px]" : "text-[20px] tracking-[-0.02em]",
-              VALUE_TONE[item.tone ?? "default"],
-            )}
-          >
-            {item.value}
-          </div>
-          {item.meta ? (
-            <div className="mt-0.5 truncate text-[12px] text-tertiary">
-              {item.meta}
-            </div>
-          ) : null}
-        </div>
-      ))}
-    </div>
-  );
+  const gridClass = cn(GRID_CLASS, compact ? "gap-3" : "gap-4");
+  const cells = items.map((item) => {
+    const tone = VALUE_TONE[item.tone ?? "default"];
+    return (
+      <div key={item.label} className="min-w-0 md:flex-1">
+        <Statistic
+          className="w-full min-w-0 tabular-nums"
+          title={item.label}
+          value={0}
+          renderFormat={() =>
+            tone ? (
+              <Typography.Text type={tone}>{item.value}</Typography.Text>
+            ) : (
+              item.value
+            )
+          }
+          extra={item.meta}
+        />
+      </div>
+    );
+  });
+
+  if (framed) {
+    return (
+      <Card className={cn("overflow-hidden", className)}>
+        <div className={gridClass}>{cells}</div>
+      </Card>
+    );
+  }
+
+  return <div className={cn(gridClass, "p-4", className)}>{cells}</div>;
 }

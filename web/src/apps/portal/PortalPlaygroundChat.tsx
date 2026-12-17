@@ -1,6 +1,7 @@
 import { Send, Square, Trash2 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Badge, Button, Input } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n";
 import { useChatText } from "@/i18n/chat";
 import { ChatHistory, type ChatMessage, type ChatStreamStats } from "./ChatHistory";
@@ -305,29 +306,26 @@ export function PortalPlaygroundChat({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="playground-chat-model" className="text-[12px] font-medium text-secondary">
-            {t("portal.playgroundModel")}
-          </label>
-          <select
-            id="playground-chat-model"
-            data-testid="playground-chat-model"
-            value={effectiveModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            disabled={models.length === 0 || streaming}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary disabled:opacity-50"
-          >
-            {models.length === 0 ? (
-              <option value="">{t("portal.playgroundNoModels")}</option>
-            ) : (
-              models.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.id}
-                </option>
-              ))
-            )}
-          </select>
-        </div>
+        <Select
+          id="playground-chat-model"
+          data-testid="playground-chat-model"
+          label={t("portal.playgroundModel")}
+          value={effectiveModel}
+          onChange={(value) => setSelectedModel(String(value))}
+          disabled={models.length === 0 || streaming}
+          placeholder={t("portal.playgroundNoModels")}
+          className="w-full md:max-w-md"
+        >
+          {models.length === 0 ? (
+            <SelectOption value="">{t("portal.playgroundNoModels")}</SelectOption>
+          ) : (
+            models.map((model) => (
+              <SelectOption key={model.id} value={model.id}>
+                {model.id}
+              </SelectOption>
+            ))
+          )}
+        </Select>
 
         <PortalPlaygroundControls
           systemPrompt={systemPrompt}
@@ -385,7 +383,7 @@ export function PortalPlaygroundChat({
       {errorMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger"
+          className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
         >
           {errorMsg}
         </div>

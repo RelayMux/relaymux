@@ -13,7 +13,7 @@ import {
 
 function SuccessRateBadge({ bps }: { bps: number | null | undefined }) {
   if (typeof bps !== "number" || !Number.isFinite(bps)) {
-    return <span className="text-[12px] text-secondary tabular-mono">--</span>;
+    return <span className="text-[12px] text-arco-text-2 tabular-mono">--</span>;
   }
   return (
     <Badge tone={successToneFromBps(bps)} className="text-[12px] tabular-mono">
@@ -58,7 +58,7 @@ export function MarketHealthCell({
   const mtx = useMarketText();
   if (!hasMetricSamples(metric)) {
     return (
-      <span className="whitespace-nowrap text-[12px] text-secondary">
+      <span className="whitespace-nowrap text-[12px] text-arco-text-2">
         {mtx("market.noSamplesShort")}
       </span>
     );
@@ -67,7 +67,7 @@ export function MarketHealthCell({
     <div className="flex items-center justify-end gap-2.5">
       <div className="flex flex-col items-end gap-0.5 whitespace-nowrap">
         <SuccessRateBadge bps={metric?.success_rate_bps} />
-        <span className="text-[12px] text-secondary tabular-mono">
+        <span className="text-[12px] text-arco-text-2 tabular-mono">
           {formatDurationMs(metric?.avg_latency_ms)} ·{" "}
           {formatTpsText(metric?.avg_tps, mtx("market.tpsUnit"))}
         </span>
@@ -86,26 +86,26 @@ export function MarketHealthCard({
 }) {
   const mtx = useMarketText();
   if (!hasMetricSamples(metric)) {
-    return <div className="text-[12px] text-secondary">{mtx("market.noSamples24h")}</div>;
+    return <div className="text-[12px] text-arco-text-2">{mtx("market.noSamples24h")}</div>;
   }
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-2">
         <div className="min-w-0">
-          <div className="text-[12px] text-tertiary">{mtx("market.successRate")}</div>
+          <div className="text-[12px] text-arco-text-3">{mtx("market.successRate")}</div>
           <div className="mt-1">
             <SuccessRateBadge bps={metric?.success_rate_bps} />
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[12px] text-tertiary">{mtx("market.avgLatency")}</div>
-          <div className="mt-1 whitespace-nowrap text-[14px] text-primary tabular-mono">
+          <div className="text-[12px] text-arco-text-3">{mtx("market.avgLatency")}</div>
+          <div className="mt-1 whitespace-nowrap text-[14px] text-arco-text-1 tabular-mono">
             {formatDurationMs(metric?.avg_latency_ms)}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[12px] text-tertiary">{mtx("market.avgThroughput")}</div>
-          <div className="mt-1 whitespace-nowrap text-[14px] text-primary tabular-mono">
+          <div className="text-[12px] text-arco-text-3">{mtx("market.avgThroughput")}</div>
+          <div className="mt-1 whitespace-nowrap text-[14px] text-arco-text-1 tabular-mono">
             {formatTpsText(metric?.avg_tps, mtx("market.tpsUnit"))}
           </div>
         </div>
@@ -125,7 +125,7 @@ export function MarketHealthDrawer({
   const mtx = useMarketText();
   if (!hasMetricSamples(metric)) {
     return (
-      <div className="rounded-control border border-hairline bg-canvas px-3.5 py-3 text-[14px] text-secondary">
+      <div className="rounded-arco-medium bg-arco-fill-2 px-3.5 py-3 text-[14px] text-arco-text-2">
         {mtx("market.noSamples24h")}
       </div>
     );
@@ -133,28 +133,28 @@ export function MarketHealthDrawer({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-control border border-hairline bg-canvas p-3">
-          <div className="text-[12px] text-secondary">{mtx("market.successRate")}</div>
+        <div className="rounded-arco-medium bg-arco-fill-2 p-3">
+          <div className="text-[12px] text-arco-text-2">{mtx("market.successRate")}</div>
           <div className="mt-1">
             <SuccessRateBadge bps={metric?.success_rate_bps} />
           </div>
         </div>
-        <div className="rounded-control border border-hairline bg-canvas p-3">
-          <div className="text-[12px] text-secondary">{mtx("market.avgLatency")}</div>
-          <div className="mt-1 text-[14px] text-primary tabular-mono">
+        <div className="rounded-arco-medium bg-arco-fill-2 p-3">
+          <div className="text-[12px] text-arco-text-2">{mtx("market.avgLatency")}</div>
+          <div className="mt-1 text-[14px] text-arco-text-1 tabular-mono">
             {formatDurationMs(metric?.avg_latency_ms)}
           </div>
         </div>
-        <div className="rounded-control border border-hairline bg-canvas p-3">
-          <div className="text-[12px] text-secondary">{mtx("market.avgThroughput")}</div>
-          <div className="mt-1 text-[14px] text-primary tabular-mono">
+        <div className="rounded-arco-medium bg-arco-fill-2 p-3">
+          <div className="text-[12px] text-arco-text-2">{mtx("market.avgThroughput")}</div>
+          <div className="mt-1 text-[14px] text-arco-text-1 tabular-mono">
             {formatTpsText(metric?.avg_tps, mtx("market.tpsUnit"))}
           </div>
         </div>
       </div>
       {hasSparklineSamples(metric) ? (
-        <div className="rounded-control border border-hairline bg-canvas p-3">
-          <div className="mb-2 text-[12px] font-medium text-secondary">
+        <div className="rounded-arco-medium bg-arco-fill-2 p-3">
+          <div className="mb-2 text-[12px] font-medium text-arco-text-2">
             {mtx("market.trendLabel")}
           </div>
           <MetricSparkline metric={metric} modelId={modelId} width={240} height={44} />

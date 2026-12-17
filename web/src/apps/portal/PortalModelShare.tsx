@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { DonutShareChart, type ChartTone, type DonutSlice } from "@/components/charts";
-import { Button, DataTable, Panel, SkeletonBar, type ColumnDef } from "@/components/ui";
+import { Button, DataTable, Panel, PanelHeader, SkeletonBar, type ColumnDef } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
@@ -26,9 +26,9 @@ function metricValue(item: PortalModelShareItem, metric: ShareMetric): number {
 }
 
 function savingsTone(value: number): string {
-  if (value > 0) return "text-healthy";
-  if (value < 0) return "text-danger";
-  return "text-primary";
+  if (value > 0) return "text-arco-success-6";
+  if (value < 0) return "text-arco-danger-6";
+  return "text-arco-text-1";
 }
 
 export function PortalModelShare({ currency }: { currency: string }) {
@@ -94,7 +94,7 @@ export function PortalModelShare({ currency }: { currency: string }) {
       header: tx("surface.modelShareModel"),
       sortable: true,
       sortValue: (r) => r.model_id,
-      cell: (r) => <span className="font-medium text-primary tabular-mono">{r.model_id}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1 tabular-mono">{r.model_id}</span>,
     },
     {
       key: "requests",
@@ -104,8 +104,8 @@ export function PortalModelShare({ currency }: { currency: string }) {
       sortValue: (r) => r.requests,
       cell: (r) => (
         <div className="flex flex-col items-end gap-0.5">
-          <span className="tabular-mono text-primary">{r.requests.toLocaleString()}</span>
-          <span className="text-[12px] text-tertiary tabular-mono">{formatBpsPercent(r.request_share_bps)}</span>
+          <span className="tabular-mono text-arco-text-1">{r.requests.toLocaleString()}</span>
+          <span className="text-[12px] text-arco-text-3 tabular-mono">{formatBpsPercent(r.request_share_bps)}</span>
         </div>
       ),
     },
@@ -117,8 +117,8 @@ export function PortalModelShare({ currency }: { currency: string }) {
       sortValue: (r) => r.tokens,
       cell: (r) => (
         <div className="flex flex-col items-end gap-0.5">
-          <span className="tabular-mono text-primary">{r.tokens.toLocaleString()}</span>
-          <span className="text-[12px] text-tertiary tabular-mono">{formatBpsPercent(r.token_share_bps)}</span>
+          <span className="tabular-mono text-arco-text-1">{r.tokens.toLocaleString()}</span>
+          <span className="text-[12px] text-arco-text-3 tabular-mono">{formatBpsPercent(r.token_share_bps)}</span>
         </div>
       ),
     },
@@ -130,8 +130,8 @@ export function PortalModelShare({ currency }: { currency: string }) {
       sortValue: (r) => r.charge_micro,
       cell: (r) => (
         <div className="flex flex-col items-end gap-0.5">
-          <span className="tabular-mono text-primary">{formatMicroAmount(r.charge_micro, currency)}</span>
-          <span className="text-[12px] text-tertiary tabular-mono">{formatBpsPercent(r.spend_share_bps)}</span>
+          <span className="tabular-mono text-arco-text-1">{formatMicroAmount(r.charge_micro, currency)}</span>
+          <span className="text-[12px] text-arco-text-3 tabular-mono">{formatBpsPercent(r.spend_share_bps)}</span>
         </div>
       ),
     },
@@ -168,81 +168,84 @@ export function PortalModelShare({ currency }: { currency: string }) {
   ];
 
   return (
-    <Panel data-testid="portal-model-shares" className="min-w-0 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold text-primary">{tx("surface.modelShareTitle")}</h2>
-          <p className="mt-1 max-w-2xl text-[14px] text-secondary">{tx("surface.modelShareSubtitle")}</p>
-        </div>
-        {hasData ? (
-          <div
-            role="group"
-            aria-label={tx("surface.modelShareMetricAria")}
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            {METRICS.map((item) => (
-              <Button
-                key={item}
-                variant={metric === item ? "primary" : "secondary"}
-                aria-pressed={metric === item}
-                onClick={() => setMetric(item)}
-                data-testid={`portal-model-share-metric-${item}`}
-              >
-                {metricLabel(item, tx)}
-              </Button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+    <Panel data-testid="portal-model-shares" className="min-w-0">
+      <PanelHeader
+        title={tx("surface.modelShareTitle")}
+        subtitle={<span className="block max-w-2xl">{tx("surface.modelShareSubtitle")}</span>}
+        action={
+          hasData ? (
+            <div
+              role="group"
+              aria-label={tx("surface.modelShareMetricAria")}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {METRICS.map((item) => (
+                <Button
+                  key={item}
+                  size="sm"
+                  variant={metric === item ? "primary" : "secondary"}
+                  aria-pressed={metric === item}
+                  onClick={() => setMetric(item)}
+                  data-testid={`portal-model-share-metric-${item}`}
+                >
+                  {metricLabel(item, tx)}
+                </Button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      />
 
       {loading ? (
-        <div className="mt-5 space-y-3">
+        <div className="space-y-3 p-4">
           <SkeletonBar className="h-28 w-full" />
           <SkeletonBar className="h-10 w-full" />
         </div>
       ) : error ? (
-        <div role="alert" className="mt-5 rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
+        <div role="alert" className="m-4 rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
           {error.message || tx("surface.modelShareLoadFailed")}
         </div>
       ) : !hasData ? (
-        <div className="mt-6 py-8 text-center">
-          <h3 className="text-[14px] font-medium text-primary">{tx("surface.modelShareEmptyTitle")}</h3>
-          <p className="mx-auto mt-1 max-w-md text-[14px] text-secondary">{tx("surface.modelShareEmptyDesc")}</p>
+        <div className="p-4 py-8 text-center">
+          <h3 className="m-0 text-[14px] font-medium text-arco-text-1">{tx("surface.modelShareEmptyTitle")}</h3>
+          <p className="mx-auto mt-1 max-w-md text-[14px] text-arco-text-2">{tx("surface.modelShareEmptyDesc")}</p>
         </div>
       ) : (
         <>
-          <div className="mt-5 grid grid-cols-1 gap-4 border-y border-hairline py-4 sm:grid-cols-3">
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-secondary">{tx("surface.modelShareCacheRead")}</div>
-              <div className="mt-1 text-[18px] font-semibold text-primary tabular-mono">
-                {cacheReadTotal.toLocaleString()}
+          <div className="space-y-4 p-4">
+            <div className="grid grid-cols-1 gap-4 border-b border-arco-border-2 pb-4 sm:grid-cols-3">
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-arco-text-2">{tx("surface.modelShareCacheRead")}</div>
+                <div className="mt-1 text-[18px] font-semibold text-arco-text-1 tabular-mono">
+                  {cacheReadTotal.toLocaleString()}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-arco-text-2">{tx("surface.modelShareCacheWrite")}</div>
+                <div className="mt-1 text-[18px] font-semibold text-arco-text-1 tabular-mono">
+                  {cacheWriteTotal.toLocaleString()}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-arco-text-2">{tx("surface.modelShareEstSavings")}</div>
+                <div className={`mt-1 text-[18px] font-semibold tabular-mono ${savingsTone(totalSavings)}`}>
+                  {formatSignedMicroAmount(totalSavings, currency)}
+                </div>
               </div>
             </div>
+
             <div className="min-w-0">
-              <div className="text-[12px] font-medium text-secondary">{tx("surface.modelShareCacheWrite")}</div>
-              <div className="mt-1 text-[18px] font-semibold text-primary tabular-mono">
-                {cacheWriteTotal.toLocaleString()}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-secondary">{tx("surface.modelShareEstSavings")}</div>
-              <div className={`mt-1 text-[18px] font-semibold tabular-mono ${savingsTone(totalSavings)}`}>
-                {formatSignedMicroAmount(totalSavings, currency)}
-              </div>
+              <DonutShareChart
+                key={metric}
+                slices={slices}
+                centerLabel={activeMetricLabel}
+                formatValue={formatMetricValue}
+                emptyMessage={noMetricMessage}
+              />
             </div>
           </div>
 
-          <div className="mt-5 min-w-0">
-            <DonutShareChart
-              key={metric}
-              slices={slices}
-              centerLabel={activeMetricLabel}
-              formatValue={formatMetricValue}
-              emptyMessage={noMetricMessage}
-            />
-          </div>
-
-          <div className="mt-4">
+          <div className="border-t border-arco-border-2">
             <DataTable
               columns={columns}
               rows={sortedItems}
@@ -253,7 +256,7 @@ export function PortalModelShare({ currency }: { currency: string }) {
               pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
             />
           </div>
-          <p className="mt-2 text-[12px] text-tertiary">{tx("surface.modelShareSavingsHint")}</p>
+          <p className="m-0 px-4 pb-4 pt-3 text-[12px] text-arco-text-3">{tx("surface.modelShareSavingsHint")}</p>
         </>
       )}
     </Panel>

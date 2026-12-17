@@ -39,7 +39,7 @@ export function DocsModelPrice({
         {details.map((line, idx) => (
           <span
             key={`${model.id}-${idx}`}
-            className="whitespace-nowrap text-[12px] text-primary tabular-mono"
+            className="whitespace-nowrap text-[12px] text-arco-text-1 tabular-mono"
           >
             {line}
           </span>
@@ -52,18 +52,18 @@ export function DocsModelPrice({
     return (
       <span className="whitespace-nowrap" title={title}>
         <span className="tabular-mono">{formatMicroAmount(model.fixedMicro, currency)}</span>{" "}
-        <span className="text-secondary">{t("portal.perCall")}</span>
+        <span className="text-arco-text-2">{t("portal.perCall")}</span>
       </span>
     );
   }
 
   if (model.billingMode === "items") {
     return details.length > 0 ? (
-      <span className="whitespace-nowrap text-[12px] text-primary tabular-mono" title={title}>
+      <span className="whitespace-nowrap text-[12px] text-arco-text-1 tabular-mono" title={title}>
         {details[0]}
       </span>
     ) : (
-      <span className="text-secondary">{t("portal.tieredItemized")}</span>
+      <span className="text-arco-text-2">{t("portal.tieredItemized")}</span>
     );
   }
 
@@ -72,11 +72,11 @@ export function DocsModelPrice({
       <span className="tabular-mono">
         {formatTokenPrice(model.inputMicroPer1m, currency, unit)}
       </span>
-      <span className="text-tertiary"> / </span>
+      <span className="text-arco-text-3"> / </span>
       <span className="tabular-mono">
         {formatTokenPrice(model.outputMicroPer1m, currency, unit)}
       </span>{" "}
-      <span className="text-secondary">{unitLabel}</span>
+      <span className="text-arco-text-2">{unitLabel}</span>
     </span>
   );
 }

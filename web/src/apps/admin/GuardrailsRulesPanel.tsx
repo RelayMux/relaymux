@@ -8,6 +8,7 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
@@ -19,6 +20,8 @@ export function GuardrailsRulesPanel() {
   const [rules, setRules] = useState<AdminGuardrailRule[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AdminGuardrailRule | null>(null);
+  const [kindFilter, setKindFilter] = useState("all");
+  const [scopeFilter, setScopeFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
 
@@ -50,6 +53,11 @@ export function GuardrailsRulesPanel() {
     setEditingRule(null);
   }
 
+  function resetFilters() {
+    setKindFilter("all");
+    setScopeFilter("all");
+  }
+
   async function handleSaved(editing: boolean) {
     closeDrawer();
     setMsg(ta(editing ? "ruleUpdatedMsg" : "ruleCreatedMsg"));
@@ -71,31 +79,57 @@ export function GuardrailsRulesPanel() {
     }
   }
 
+  const kindOptions = Array.from(new Set(rules.map((r) => r.kind))).filter(Boolean);
+  const scopeOptions = Array.from(new Set(rules.map((r) => r.scope))).filter(Boolean);
+  const filteredRules = rules.filter((r) => {
+    const kindMatch = kindFilter === "all" || r.kind === kindFilter;
+    const scopeMatch = scopeFilter === "all" || r.scope === scopeFilter;
+    return kindMatch && scopeMatch;
+  });
+  const hasActiveFilters = kindFilter !== "all" || scopeFilter !== "all";
+
   const ruleCols: ColumnDef<AdminGuardrailRule>[] = [
     {
       key: "name",
       header: ta("ruleCol"),
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => <span className="font-medium text-primary">{r.name}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.name}</span>,
     },
-    { key: "kind", header: ta("kindLabel"), cell: (r) => <Badge tone="neutral">{adminEnumLabel(ta, r.kind)}</Badge> },
+    {
+      key: "kind",
+      header: ta("kindLabel"),
+      sortable: true,
+      sortValue: (r) => r.kind,
+      cell: (r) => <Badge tone="neutral">{adminEnumLabel(ta, r.kind)}</Badge>,
+    },
     { key: "pattern", header: ta("patternCol"), mono: true, cell: (r) => r.pattern },
-    { key: "scope", header: ta("scopeCol"), cell: (r) => adminEnumLabel(ta, r.scope) },
+    {
+      key: "scope",
+      header: ta("scopeCol"),
+      sortable: true,
+      sortValue: (r) => r.scope,
+      cell: (r) => adminEnumLabel(ta, r.scope),
+    },
     {
       key: "action",
       header: ta("actionCol"),
+      sortable: true,
+      sortValue: (r) => r.action,
       cell: (r) => <Badge tone={r.action === "enforce" ? "danger" : "warning"}>{adminEnumLabel(ta, r.action)}</Badge>,
     },
     {
       key: "enabled",
       header: ta("ruleEnabled"),
+      sortable: true,
+      sortValue: (r) => (r.enabled ? 1 : 0),
       cell: (r) => <Badge tone={r.enabled ? "healthy" : "neutral"}>{r.enabled ? ta("stateOn") : ta("stateOff")}</Badge>,
     },
     {
       key: "actions",
       header: "",
       align: "right",
+      hideable: false,
       cell: (r) => (
         <div className="flex items-center justify-end gap-1">
           <Button
@@ -105,7 +139,7 @@ export function GuardrailsRulesPanel() {
             aria-label={`${ta("ruleEdit")} ${r.name}`}
             data-testid="edit-guardrail-rule-btn"
           >
-            <Pencil className="h-3.5 w-3.5 text-secondary" />
+            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
           </Button>
           <Button
             size="sm"
@@ -113,7 +147,7 @@ export function GuardrailsRulesPanel() {
             onClick={() => void handleDeleteRule(r.id)}
             aria-label={ta("ariaDeleteName").replace("{name}", r.name)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-danger" />
+            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
           </Button>
         </div>
       ),
@@ -128,7 +162,7 @@ export function GuardrailsRulesPanel() {
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">
-                <ShieldAlert className="mr-1 inline h-3 w-3" />
+                <ShieldAlert className="h-3 w-3" />
                 {ta("guardrailsLinearRe2")}
               </Badge>
               <Button size="sm" variant="primary" data-testid="create-rule" onClick={openCreate}>
@@ -138,23 +172,54 @@ export function GuardrailsRulesPanel() {
             </div>
           }
         />
-        {msg ? (
-          <div className="mx-5 mt-4 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
-            {msg}
+        <div className="space-y-4 p-4 md:p-5">
+          {msg ? (
+            <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">
+              {msg}
+            </div>
+          ) : null}
+          {errMsg ? (
+            <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">
+              {errMsg}
+            </div>
+          ) : null}
+          <div className="grid grid-cols-1 gap-3 border-b border-arco-border-2 pb-4 sm:grid-cols-2 lg:max-w-xl">
+            <Select
+              id="rule-filter-kind"
+              label={ta("kindLabel")}
+              value={kindFilter}
+              onChange={setKindFilter}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {kindOptions.map((kind) => (
+                <SelectOption key={kind} value={kind}>
+                  {adminEnumLabel(ta, kind)}
+                </SelectOption>
+              ))}
+            </Select>
+            <Select
+              id="rule-filter-scope"
+              label={ta("scopeCol")}
+              value={scopeFilter}
+              onChange={setScopeFilter}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {scopeOptions.map((scope) => (
+                <SelectOption key={scope} value={scope}>
+                  {adminEnumLabel(ta, scope)}
+                </SelectOption>
+              ))}
+            </Select>
           </div>
-        ) : null}
-        {errMsg ? (
-          <div role="alert" className="mx-5 mt-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
-            {errMsg}
-          </div>
-        ) : null}
-        <div className="overflow-x-auto p-4 md:p-5">
           <DataTable
             columns={ruleCols}
-            rows={rules}
+            rows={filteredRules}
             rowKey={(r) => r.id}
             emptyMessage={ta("rulesEmpty")}
             framed={false}
+            enableColumnToggle
+            onResetFilters={resetFilters}
+            hasActiveFilters={hasActiveFilters}
           />
         </div>
       </Panel>

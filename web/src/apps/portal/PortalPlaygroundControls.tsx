@@ -1,4 +1,5 @@
 import { Input } from "@/components/ui";
+import { TextArea } from "@/components/ui/form-controls";
 import { useChatText } from "@/i18n/chat";
 
 export function PortalPlaygroundControls({
@@ -22,12 +23,10 @@ export function PortalPlaygroundControls({
 
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-      <div className="flex flex-col gap-1.5 md:col-span-2">
-        <label htmlFor="playground-system" className="text-[12px] font-medium text-secondary">
-          {tChat("portal.playgroundSystemPrompt")}
-        </label>
-        <textarea
+      <div className="min-w-0 md:col-span-2">
+        <TextArea
           id="playground-system"
+          label={tChat("portal.playgroundSystemPrompt")}
           data-testid="playground-system"
           value={systemPrompt}
           onChange={(e) => onSystemPromptChange(e.target.value)}
@@ -35,7 +34,6 @@ export function PortalPlaygroundControls({
           rows={2}
           disabled={disabled}
           spellCheck={false}
-          className="min-h-[64px] w-full resize-y rounded-control border border-hairline bg-panel px-2.5 py-2 text-[14px] text-primary placeholder:text-tertiary transition-colors focus:border-accent focus:outline-none disabled:opacity-50"
         />
       </div>
       <Input

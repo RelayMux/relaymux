@@ -1,23 +1,12 @@
-import {
-  ArrowUpRight,
-  CreditCard,
-  KeyRound,
-  Layers,
-  LayoutGrid,
-  ListChecks,
-  LogOut,
-  Play,
-  ReceiptText,
-  ShieldCheck,
-} from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AppShell, type NavItem } from "@/components/shell/app-shell";
+import { ArrowUpRight, LogOut } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { AppShell } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
 import { Button, EmptyState, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { apiRequest, fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
-import { buildSurfacePath, resolveSubSection } from "@/lib/router";
+import { buildSurfacePath } from "@/lib/router";
 import { PortalAccountSection } from "./PortalAccountSection";
 import { PortalBillingSection } from "./PortalBillingSection";
 import { PortalFaq, PortalGatewayEndpoints } from "./PortalFaq";
@@ -31,11 +20,13 @@ import { PortalTasksSection } from "./PortalTasksSection";
 import { PortalTopbarBell } from "./PortalTopbarBell";
 import { PortalUsageSection } from "./PortalUsageSection";
 import { usePortalConsoleConfig } from "./portal-m6-types";
+import {
+  buildPortalNavigation,
+  isPortalRegisterRoute,
+  resolvePortalSection,
+} from "./portal-nav";
 import { loadPortalWorkspace } from "./portal-workspace";
 import type { PortalApiKey, PortalOrder, PortalOverview, PortalPlan, PortalPublicModel } from "./types";
-
-const PORTAL_ROUTES = ["overview", "models", "pricing", "keys", "usage", "tasks", "playground", "billing", "account"] as const;
-type PortalSection = "overview" | "models" | "keys" | "usage" | "tasks" | "playground" | "billing" | "account";
 
 export default function PortalApp({
   brand,
@@ -47,11 +38,8 @@ export default function PortalApp({
   onNavigate: (path: string) => void;
 }) {
   const { t } = useI18n();
-  const rawSection = resolveSubSection(pathname, "portal", PORTAL_ROUTES, "overview");
-  const section: PortalSection =
-    rawSection === "pricing" ? "models" : (rawSection as PortalSection);
-  const cleanPath = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
-  const registerRoute = cleanPath === "/portal/register";
+  const section = resolvePortalSection(pathname);
+  const registerRoute = isPortalRegisterRoute(pathname);
 
   const config = usePortalConsoleConfig();
   const [session, setSession] = useState<SessionState | null>(null);
@@ -127,10 +115,12 @@ export default function PortalApp({
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
-        <Panel className="w-full max-w-[360px] space-y-3 p-5">
-          <SkeletonBar className="h-5 w-1/2" />
-          <SkeletonBar className="h-8 w-full" />
+      <div className="flex min-h-screen items-center justify-center bg-arco-fill-1 p-6">
+        <Panel className="w-full max-w-[360px]">
+          <div className="space-y-3">
+            <SkeletonBar className="h-5 w-1/2" />
+            <SkeletonBar className="h-8 w-full" />
+          </div>
         </Panel>
       </div>
     );
@@ -166,37 +156,22 @@ export default function PortalApp({
   const activeSub = overview?.active_subscription ?? null;
   const activeKeys = keys.filter((k) => k.status === "active");
   const moduleEnabled = section === "account" ? true : mods[section];
-  const workspaceGroup = t("portal.groupWorkspace");
-  const billingGroup = t("portal.groupBillingAccount");
-  const meta: Record<PortalSection, { label: string; icon: ReactNode }> = {
-    overview: { label: t("portal.overview"), icon: <LayoutGrid className="h-4 w-4" /> },
-    models: { label: t("portal.modelsPricing"), icon: <Layers className="h-4 w-4" /> },
-    keys: { label: t("portal.apiKeys"), icon: <KeyRound className="h-4 w-4" /> },
-    usage: { label: t("portal.usageLedger"), icon: <ReceiptText className="h-4 w-4" /> },
-    tasks: { label: t("portal.tasks"), icon: <ListChecks className="h-4 w-4" /> },
-    playground: { label: t("portal.playground"), icon: <Play className="h-4 w-4" /> },
-    billing: { label: t("portal.billingRedeem"), icon: <CreditCard className="h-4 w-4" /> },
-    account: { label: t("portal.account"), icon: <ShieldCheck className="h-4 w-4" /> },
-  };
-  const navItems: NavItem[] = [];
-  const addNav = (id: PortalSection, group: string) => navItems.push({ id, ...meta[id], group });
-  if (mods.overview) addNav("overview", workspaceGroup);
-  if (mods.models) addNav("models", workspaceGroup);
-  if (mods.keys) addNav("keys", workspaceGroup);
-  if (mods.usage) addNav("usage", workspaceGroup);
-  if (mods.tasks) addNav("tasks", workspaceGroup);
-  if (mods.playground) addNav("playground", workspaceGroup);
-  if (mods.billing) addNav("billing", billingGroup);
-  addNav("account", billingGroup);
-  const activeNav = navItems.find((n) => n.id === section) ?? { id: section, ...meta[section] };
+  const { navItems, activeNavFor } = buildPortalNavigation(t, mods);
+  const activeNav = activeNavFor(section);
   const commandItems: CommandPaletteItem[] = navItems.map((item) => ({
-    id: `portal-${item.id}`, label: item.label, group: t("common.navigateGroup"), keywords: [item.id],
+    id: `portal-${item.id}`,
+    label: item.label,
+    group: t("common.navigateGroup"),
+    keywords: [item.id],
     onSelect: () => navigateSection(item.id),
   }));
   if (session.user.role === "admin") {
     commandItems.push({
-      id: "portal-admin", label: t("portal.adminConsole"), group: t("common.navigateGroup"),
-      keywords: ["admin"], onSelect: () => onNavigate("/admin"),
+      id: "portal-admin",
+      label: t("portal.adminConsole"),
+      group: t("common.navigateGroup"),
+      keywords: ["admin"],
+      onSelect: () => onNavigate("/admin"),
     });
   }
 
@@ -214,7 +189,7 @@ export default function PortalApp({
       commandItems={commandItems}
       notificationSlot={<PortalTopbarBell />}
       topRightSlot={
-        mods.billing ? (
+        mods.billing && section !== "billing" ? (
           <Button variant="primary" size="default" onClick={() => navigateSection("billing")}>
             {t("portal.redeemTopUp")}
           </Button>
@@ -235,8 +210,8 @@ export default function PortalApp({
           ) : null}
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
-              <div className="truncate text-[12px] text-tertiary">
+              <div className="truncate text-[12px] text-arco-text-1 tabular-mono">{session.user.email}</div>
+              <div className="truncate text-[12px] text-arco-text-3">
                 {activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
               </div>
             </div>
@@ -247,7 +222,7 @@ export default function PortalApp({
         </div>
       }
     >
-      <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <div className="mx-auto w-full max-w-[1320px] space-y-4 px-4 pb-6 pt-1 md:px-6 md:pb-8 md:pt-2">
         {!moduleEnabled ? (
           <EmptyState title={t("portal.moduleDisabledTitle")} description={t("portal.moduleDisabledDesc")} />
         ) : section === "overview" ? (

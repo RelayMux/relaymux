@@ -1,6 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge, Button, Drawer } from "@/components/ui";
+import { DocsTitle } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
@@ -35,11 +36,11 @@ export function DocsModelDrawer({
 
   function field(label: string, value: ReactNode) {
     return (
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-hairline py-2.5 text-[14px]">
-        <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-tertiary">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-arco-border-2 py-2.5 text-[14px] last:border-b-0">
+        <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
           {label}
         </span>
-        <span className="min-w-0 text-right text-primary">{value}</span>
+        <span className="min-w-0 text-right text-arco-text-1">{value}</span>
       </div>
     );
   }
@@ -61,14 +62,14 @@ export function DocsModelDrawer({
     >
       {model ? (
         <div data-testid="docs-model-drawer" className="space-y-6">
-          <p className="text-[14px] text-secondary">{t("docs.modelDetailsSubtitle")}</p>
+          <p className="m-0 text-[14px] text-arco-text-2">{t("docs.modelDetailsSubtitle")}</p>
 
           <div>
-            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-tertiary">
+            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
               {t("common.modelId")}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="break-all rounded-control border border-hairline bg-code px-2.5 py-1 text-[12px] text-primary tabular-mono">
+              <code className="break-all rounded-arco-medium bg-arco-fill-2 px-2.5 py-1 text-[12px] text-arco-text-1 tabular-mono">
                 {model.id}
               </code>
               <Button
@@ -78,7 +79,7 @@ export function DocsModelDrawer({
                 aria-label={`${copied ? t("common.copied") : t("docs.copyModelId")} ${model.id}`}
               >
                 {copied ? (
-                  <Check className="h-3.5 w-3.5 text-healthy" />
+                  <Check className="h-3.5 w-3.5 text-arco-success-6" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -91,44 +92,49 @@ export function DocsModelDrawer({
             {field(t("common.modality"), <Badge className="text-[12px]">{model.modality}</Badge>)}
             {field(
               t("docs.endpoint"),
-              <span className="break-all text-[12px] text-secondary tabular-mono">
+              <span className="break-all text-[12px] text-arco-text-2 tabular-mono">
                 {model.endpoint}
               </span>,
             )}
           </div>
 
           <section className="space-y-2">
-            <h3 className="text-[16px] font-semibold text-primary">{t("docs.pricing")}</h3>
+            <DocsTitle>
+              {t("docs.pricing")}
+            </DocsTitle>
             {model.billingMode === "per_call" ? (
-              <div className="rounded-control border border-hairline bg-canvas p-4 text-[14px]">
+              <div className="rounded-arco-medium bg-arco-fill-2 p-4 text-[14px]">
                 <span className="tabular-mono">{formatMicroAmount(model.fixedMicro, currency)}</span>{" "}
-                <span className="text-secondary">{t("portal.perCall")}</span>
+                <span className="text-arco-text-2">{t("portal.perCall")}</span>
               </div>
             ) : details.length > 0 ? (
-              <div className="space-y-1.5 rounded-control border border-hairline bg-canvas p-4">
+              <div className="space-y-1.5 rounded-arco-medium bg-arco-fill-2 p-4">
                 {details.map((line, idx) => (
-                  <div key={idx} className="text-[12px] text-primary tabular-mono">
+                  <div key={idx} className="break-words text-[12px] text-arco-text-1 tabular-mono">
                     {line}
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="space-y-2 rounded-control border border-hairline bg-canvas p-4 text-[14px]">
+              <div className="space-y-2 rounded-arco-medium bg-arco-fill-2 p-4 text-[14px]">
                 {(
                   [
                     [t("docs.pricingInput"), model.inputMicroPer1m],
                     [t("docs.pricingOutput"), model.outputMicroPer1m],
                   ] as const
                 ).map(([label, micro]) => (
-                  <div key={label} className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-secondary">{label}</span>
-                    <span className="tabular-mono text-primary">
+                  <div
+                    key={label}
+                    className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2"
+                  >
+                    <span className="text-arco-text-2">{label}</span>
+                    <span className="tabular-mono text-arco-text-1">
                       {formatTokenPrice(micro, currency, "1m")}{" "}
-                      <span className="text-tertiary">/</span>{" "}
+                      <span className="text-arco-text-3">/</span>{" "}
                       {t("portal.per1m")}{" "}
-                      <span className="text-tertiary">·</span>{" "}
+                      <span className="text-arco-text-3">·</span>{" "}
                       {formatTokenPrice(micro, currency, "1k")}{" "}
-                      <span className="text-tertiary">/</span>{" "}
+                      <span className="text-arco-text-3">/</span>{" "}
                       {t("docs.per1k")}
                     </span>
                   </div>
@@ -138,7 +144,9 @@ export function DocsModelDrawer({
           </section>
 
           <section className="space-y-2">
-            <h3 className="text-[16px] font-semibold text-primary">{t("docs.capabilities")}</h3>
+            <DocsTitle>
+              {t("docs.capabilities")}
+            </DocsTitle>
             <div className="flex flex-wrap gap-1.5">
               {model.capabilities.map((cap) => (
                 <Badge key={cap} tone="neutral" className="text-[12px]">
@@ -149,8 +157,10 @@ export function DocsModelDrawer({
           </section>
 
           <section className="space-y-2">
-            <h3 className="text-[16px] font-semibold text-primary">{t("docs.metricsTitle")}</h3>
-            <div className="rounded-control border border-hairline bg-canvas p-4">
+            <DocsTitle>
+              {t("docs.metricsTitle")}
+            </DocsTitle>
+            <div className="rounded-arco-medium bg-arco-fill-2 p-4">
               {metric ? (
                 <DocsMetricBadges
                   metric={metric}
@@ -162,7 +172,9 @@ export function DocsModelDrawer({
                   {t("docs.metricsNoData")}
                 </Badge>
               )}
-              <p className="mt-2.5 text-[12px] text-tertiary">{t("docs.metricsAnonNote")}</p>
+              <p className="m-0 mt-2.5 text-[12px] leading-5 text-arco-text-3">
+                {t("docs.metricsAnonNote")}
+              </p>
             </div>
           </section>
         </div>

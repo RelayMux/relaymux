@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { Button, Panel } from "@/components/ui";
+import { Button } from "@/components/ui";
+import { DocsCard, DocsText, DocsTitle } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 
@@ -10,20 +11,24 @@ const STEPS = [
   { titleKey: "docs.onboardingStep3Title", bodyKey: "docs.onboardingStep3Body" },
 ] as const;
 
-export function DocsOnboarding({ onOpenConsole }: { onOpenConsole: () => void }) {
+export function DocsOnboarding() {
   const { t } = useI18n();
   const [open, setOpen] = useState(true);
 
   return (
-    <Panel
+    <DocsCard
       id="docs-quickstart-onboarding"
       data-testid="docs-quickstart-onboarding"
-      className="min-w-0"
+      bodyStyle={{ padding: 0 }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline px-5 py-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4 md:px-5">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold text-primary">{t("docs.onboardingTitle")}</h2>
-          <p className="mt-0.5 text-[13px] text-secondary">{t("docs.onboardingSubtitle")}</p>
+          <DocsTitle>
+            {t("docs.onboardingTitle")}
+          </DocsTitle>
+          <DocsText type="secondary" className="text-[13px]">
+            {t("docs.onboardingSubtitle")}
+          </DocsText>
         </div>
         <Button
           size="sm"
@@ -45,32 +50,27 @@ export function DocsOnboarding({ onOpenConsole }: { onOpenConsole: () => void })
       {open ? (
         <ol
           id="docs-onboarding-steps"
-          className="rm-view-enter grid list-none grid-cols-1 gap-5 p-5 md:grid-cols-3"
+          className="m-0 grid list-none grid-cols-1 divide-y divide-arco-border-2 border-t border-arco-border-2 p-0 md:grid-cols-3 md:divide-x md:divide-y-0"
         >
           {STEPS.map((step, index) => (
             <li
               key={step.titleKey}
               data-testid={`docs-onboarding-step-${index + 1}`}
-              className="flex min-w-0 flex-col gap-2"
+              className="flex min-w-0 flex-col gap-2 px-4 py-4 md:px-5"
             >
               <div className="flex items-center gap-2.5">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-arco-medium border border-arco-primary-light-3 bg-arco-primary-light-1 text-[12px] font-semibold text-arco-primary-6 tabular-mono">
                   {index + 1}
                 </span>
-                <span className="text-[14px] font-medium text-primary">{t(step.titleKey)}</span>
+                <span className="text-[14px] font-medium text-arco-text-1">
+                  {t(step.titleKey)}
+                </span>
               </div>
-              <p className="text-[14px] text-secondary">{t(step.bodyKey)}</p>
-              {index === 0 ? (
-                <div>
-                  <Button size="sm" variant="secondary" onClick={onOpenConsole}>
-                    {t("docs.onboardingOpenConsole")}
-                  </Button>
-                </div>
-              ) : null}
+              <p className="m-0 text-[14px] leading-5 text-arco-text-2">{t(step.bodyKey)}</p>
             </li>
           ))}
         </ol>
       ) : null}
-    </Panel>
+    </DocsCard>
   );
 }

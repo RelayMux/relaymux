@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminCatalogText } from "./catalogText";
@@ -151,7 +152,7 @@ export function ModelFormPanel({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
@@ -173,58 +174,41 @@ export function ModelFormPanel({
           onChange={(e) => setDisplayName(e.target.value)}
           placeholder="GPT-5.2"
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="model-modality" className="text-[12px] font-medium text-secondary">{ta("modalityLabel")}</label>
-          <select
-            id="model-modality"
-            value={modality}
-            onChange={(e) => setModality(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="llm">{ta("modalityLlm")}</option>
-            <option value="image">{ta("modalityImageLabel")}</option>
-            <option value="video">{ta("modalityVideoLabel")}</option>
-            <option value="audio">{ta("modalityAudioLabel")}</option>
-            <option value="embedding">{ta("modalityEmbeddingLabel")}</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="model-access-mode" className="text-[12px] font-medium text-secondary">{ta("modelsMetricAccessMode")}</label>
-          <select
-            id="model-access-mode"
-            value={accessMode}
-            onChange={(e) => setAccessMode(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="public">{adminEnumLabel(ta, "public")}</option>
-            <option value="whitelist_only">{ta("accessModeWhitelist")}</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="model-routing-strategy" className="text-[12px] font-medium text-secondary">{ta("routingStrategyLabel")}</label>
-          <select
-            id="model-routing-strategy"
-            value={strategy}
-            onChange={(e) => setStrategy(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="failover">{adminEnumLabel(ta, "failover")}</option>
-            <option value="weighted">{adminEnumLabel(ta, "weighted")}</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="model-billing-mode" className="text-[12px] font-medium text-secondary">{ta("modelsMetricBillingMode")}</label>
-          <select
-            id="model-billing-mode"
-            value={billing}
-            onChange={(e) => setBilling(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="per_token">{adminEnumLabel(ta, "per_token")}</option>
-            <option value="per_call">{adminEnumLabel(ta, "per_call")}</option>
-            <option value="items">{ta("billingModeItems")}</option>
-          </select>
-        </div>
+        <Select id="model-modality" label={ta("modalityLabel")} value={modality} onChange={setModality}>
+          <SelectOption value="llm">{ta("modalityLlm")}</SelectOption>
+          <SelectOption value="image">{ta("modalityImageLabel")}</SelectOption>
+          <SelectOption value="video">{ta("modalityVideoLabel")}</SelectOption>
+          <SelectOption value="audio">{ta("modalityAudioLabel")}</SelectOption>
+          <SelectOption value="embedding">{ta("modalityEmbeddingLabel")}</SelectOption>
+        </Select>
+        <Select
+          id="model-access-mode"
+          label={ta("modelsMetricAccessMode")}
+          value={accessMode}
+          onChange={setAccessMode}
+        >
+          <SelectOption value="public">{adminEnumLabel(ta, "public")}</SelectOption>
+          <SelectOption value="whitelist_only">{ta("accessModeWhitelist")}</SelectOption>
+        </Select>
+        <Select
+          id="model-routing-strategy"
+          label={ta("routingStrategyLabel")}
+          value={strategy}
+          onChange={setStrategy}
+        >
+          <SelectOption value="failover">{adminEnumLabel(ta, "failover")}</SelectOption>
+          <SelectOption value="weighted">{adminEnumLabel(ta, "weighted")}</SelectOption>
+        </Select>
+        <Select
+          id="model-billing-mode"
+          label={ta("modelsMetricBillingMode")}
+          value={billing}
+          onChange={setBilling}
+        >
+          <SelectOption value="per_token">{adminEnumLabel(ta, "per_token")}</SelectOption>
+          <SelectOption value="per_call">{adminEnumLabel(ta, "per_call")}</SelectOption>
+          <SelectOption value="items">{ta("billingModeItems")}</SelectOption>
+        </Select>
 
         {billing === "per_call" ? (
           <Input
@@ -235,14 +219,14 @@ export function ModelFormPanel({
             className="tabular-mono"
           />
         ) : billing === "items" ? (
-          <div className="flex flex-col gap-1.5 sm:col-span-2">
-            <label htmlFor="model-retail-spec" className="text-[12px] font-medium text-secondary">{ta("retailBookJsonLabel")}</label>
-            <textarea
+          <div className="sm:col-span-2">
+            <TextArea
               id="model-retail-spec"
+              label={ta("retailBookJsonLabel")}
               rows={3}
               value={retailSpec}
               onChange={(e) => setRetailSpec(e.target.value)}
-              className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary tabular-mono"
+              className="tabular-mono"
             />
           </div>
         ) : (
@@ -294,19 +278,16 @@ export function ModelFormPanel({
           className="tabular-mono"
         />
 
-        <div className="flex flex-wrap items-center gap-6 text-[14px] text-secondary sm:col-span-2">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={sticky} onChange={(e) => setSticky(e.target.checked)} />
-            <span>{ta("stickyCacheAffinity")}</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
-            <span>{ta("visibleInStorefront")}</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>{ta("enabledLabel")}</span>
-          </label>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-arco-border-2 pt-3 sm:col-span-2">
+          <Checkbox checked={sticky} onChange={(e) => setSticky(e.target.checked)}>
+            {ta("stickyCacheAffinity")}
+          </Checkbox>
+          <Checkbox checked={visible} onChange={(e) => setVisible(e.target.checked)}>
+            {ta("visibleInStorefront")}
+          </Checkbox>
+          <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
+            {ta("enabledLabel")}
+          </Checkbox>
         </div>
       </form>
     </Drawer>

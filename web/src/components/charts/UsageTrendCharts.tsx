@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MetricStrip, type MetricItem } from "@/components/ui/metric-strip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -120,13 +121,13 @@ function TrendChartCard({
 }: TrendChartCardProps) {
   return (
     <section className="min-w-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-[14px] font-semibold text-primary">{title}</h3>
-        {meta ? <span className="text-[12px] text-tertiary">{meta}</span> : null}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="text-[14px] font-semibold leading-5 text-arco-text-1">{title}</h3>
+        {meta ? <Badge tone="neutral">{meta}</Badge> : null}
       </div>
-      <p className="mt-0.5 text-[12px] leading-5 text-secondary">{description}</p>
+      <p className="mt-0.5 text-[12px] leading-5 text-arco-text-2">{description}</p>
       <InteractiveTrendChart
-        className="mt-2"
+        className="mt-2.5"
         labels={labels}
         tooltipLabels={tooltipLabels}
         series={series}
@@ -298,21 +299,35 @@ export function UsageTrendCharts({
         onActiveIndexChange={handleActiveIndexChange}
       />
     ));
-  const gridClass = "grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-2";
+  const gridClass = "grid grid-cols-1 gap-4 lg:grid-cols-2";
 
   return (
     <div data-testid="usage-trend-charts" className="min-w-0 space-y-4">
-      <MetricStrip compact framed={false} className="rounded-control bg-canvas" items={summaryItems} />
+      <MetricStrip
+        compact
+        framed={false}
+        className="rounded-arco-medium bg-arco-fill-1"
+        items={summaryItems}
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12px] text-tertiary">{windowLabel}</p>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[12px] leading-5 text-arco-text-3 tabular-mono">{windowLabel}</p>
         {onSelectBucket ? (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[12px] text-tertiary">
-              {activeBucket
-                ? u("usage.trendSelectedBucket").replace("{range}", bucketFullLabel(activeBucket))
-                : u("usage.trendSelectBucket")}
-            </span>
+            {activeBucket ? (
+              <>
+                <Badge tone="accent">
+                  {u("usage.trendSelectedBucket").split("{range}")[0].trim()}
+                </Badge>
+                <span className="min-w-0 break-words text-[12px] leading-5 text-arco-text-2 tabular-mono">
+                  {bucketFullLabel(activeBucket)}
+                </span>
+              </>
+            ) : (
+              <span className="text-[12px] leading-5 text-arco-text-3">
+                {u("usage.trendSelectBucket")}
+              </span>
+            )}
             <Button
               size="sm"
               variant="secondary"

@@ -1,4 +1,4 @@
-import { MetricStrip, Panel } from "@/components/ui";
+import { MetricStrip, Panel, PanelHeader } from "@/components/ui";
 import { formatOutputTps, formatUsageDuration } from "@/lib/usage-trend";
 import type { AdminMessageKey } from "./i18n";
 import {
@@ -33,12 +33,10 @@ export function ModelTelemetrySummary({
 
   return (
     <>
-      <Panel className="p-5">
-        <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryTrafficTitle")}</h2>
+      <Panel className="min-w-0">
+        <PanelHeader title={ta("telemetryTrafficTitle")} />
         <MetricStrip
-          compact
           framed={false}
-          className="mt-3"
           items={[
             {
               label: ta("telemetryTotalRequests"),
@@ -68,12 +66,11 @@ export function ModelTelemetrySummary({
       </Panel>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <Panel className="p-5">
-          <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryCacheTitle")}</h2>
+        <Panel className="min-w-0">
+          <PanelHeader title={ta("telemetryCacheTitle")} />
           <MetricStrip
             compact
             framed={false}
-            className="mt-3"
             items={[
               { label: ta("telemetryTotalTokens"), value: formatCount(totalTokens) },
               {
@@ -91,15 +88,14 @@ export function ModelTelemetrySummary({
           />
         </Panel>
 
-        <Panel className="p-5">
-          <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryLatencyTitle")}</h2>
-          <p className="mt-1 text-[12px] leading-4 text-tertiary">
-            {ta("telemetryLatencySubtitle")}
-          </p>
+        <Panel className="min-w-0">
+          <PanelHeader
+            title={ta("telemetryLatencyTitle")}
+            subtitle={ta("telemetryLatencySubtitle")}
+          />
           <MetricStrip
             compact
             framed={false}
-            className="mt-3"
             items={[
               {
                 label: ta("telemetryDurationP50"),
@@ -126,12 +122,11 @@ export function ModelTelemetrySummary({
         </Panel>
       </div>
 
-      <Panel className="p-5">
-        <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryAsyncTitle")}</h2>
+      <Panel className="min-w-0">
+        <PanelHeader title={ta("telemetryAsyncTitle")} />
         <MetricStrip
           compact
           framed={false}
-          className="mt-3"
           items={[
             {
               label: ta("telemetryAsyncRequests"),

@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { TextArea } from "@/components/ui/form-controls";
 import { useAdminText } from "./i18n";
 import { useAdminResourcesText, type AdminResourcesKey } from "./resources";
 
@@ -255,7 +256,7 @@ export function FAQItemDrawer({
       {formErr ? (
         <div
           role="alert"
-          className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[13px] text-danger"
+          className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[13px] text-arco-danger-6"
         >
           {formErr}
         </div>
@@ -275,20 +276,15 @@ export function FAQItemDrawer({
           onChange={(event) => setQuestion(event.target.value)}
           aria-invalid={Boolean(formErr)}
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="console-faq-answer" className="text-[12px] font-medium text-secondary">
-            {tr("resourcesAnswerLabel")}
-          </label>
-          <textarea
-            id="console-faq-answer"
-            rows={6}
-            value={answer}
-            onChange={(event) => setAnswer(event.target.value)}
-            placeholder={tr("resourcesAnswerPlaceholder")}
-            aria-invalid={Boolean(formErr)}
-            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary placeholder:text-tertiary focus:border-accent focus:outline-none"
-          />
-        </div>
+        <TextArea
+          id="console-faq-answer"
+          label={tr("resourcesAnswerLabel")}
+          rows={6}
+          value={answer}
+          onChange={(event) => setAnswer(event.target.value)}
+          placeholder={tr("resourcesAnswerPlaceholder")}
+          aria-invalid={Boolean(formErr)}
+        />
       </form>
     </Drawer>
   );
@@ -377,7 +373,7 @@ export function GatewayEndpointDrawer({
       {formErr ? (
         <div
           role="alert"
-          className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[13px] text-danger"
+          className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[13px] text-arco-danger-6"
         >
           {formErr}
         </div>
@@ -397,23 +393,15 @@ export function GatewayEndpointDrawer({
           onChange={(event) => setName(event.target.value)}
           aria-invalid={Boolean(formErr)}
         />
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="console-endpoint-description"
-            className="text-[12px] font-medium text-secondary"
-          >
-            {tr("resourcesEndpointDescriptionLabel")}
-          </label>
-          <textarea
-            id="console-endpoint-description"
-            rows={3}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            placeholder={tr("resourcesEndpointDescriptionPlaceholder")}
-            aria-invalid={Boolean(formErr)}
-            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary placeholder:text-tertiary focus:border-accent focus:outline-none"
-          />
-        </div>
+        <TextArea
+          id="console-endpoint-description"
+          label={tr("resourcesEndpointDescriptionLabel")}
+          rows={3}
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          placeholder={tr("resourcesEndpointDescriptionPlaceholder")}
+          aria-invalid={Boolean(formErr)}
+        />
         <Input
           id="console-endpoint-url"
           label={tr("resourcesEndpointUrlLabel")}

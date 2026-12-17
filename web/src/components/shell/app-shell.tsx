@@ -1,19 +1,40 @@
-import { ChevronsLeft, ChevronsRight, Contrast, Menu, Search } from "lucide-react";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
-  Button,
+  ChevronsLeft,
+  ChevronsRight,
+  Languages,
+  Menu as MenuIcon,
+  Moon,
+  Search,
+  Sun,
+  User,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
   CommandPalette,
-  Dialog,
-  DrawerContent,
+  Drawer,
   StatusDot,
   type CommandPaletteItem,
   type SignalTone,
 } from "@/components/ui";
+import {
+  ConsoleAvatar,
+  ConsoleBreadcrumb,
+  ConsoleButton,
+  ConsoleCard,
+  ConsoleContent,
+  ConsoleDropdown,
+  ConsoleHeader,
+  ConsoleIconButton,
+  ConsoleLayout,
+  ConsoleNavMenu,
+  ConsoleSearchInput,
+  ConsoleSider,
+  ConsoleText,
+} from "@/components/ui/console-layout";
 import { useI18n } from "@/i18n";
 import type { BrandConfig } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { useTheme } from "@/lib/theme";
-import { CollapsedAccountMenu } from "./account-menu";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "./sidebar-state";
 
 export interface NavItem {
@@ -27,6 +48,26 @@ interface HealthState {
   ok: boolean;
   database?: string;
   offline?: boolean;
+}
+
+function useMediaMatch(query: string, serverDefault: boolean): boolean {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return serverDefault;
+    }
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia(query);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    setMatches(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, [query]);
+
+  return matches;
 }
 
 export function AppShell({
@@ -60,16 +101,54 @@ export function AppShell({
   commandItems?: CommandPaletteItem[];
   children: ReactNode;
 }) {
-  const { toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
+  const { theme, toggleTheme } = useTheme();
+  const { toggleLocale, t } = useI18n();
+  const isMobile = useMediaMatch("(max-width: 767px)", false);
+  const isWide = useMediaMatch("(min-width: 1024px)", false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [health, setHealth] = useState<HealthState | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed());
+  const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const accountPanelRef = useRef<HTMLDivElement>(null);
+
+  const brandInitials = brand.brandName.slice(0, 2).toUpperCase() || "RM";
+  const searchLabel = searchPlaceholder ?? t("common.searchPlaceholder");
 
   useEffect(() => {
     writeSidebarCollapsed(sidebarCollapsed);
   }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!isMobile) setMobileMenuOpen(false);
+    else setAccountOpen(false);
+  }, [isMobile]);
+
+  useEffect(() => {
+    setAccountOpen(false);
+  }, [activeNavId]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const first = accountPanelRef.current?.querySelector<HTMLElement>(
+        "button:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+      );
+      first?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setAccountOpen(false);
+      accountTriggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [accountOpen]);
 
   useEffect(() => {
     let active = true;
@@ -127,266 +206,302 @@ export function AppShell({
       : health.offline
         ? t("common.systemOffline")
         : t("common.systemDegraded");
+  const healthTitle = health?.database ? `database: ${health.database}` : healthLabel;
 
-  const renderNav = (collapsed: boolean) => (
-    <nav
-      className={cn("flex flex-col gap-0.5 py-3", collapsed ? "px-2" : "px-2.5")}
-      aria-label={consoleLabel}
-    >
-      {navItems.map((item, idx) => {
-        const active = item.id === activeNavId;
-        const showGroup = Boolean(item.group) && item.group !== navItems[idx - 1]?.group;
-        return (
-          <Fragment key={item.id}>
-            {showGroup && !collapsed ? (
-              <div className="px-2.5 pt-3 pb-1 text-[12px] font-medium uppercase tracking-[0.08em] text-tertiary">
-                {item.group}
-              </div>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                onSelectNav(item.id);
-                setMobileMenuOpen(false);
-              }}
-              title={collapsed ? item.label : undefined}
-              aria-label={collapsed ? item.label : undefined}
-              className={cn(
-                "flex h-9 w-full items-center rounded-control border text-left text-[14px] font-medium transition-colors cursor-pointer",
-                collapsed ? "justify-center px-0" : "gap-2.5 px-2.5",
-                active
-                  ? "border-accent-border bg-elevated text-primary"
-                  : "border-transparent text-secondary hover:bg-elevated hover:text-primary",
-              )}
-            >
-              <span
-                className={cn(
-                  "flex shrink-0 items-center",
-                  active ? "text-accent" : "text-tertiary",
-                )}
-              >
-                {item.icon}
-              </span>
-              {!collapsed ? <span className="truncate">{item.label}</span> : null}
-            </button>
-          </Fragment>
-        );
-      })}
-    </nav>
-  );
+  const selectNav = (id: string) => {
+    onSelectNav(id);
+    setMobileMenuOpen(false);
+    setAccountOpen(false);
+  };
 
-  const renderFooter = (collapsed: boolean) => (
+  const openPalette = () => setPaletteOpen(true);
+
+  const renderAttribution = (spread: boolean) => (
     <div
+      data-testid="shell-attribution"
       className={cn(
-        "max-h-[70vh] shrink-0 overflow-y-auto border-t border-hairline py-3",
-        collapsed ? "px-2" : "px-3",
+        "flex min-w-0 items-center gap-2 text-[12px] text-arco-text-3",
+        spread && "justify-between",
       )}
     >
-      <div
-        data-testid="shell-health-status"
-        title={health?.database ? `database: ${health.database}` : healthLabel}
-        className={cn(
-          "flex items-center rounded-control border border-hairline bg-canvas",
-          collapsed ? "justify-center px-0 py-2" : "justify-between px-2.5 py-1.5",
-        )}
-      >
-        {collapsed ? (
-          <>
-            <StatusDot tone={healthTone} className="text-secondary" />
-            <span className="sr-only">{healthLabel}</span>
-          </>
-        ) : (
-          <StatusDot tone={healthTone} label={healthLabel} className="text-secondary" />
-        )}
-      </div>
-      {collapsed && sidebarFooter ? (
-        <div className="mt-2 flex justify-center">
-          <CollapsedAccountMenu label={t("shell.accountMenu")}>{sidebarFooter}</CollapsedAccountMenu>
-        </div>
-      ) : null}
-      {!collapsed && sidebarFooter ? <div className="mt-2">{sidebarFooter}</div> : null}
-      {!collapsed && !brand.hideAttribution ? (
-        <div
-          data-testid="shell-attribution"
-          className="mt-2.5 flex items-center justify-between px-1 text-[12px] text-tertiary"
+      <span className="min-w-0 truncate">{t("common.poweredBy")}</span>
+      {onNavigateSurface ? (
+        <ConsoleButton
+          type="text"
+          size="mini"
+          onClick={() => onNavigateSurface("/docs")}
         >
-          <span>{t("common.poweredBy")}</span>
-          {onNavigateSurface ? (
-            <button
-              type="button"
-              onClick={() => onNavigateSurface("/docs")}
-              className="text-secondary hover:text-primary cursor-pointer"
-            >
-              {t("common.docs")}
-            </button>
-          ) : null}
-        </div>
+          {t("common.docs")}
+        </ConsoleButton>
       ) : null}
     </div>
   );
 
-  return (
-    <div className="flex min-h-screen w-full bg-canvas text-primary">
-      {/* Desktop Collapsible Sidebar (220px expanded / 60px icon rail) */}
-      <aside
-        data-testid="desktop-sidebar"
-        className={cn(
-          "hidden shrink-0 flex-col overflow-hidden border-r border-hairline bg-panel transition-[width] duration-200 md:sticky md:top-0 md:flex md:h-screen md:self-start",
-          sidebarCollapsed ? "w-[60px]" : "w-[220px]",
-        )}
-      >
+  const accountDropdown = sidebarFooter ? (
+    <ConsoleDropdown
+      open={accountOpen}
+      onOpenChange={setAccountOpen}
+      position="br"
+      droplist={
         <div
-          className={cn(
-            "flex h-12 shrink-0 items-center gap-2.5 border-b border-hairline",
-            sidebarCollapsed ? "justify-center px-2" : "px-3.5",
-          )}
+          ref={accountPanelRef}
+          id="shell-account-panel"
+          className="w-[280px] max-w-[calc(100vw-24px)]"
+          role="dialog"
+          aria-label={t("shell.accountMenu")}
+          data-testid="account-menu"
+          onClick={(event) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest("button, a")) setAccountOpen(false);
+          }}
         >
-          <div
-            title={brand.brandName}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono"
-          >
-            {brand.brandName.slice(0, 2).toUpperCase()}
-          </div>
-          {!sidebarCollapsed ? (
-            <div className="min-w-0">
-              <div className="truncate text-[13px] font-semibold tracking-[-0.01em] text-primary">
-                {brand.brandName}
-              </div>
-              <div className="truncate text-[12px] text-tertiary">{consoleLabel}</div>
-            </div>
-          ) : null}
+          <ConsoleCard bordered className="w-full">
+            <ConsoleText type="secondary" className="mb-3 block text-[12px] font-medium">
+              {t("shell.accountMenu")}
+            </ConsoleText>
+            {sidebarFooter}
+          </ConsoleCard>
         </div>
-        <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-          {renderNav(sidebarCollapsed)}
-        </div>
-        {renderFooter(sidebarCollapsed)}
-      </aside>
+      }
+    >
+      <button
+        ref={accountTriggerRef}
+        type="button"
+        data-testid="account-menu-toggle"
+        aria-label={t("shell.accountMenu")}
+        aria-haspopup="dialog"
+        aria-expanded={accountOpen}
+        aria-controls={accountOpen ? "shell-account-panel" : undefined}
+        title={t("shell.accountMenu")}
+        className="inline-flex cursor-pointer items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arco-primary-6"
+      >
+        <ConsoleAvatar size={32}>
+          <User className="h-4 w-4" aria-hidden="true" />
+        </ConsoleAvatar>
+      </button>
+    </ConsoleDropdown>
+  ) : null;
 
-      {/* Mobile Navigation Drawer */}
-      <Dialog open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <DrawerContent title={`${brand.brandName} · ${consoleLabel}`}>
-          <div className="flex h-full flex-col justify-between">
-            {renderNav(false)}
-            {renderFooter(false)}
-          </div>
-        </DrawerContent>
-      </Dialog>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-12 items-center justify-between gap-2 border-b border-hairline bg-panel px-3 md:px-5">
-          <div className="flex min-w-0 items-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="md:hidden"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label={t("common.menu")}
-              data-testid="mobile-menu-trigger"
-            >
-              <Menu className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="hidden md:inline-flex"
-              onClick={() => setSidebarCollapsed((prev) => !prev)}
-              aria-label={sidebarCollapsed ? t("shell.expandSidebar") : t("shell.collapseSidebar")}
-              aria-pressed={sidebarCollapsed}
-              data-testid="sidebar-collapse-toggle"
-            >
-              {sidebarCollapsed ? (
-                <ChevronsRight className="h-4 w-4" />
-              ) : (
-                <ChevronsLeft className="h-4 w-4" />
-              )}
-            </Button>
-            <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
-              <span className="hidden truncate text-tertiary sm:inline">
-                {breadcrumbRoot}
-              </span>
-              <span className="hidden text-tertiary sm:inline">/</span>
-              <span className="truncate font-medium text-primary">
-                {breadcrumbCurrent}
-              </span>
-            </div>
-            {sidebarCollapsed && !brand.hideAttribution ? (
-              <div
-                data-testid="shell-attribution"
-                className="hidden min-w-0 items-center gap-1.5 border-l border-hairline pl-2 text-[12px] text-tertiary md:flex"
+  return (
+    <>
+      <ConsoleLayout className="rm-shell min-h-screen w-full bg-arco-bg-1 text-arco-text-1">
+        <ConsoleHeader className="sticky top-0 z-30 flex h-[60px] items-center justify-between gap-3 border-b border-arco-border-2 bg-arco-bg-2 px-4 md:px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            {isMobile ? (
+              <ConsoleIconButton
+                label={t("common.menu")}
+                icon={<MenuIcon className="h-4 w-4" aria-hidden="true" />}
+                onClick={() => setMobileMenuOpen(true)}
+                testId="mobile-menu-trigger"
+              />
+            ) : null}
+            <div className="flex min-w-0 shrink-0 items-center gap-2.5" title={brand.brandName}>
+              <span
+                aria-hidden="true"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-arco-medium bg-arco-primary-6 text-[12px] font-semibold text-arco-white"
               >
-                <span className="truncate">{t("common.poweredBy")}</span>
-                {onNavigateSurface ? (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateSurface("/docs")}
-                    className="shrink-0 text-secondary hover:text-primary cursor-pointer"
-                  >
-                    {t("common.docs")}
-                  </button>
-                ) : null}
+                {brandInitials}
+              </span>
+              <span className="hidden min-w-0 truncate text-[18px] font-semibold leading-none text-arco-text-1 min-[420px]:inline">
+                {brand.brandName}
+              </span>
+            </div>
+            <span
+              className="hidden max-w-[160px] min-w-0 truncate border-l border-arco-border-2 pl-3 text-[12px] text-arco-text-2 sm:inline-block"
+              title={consoleLabel}
+            >
+              {consoleLabel}
+            </span>
+            {!isMobile && sidebarCollapsed && !brand.hideAttribution ? (
+              <div className="flex min-w-0 items-center border-l border-arco-border-2 pl-3">
+                {renderAttribution(false)}
               </div>
             ) : null}
           </div>
 
-          <button
-            type="button"
-            data-testid="command-palette-trigger"
-            onClick={() => setPaletteOpen(true)}
-            aria-label={searchPlaceholder ?? t("common.searchPlaceholder")}
-            className="flex h-9 shrink-0 items-center justify-between gap-2 rounded-control border border-hairline bg-canvas px-2 text-[12px] text-tertiary transition-colors hover:border-strong hover:text-primary cursor-pointer lg:w-72 lg:px-2.5"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden truncate whitespace-nowrap lg:inline">
-                {searchPlaceholder ?? t("common.searchPlaceholder")}
-              </span>
-            </span>
-            <kbd className="hidden shrink-0 rounded-control border border-hairline bg-panel px-1.5 py-0.5 text-[12px] text-secondary tabular-mono sm:inline">
-              Cmd+K
-            </kbd>
-          </button>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
+          <div className="flex shrink-0 items-center gap-2">
+            {isWide ? (
+              <div className="w-[220px]">
+                <ConsoleSearchInput
+                  testId="command-palette-trigger"
+                  aria-label={searchLabel}
+                  placeholder={searchLabel}
+                  value=""
+                  readOnly
+                  onClick={openPalette}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      openPalette();
+                    }
+                  }}
+                  onSearch={openPalette}
+                />
+              </div>
+            ) : (
+              <ConsoleIconButton
+                label={searchLabel}
+                icon={<Search className="h-4 w-4" aria-hidden="true" />}
+                onClick={openPalette}
+                testId="command-palette-trigger"
+              />
+            )}
+            {!isMobile && topRightSlot ? (
+              <div className="flex items-center gap-2">{topRightSlot}</div>
+            ) : null}
+            {notificationSlot ? <div className="flex items-center">{notificationSlot}</div> : null}
+            <ConsoleIconButton
+              label={t("common.toggleLanguage")}
+              icon={<Languages className="h-4 w-4" aria-hidden="true" />}
               onClick={toggleLocale}
-              aria-label={t("common.toggleLanguage")}
-              data-testid="locale-toggle"
-              className="tabular-mono"
-            >
-              {locale === "en" ? "EN" : "ZH"}
-            </Button>
-            <Button
-              variant="secondary"
-              size="icon"
+              testId="locale-toggle"
+            />
+            <ConsoleIconButton
+              label={t("common.toggleTheme")}
+              icon={
+                theme === "dark" ? (
+                  <Sun className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-4 w-4" aria-hidden="true" />
+                )
+              }
               onClick={toggleTheme}
-              aria-label={t("common.toggleTheme")}
-              data-testid="theme-toggle"
-            >
-              <Contrast className="h-4 w-4" />
-            </Button>
-            {notificationSlot}
-            {topRightSlot}
+              testId="theme-toggle"
+            />
+            {accountDropdown}
           </div>
-        </header>
+        </ConsoleHeader>
 
-        <main className="min-w-0 flex-1">
-          <div key={activeNavId} className="rm-view-enter">
-            {children}
-          </div>
-        </main>
-      </div>
+        <ConsoleLayout hasSider={!isMobile} className="min-h-0 min-w-0 flex-1">
+          {!isMobile ? (
+            <ConsoleSider
+              collapsed={sidebarCollapsed}
+              style={{
+                position: "sticky",
+                top: 60,
+                alignSelf: "flex-start",
+                height: "calc(100vh - 60px)",
+              }}
+              ariaLabel={consoleLabel}
+              testId="desktop-sidebar"
+            >
+              <div className="flex h-full min-h-0 flex-col">
+                <nav
+                  className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+                  aria-label={consoleLabel}
+                >
+                  <ConsoleNavMenu
+                    items={navItems}
+                    activeId={activeNavId}
+                    collapsed={sidebarCollapsed}
+                    ariaLabel={consoleLabel}
+                    onSelect={selectNav}
+                  />
+                </nav>
+                <div
+                  className={cn(
+                    "flex shrink-0 flex-col gap-2 border-t border-arco-border-2",
+                    sidebarCollapsed ? "items-center p-2" : "p-3",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "flex w-full",
+                      sidebarCollapsed
+                        ? "flex-col items-center gap-2"
+                        : "items-center justify-between gap-2",
+                    )}
+                  >
+                    <div
+                      data-testid="shell-health-status"
+                      title={healthTitle}
+                      className={cn(
+                        "flex min-w-0 items-center",
+                        sidebarCollapsed ? "justify-center text-arco-text-3" : "text-arco-text-2",
+                      )}
+                    >
+                      <StatusDot tone={healthTone} label={sidebarCollapsed ? undefined : healthLabel} />
+                      {sidebarCollapsed ? <span className="sr-only">{healthLabel}</span> : null}
+                    </div>
+                    <ConsoleIconButton
+                      label={
+                        sidebarCollapsed ? t("shell.expandSidebar") : t("shell.collapseSidebar")
+                      }
+                      icon={
+                        sidebarCollapsed ? (
+                          <ChevronsRight className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <ChevronsLeft className="h-4 w-4" aria-hidden="true" />
+                        )
+                      }
+                      onClick={() => setSidebarCollapsed((prev) => !prev)}
+                      testId="sidebar-collapse-toggle"
+                      pressed={sidebarCollapsed}
+                      size="small"
+                    />
+                  </div>
+                  {!sidebarCollapsed && !brand.hideAttribution ? renderAttribution(true) : null}
+                </div>
+              </div>
+            </ConsoleSider>
+          ) : null}
+
+          <ConsoleContent className="flex min-w-0 flex-1 flex-col bg-arco-bg-1">
+            <div className="mx-auto flex w-full max-w-[1320px] flex-wrap items-center justify-between gap-2 px-4 pt-4 md:px-6 md:pt-5">
+              <ConsoleBreadcrumb items={[breadcrumbRoot, breadcrumbCurrent]} />
+              {isMobile && topRightSlot ? (
+                <div className="flex flex-wrap items-center gap-2">{topRightSlot}</div>
+              ) : null}
+            </div>
+            <div key={activeNavId} className="rm-view-enter min-w-0 flex-1">
+              {children}
+            </div>
+          </ConsoleContent>
+        </ConsoleLayout>
+      </ConsoleLayout>
+
+      {isMobile ? (
+        <Drawer
+          open={mobileMenuOpen}
+          onOpenChange={setMobileMenuOpen}
+          title={`${brand.brandName} · ${consoleLabel}`}
+          placement="left"
+          mobilePlacement="left"
+          width={280}
+          footer={
+            <div className="flex w-full min-w-0 flex-col gap-3">
+              <div
+                data-testid="shell-health-status"
+                title={healthTitle}
+                className="flex min-w-0 items-center text-arco-text-2"
+              >
+                <StatusDot tone={healthTone} label={healthLabel} />
+              </div>
+              {sidebarFooter ? <div className="min-w-0">{sidebarFooter}</div> : null}
+              {!brand.hideAttribution ? renderAttribution(true) : null}
+            </div>
+          }
+        >
+          <nav className="min-w-0" aria-label={consoleLabel}>
+            <ConsoleNavMenu
+              items={navItems}
+              activeId={activeNavId}
+              collapsed={false}
+              ariaLabel={consoleLabel}
+              onSelect={selectNav}
+            />
+          </nav>
+        </Drawer>
+      ) : null}
 
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         items={commandItems}
-        placeholder={searchPlaceholder ?? t("common.searchPlaceholder")}
+        placeholder={searchLabel}
         emptyText={t("common.commandEmpty")}
         title={t("common.commandTitle")}
       />
-    </div>
+    </>
   );
 }

@@ -46,12 +46,46 @@ export function ModelRoutesTable({
   });
 
   const routeColumns: ColumnDef<RouteRow>[] = [
-    { key: "drag", header: "", cell: () => <GripVertical className="h-3.5 w-3.5 text-tertiary" /> },
-    { key: "priority", header: ta("colPriority"), mono: true, cell: (r) => r.priority },
-    { key: "weight", header: ta("colWeight"), mono: true, align: "right", cell: (r) => r.weight },
-    { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-primary">{r.providerName}</span> },
-    { key: "upstreamModel", header: ta("colUpstreamModel"), mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.upstreamModel}</span> },
-    { key: "zone", header: ta("colZone"), cell: (r) => <span className="text-secondary">{r.zone}</span> },
+    { key: "drag", header: "", cell: () => <GripVertical className="h-3.5 w-3.5 text-arco-text-3" /> },
+    {
+      key: "priority",
+      header: ta("colPriority"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.rawRoute.priority,
+      cell: (r) => r.priority,
+    },
+    {
+      key: "weight",
+      header: ta("colWeight"),
+      mono: true,
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.rawRoute.weight,
+      cell: (r) => r.weight,
+    },
+    {
+      key: "provider",
+      header: ta("providerLabel"),
+      sortable: true,
+      sortValue: (r) => r.providerName,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.providerName}</span>,
+    },
+    {
+      key: "upstreamModel",
+      header: ta("colUpstreamModel"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.upstreamModel,
+      cell: (r) => <span className="text-[12px] text-arco-text-2">{r.upstreamModel}</span>,
+    },
+    {
+      key: "zone",
+      header: ta("colZone"),
+      sortable: true,
+      sortValue: (r) => r.zone,
+      cell: (r) => <span className="text-arco-text-2">{r.zone}</span>,
+    },
     {
       key: "margin",
       header: ta("colMarginGuard"),
@@ -80,7 +114,7 @@ export function ModelRoutesTable({
             aria-label={ta("ariaEditRoute").replace("{id}", r.id)}
             onClick={() => onEditRoute(r.rawRoute)}
           >
-            <Pencil className="h-3.5 w-3.5 text-secondary" />
+            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
           </Button>
           <Button
             size="sm"
@@ -88,7 +122,7 @@ export function ModelRoutesTable({
             aria-label={ta("ariaDeleteRoute").replace("{id}", r.id)}
             onClick={() => onDeleteRoute(r.id)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-danger" />
+            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
           </Button>
         </div>
       ),

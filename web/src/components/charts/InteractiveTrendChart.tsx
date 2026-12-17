@@ -6,9 +6,10 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { formatCompactNumber, TONE_BG, type TrendMode, type TrendSeries } from "./chart-tones";
+import { chartToneColor, formatCompactNumber, type TrendMode, type TrendSeries } from "./chart-tones";
 import { computeTrendDomain } from "./trend-domain";
 import { TrendMarks } from "./TrendMarks";
 
@@ -200,28 +201,29 @@ export function InteractiveTrendChart({
     return (
       <div
         role="status"
-        className="pointer-events-none absolute z-10 rounded-panel border border-hairline bg-panel px-3 py-2 text-[12px] shadow-panel tabular-mono"
+        className="pointer-events-none absolute z-10 rounded-arco-medium border border-arco-border-2 bg-arco-bg-5 px-2.5 py-2 text-[12px] leading-5 text-arco-text-1 tabular-mono"
         style={{ left: tooltipLeft, top: 6, width: "max-content", maxWidth: tooltipBound }}
       >
-        <div className="mb-1 whitespace-normal break-words font-medium text-secondary">
+        <div className="mb-1 whitespace-normal break-words font-medium text-arco-text-2">
           {tooltipLabels?.[idx] ?? labels[idx]}
         </div>
         {visibleSeries.length === 0 ? (
-          <div className="text-tertiary">--</div>
+          <div className="text-arco-text-3">--</div>
         ) : (
           <div className="space-y-0.5">
             {visibleSeries.map((item) => {
               const value = safeValue(item, idx);
               return (
                 <div key={item.key} className="flex items-center justify-between gap-3">
-                  <span className="inline-flex min-w-0 items-center gap-1.5 text-secondary">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-arco-text-2">
                     <span
                       aria-hidden="true"
-                      className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_BG[item.tone ?? "accent"])}
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: chartToneColor(item.tone) }}
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  <span className="shrink-0 font-medium text-primary">
+                  <span className="shrink-0 font-medium text-arco-text-1">
                     {value === null ? "--" : formatter(value)}
                   </span>
                 </div>
@@ -236,7 +238,7 @@ export function InteractiveTrendChart({
   if (!hasData) {
     return (
       <div ref={containerRef} className={cn("w-full", className)}>
-        <div className="flex min-h-32 items-center justify-center rounded-panel border border-dashed border-hairline px-4 py-8 text-[13px] text-tertiary">
+        <div className="flex min-h-32 items-center justify-center rounded-arco-medium border border-dashed border-arco-border-2 bg-arco-fill-1 px-4 py-8 text-[13px] text-arco-text-3">
           {emptyText}
         </div>
       </div>
@@ -246,51 +248,41 @@ export function InteractiveTrendChart({
   return (
     <div ref={containerRef} className={cn("w-full", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           {series.map((item) => {
             const visible = !hiddenKeys[item.key];
             return (
-              <button
+              <Button
                 key={item.key}
-                type="button"
+                size="sm"
+                variant={visible ? "secondary" : "ghost"}
                 aria-pressed={visible}
                 onClick={() => setHiddenKeys((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-control border px-2 text-[12px] transition-colors cursor-pointer",
-                  visible
-                    ? "border-hairline bg-elevated text-primary"
-                    : "border-transparent text-tertiary line-through hover:text-secondary",
-                )}
               >
                 <span
                   aria-hidden="true"
-                  className={cn(
-                    "h-2 w-2 shrink-0 rounded-full",
-                    visible ? TONE_BG[item.tone ?? "accent"] : "bg-tertiary",
-                  )}
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: visible ? chartToneColor(item.tone) : "var(--color-text-4)",
+                  }}
                 />
-                {item.label}
-              </button>
+                <span className={visible ? undefined : "line-through"}>{item.label}</span>
+              </Button>
             );
           })}
         </div>
         {allowModeSwitch ? (
           <div className="flex items-center gap-1" role="group" aria-label={t("charts.modeLabel")}>
             {(["line", "bar", "stacked"] as TrendMode[]).map((item) => (
-              <button
+              <Button
                 key={item}
-                type="button"
+                size="sm"
+                variant={mode === item ? "secondary" : "ghost"}
                 aria-pressed={mode === item}
                 onClick={() => setMode(item)}
-                className={cn(
-                  "h-8 rounded-control border px-2 text-[12px] font-medium transition-colors cursor-pointer",
-                  mode === item
-                    ? "border-strong bg-elevated text-primary"
-                    : "border-transparent text-secondary hover:bg-elevated hover:text-primary",
-                )}
               >
                 {modeText[item]}
-              </button>
+              </Button>
             ))}
           </div>
         ) : null}
@@ -306,7 +298,7 @@ export function InteractiveTrendChart({
         onPointerLeave={(event) => {
           if (event.pointerType !== "touch") setHoverIndex(null);
         }}
-        className="relative mt-3 w-full rounded-control outline-none focus-visible:outline-1 focus-visible:outline-accent"
+        className="relative mt-2.5 w-full rounded-arco-medium outline-none focus-visible:outline-2 focus-visible:outline-arco-primary-6"
       >
         <svg
           width={width}
@@ -330,13 +322,18 @@ export function InteractiveTrendChart({
                   y2={y}
                   strokeWidth="1"
                   strokeDasharray={isZero ? undefined : "3 4"}
-                  className={isZero ? "stroke-strong" : "stroke-hairline"}
+                  style={{
+                    stroke: isZero
+                      ? "var(--color-border-3)"
+                      : "var(--color-border-2)",
+                  }}
                 />
                 <text
                   x={paddingLeft - 8}
                   y={y + 4}
                   textAnchor="end"
-                  className="fill-tertiary text-[12px] tabular-mono"
+                  className="text-[12px] tabular-mono"
+                  style={{ fill: "var(--color-text-3)" }}
                 >
                   {formatter(tick.value)}
                 </text>
@@ -349,7 +346,8 @@ export function InteractiveTrendChart({
               x={labelX(idx)}
               y={height - 10}
               textAnchor={labelAnchor(idx)}
-              className="fill-tertiary text-[12px] tabular-mono"
+              className="text-[12px] tabular-mono"
+              style={{ fill: "var(--color-text-3)" }}
             >
               {labels[idx]}
             </text>
@@ -374,21 +372,21 @@ export function InteractiveTrendChart({
               y1={plotTop}
               y2={plotTop + plotHeight}
               strokeWidth="1"
-              className="stroke-strong"
+              style={{ stroke: "var(--color-border-4)" }}
             />
           ) : null}
         </svg>
         {currentIndex !== null ? renderTooltip(currentIndex) : null}
         {currentIndex !== null && onSelectIndex && selectLabel ? (
           <div className="mt-2 flex justify-end">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="secondary"
               data-testid={selectButtonTestId}
               onClick={() => onSelectIndex(currentIndex)}
-              className="inline-flex h-8 items-center justify-center rounded-control border border-hairline bg-elevated px-2.5 text-[12px] font-medium text-primary transition-colors hover:border-strong cursor-pointer"
             >
               {selectLabel}
-            </button>
+            </Button>
           </div>
         ) : null}
       </div>

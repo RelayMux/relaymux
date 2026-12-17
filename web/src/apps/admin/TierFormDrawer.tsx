@@ -1,6 +1,7 @@
 import { ShieldCheck } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useCommerceText } from "./commerceI18n";
 import type { AdminAccessTier } from "./types";
@@ -125,7 +126,7 @@ export function TierFormDrawer({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
@@ -189,15 +190,11 @@ export function TierFormDrawer({
           onChange={(e) => setSortOrder(e.target.value)}
           className="tabular-mono"
         />
-        <label className="flex items-center gap-2 text-[14px] text-secondary sm:col-span-2">
-          <input
-            id="tier-default"
-            type="checkbox"
-            checked={isDefault}
-            onChange={(e) => setIsDefault(e.target.checked)}
-          />
-          <span>{ta("tierIsDefault")}</span>
-        </label>
+        <div className="sm:col-span-2">
+          <Checkbox checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)}>
+            {ta("tierIsDefault")}
+          </Checkbox>
+        </div>
       </form>
     </Drawer>
   );

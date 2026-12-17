@@ -18,8 +18,76 @@ func TestNormalizeHost(t *testing.T) {
 	}
 }
 
+func TestDefaultBrandUsesStockArcoAccents(t *testing.T) {
+	if DefaultAccentDark != "#3C7EFF" || DefaultAccentLight != "#165DFF" {
+		t.Fatalf("native Arco defaults = dark %q light %q", DefaultAccentDark, DefaultAccentLight)
+	}
+	def := DefaultBrand()
+	if def.AccentDark != DefaultAccentDark || def.AccentLight != DefaultAccentLight {
+		t.Fatalf("DefaultBrand accents = dark %q light %q", def.AccentDark, def.AccentLight)
+	}
+	if def.Host != DefaultBrandHost || def.BrandName != "RelayMux" || def.Subtitle != "Model-First AI Gateway" ||
+		def.DefaultTheme != ThemeDark || def.CommercialLicense || def.HideAttribution {
+		t.Fatalf("DefaultBrand metadata changed: %+v", def)
+	}
+}
+
+func TestBrandNormalizedFallbackIgnoresPersistedLegacyAccents(t *testing.T) {
+	legacy := BrandConfig{
+		Host:              "DEFAULT:443",
+		BrandName:         "RelayMux",
+		Subtitle:          "Model-First AI Gateway",
+		Description:       "Legacy seeded default row",
+		AccentDark:        "#4C86C6",
+		AccentLight:       "#2E64A4",
+		FaviconURL:        "/favicon.svg",
+		DefaultTheme:      ThemeLight,
+		APIBaseURL:        "https://api.example.test/v1/",
+		CommercialLicense: true,
+	}
+	got := legacy.Normalized()
+	if got.Host != DefaultBrandHost {
+		t.Fatalf("Normalized host = %q", got.Host)
+	}
+	if got.AccentDark != DefaultAccentDark || got.AccentLight != DefaultAccentLight {
+		t.Fatalf("fallback accents = %q/%q, want stock Arco defaults", got.AccentDark, got.AccentLight)
+	}
+	if got.BrandName != legacy.BrandName || got.Subtitle != legacy.Subtitle || got.Description != legacy.Description ||
+		got.FaviconURL != legacy.FaviconURL || got.DefaultTheme != ThemeLight || got.APIBaseURL != "https://api.example.test/v1" ||
+		!got.CommercialLicense || !got.HideAttribution {
+		t.Fatalf("default metadata/licensing/theme changed: %+v", got)
+	}
+}
+
+func TestBrandNormalizedNamedHostPreservesCustomAccents(t *testing.T) {
+	named := BrandConfig{
+		Host:              "Tenant.Example.Test:443",
+		BrandName:         "Tenant Gateway",
+		AccentDark:        "#4c86c6",
+		AccentLight:       "#2e64a4",
+		DefaultTheme:      ThemeLight,
+		CommercialLicense: true,
+	}
+	got := named.Normalized()
+	if got.Host != "tenant.example.test" {
+		t.Fatalf("Normalized host = %q", got.Host)
+	}
+	if got.AccentDark != "#4C86C6" || got.AccentLight != "#2E64A4" {
+		t.Fatalf("named host custom accents changed: %q/%q", got.AccentDark, got.AccentLight)
+	}
+	if !got.CommercialLicense || !got.HideAttribution {
+		t.Fatalf("licensed attribution changed: %+v", got)
+	}
+
+	invalid := BrandConfig{Host: "tenant.example.test", BrandName: "Tenant Gateway", AccentDark: "red;}", AccentLight: ""}
+	fallback := invalid.Normalized()
+	if fallback.AccentDark != DefaultAccentDark || fallback.AccentLight != DefaultAccentLight {
+		t.Fatalf("invalid named-host accents = %q/%q, want native defaults", fallback.AccentDark, fallback.AccentLight)
+	}
+}
+
 func TestSanitizeHexAndFavicon(t *testing.T) {
-	if got := SanitizeHexColor("#4c86c6", DefaultAccentDark); got != "#4C86C6" {
+	if got := SanitizeHexColor("#3c7eff", DefaultAccentDark); got != "#3C7EFF" {
 		t.Fatalf("SanitizeHexColor valid = %q", got)
 	}
 	if got := SanitizeHexColor("rgb(0,0,0)", DefaultAccentDark); got != DefaultAccentDark {

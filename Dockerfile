@@ -5,6 +5,7 @@ FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web-builder
 RUN npm install -g --no-fund --no-audit pnpm@9.15.5
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/patches/ ./patches/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build

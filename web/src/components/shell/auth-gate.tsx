@@ -1,10 +1,27 @@
-import { Contrast, KeyRound, Lock } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { KeyRound, Languages, Lock, Mail, Moon, Sun } from "lucide-react";
+import { useState } from "react";
+import {
+  ConsoleAlert,
+  ConsoleButton,
+  ConsoleCard,
+  ConsoleField,
+  ConsoleForm,
+  ConsoleFormItem,
+  ConsoleIconButton,
+  ConsoleInput,
+  ConsolePasswordInput,
+  ConsoleText,
+} from "@/components/ui/console-layout";
 import { useI18n } from "@/i18n";
 import { ApiError, loginSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { useTheme } from "@/lib/theme";
+
+interface LoginValues {
+  email?: string;
+  password?: string;
+  totp?: string;
+}
 
 export function AuthGate({
   brand,
@@ -25,21 +42,22 @@ export function AuthGate({
   onNavigate: (path: string) => void;
   onOpenRegister?: () => void;
 }) {
-  const { toggleTheme } = useTheme();
-  const { locale, toggleLocale, t } = useI18n();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [totpCode, setTotpCode] = useState("");
+  const { theme, toggleTheme } = useTheme();
+  const { toggleLocale, t } = useI18n();
   const [needsTotp, setNeedsTotp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const brandInitials = brand.brandName.slice(0, 2).toUpperCase() || "RM";
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(values: LoginValues) {
     setErrorMsg("");
     setSubmitting(true);
     try {
-      const sess = await loginSession(email, password, needsTotp ? totpCode : undefined);
+      const sess = await loginSession(
+        values.email ?? "",
+        values.password ?? "",
+        needsTotp ? (values.totp ?? "") : undefined,
+      );
       if (requireAdmin && sess.user.role !== "admin") {
         setErrorMsg(t("auth.adminRequired"));
         return;
@@ -60,141 +78,200 @@ export function AuthGate({
   }
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-canvas text-primary">
-      <header className="border-b border-hairline bg-panel">
-        <div className="mx-auto flex h-12 max-w-[1320px] items-center justify-between px-4 md:px-6">
+    <div className="flex min-h-screen w-full bg-arco-bg-1 text-arco-text-1">
+      <aside
+        className="hidden w-[40%] max-w-[520px] min-w-[380px] shrink-0 flex-col justify-between border-r border-arco-border-2 bg-arco-bg-2 p-10 lg:flex"
+        aria-label={brand.brandName}
+      >
+        <button
+          type="button"
+          onClick={() => onNavigate("/docs")}
+          className="inline-flex max-w-full cursor-pointer items-center gap-3 self-start border-0 bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arco-primary-6"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-arco-medium bg-arco-primary-6 text-[14px] font-semibold text-arco-white"
+          >
+            {brandInitials}
+          </span>
+          <span className="truncate text-[18px] font-semibold leading-none text-arco-text-1">
+            {brand.brandName}
+          </span>
+        </button>
+
+        <div className="max-w-[360px]">
+          <span className="mb-2 block text-[12px] font-semibold tracking-[0.04em] text-arco-primary-6 uppercase">
+            {brand.subtitle}
+          </span>
+          <ConsoleText type="secondary" className="block text-[15px]">
+            {brand.description}
+          </ConsoleText>
+        </div>
+
+        <ConsoleText type="secondary" className="text-[12px]">
+          {!brand.hideAttribution ? t("common.poweredBy") : ""}
+        </ConsoleText>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex min-h-[60px] items-center justify-between gap-2 px-4 py-3 lg:justify-end lg:px-7 lg:pt-5">
           <button
             type="button"
             onClick={() => onNavigate("/docs")}
-            className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-primary cursor-pointer"
+            className="inline-flex max-w-full cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arco-primary-6 lg:hidden"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono">
-              {brand.brandName.slice(0, 2).toUpperCase()}
+            <span
+              aria-hidden="true"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-arco-medium bg-arco-primary-6 text-[12px] font-semibold text-arco-white"
+            >
+              {brandInitials}
             </span>
-            <span>{brand.brandName}</span>
+            <span className="truncate text-[16px] font-semibold leading-none text-arco-text-1">
+              {brand.brandName}
+            </span>
           </button>
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="ghost"
+          <div className="flex shrink-0 items-center gap-2">
+            <ConsoleIconButton
+              label={t("common.toggleLanguage")}
+              icon={<Languages className="h-4 w-4" aria-hidden="true" />}
               onClick={toggleLocale}
-              aria-label={t("common.toggleLanguage")}
-              className="tabular-mono"
-            >
-              {locale === "en" ? "EN" : "ZH"}
-            </Button>
-            <Button
-              size="icon"
-              variant="secondary"
+              testId="locale-toggle"
+            />
+            <ConsoleIconButton
+              label={t("common.toggleTheme")}
+              icon={
+                theme === "dark" ? (
+                  <Sun className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-4 w-4" aria-hidden="true" />
+                )
+              }
               onClick={toggleTheme}
-              aria-label={t("common.toggleTheme")}
-              data-testid="theme-toggle"
-            >
-              <Contrast className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex flex-1 items-center justify-center p-4">
-        <Panel className="w-full max-w-[380px] p-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-control border border-hairline bg-elevated text-accent">
-              <Lock className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{title}</h1>
-              <p className="mt-1 text-[14px] text-secondary">{subtitle}</p>
-            </div>
-          </div>
-
-          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
-            <Input
-              id="auth-email"
-              label={t("auth.email")}
-              type="email"
-              required
-              autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@company.com"
+              testId="theme-toggle"
             />
-            <Input
-              id="auth-password"
-              label={t("auth.password")}
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-            />
-            {needsTotp ? (
-              <Input
-                id="auth-totp"
-                label={t("auth.totpCode")}
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                required
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value)}
-                placeholder="123456"
-                leadingIcon={<KeyRound className="h-3.5 w-3.5" />}
-                className="tabular-mono"
-              />
-            ) : null}
+          </div>
+        </header>
 
-            {errorMsg ? (
-              <div
-                role="alert"
-                className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
+        <main className="flex flex-1 items-center justify-center px-4 py-6">
+          <ConsoleCard bordered className="w-full max-w-[408px]">
+            <div className="mb-5 flex items-start gap-3">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-arco-medium bg-arco-primary-light-1 text-arco-primary-6"
               >
-                {errorMsg}
+                <Lock className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <h1 className="m-0 text-[20px] font-semibold leading-7 text-arco-text-1">
+                  {title}
+                </h1>
+                <ConsoleText type="secondary" className="mt-1 block text-[14px]">
+                  {subtitle}
+                </ConsoleText>
               </div>
-            ) : null}
+            </div>
 
-            <Button
-              type="submit"
-              variant="primary"
-              className="w-full"
-              loading={submitting}
-              disabled={submitting}
-              data-testid="auth-submit"
+            <ConsoleForm
+              layout="vertical"
+              onSubmit={(values) => void handleSubmit(values as LoginValues)}
             >
-              {submitting ? t("auth.signingIn") : t("auth.signIn")}
-            </Button>
-            {!requireAdmin && registrationEnabled && onOpenRegister ? (
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full"
-                onClick={onOpenRegister}
-                data-testid="auth-open-register"
+              <ConsoleField id="auth-email" label={t("auth.email")}>
+                <ConsoleFormItem field="email" rules={[{ required: true }, { type: "email" }]}>
+                  <ConsoleInput
+                    id="auth-email"
+                    data-testid="auth-email"
+                    type="email"
+                    size="large"
+                    autoComplete="username"
+                    placeholder="name@company.com"
+                    prefix={<Mail className="h-4 w-4" aria-hidden="true" />}
+                  />
+                </ConsoleFormItem>
+              </ConsoleField>
+
+              <ConsoleField id="auth-password" label={t("auth.password")}>
+                <ConsoleFormItem field="password" rules={[{ required: true }]}>
+                  <ConsolePasswordInput
+                    id="auth-password"
+                    data-testid="auth-password"
+                    size="large"
+                    autoComplete="current-password"
+                    placeholder="••••••••"
+                    prefix={<Lock className="h-4 w-4" aria-hidden="true" />}
+                  />
+                </ConsoleFormItem>
+              </ConsoleField>
+
+              {needsTotp ? (
+                <ConsoleField id="auth-totp" label={t("auth.totpCode")}>
+                  <ConsoleFormItem field="totp" rules={[{ required: true }]}>
+                    <ConsoleInput
+                      id="auth-totp"
+                      data-testid="auth-totp"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      autoComplete="one-time-code"
+                      autoFocus
+                      size="large"
+                      placeholder="123456"
+                      prefix={<KeyRound className="h-4 w-4" aria-hidden="true" />}
+                      className="tabular-mono"
+                    />
+                  </ConsoleFormItem>
+                </ConsoleField>
+              ) : null}
+
+              {errorMsg ? (
+                <div className="mb-4">
+                  <ConsoleAlert type="error" showIcon content={errorMsg} />
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-3">
+                <ConsoleButton
+                  type="primary"
+                  size="large"
+                  long
+                  htmlType="submit"
+                  loading={submitting}
+                  disabled={submitting}
+                  testId="auth-submit"
+                >
+                  {submitting ? t("auth.signingIn") : t("auth.signIn")}
+                </ConsoleButton>
+
+                {!requireAdmin && registrationEnabled && onOpenRegister ? (
+                  <ConsoleButton
+                    type="secondary"
+                    size="large"
+                    long
+                    onClick={onOpenRegister}
+                    testId="auth-open-register"
+                  >
+                    {t("auth.createAccount")}
+                  </ConsoleButton>
+                ) : null}
+              </div>
+            </ConsoleForm>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-arco-border-2 pt-4">
+              <ConsoleButton type="text" size="small" onClick={() => onNavigate("/docs")}>
+                {t("common.docs")}
+              </ConsoleButton>
+              <ConsoleButton
+                type="text"
+                size="small"
+                onClick={() => setNeedsTotp((value) => !value)}
+                aria-expanded={needsTotp}
+                aria-controls={needsTotp ? "auth-totp" : undefined}
               >
-                {t("auth.createAccount")}
-              </Button>
-            ) : null}
-          </form>
-
-          <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3 text-[12px]">
-            <button
-              type="button"
-              onClick={() => onNavigate("/docs")}
-              className="text-secondary hover:text-primary cursor-pointer"
-            >
-              {t("common.docs")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setNeedsTotp((v) => !v)}
-              className="text-tertiary hover:text-primary cursor-pointer"
-            >
-              {needsTotp ? t("auth.hideTotp") : t("auth.useTotp")}
-            </button>
-          </div>
-        </Panel>
-      </main>
+                {needsTotp ? t("auth.hideTotp") : t("auth.useTotp")}
+              </ConsoleButton>
+            </div>
+          </ConsoleCard>
+        </main>
+      </div>
     </div>
   );
 }

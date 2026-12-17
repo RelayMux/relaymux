@@ -29,11 +29,14 @@ export default tseslint.config(
       ],
       "relaymux-design/no-hardcoded-colors": "error",
       "relaymux-design/no-banned-visuals": "error",
+      "relaymux-design/no-legacy-relaymux-tokens": "error",
     },
   },
   {
-    // Business pages must compose exclusively from wrapped UI components in @/components/ui/*.
-    files: ["src/apps/**/*.{ts,tsx}"],
+    // Arco imports are centralized in src/components/ui/* wrappers (plus the narrow
+    // React 19 adapter/locale path inside arco-provider.tsx); business and shared
+    // views must compose through @/components/ui/*.
+    files: ["src/**/*.{ts,tsx}"],
     plugins: {
       "relaymux-design": relaymuxDesignPlugin,
     },

@@ -1,6 +1,7 @@
 import { Image as ImageIcon, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { Button, Input } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n";
 import type { PortalPublicModel } from "./types";
 
@@ -103,29 +104,26 @@ export function PortalPlaygroundImage({
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="playground-image-model" className="text-[12px] font-medium text-secondary">
-            {t("portal.playgroundModel")}
-          </label>
-          <select
-            id="playground-image-model"
-            data-testid="playground-image-model"
-            value={effectiveModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            disabled={models.length === 0 || busy}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary disabled:opacity-50"
-          >
-            {models.length === 0 ? (
-              <option value="">{t("portal.playgroundNoModels")}</option>
-            ) : (
-              models.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.id}
-                </option>
-              ))
-            )}
-          </select>
-        </div>
+        <Select
+          id="playground-image-model"
+          data-testid="playground-image-model"
+          label={t("portal.playgroundModel")}
+          value={effectiveModel}
+          onChange={(value) => setSelectedModel(String(value))}
+          disabled={models.length === 0 || busy}
+          placeholder={t("portal.playgroundNoModels")}
+          className="w-full min-w-0"
+        >
+          {models.length === 0 ? (
+            <SelectOption value="">{t("portal.playgroundNoModels")}</SelectOption>
+          ) : (
+            models.map((model) => (
+              <SelectOption key={model.id} value={model.id}>
+                {model.id}
+              </SelectOption>
+            ))
+          )}
+        </Select>
         <Input
           id="playground-image-prompt"
           label={t("portal.playgroundPrompt")}
@@ -133,7 +131,7 @@ export function PortalPlaygroundImage({
           onChange={(e) => setPrompt(e.target.value)}
           disabled={busy}
           autoComplete="off"
-          containerClassName={busy ? "opacity-60 md:col-span-2" : "md:col-span-2"}
+          containerClassName={busy ? "min-w-0 opacity-60 md:col-span-2" : "min-w-0 md:col-span-2"}
         />
         <Input
           id="playground-image-size"
@@ -171,7 +169,7 @@ export function PortalPlaygroundImage({
       {errorMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger"
+          className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
         >
           {errorMsg}
         </div>
@@ -183,18 +181,21 @@ export function PortalPlaygroundImage({
             const src = item.url || (item.b64_json ? `data:image/png;base64,${item.b64_json}` : "");
             if (!src) return null;
             return (
-              <Panel key={`${src.slice(0, 24)}-${idx}`} className="space-y-3 p-5">
+              <div
+                key={`${src.slice(0, 24)}-${idx}`}
+                className="min-w-0 space-y-3 rounded-arco-medium bg-arco-fill-1 p-4"
+              >
                 <img
                   src={src}
                   alt={`${t("portal.generatedOutput")} ${idx + 1}`}
-                  className="w-full rounded-control border border-hairline bg-canvas object-contain"
+                  className="w-full rounded-arco-medium bg-arco-fill-2 object-contain"
                 />
                 {item.url ? (
-                  <a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[12px] text-accent hover:underline tabular-mono">
+                  <a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[12px] text-arco-primary-6 hover:underline tabular-mono">
                     {item.url}
                   </a>
                 ) : null}
-              </Panel>
+              </div>
             );
           })}
         </div>

@@ -1,0 +1,55 @@
+/*
+ * Structural layout only for wrapped Arco overlays.
+ * Visual styling (mask, surfaces, borders, radii, spacing, typography,
+ * semantic tones and light/dark themes) comes from stock Arco CSS.
+ */
+
+.rm-arco-modal-wrap .rm-arco-modal.arco-modal {
+  display: inline-flex;
+  flex-direction: column;
+  max-width: calc(100vw - 2rem);
+  max-height: min(85vh, calc(100vh - 2rem));
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.rm-arco-modal-wrap .rm-arco-modal .arco-modal-header,
+.rm-arco-modal-wrap .rm-arco-modal .arco-modal-footer {
+  flex-shrink: 0;
+}
+
+.rm-arco-modal-wrap .rm-arco-modal .arco-modal-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rm-arco-drawer-wrap .rm-arco-drawer .arco-drawer-content {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rm-arco-palette-wrap .rm-arco-palette.arco-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 70vh;
+  overflow: hidden;
+}
+
+.rm-arco-palette-wrap .rm-arco-palette .arco-modal-header {
+  flex-shrink: 0;
+}
+
+.rm-arco-palette-wrap .rm-arco-palette .arco-modal-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rm-toast.arco-message {
+  max-width: min(360px, calc(100vw - 2rem));
+}

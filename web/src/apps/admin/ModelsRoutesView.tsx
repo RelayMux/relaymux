@@ -211,8 +211,8 @@ export function ModelsRoutesView({
     : "";
 
   return (
-    <div className="flex min-h-[calc(100vh-48px)] flex-col">
-      <div className="border-b border-hairline bg-panel px-4 py-5 md:px-6">
+    <div className="mx-auto flex min-h-[calc(100vh-48px)] w-full max-w-[1320px] flex-col">
+      <div className="border-b border-arco-border-2 bg-arco-bg-2 px-4 py-5 md:px-6">
         <AdminPageHeader
           section="models"
           actions={
@@ -238,32 +238,28 @@ export function ModelsRoutesView({
           />
         }
         inspectorPane={
-          <div className="space-y-6">
+          <div className="space-y-5">
             {statusMsg ? (
-              <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{statusMsg}</div>
+              <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[12px] text-arco-success-6">{statusMsg}</div>
             ) : null}
             {errorMsg ? (
-              <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
+              <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[12px] text-arco-danger-6">
                 {errorMsg}
               </div>
-            ) : null}
-
-            {simulateOpen && activeModel ? (
-              <PriceSimulatorPanel key={activeModel.id} modelId={activeModel.id} onClose={() => setSimulateOpen(false)} />
             ) : null}
 
             {activeModel ? (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-[22px] font-semibold text-primary tabular-mono">{activeModel.id}</h2>
+                      <h2 className="break-all text-[20px] font-semibold text-arco-text-1 tabular-mono md:text-[22px]">{activeModel.id}</h2>
                       <Badge>{adminModalityLabel(ta, activeModel.modality)}</Badge>
                       <Badge tone="accent">
                         {currency || ta("currencyUnset")} · {ta("revLabel").replace("{rev}", String(activeModel.retail_revision))}
                       </Badge>
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-3 text-[14px] text-secondary">
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-[14px] text-arco-text-2">
                       <span>{retailSummary}</span>
                       <Badge tone="healthy">
                         <StatusDot tone="healthy" label={adminEnumLabel(ta, activeModel.routing_strategy)} />
@@ -271,10 +267,14 @@ export function ModelsRoutesView({
                     </div>
                   </div>
                   <Button size="sm" variant="ghost" onClick={() => void handleDeleteModel(activeModel.id)}>
-                    <Trash2 className="h-3.5 w-3.5 text-danger" />
-                    <span className="text-danger">{ta("modelsDeleteModelBtn")}</span>
+                    <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+                    <span className="text-arco-danger-6">{ta("modelsDeleteModelBtn")}</span>
                   </Button>
                 </div>
+
+                {simulateOpen ? (
+                  <PriceSimulatorPanel key={activeModel.id} modelId={activeModel.id} onClose={() => setSimulateOpen(false)} />
+                ) : null}
 
                 <MetricStrip
                   compact
@@ -291,13 +291,21 @@ export function ModelsRoutesView({
                   ]}
                 />
 
-                <ModelRoutesTable
-                  ta={ta}
-                  routes={routes}
-                  margins={margins}
-                  onEditRoute={openEditRoute}
-                  onDeleteRoute={(routeId) => void handleDeleteRoute(routeId)}
-                />
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("modelsMetricAttachedRoutes")}</h3>
+                    <span className="text-[12px] text-arco-text-3">
+                      {ta("recordsCount").replace("{count}", String(routes.length))}
+                    </span>
+                  </div>
+                  <ModelRoutesTable
+                    ta={ta}
+                    routes={routes}
+                    margins={margins}
+                    onEditRoute={openEditRoute}
+                    onDeleteRoute={(routeId) => void handleDeleteRoute(routeId)}
+                  />
+                </section>
               </>
             ) : (
               <EmptyState

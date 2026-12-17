@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
@@ -105,7 +106,7 @@ export function PluginFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
@@ -128,35 +129,26 @@ export function PluginFormDrawer({
             required
             className="tabular-mono"
           />
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="plugin-modality" className="text-[12px] font-medium text-secondary">{ta("pluginModality")}</label>
-            <select
-              id="plugin-modality"
-              value={modality}
-              onChange={(e) => setModality(e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              <option value="image">{ta("modalityImage")}</option>
-              <option value="video">{ta("modalityVideo")}</option>
-              <option value="audio">{ta("modalityAudio")}</option>
-            </select>
+          <Select id="plugin-modality" label={ta("pluginModality")} value={modality} onChange={setModality}>
+            <SelectOption value="image">{ta("modalityImage")}</SelectOption>
+            <SelectOption value="video">{ta("modalityVideo")}</SelectOption>
+            <SelectOption value="audio">{ta("modalityAudio")}</SelectOption>
+          </Select>
+          <div className="flex items-end pb-2">
+            <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
+              {ta("pluginEnabled")}
+            </Checkbox>
           </div>
-          <label className="flex items-center gap-2 self-end pb-2 text-[14px] text-secondary">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>{ta("pluginEnabled")}</span>
-          </label>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="plugin-source" className="text-[12px] font-medium text-secondary">{ta("pluginSourceLabel")}</label>
-          <textarea
-            id="plugin-source"
-            rows={12}
-            value={sourceJs}
-            onChange={(e) => setSourceJs(e.target.value)}
-            className="rounded-control border border-hairline bg-canvas p-2.5 text-[14px] text-primary tabular-mono"
-            required
-          />
-        </div>
+        <TextArea
+          id="plugin-source"
+          label={ta("pluginSourceLabel")}
+          rows={12}
+          value={sourceJs}
+          onChange={(e) => setSourceJs(e.target.value)}
+          className="tabular-mono"
+          required
+        />
       </form>
     </Drawer>
   );

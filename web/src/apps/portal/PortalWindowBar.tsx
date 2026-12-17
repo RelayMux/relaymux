@@ -20,20 +20,20 @@ export function PortalWindowBar({
   return (
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12px]">
-        <span className="font-medium text-primary">
+        <span className="font-medium text-arco-text-1">
           <span className="tabular-mono">{w.window_kind.toUpperCase()}</span> ·{" "}
           <span className="tabular-mono">{formatMicroAmount(usedTotal, currency)}</span>{" "}
-          <span className="font-normal text-tertiary">
+          <span className="font-normal text-arco-text-3">
             / <span className="tabular-mono">{formatMicroAmount(w.limit_micro, currency)}</span>
           </span>
         </span>
-        <span className="text-secondary">
+        <span className="text-arco-text-2">
           <span className="tabular-mono">{pct.toFixed(1)}%</span> · {t("portal.resetsIn")}{" "}
           <span>{resetLabel}</span>
         </span>
       </div>
-      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-arco-fill-2">
+        <div className="h-full bg-arco-primary-6" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

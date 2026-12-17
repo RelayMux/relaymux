@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Badge, Button, Drawer, Input, MetricStrip, Panel, SkeletonBar } from "@/components/ui";
+import { Badge, Button, Drawer, Input, MetricStrip, SkeletonBar } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableAdminText } from "./adminStableText";
@@ -122,32 +122,44 @@ export function UserDetailDrawer({
     >
       {loading && !detail ? <SkeletonBar className="h-48 w-full" /> : null}
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[12px] text-healthy">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-1.5 text-[12px] text-arco-success-6"
+        >
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="mt-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div
+          role="alert"
+          className="mt-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+        >
           {errMsg}
         </div>
       ) : null}
 
       {detail ? (
-        <div className="mt-3 space-y-4">
-          <Panel className="flex flex-wrap items-center justify-between gap-2 p-5">
+        <div className="mt-4 space-y-5">
+          <section className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14px] font-medium text-primary">{ta("accountStatusLabel")}</span>
+              <span className="text-[14px] font-medium text-arco-text-1">{ta("accountStatusLabel")}</span>
               <Badge tone={detail.user.status === "active" ? "healthy" : "neutral"}>
                 {adminEnumLabel(ta, detail.user.status)}
               </Badge>
               {isSelf ? (
-                <span className="text-[12px] text-tertiary">{ta("currentSessionLocked")}</span>
+                <span className="text-[12px] text-arco-text-3">{ta("currentSessionLocked")}</span>
               ) : null}
             </div>
-            <Button size="sm" variant="secondary" disabled={busy || isSelf} onClick={() => void handleToggleStatus()}>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || isSelf}
+              onClick={() => void handleToggleStatus()}
+            >
               {detail.user.status === "active" ? ta("disableUserBtn") : ta("enableUserBtn")}
             </Button>
-          </Panel>
+          </section>
 
           <MetricStrip
             compact
@@ -169,16 +181,19 @@ export function UserDetailDrawer({
             onChanged={refreshAfterMutation}
           />
 
-          <Panel className="p-5">
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">{ta("balanceAdjustmentTitle")}</h3>
+          <section className="space-y-3 border-t border-arco-border-2 pt-4">
+            <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("balanceAdjustmentTitle")}</h3>
             <form onSubmit={handleAdjust} className="flex flex-wrap items-end gap-2">
               <Input
+                id="user-balance-delta"
                 label={ta("deltaLabel").replace("{cur}", currency || ta("currencyBase"))}
                 value={delta}
                 onChange={(e) => setDelta(e.target.value)}
-                className="w-24 tabular-mono"
+                className="tabular-mono"
+                containerClassName="w-32"
               />
               <Input
+                id="user-balance-note"
                 label={ta("noteLabel")}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
@@ -188,7 +203,7 @@ export function UserDetailDrawer({
                 {ta("adjustBalanceBtn")}
               </Button>
             </form>
-          </Panel>
+          </section>
 
           <UserDetailActivityLists detail={detail} currency={currency} />
         </div>

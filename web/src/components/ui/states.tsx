@@ -1,5 +1,7 @@
+import { Empty, Skeleton, Typography } from "@arco-design/web-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import "./states.css";
 
 export function EmptyState({
   title,
@@ -13,24 +15,32 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center rounded-panel border border-hairline bg-panel px-6 py-10 text-center",
-        className,
-      )}
-    >
-      <h3 className="text-[14px] font-medium text-primary">{title}</h3>
-      <p className="mt-1 max-w-sm text-[13px] text-secondary">{description}</p>
-      {action ? <div className="mt-4">{action}</div> : null}
-    </div>
+    <Empty
+      className={cn("w-full", className)}
+      description={
+        <div className="flex flex-col items-center gap-2 text-center">
+          <Typography.Title heading={6} style={{ margin: 0 }}>
+            {title}
+          </Typography.Title>
+          <Typography.Text type="secondary" className="max-w-sm">
+            {description}
+          </Typography.Text>
+          {action ? <div className="mt-2">{action}</div> : null}
+        </div>
+      }
+    />
   );
 }
 
 export function SkeletonBar({ className }: { className?: string }) {
   return (
-    <div
-      aria-hidden="true"
-      className={cn("h-4 animate-pulse rounded-control bg-elevated", className)}
-    />
+    <div aria-hidden="true" className={cn("h-4 w-full overflow-hidden", className)}>
+      <Skeleton
+        animation
+        loading
+        text={{ rows: 1, width: "100%" }}
+        className="shared-skeleton-bar h-full w-full"
+      />
+    </div>
   );
 }

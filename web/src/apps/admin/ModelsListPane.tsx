@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
-import { Badge, Input, StatusDot } from "@/components/ui";
-import { cn } from "@/lib/cn";
+import { Badge, Button, Input, StatusDot } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { adminModalityLabel } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
 import type { AdminModel } from "./types";
@@ -34,55 +34,55 @@ export function ModelsListPane({
   onSelectModel: (id: string) => void;
 }) {
   return (
-    <div className="flex h-full flex-col">
-      <div className="space-y-2.5 border-b border-hairline p-4">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="space-y-3 border-b border-arco-border-2 p-4">
+        <div className="text-[12px] font-medium text-arco-text-3">
+          {ta("modelLabel")}
+        </div>
         <Input
+          id="models-filter-query"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder={ta("modelsFilterPlaceholder")}
           leadingIcon={<Search className="h-3.5 w-3.5" />}
         />
-        <div className="flex flex-wrap gap-1">
+        <Select
+          id="models-filter-modality"
+          label={ta("modalityLabel")}
+          value={modality}
+          onChange={onModalityChange}
+        >
           {MODALITY_OPTIONS.map((mod) => (
-            <button
-              key={mod}
-              type="button"
-              onClick={() => onModalityChange(mod)}
-              className={cn(
-                "h-9 rounded-control border px-3 text-[12px] font-medium transition-colors cursor-pointer",
-                modality === mod
-                  ? "border-strong bg-elevated text-primary"
-                  : "border-transparent text-secondary hover:bg-elevated hover:text-primary",
-              )}
-            >
+            <SelectOption key={mod} value={mod}>
               {ta(MODALITY_KEYS[mod])}
-            </button>
+            </SelectOption>
           ))}
-        </div>
+        </Select>
       </div>
 
-      <div className="divide-y divide-hairline">
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
         {models.map((m) => {
           const selected = m.id === activeModelId;
           return (
-            <button
+            <Button
               key={m.id}
               type="button"
+              variant={selected ? "secondary" : "ghost"}
+              aria-pressed={selected}
               onClick={() => onSelectModel(m.id)}
-              className={cn(
-                "flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors cursor-pointer",
-                selected ? "border-l-2 border-l-accent bg-elevated" : "hover:bg-elevated",
-              )}
+              className="w-full justify-between"
             >
-              <div className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2">
                 <StatusDot tone={m.enabled ? "healthy" : "neutral"} />
-                <span className="truncate text-[14px] font-medium text-primary tabular-mono">{m.id}</span>
-              </div>
+                <span className="truncate text-[14px] font-medium tabular-mono">{m.id}</span>
+              </span>
               <Badge>{adminModalityLabel(ta, m.modality)}</Badge>
-            </button>
+            </Button>
           );
         })}
-        {models.length === 0 ? <div className="p-5 text-[14px] text-tertiary">{ta("modelsEmptyFilter")}</div> : null}
+        {models.length === 0 ? (
+          <div className="p-5 text-center text-[14px] text-arco-text-3">{ta("modelsEmptyFilter")}</div>
+        ) : null}
       </div>
     </div>
   );

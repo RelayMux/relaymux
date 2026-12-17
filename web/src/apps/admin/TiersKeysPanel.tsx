@@ -159,7 +159,7 @@ export function TiersKeysPanel({
       sortable: true,
       sortValue: (r) => r.name,
       cell: (r) => (
-        <span className="font-medium text-primary">
+        <span className="font-medium text-arco-text-1">
           {r.name} ({r.slug}){r.is_default ? ta("defaultSuffix") : ""}
         </span>
       ),
@@ -169,7 +169,7 @@ export function TiersKeysPanel({
       header: ta("allowedModelsLabel"),
       mono: true,
       cell: (r) => (
-        <span className="text-[12px] text-secondary">
+        <span className="text-[12px] text-arco-text-2">
           {r.allowed_models.join(", ")}
         </span>
       ),
@@ -204,7 +204,7 @@ export function TiersKeysPanel({
       sortable: true,
       sortValue: (r) => r.name || "",
       cell: (r) => (
-        <span className="font-medium text-primary">
+        <span className="font-medium text-arco-text-1">
           {r.name || ta("untitled")}
         </span>
       ),
@@ -213,7 +213,7 @@ export function TiersKeysPanel({
       key: "user",
       header: ta("logsUserId"),
       mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.user_id}</span>,
+      cell: (r) => <span className="text-[12px] text-arco-text-2">{r.user_id}</span>,
     },
     {
       key: "prefix",
@@ -291,7 +291,7 @@ export function TiersKeysPanel({
               title={ta("commerceKeyRevokeAria").replace("{name}", displayName)}
               onClick={() => void handleRevokeKey(r)}
             >
-              <Trash2 className="h-3.5 w-3.5 text-danger" />
+              <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
             </Button>
           </div>
         );
@@ -305,7 +305,7 @@ export function TiersKeysPanel({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
         >
           {msg}
         </div>
@@ -313,7 +313,7 @@ export function TiersKeysPanel({
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
@@ -345,7 +345,7 @@ export function TiersKeysPanel({
             </>
           }
         />
-        <div className="overflow-x-auto p-4 md:p-5">
+        <div className="p-4 md:p-5">
           <DataTable
             columns={tierCols}
             rows={tiers}
@@ -375,13 +375,13 @@ export function TiersKeysPanel({
         />
         <div className="space-y-4 p-4 md:p-5">
           {mintedSecret ? (
-            <div className="rounded-control border border-warning-border bg-warning-bg p-4">
+            <section className="rounded-arco-large bg-arco-warning-light-1 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="text-[14px] font-semibold text-primary">
+                  <h3 className="text-[14px] font-semibold text-arco-text-1">
                     {ta("keyIssuedMsg")}
                   </h3>
-                  <p className="mt-1 text-[13px] text-secondary">
+                  <p className="mt-1 text-[13px] text-arco-text-2">
                     {ta("commerceKeySecretOneTime")}
                   </p>
                 </div>
@@ -396,7 +396,7 @@ export function TiersKeysPanel({
                   copiedLabel={ta("copiedLabel")}
                 />
               </div>
-            </div>
+            </section>
           ) : null}
           <DataTable
             columns={keyCols}

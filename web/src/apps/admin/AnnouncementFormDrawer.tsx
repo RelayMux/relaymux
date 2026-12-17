@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
@@ -121,11 +122,14 @@ export function AnnouncementFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div
+          role="alert"
+          className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+        >
           {errMsg}
         </div>
       ) : null}
-      <form id="announcement-form" onSubmit={handleSave} className="grid grid-cols-1 gap-3">
+      <form id="announcement-form" onSubmit={handleSave} className="grid grid-cols-1 gap-4">
         <Input
           id="announcement-title"
           label={ta("titleLabel")}
@@ -133,30 +137,24 @@ export function AnnouncementFormDrawer({
           onChange={(e) => setTitle(e.target.value)}
           required
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="announcement-level" className="text-[12px] font-medium text-secondary">{ta("levelLabel")}</label>
-          <select
-            id="announcement-level"
-            value={level}
-            onChange={(e) => setLevel(e.target.value as "info" | "warning" | "critical")}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="info">{adminEnumLabel(ta, "info")}</option>
-            <option value="warning">{adminEnumLabel(ta, "warning")}</option>
-            <option value="critical">{adminEnumLabel(ta, "critical")}</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="announcement-body" className="text-[12px] font-medium text-secondary">{ta("bodyLabel")}</label>
-          <textarea
-            id="announcement-body"
-            rows={4}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            required
-            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary"
-          />
-        </div>
+        <Select
+          id="announcement-level"
+          label={ta("levelLabel")}
+          value={level}
+          onChange={(value) => setLevel(value as "info" | "warning" | "critical")}
+        >
+          <SelectOption value="info">{adminEnumLabel(ta, "info")}</SelectOption>
+          <SelectOption value="warning">{adminEnumLabel(ta, "warning")}</SelectOption>
+          <SelectOption value="critical">{adminEnumLabel(ta, "critical")}</SelectOption>
+        </Select>
+        <TextArea
+          id="announcement-body"
+          label={ta("bodyLabel")}
+          rows={4}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          required
+        />
         <Input
           id="announcement-starts-at"
           label={ta("startsAtLabel")}
@@ -171,15 +169,13 @@ export function AnnouncementFormDrawer({
           value={endsAt}
           onChange={(e) => setEndsAt(e.target.value)}
         />
-        <div className="flex flex-wrap items-center gap-6 text-[14px] text-secondary">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
-            <span>{ta("pinnedLabel")}</span>
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>{ta("enabledLabel")}</span>
-          </label>
+        <div className="flex flex-wrap items-center gap-6">
+          <Checkbox checked={pinned} onChange={(e) => setPinned(e.target.checked)}>
+            {ta("pinnedLabel")}
+          </Checkbox>
+          <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
+            {ta("enabledLabel")}
+          </Checkbox>
         </div>
       </form>
     </Drawer>

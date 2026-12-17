@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { Button, Input, Panel, PanelHeader } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { GuardrailsRulesPanel } from "./GuardrailsRulesPanel";
@@ -76,50 +77,35 @@ export function GuardrailsView() {
   }
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="guardrails" />
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
+        <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
+        <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
 
       <GuardrailsRulesPanel />
 
-      <Panel className="p-5">
-        <h2 className="text-[16px] font-semibold text-primary">{ta("guardrailsModerationTitle")}</h2>
-        <form onSubmit={handleSaveGuardrails} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="guardrails-mode" className="text-[12px] font-medium text-secondary">{ta("guardrailsModeLabel")}</label>
-            <select
-              id="guardrails-mode"
-              value={grMode}
-              onChange={(e) => setGrMode(e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              <option value="off">{ta("guardrailsModeOff")}</option>
-              <option value="shadow">{ta("guardrailsModeShadow")}</option>
-              <option value="enforce">{ta("guardrailsModeEnforce")}</option>
-            </select>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="guardrails-policy" className="text-[12px] font-medium text-secondary">{ta("guardrailsPolicyLabel")}</label>
-            <select
-              id="guardrails-policy"
-              value={grPolicy}
-              onChange={(e) => setGrPolicy(e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              <option value="fail_open">{ta("guardrailsPolicyFailOpen")}</option>
-              <option value="fail_closed">{ta("guardrailsPolicyFailClosed")}</option>
-            </select>
-          </div>
+      <Panel>
+        <PanelHeader title={ta("guardrailsModerationTitle")} />
+        <form onSubmit={handleSaveGuardrails} className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2 md:p-5 xl:grid-cols-4">
+          <Select id="guardrails-mode" label={ta("guardrailsModeLabel")} value={grMode} onChange={setGrMode}>
+            <SelectOption value="off">{ta("guardrailsModeOff")}</SelectOption>
+            <SelectOption value="shadow">{ta("guardrailsModeShadow")}</SelectOption>
+            <SelectOption value="enforce">{ta("guardrailsModeEnforce")}</SelectOption>
+          </Select>
+          <Select id="guardrails-policy" label={ta("guardrailsPolicyLabel")} value={grPolicy} onChange={setGrPolicy}>
+            <SelectOption value="fail_open">{ta("guardrailsPolicyFailOpen")}</SelectOption>
+            <SelectOption value="fail_closed">{ta("guardrailsPolicyFailClosed")}</SelectOption>
+          </Select>
           <Input
+            id="guardrails-ext-url"
             label={ta("guardrailsExtUrlLabel")}
             value={extUrl}
             onChange={(e) => setExtUrl(e.target.value)}
@@ -128,6 +114,7 @@ export function GuardrailsView() {
             containerClassName="md:col-span-2"
           />
           <Input
+            id="guardrails-ext-model"
             label={ta("guardrailsExtModelLabel")}
             value={extModel}
             onChange={(e) => setExtModel(e.target.value)}
@@ -135,6 +122,7 @@ export function GuardrailsView() {
             className="tabular-mono"
           />
           <Input
+            id="guardrails-ext-key"
             label={
               settings?.guardrails?.has_external_api_key
                 ? `${ta("guardrailsExtKeyLabel")} (${ta("savedWord")})`
@@ -145,6 +133,7 @@ export function GuardrailsView() {
             onChange={(e) => setExtKey(e.target.value)}
           />
           <Input
+            id="guardrails-ext-timeout"
             label={ta("externalTimeout")}
             type="number"
             min="100"
@@ -153,6 +142,7 @@ export function GuardrailsView() {
             className="tabular-mono"
           />
           <Input
+            id="guardrails-exempt-tiers"
             label={ta("guardrailsExemptTiersLabel")}
             value={exemptTiers}
             onChange={(e) => setExemptTiers(e.target.value)}
@@ -160,14 +150,15 @@ export function GuardrailsView() {
             className="tabular-mono"
           />
           <Input
+            id="guardrails-exempt-models"
             label={ta("guardrailsExemptModelsLabel")}
             value={exemptModels}
             onChange={(e) => setExemptModels(e.target.value)}
             placeholder="eval-model"
             className="tabular-mono"
           />
-          <div className="flex justify-end md:col-span-4">
-            <Button type="submit" variant="primary" disabled={busy} data-testid="save-guardrails-btn">
+          <div className="flex items-end justify-end md:col-span-1 xl:col-span-3">
+            <Button type="submit" variant="primary" loading={busy} disabled={busy} data-testid="save-guardrails-btn">
               {ta("saveGuardrailsConfig")}
             </Button>
           </div>

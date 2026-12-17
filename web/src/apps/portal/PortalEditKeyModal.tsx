@@ -163,7 +163,7 @@ export function PortalEditKeyModal({
         {error ? (
           <div
             role="alert"
-            className="rounded-control border border-danger-border bg-danger-subtle px-3.5 py-2.5 text-[14px] text-danger"
+            className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
           >
             {error}
           </div>

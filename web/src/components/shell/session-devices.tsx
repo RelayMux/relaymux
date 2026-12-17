@@ -101,12 +101,12 @@ export function SessionDevices({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Monitor className="h-4 w-4 text-accent" aria-hidden="true" />
-            <h2 id={titleId} className="text-[16px] font-semibold text-primary">
+            <Monitor className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+            <h2 id={titleId} className="text-[16px] font-semibold text-arco-text-1">
               {td("devices.title")}
             </h2>
           </div>
-          <p className="mt-1 text-[14px] leading-5 text-secondary">{td("devices.description")}</p>
+          <p className="mt-1 text-[14px] leading-5 text-arco-text-2">{td("devices.description")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -139,7 +139,7 @@ export function SessionDevices({
       {msg ? (
         <div
           role="status"
-          className="mt-3 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[14px] text-healthy"
+          className="mt-3 rounded-arco-medium border border-arco-success-6 bg-arco-success-light-1 px-3 py-1.5 text-[14px] text-arco-success-6"
         >
           {msg}
         </div>
@@ -147,22 +147,22 @@ export function SessionDevices({
       {err ? (
         <div
           role="alert"
-          className="mt-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger"
+          className="mt-3 rounded-arco-medium border border-arco-danger-6 bg-arco-danger-light-1 px-3 py-1.5 text-[14px] text-arco-danger-6"
         >
           {err}
         </div>
       ) : null}
 
       {loading && sessions.length === 0 ? (
-        <div role="status" className="mt-4 text-[14px] text-secondary">
+        <div role="status" className="mt-4 text-[14px] text-arco-text-2">
           {td("devices.loading")}
         </div>
       ) : sessions.length === 0 ? (
-        <p className="mt-4 text-[14px] text-secondary">{td("devices.empty")}</p>
+        <p className="mt-4 text-[14px] text-arco-text-2">{td("devices.empty")}</p>
       ) : (
         <ul
           aria-label={td("devices.listAria")}
-          className="mt-4 divide-y divide-hairline border-t border-hairline"
+          className="mt-4 divide-y divide-arco-border-2 border-t border-arco-border-2"
         >
           {sessions.map((session) => {
             const device = session.user_agent?.trim() || td("devices.unknownDevice");
@@ -175,10 +175,10 @@ export function SessionDevices({
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="break-words text-[14px] font-medium text-primary">{device}</span>
+                    <span className="break-words text-[14px] font-medium text-arco-text-1">{device}</span>
                     {isCurrent ? <Badge tone="healthy">{td("devices.current")}</Badge> : null}
                   </div>
-                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-secondary">
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-arco-text-2">
                     <span>
                       {td("devices.ipLabel")}: {session.ip_addr?.trim() || td("devices.unknownIp")}
                     </span>

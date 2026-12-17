@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { Download } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DonutShareChart,
   HorizontalRankChart,
@@ -48,14 +49,15 @@ function SplitPanel({
       tone: index === 0 ? "accent" : "secondary",
     }));
   return (
-    <Panel className="p-5">
-      <h2 className="text-[16px] font-semibold text-primary">{title}</h2>
-      <DonutShareChart
-        className="mt-4"
-        slices={slices}
-        formatValue={(value) => formatMicroAmount(value, currency)}
-        emptyMessage={ta("telemetryEmptyData")}
-      />
+    <Panel className="min-w-0">
+      <PanelHeader title={title} />
+      <div className="p-4 md:p-5">
+        <DonutShareChart
+          slices={slices}
+          formatValue={(value) => formatMicroAmount(value, currency)}
+          emptyMessage={ta("telemetryEmptyData")}
+        />
+      </div>
     </Panel>
   );
 }
@@ -74,11 +76,18 @@ function splitRows(
   ];
 }
 
-export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) {
+export function MarginAnalyticsView({
+  exportSignal,
+  onExportHandled,
+}: {
+  exportSignal: number;
+  onExportHandled?: () => void;
+}) {
   const ta = useAdminText();
   const [days, setDays] = useState(30);
   const [data, setData] = useState<MarginAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const handledSignal = useRef(0);
 
   const load = useCallback(async (d: number) => {
     setLoading(true);
@@ -96,8 +105,8 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     void load(days);
   }, [days, load]);
 
-  useEffect(() => {
-    if (exportSignal <= 0 || !data) return;
+  const runExport = useCallback(() => {
+    if (!data) return;
     const header =
       "provider,cost_mode,requests,revenue_micro,metered_cost_micro,monthly_fee_micro,total_cost_micro,unknown_cost_count,margin_bps,roi_bps,status\n";
     const body = (data.providers ?? [])
@@ -113,19 +122,18 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     a.download = `margin-analytics-${data.days}d.csv`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [exportSignal, data]);
+  }, [data]);
 
-  if (loading && !data) {
-    return (
-      <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
-        <AdminPageHeader section="analytics" />
-        <Panel className="space-y-3 p-5">
-          <SkeletonBar className="h-6 w-1/3" />
-          <SkeletonBar className="h-32 w-full" />
-        </Panel>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (exportSignal === 0) {
+      handledSignal.current = 0;
+      return;
+    }
+    if (!data || handledSignal.current === exportSignal) return;
+    handledSignal.current = exportSignal;
+    runExport();
+    onExportHandled?.();
+  }, [exportSignal, data, runExport, onExportHandled]);
 
   const currency = data?.base_currency || "";
   const providers = data?.providers ?? [];
@@ -150,12 +158,12 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     label: item.label,
     value: item.cost_micro,
     formattedValue: formatMicroAmount(item.cost_micro, currency),
-    meta: <span className="w-full text-right tabular-mono">{item.pct}%</span>,
+    meta: <span className="w-full text-right font-mono tabular-nums">{item.pct}%</span>,
   }));
   const cur = currency || ta("currencyBase");
   const settlementColumns: ColumnDef<MarginAnalyticsResponse["providers"][number]>[] = [
-    { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span> },
-    { key: "costMode", header: ta("analyticsColCostMode"), cell: (r) => <span className="text-secondary">{adminEnumLabel(ta, r.cost_mode)}</span> },
+    { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-arco-text-1">{r.provider_name}</span> },
+    { key: "costMode", header: ta("analyticsColCostMode"), cell: (r) => <span className="text-arco-text-2">{adminEnumLabel(ta, r.cost_mode)}</span> },
     { key: "requests", header: ta("logsRequests"), mono: true, align: "right", cell: (r) => r.requests.toLocaleString() },
     { key: "revenue", header: `${ta("revenueLabel")} (${cur})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.revenue_micro, currency) },
     { key: "metered", header: ta("analyticsMetered"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.metered_cost_micro, currency) },
@@ -168,7 +176,7 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
       mono: true,
       align: "right",
       cell: (r) => (
-        <span className={r.status === "watch" ? "text-warning" : "text-healthy"}>
+        <span className={r.status === "watch" ? "text-arco-warning-6" : "text-arco-success-6"}>
           {(r.margin_bps / 100).toFixed(1)}%
         </span>
       ),
@@ -178,7 +186,7 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
       header: ta("analyticsColSubRoi"),
       align: "right",
       cell: (r) => (
-        <span className="text-secondary">
+        <span className="text-arco-text-2">
           {r.roi_bps !== undefined ? ta("analyticsRoiValue").replace("{value}", (r.roi_bps / 10000).toFixed(2)) : "--"}
         </span>
       ),
@@ -191,15 +199,14 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
         <StatusDot
           tone={r.status === "healthy" ? "healthy" : "warning"}
           label={r.status === "healthy" ? ta("analyticsHealthy") : ta("analyticsWatch")}
-          className="text-secondary"
         />
       ),
     },
   ];
 
   const alertColumns: ColumnDef<MarginRouteAlert>[] = [
-    { key: "model", header: ta("modelLabel"), mono: true, cell: (r) => <span className="font-medium text-primary">{r.model_id}</span> },
-    { key: "route", header: ta("routeIdLabel"), mono: true, cell: (r) => <span className="text-secondary">{r.route_id}</span> },
+    { key: "model", header: ta("modelLabel"), mono: true, cell: (r) => <span className="font-medium text-arco-text-1">{r.model_id}</span> },
+    { key: "route", header: ta("routeIdLabel"), mono: true, cell: (r) => <span className="text-arco-text-2">{r.route_id}</span> },
     { key: "provider", header: ta("providerLabel"), cell: (r) => r.provider_name },
     { key: "status", header: ta("statusCol"), align: "right", cell: (r) => <Badge tone={r.status === "margin_inversion" ? "danger" : "warning"}>{adminEnumLabel(ta, r.status)}</Badge> },
     {
@@ -211,101 +218,146 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
-      <AdminPageHeader section="analytics" />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[14px] text-secondary">
-          {ta("analyticsBaseCurrency")} <span className="font-medium text-primary tabular-mono">{currency || ta("analyticsUnconfigured")}</span>
-          {" · "}{ta("analyticsFloor")} <span className="tabular-mono">{((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%</span>
-        </span>
-        <div className="flex items-center gap-1.5">
-          {[7, 30, 90].map((d) => (
-            <Button key={d} size="sm" variant={days === d ? "primary" : "secondary"} onClick={() => setDays(d)}>
-              {ta("dayShort").replace("{d}", String(d))}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      <MetricStrip
-        items={[
-          { label: ta("analyticsGrossRevenue"), value: formatMicroAmount(data?.gross_revenue_micro ?? 0, currency) },
-          { label: ta("analyticsUpstreamCost"), value: formatMicroAmount(data?.upstream_cost_micro ?? 0, currency) },
-          { label: ta("analyticsNetProfit"), value: formatMicroAmount(data?.net_profit_micro ?? 0, currency), tone: "accent" },
-          { label: ta("analyticsBlendedMargin"), value: `${((data?.blended_margin_bps ?? 0) / 100).toFixed(1)}%`, tone: "healthy" },
-          { label: ta("analyticsGuardBlocks"), value: String(data?.margin_guard_blocks ?? 0), tone: "warning" },
-        ]}
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader
+        section="analytics"
+        actions={
+          <Button variant="primary" disabled={!data} onClick={runExport}>
+            <Download className="h-3.5 w-3.5" />
+            <span>{ta("exportCsv")}</span>
+          </Button>
+        }
       />
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
-        <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <MarginTrendChart daily={daily} currency={currency} days={days} hint={ta("analyticsSelectHint")} />
-
-        <Panel className="flex flex-col justify-between gap-6 p-5">
-          <div>
-            <h2 className="text-[16px] font-semibold text-primary">{ta("analyticsCostMixTitle")}</h2>
-            <HorizontalRankChart
-              className="mt-4"
-              items={costMixItems}
-              emptyMessage={ta("analyticsCostMixEmpty")}
-            />
-          </div>
-          <div className="border-t border-hairline pt-4 text-[14px] text-secondary">
-            <div className="flex items-center justify-between">
-              <span>{ta("analyticsUnknownCostAttempts")}</span>
-              <span className="font-medium text-primary tabular-mono">
-                {data?.unknown_cost_attempts ?? 0}
-              </span>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between">
-              <span>{ta("analyticsMarginAlerts")}</span>
-              <span className="font-medium text-primary">{ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}</span>
-            </div>
+      {loading && !data ? (
+        <Panel className="p-5">
+          <div className="space-y-3">
+            <SkeletonBar className="h-6 w-1/3" />
+            <SkeletonBar className="h-32 w-full" />
           </div>
         </Panel>
-      </div>
+      ) : (
+        <>
+          <Panel className="min-w-0 p-4">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-arco-text-2">
+                <span>
+                  {ta("analyticsBaseCurrency")}{" "}
+                  <span className="font-mono font-medium tabular-nums text-arco-text-1">
+                    {currency || ta("analyticsUnconfigured")}
+                  </span>
+                </span>
+                <span>
+                  {ta("analyticsFloor")}{" "}
+                  <span className="font-mono font-medium tabular-nums text-arco-text-1">
+                    {((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%
+                  </span>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[7, 30, 90].map((d) => (
+                  <Button
+                    key={d}
+                    size="sm"
+                    variant={days === d ? "primary" : "secondary"}
+                    aria-pressed={days === d}
+                    onClick={() => setDays(d)}
+                  >
+                    {ta("dayShort").replace("{d}", String(d))}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </Panel>
 
-      <Panel>
-        <PanelHeader
-          title={ta("analyticsAlerts")}
-          action={
-            <span className="text-[12px] text-tertiary">{ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}</span>
-          }
-        />
-        <div className="overflow-x-auto p-4 md:p-5">
-          <DataTable
-            columns={alertColumns}
-            rows={alerts}
-            rowKey={(r) => r.route_id}
-            emptyMessage={ta("dashNoAlerts")}
-            framed={false}
-          />
-        </div>
-      </Panel>
+          <Panel className="min-w-0">
+            <PanelHeader title={ta("moduleOverview")} />
+            <MetricStrip
+              framed={false}
+              items={[
+                { label: ta("analyticsGrossRevenue"), value: formatMicroAmount(data?.gross_revenue_micro ?? 0, currency) },
+                { label: ta("analyticsUpstreamCost"), value: formatMicroAmount(data?.upstream_cost_micro ?? 0, currency) },
+                { label: ta("analyticsNetProfit"), value: formatMicroAmount(data?.net_profit_micro ?? 0, currency), tone: "accent" },
+                { label: ta("analyticsBlendedMargin"), value: `${((data?.blended_margin_bps ?? 0) / 100).toFixed(1)}%`, tone: "healthy" },
+                { label: ta("analyticsGuardBlocks"), value: String(data?.margin_guard_blocks ?? 0), tone: "warning" },
+              ]}
+            />
+          </Panel>
 
-      <Panel>
-        <PanelHeader
-          title={ta("analyticsProviderSettlement")}
-          action={
-            <span className="text-[12px] text-tertiary">
-              {ta("analyticsSettlementChannels").replace("{count}", String(providers.length))}
-            </span>
-          }
-        />
-        <div className="overflow-x-auto p-4 md:p-5">
-          <DataTable
-            columns={settlementColumns}
-            rows={providers}
-            rowKey={(r) => r.provider_id}
-            emptyMessage={ta("analyticsSettlementEmpty")}
-            framed={false}
-          />
-        </div>
-      </Panel>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
+            <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <MarginTrendChart daily={daily} currency={currency} days={days} hint={ta("analyticsSelectHint")} />
+
+            <Panel className="min-w-0">
+              <PanelHeader title={ta("analyticsCostMixTitle")} />
+              <div className="space-y-5 p-4 md:p-5">
+                <HorizontalRankChart
+                  items={costMixItems}
+                  emptyMessage={ta("analyticsCostMixEmpty")}
+                />
+                <div className="space-y-2 text-[14px] text-arco-text-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{ta("analyticsUnknownCostAttempts")}</span>
+                    <span className="font-mono font-medium tabular-nums text-arco-text-1">
+                      {data?.unknown_cost_attempts ?? 0}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{ta("analyticsMarginAlerts")}</span>
+                    <span className="font-medium text-arco-text-1">
+                      {ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </Panel>
+          </div>
+
+          <Panel className="min-w-0">
+            <PanelHeader
+              title={ta("analyticsAlerts")}
+              action={
+                <span className="text-[12px] text-arco-text-3">
+                  {ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}
+                </span>
+              }
+            />
+            <div className="overflow-x-auto p-4 md:p-5">
+              <DataTable
+                columns={alertColumns}
+                rows={alerts}
+                rowKey={(r) => r.route_id}
+                emptyMessage={ta("dashNoAlerts")}
+                framed={false}
+              />
+            </div>
+          </Panel>
+
+          <Panel className="min-w-0">
+            <PanelHeader
+              title={ta("analyticsProviderSettlement")}
+              action={
+                <span className="text-[12px] text-arco-text-3">
+                  {ta("analyticsSettlementChannels").replace("{count}", String(providers.length))}
+                </span>
+              }
+            />
+            <div className="overflow-x-auto p-4 md:p-5">
+              <DataTable
+                columns={settlementColumns}
+                rows={providers}
+                rowKey={(r) => r.provider_id}
+                emptyMessage={ta("analyticsSettlementEmpty")}
+                framed={false}
+              />
+            </div>
+          </Panel>
+        </>
+      )}
     </div>
   );
 }

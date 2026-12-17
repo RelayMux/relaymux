@@ -151,11 +151,11 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       : "--";
 
   return (
-    <div data-testid="admin-request-logs" className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div data-testid="admin-request-logs" className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader
         section="logs"
         actions={
-          <Button variant="secondary" onClick={() => void load()}>
+          <Button variant="secondary" loading={loading} onClick={() => void load()}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{ta("refresh")}</span>
           </Button>
@@ -165,9 +165,9 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
-          {errMsg}
+          <span className="break-words">{errMsg}</span>
         </div>
       ) : null}
 
@@ -216,17 +216,18 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
         onErrorCodeChange={(value) => applyFilter(setErrorCode, value)}
       />
 
-      <Panel aria-busy={loading}>
+      <Panel aria-busy={loading} className="min-w-0">
         <PanelHeader
           title={ta("logsTableTitle")}
           action={
-            <span className="text-[12px] text-tertiary">
-              <span className="tabular-mono">{(data?.total ?? 0).toLocaleString()}</span> {ta("logsRecordsHint")}
+            <span className="text-[12px] text-arco-text-3">
+              <span className="font-mono tabular-nums">{(data?.total ?? 0).toLocaleString()}</span> {ta("logsRecordsHint")}
             </span>
           }
         />
         {loading && !data ? (
-          <div className="p-5">
+          <div className="space-y-3 p-4 md:p-5">
+            <SkeletonBar className="h-8 w-1/3" />
             <SkeletonBar className="h-40 w-full" />
           </div>
         ) : (
@@ -246,7 +247,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
             }}
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
-            toolbarRight={<span className="text-[12px] text-tertiary">{ta("tableSortScopeHint")}</span>}
+            toolbarRight={<span className="text-[12px] text-arco-text-3">{ta("tableSortScopeHint")}</span>}
             framed={false}
           />
         )}

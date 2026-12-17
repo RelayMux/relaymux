@@ -59,9 +59,9 @@ export function CopyModelIdButton({
       title={ariaLabel}
     >
       {copyState === "copied" ? (
-        <Check className="h-3.5 w-3.5 text-healthy" />
+        <Check className="h-3.5 w-3.5 text-arco-success-6" />
       ) : copyState === "failed" ? (
-        <X className="h-3.5 w-3.5 text-danger" />
+        <X className="h-3.5 w-3.5 text-arco-danger-6" />
       ) : (
         <Copy className="h-3.5 w-3.5" />
       )}

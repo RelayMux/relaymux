@@ -16,8 +16,19 @@
 2. **Views:** rebuild shared navigation/login and all three surfaces, starting with Admin telemetry/logs, Portal use/key creation and the public catalog. Reuse behavior and use Arco page layouts and controls rather than duplicating M6 styling.
 3. **Local review:** static type/lint/LOC/i18n and development-browser checks only, including light/dark, navigation, hour drilldown, table interactions and the one-time key flow. Supply a live preview URL with the same Mock data. Hold `pnpm build`, production Playwright, packaging, release tags and replacement of the running image for explicit user approval after the local visual review.
 
+Acceptance evidence for the native design system:
+- The fallback brand renders the upstream primary in both themes (`#165DFF` light, `#3C7EFF` dark). A named tenant still receives its configured primary through Arco.
+- No old palette declarations or component-skin selectors remain in business pages. At 390 px the page fits the viewport; wide tables scroll within the table.
+- The public catalog has one work area and one global Console entry. The existing Mock filters, pricing units, details, and copy behavior remain accessible.
+
 ## Docker Desktop visual review
 
 Run `pnpm --dir web dev --host 127.0.0.1 --port 5177 --strictPort` with the local RelayMux API at `http://127.0.0.1:8080`. Open `/docs`, `/admin/telemetry`, `/admin/logs`, `/portal/usage`, and `/portal/keys` on the preview origin. The telemetry and usage pages default to the last 24 hours; use the 7-day preset to review the broader Mock history. Sign in with the existing database account. Set `RELAYMUX_DEV_API_ORIGIN` to point a separate Vite instance at a disposable database for automated checks that create or modify records.
 
 Arco React is pinned at 2.66.20. The pnpm patch in `web/patches/` corrects React 19 ref access in Arco's shared ref helper and popup trigger. Drop it after an upstream upgrade passes the browser checks without ref warnings.
+
+## Local preview verification
+
+- The Docs catalog loaded the existing Docker Desktop dataset (6 models and 3 plans). Chromium confirmed the stock light and dark primary colors, the single Console entry, and no document overflow at desktop and 390 px. A separate named test brand confirmed the configured primary and commercial attribution behavior.
+- The Admin and Portal preview routes rendered at 1440 px and 390 px in both themes. Brand and API Go tests, frontend type/lint/i18n/LOC checks, and the native-token ratchet ran without production packaging.
+- Chromium development regression against the isolated SQLite test backend: 18/18 passed across desktop and mobile, including usage drilldowns, native table interactions, and one-time API key copy. The production SSR/bundle checks and packaging remain pending local visual approval.

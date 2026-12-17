@@ -1,4 +1,4 @@
-import { TONE_FILL, TONE_STROKE, type TrendMode, type TrendSeries } from "./chart-tones";
+import { chartToneColor, type TrendMode, type TrendSeries } from "./chart-tones";
 
 export interface TrendMarksProps {
   mode: TrendMode;
@@ -67,7 +67,7 @@ export function TrendMarks({
                       strokeWidth="2"
                       strokeLinejoin="round"
                       strokeLinecap="round"
-                      className={TONE_STROKE[tone]}
+                      style={{ stroke: chartToneColor(tone) }}
                     />
                   );
                 }
@@ -78,7 +78,7 @@ export function TrendMarks({
                     cx={xFor(point.idx)}
                     cy={yFor(point.value)}
                     r="3.5"
-                    className={TONE_FILL[tone]}
+                    style={{ fill: chartToneColor(tone) }}
                   />
                 );
               })}
@@ -87,7 +87,7 @@ export function TrendMarks({
                   cx={xFor(currentIndex)}
                   cy={yFor(currentValue)}
                   r="3.5"
-                  className={TONE_FILL[tone]}
+                  style={{ fill: chartToneColor(tone) }}
                 />
               ) : null}
             </g>
@@ -119,7 +119,7 @@ export function TrendMarks({
                 width={Math.max(1, barWidth - 2)}
                 height={height}
                 rx="1.5"
-                className={TONE_FILL[item.tone ?? "accent"]}
+                style={{ fill: chartToneColor(item.tone) }}
               />
             );
           });
@@ -160,7 +160,7 @@ export function TrendMarks({
               width={barWidth}
               height={height}
               rx="1.5"
-              className={TONE_FILL[item.tone ?? "accent"]}
+              style={{ fill: chartToneColor(item.tone) }}
             />
           );
         });

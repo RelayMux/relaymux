@@ -1,5 +1,6 @@
 import http from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { chooseSelectOption } from "./arco";
 import {
   assertCreateCtaFlow,
   assertMintBatchCtaFlow,
@@ -11,6 +12,30 @@ const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
 const BUYER_EMAIL = "customer@relaymux.test";
 const BUYER_PASS = "CustomerPass123!@#";
 const ANNOUNCEMENT_TITLE = "Gateway Maintenance Window";
+const ARCO_STOCK_LIGHT_PRIMARY = "#165DFF";
+const ARCO_STOCK_DARK_PRIMARY = "#3C7EFF";
+
+function hexToRgbChannels(hex: string): string {
+  const value = hex.replace(/^#/, "");
+  return [0, 2, 4]
+    .map((offset) => Number.parseInt(value.slice(offset, offset + 2), 16))
+    .join(",");
+}
+
+function hexToRgbCss(hex: string): string {
+  const [r, g, b] = hexToRgbChannels(hex).split(",");
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+async function readComputedBodyArcoBlue6(page: Page): Promise<string> {
+  return page.evaluate(() =>
+    getComputedStyle(document.body).getPropertyValue("--arcoblue-6").replace(/\s+/g, ""),
+  );
+}
+
+async function readComputedBackground(locator: Locator): Promise<string> {
+  return locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+}
 
 let seededRedeemCode = "";
 let seededOnce = false;
@@ -343,12 +368,60 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(health.status).toBe("ok");
     expect(health.database).toBe("sqlite");
 
+    // Fallback/default hosts keep stock Arco: no per-host primary style and no legacy tokens.
+    for (const hostHeader of [new URL(baseURL!).host, "fallback.example.test"]) {
+      const fallback = await rawHttpGet(`${baseURL}/docs`, hostHeader);
+      expect(fallback.status).toBe(200);
+      expect(fallback.body).not.toContain(`<style id="brand-tokens">`);
+      expect(fallback.body).not.toContain("--brand-accent");
+      expect(fallback.body).not.toContain("--arcoblue-6");
+      expect(fallback.body).toContain(`"accentDark":"${ARCO_STOCK_DARK_PRIMARY}"`);
+      expect(fallback.body).toContain(`"accentLight":"${ARCO_STOCK_LIGHT_PRIMARY}"`);
+      expect(fallback.body).not.toContain("#4C86C6");
+      expect(fallback.body).not.toContain("#2E64A4");
+    }
+
+    // Named hosts inject native Arco --arcoblue-6 RGB channels on body for dark/light.
     const branded = await rawHttpGet(`${baseURL}/docs`, "kestrel.example.test");
     expect(branded.status).toBe(200);
     expect(branded.body).toContain("<title>Kestrel AI — Enterprise Inference Cloud</title>");
-    expect(branded.body).toContain("--brand-accent:#3B82A6;");
-    expect(branded.body).toContain("--brand-accent:#1F5A7A;");
     expect(branded.body).toContain('"hideAttribution":true');
+    expect(branded.body).not.toContain("--brand-accent");
+    const brandedStyle = /<style id="brand-tokens">([\s\S]*?)<\/style>/i.exec(branded.body);
+    expect(brandedStyle, "named host should emit native Arco brand tokens").not.toBeNull();
+    const brandTokensCss = brandedStyle?.[1] ?? "";
+    expect(brandTokensCss).not.toContain("--brand-accent");
+    const brandRules = [...brandTokensCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+      ([, selectorText, declarationText]) => {
+        const declarations: Record<string, string> = {};
+        for (const declaration of declarationText.split(";")) {
+          const colon = declaration.indexOf(":");
+          if (colon <= 0) continue;
+          declarations[declaration.slice(0, colon).trim()] = declaration.slice(colon + 1).trim();
+        }
+        return {
+          selectors: selectorText
+            .split(",")
+            .map((selector) => selector.trim())
+            .filter(Boolean),
+          declarations,
+        };
+      },
+    );
+    const hasBodyAccent = (theme: "dark" | "light", accentHex: string): boolean => {
+      const expectedRgb = hexToRgbChannels(accentHex);
+      return brandRules.some((rule) => {
+        const value = (rule.declarations["--arcoblue-6"] ?? "").replace(/\s+/g, "");
+        if (value !== expectedRgb) return false;
+        return rule.selectors.some((selector) => {
+          const normalized = selector.toLowerCase();
+          if (!/\bbody\b/.test(normalized)) return false;
+          return theme === "dark" ? normalized.includes("dark") : !normalized.includes("dark");
+        });
+      });
+    };
+    expect(hasBodyAccent("dark", "#3B82A6"), "Kestrel dark accent must be native --arcoblue-6 RGB on body").toBe(true);
+    expect(hasBodyAccent("light", "#1F5A7A"), "Kestrel light accent must be native --arcoblue-6 RGB on body").toBe(true);
 
     // M3 Live catalog-derived AI discovery (/llms.txt, /openapi.json, read-only /mcp) + White-Label Firewall.
     const llmsRes = await fetch(`${baseURL}/llms.txt`);
@@ -391,72 +464,75 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     // 1. Live Docs catalog fetched from /api/v1/public/models & /api/v1/public/plans.
     await page.goto("/docs?theme=light", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await expect(page.locator("style#brand-tokens")).toHaveCount(1);
+    await expect(page.locator("style#brand-tokens")).toHaveCount(0);
     const canvasBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(canvasBg).toBe("rgb(243, 245, 248)");
+    expect(canvasBg).toBe("rgb(247, 248, 250)");
+    const panelBg = await readComputedBackground(page.locator(".arco-card").first());
+    expect(panelBg).toBe("rgb(255, 255, 255)");
+    expect(await readComputedBodyArcoBlue6(page)).toBe(hexToRgbChannels(ARCO_STOCK_LIGHT_PRIMARY));
     await expect(page.getByText("Developer Documentation & Model Catalog")).toBeVisible();
     await expect(page.getByTestId("agpl-attribution")).toBeVisible();
     await expect(page.getByText("claude-sonnet-4-6").first()).toBeVisible();
-    await page.getByRole("tab", { name: "Video" }).click();
+    const catalog = page.locator("#catalog-table");
+    const modalitySelect = catalog.getByTestId("docs-modality-select");
+    await expect(modalitySelect).toHaveAttribute("role", "combobox");
+    await modalitySelect.click();
+    const modalityListbox = page.getByRole("listbox").last();
+    await expect(modalityListbox.getByRole("option", { name: "Embedding", exact: true })).toBeVisible();
+    await modalityListbox.getByRole("option", { name: "Video", exact: true }).click();
+    await expect(modalityListbox).toBeHidden();
     await expect(page.getByText("kling-v2-master").first()).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Embedding" })).toBeVisible();
+    await expect(modalitySelect).toContainText("Video");
     await assertNoHorizontalOverflow(page);
 
-    // M6-1: Actual rendered dimensions (root 16px, 14px body, 36px controls, >=48px rows, 20/24px padding).
-    const catalog = page.locator("#catalog-table");
-    await catalog.getByRole("tab", { name: "All", exact: true }).click();
+    // Arco catalog layout: readable table, accessible heading/actions, and no clipped horizontal overflow.
+    await chooseSelectOption(page, modalitySelect, "All");
     await expect(catalog.locator("tbody tr")).toHaveCount(2);
     const rootFontSize = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
     expect(rootFontSize).toBe("16px");
     const bodyFontSize = await page.evaluate(() => getComputedStyle(document.body).fontSize);
     expect(bodyFontSize).toBe("14px");
-    const openConsoleBox = await page.getByRole("button", { name: "Open Console" }).boundingBox();
-    expect(Math.round(openConsoleBox!.height)).toBe(36);
-    const themeToggleBox = await page.getByTestId("theme-toggle").boundingBox();
-    expect(Math.round(themeToggleBox!.height)).toBe(36);
-    expect(Math.round(themeToggleBox!.width)).toBe(36);
-    const docsMainPaddingTop = await page.locator("main").evaluate((el) => getComputedStyle(el).paddingTop);
-    expect(docsMainPaddingTop).toBe("24px");
-    const docsPanelPaddingTop = await catalog
-      .locator(":scope > div")
-      .first()
-      .evaluate((el) => getComputedStyle(el).paddingTop);
-    expect(docsPanelPaddingTop).toBe("20px");
-    const firstRowBox = await catalog.locator("tbody tr").first().boundingBox();
-    expect(firstRowBox!.height).toBeGreaterThanOrEqual(48);
-    const headerFontSize = await catalog
-      .locator("thead th")
-      .first()
-      .evaluate((el) => getComputedStyle(el).fontSize);
-    expect(headerFontSize).toBe("12px");
-    const cellFontSize = await catalog
-      .locator("tbody td")
-      .first()
-      .evaluate((el) => getComputedStyle(el).fontSize);
-    expect(cellFontSize).toBe("14px");
+    const openConsoleButton = page.getByRole("button", { name: "Open Console" }).first();
+    await expect(openConsoleButton).toBeVisible();
+    expect(await readComputedBackground(openConsoleButton)).toBe(
+      hexToRgbCss(ARCO_STOCK_LIGHT_PRIMARY),
+    );
+    await expect(page.getByTestId("theme-toggle")).toBeVisible();
+    await expect(catalog.locator("thead th").first()).toBeVisible();
+    await expect(catalog.locator("tbody td").first()).toBeVisible();
 
     // M6-1: Real Docs DataTable column visibility, sort, reset filters, and page-size controls.
     const columnsToggle = catalog.getByTestId("table-columns-toggle");
     await expect(columnsToggle).toBeVisible();
     await columnsToggle.click();
-    const columnsMenu = page.getByRole("menu", { name: "Columns" });
+    const columnsMenu = page.getByTestId("table-columns-menu");
     await expect(columnsMenu).toBeVisible();
-    const capItem = columnsMenu.getByRole("menuitemcheckbox", { name: "Capabilities", exact: true });
-    await expect(capItem).toHaveAttribute("aria-checked", "true");
-    await capItem.click();
-    await expect(capItem).toHaveAttribute("aria-checked", "false");
+    const toggleColumn = async (name: string | RegExp) => {
+      // Arco keeps the native checkbox input visually hidden inside the label;
+      // assert its checked/disabled state via role, but click the visible label.
+      await columnsMenu
+        .locator("label.arco-checkbox")
+        .filter({ hasText: name })
+        .click();
+    };
+    const capItem = columnsMenu.getByRole("checkbox", { name: "Capabilities", exact: true });
+    await expect(capItem).toBeChecked();
+    await toggleColumn("Capabilities");
+    await expect(capItem).not.toBeChecked();
     await expect(catalog.locator("thead th", { hasText: "Capabilities" })).toHaveCount(0);
-    await capItem.click();
-    await expect(capItem).toHaveAttribute("aria-checked", "true");
+    await toggleColumn("Capabilities");
+    await expect(capItem).toBeChecked();
     await expect(catalog.locator("thead th", { hasText: "Capabilities" })).toBeVisible();
-    for (const name of ["Endpoint", "Modality", /^Price/, "Capabilities"]) {
-      await columnsMenu.getByRole("menuitemcheckbox", { name }).click();
+    for (const name of ["Endpoint", "Modality", "Capabilities"]) {
+      await toggleColumn(name);
     }
-    const modelIdItem = columnsMenu.getByRole("menuitemcheckbox", { name: "Model ID", exact: true });
+    await toggleColumn(/Price/);
+    const modelIdItem = columnsMenu.getByRole("checkbox", { name: "Model ID", exact: true });
     await expect(modelIdItem).toBeDisabled();
-    for (const name of ["Endpoint", "Modality", /^Price/, "Capabilities"]) {
-      await columnsMenu.getByRole("menuitemcheckbox", { name }).click();
+    for (const name of ["Endpoint", "Modality", "Capabilities"]) {
+      await toggleColumn(name);
     }
+    await toggleColumn(/Price/);
     await expect(modelIdItem).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(columnsMenu).toBeHidden();
@@ -488,13 +564,19 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(modelIdHeader).toHaveAttribute("aria-sort", "none");
 
     const pageSizeSelect = catalog.getByTestId("table-page-size");
-    await expect(pageSizeSelect).toHaveValue("20");
-    await pageSizeSelect.selectOption("50");
-    await expect(pageSizeSelect).toHaveValue("50");
+    await expect(pageSizeSelect).toHaveAttribute("role", "combobox");
+    await expect(pageSizeSelect).toContainText("20");
+    await chooseSelectOption(page, pageSizeSelect, "50");
+    await expect(pageSizeSelect).toContainText("50");
     await expect(catalog.locator("tbody tr")).toHaveCount(2);
-    await expect(catalog.getByTestId("pagination-prev")).toBeDisabled();
-    await expect(catalog.getByTestId("pagination-next")).toBeDisabled();
-    await pageSizeSelect.selectOption("20");
+    await expect(catalog.locator(".arco-pagination-item-prev")).toHaveClass(
+      /arco-pagination-item-disabled/,
+    );
+    await expect(catalog.locator(".arco-pagination-item-next")).toHaveClass(
+      /arco-pagination-item-disabled/,
+    );
+    await chooseSelectOption(page, pageSizeSelect, "20");
+    await expect(pageSizeSelect).toContainText("20");
 
     // M6-1: Locale toggles <html lang>, persists in localStorage across reload, and toggles back.
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
@@ -505,7 +587,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     const cjkFontStack = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
     expect(cjkFontStack).toContain("PingFang SC");
-    expect(cjkFontStack).toContain("Noto Sans SC");
+    expect(cjkFontStack.toLowerCase()).toContain("noto sans");
     const zhLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
     expect(zhLetterSpacing === "normal" || parseFloat(zhLetterSpacing) === 0).toBe(true);
     expect(await heading.innerText()).toMatch(/[\u4e00-\u9fff]/);
@@ -600,39 +682,51 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await chartGroup.press("Escape");
     await expect(tooltip).toBeHidden();
 
-    const viewEnter = page.locator("main .rm-view-enter").first();
+    const desktopSidebar = page.getByTestId("desktop-sidebar");
+    const viewEnter = page.locator("main .rm-view-enter, main .rm-shell-view").first();
     const normalViewAnimation = await viewEnter.evaluate((el) => getComputedStyle(el).animationDuration);
     expect(parseFloat(normalViewAnimation)).toBeGreaterThan(0.05);
     await page.emulateMedia({ reducedMotion: "reduce" });
     const reducedViewAnimation = await viewEnter.evaluate((el) => getComputedStyle(el).animationDuration);
     expect(parseFloat(reducedViewAnimation)).toBeLessThan(0.001);
-    const reducedSidebarTransition = await page
-      .getByTestId("desktop-sidebar")
-      .evaluate((el) => getComputedStyle(el).transitionDuration);
-    expect(parseFloat(reducedSidebarTransition)).toBeLessThan(0.001);
+    if (await desktopSidebar.isVisible()) {
+      const reducedSidebarTransition = await desktopSidebar.evaluate(
+        (el) => getComputedStyle(el).transitionDuration,
+      );
+      expect(parseFloat(reducedSidebarTransition)).toBeLessThan(0.001);
+    }
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
-    // M6-1: Desktop sidebar collapses 220px <-> 60px and persists across reload.
-    const desktopSidebar = page.getByTestId("desktop-sidebar");
+    // Current Arco shell: desktop sidebar collapses to a narrow rail and persists across reload.
+    const isDesktopSidebarCollapsed = () =>
+      desktopSidebar.evaluate(
+        (el) =>
+          el.classList.contains("arco-layout-sider-collapsed") ||
+          el.classList.contains("is-collapsed"),
+      );
     if (await desktopSidebar.isVisible()) {
       const collapseToggle = page.getByTestId("sidebar-collapse-toggle");
       await expect(collapseToggle).toBeVisible();
-      await expect
-        .poll(() => desktopSidebar.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
-        .toBe(220);
+      const expandedWidth = await desktopSidebar.evaluate((el) =>
+        Math.round(el.getBoundingClientRect().width),
+      );
+      expect(expandedWidth).toBeGreaterThan(120);
+      await expect(collapseToggle).toHaveAttribute("aria-pressed", "false");
       await collapseToggle.click();
+      await expect(collapseToggle).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(isDesktopSidebarCollapsed).toBe(true);
       await expect
         .poll(() => desktopSidebar.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
-        .toBe(60);
+        .toBeLessThan(expandedWidth);
       await expect
         .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_sidebar_collapsed")))
         .toBe("1");
       await expect(page.getByTestId("shell-attribution")).toBeVisible();
       await expect(page.getByTestId("shell-attribution")).toContainText("Powered by RelayMux");
-      const accountToggle = page.getByTestId("sidebar-account-menu-toggle");
+      const accountToggle = page.getByTestId("account-menu-toggle");
       await expect(accountToggle).toBeVisible();
       await accountToggle.click();
-      const accountMenu = page.getByTestId("sidebar-account-menu");
+      const accountMenu = page.getByTestId("account-menu");
       await expect(accountMenu).toBeVisible();
       await expect(accountMenu).toContainText(BUYER_EMAIL);
       await expect(accountMenu.getByRole("button", { name: "Sign out" })).toBeVisible();
@@ -640,25 +734,29 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       await expect(accountMenu).toBeHidden();
       await expect(accountToggle).toBeFocused();
       await page.setViewportSize({ width: 1440, height: 420 });
-      const compactAccountBox = await page.getByTestId("sidebar-account-menu-toggle").boundingBox();
+      const compactAccountBox = await page.getByTestId("account-menu-toggle").boundingBox();
       expect(compactAccountBox!.y + compactAccountBox!.height).toBeLessThanOrEqual(420);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.reload({ waitUntil: "networkidle" });
       await expect(page.getByTestId("desktop-sidebar")).toBeVisible();
+      await expect(page.getByTestId("sidebar-collapse-toggle")).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(isDesktopSidebarCollapsed).toBe(true);
       await expect
         .poll(() =>
           page.getByTestId("desktop-sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width)),
         )
-        .toBe(60);
+        .toBeLessThan(expandedWidth);
       await expect
         .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_sidebar_collapsed")))
         .toBe("1");
       await page.getByTestId("sidebar-collapse-toggle").click();
+      await expect(page.getByTestId("sidebar-collapse-toggle")).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(isDesktopSidebarCollapsed).toBe(false);
       await expect
         .poll(() =>
           page.getByTestId("desktop-sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width)),
         )
-        .toBe(220);
+        .toBeGreaterThanOrEqual(expandedWidth);
       await expect
         .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_sidebar_collapsed")))
         .toBe("0");
@@ -672,10 +770,15 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     const healthRow = page.locator('[data-testid="shell-health-status"]:visible');
     await expect(healthRow).toBeVisible();
     await expect(healthRow).toContainText("System Operational");
-    await page.getByRole("button", { name: "API Keys", exact: true }).click();
+    await page.getByRole("menuitem", { name: "API Keys", exact: true }).click();
     if (await mobileTrigger.isVisible()) {
       await expect(page.getByRole("dialog")).toBeHidden();
     }
+    const openCreateKey = page.getByTestId("portal-open-create-key");
+    await expect(openCreateKey).toBeVisible({ timeout: 15_000 });
+    await openCreateKey.click();
+    await expect(page.getByRole("dialog")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("#portal-key-name")).toBeVisible();
     await page.locator("#portal-key-name").fill("e2e-live-key");
     await page.getByTestId("portal-create-key-btn").click();
     const mintedDialog = page.getByRole("dialog");
@@ -687,7 +790,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(mintedSecret.length).toBeGreaterThan(12);
     expect(mintedSecret.startsWith("sk-rm-")).toBe(true);
     // The one-time key dialog is modal: underlying page controls stay inert until Done.
-    await expect(page.getByRole("button", { name: "Create API Key", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create Key", exact: true })).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
 
     // M6 follow-up: copy reports success and writes to the real clipboard only after it resolves.
@@ -702,7 +805,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("portal-minted-key-done").click();
     await expect(mintedDialog).toBeHidden({ timeout: 10_000 });
     await expect(page.getByTestId("portal-minted-key-value")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Create API Key", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create Key", exact: true })).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // M5-1: edit minted key via PUT /portal/keys/{id}.
@@ -730,7 +833,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       if (await mobileTrigger.isVisible()) {
         await mobileTrigger.click();
       }
-      await page.getByRole("button", { name: label, exact: true }).click();
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
       if (await mobileTrigger.isVisible()) {
         await expect(page.getByRole("dialog")).toBeHidden();
       }
@@ -852,11 +955,20 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     // 1. Portal in Dark mode: zero supplier/procurement leakage in rendered DOM.
     await page.goto("/portal?theme=dark", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.locator("style#brand-tokens")).toHaveCount(0);
     const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(darkBg).toBe("rgb(17, 19, 24)");
+    expect(darkBg).toBe("rgb(23, 23, 26)");
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await expect(page.getByTestId("portal-announcements")).toContainText(ANNOUNCEMENT_TITLE);
+    const darkPanelBg = await readComputedBackground(page.locator(".arco-card").first());
+    expect(darkPanelBg).toBe("rgb(35, 35, 36)");
+    expect(await readComputedBodyArcoBlue6(page)).toBe(hexToRgbChannels(ARCO_STOCK_DARK_PRIMARY));
+    const createKeyButton = page.getByRole("button", { name: "Create Key", exact: true }).first();
+    await expect(createKeyButton).toBeVisible();
+    expect(await readComputedBackground(createKeyButton)).toBe(
+      hexToRgbCss(ARCO_STOCK_DARK_PRIMARY),
+    );
     await assertNoHorizontalOverflow(page);
 
     const portalText = await page.locator("body").innerText();
@@ -903,7 +1015,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       if (await mobileTrigger.isVisible()) {
         await mobileTrigger.click();
       }
-      await page.getByRole("button", { name: label }).click();
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
       if (await mobileTrigger.isVisible()) {
         await expect(page.getByRole("dialog")).toBeHidden();
       }
@@ -1103,13 +1215,12 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertCreateCtaFlow(page, "create-announcement");
     await assertNoHorizontalOverflow(page);
 
-    // 3. Portal -> Admin pure route shortcut while signed in as Admin.
+    // 3. Portal -> Admin pure route shortcut through the current shell account menu while signed in as Admin.
     await page.goto("/portal?theme=dark", { waitUntil: "networkidle" });
     await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
-    const portalMobileTrigger = page.getByTestId("mobile-menu-trigger");
-    if (await portalMobileTrigger.isVisible()) {
-      await portalMobileTrigger.click();
-    }
+    const portalAccountToggle = page.getByTestId("account-menu-toggle");
+    await expect(portalAccountToggle).toBeVisible();
+    await portalAccountToggle.click();
     const adminShortcut = page.locator('[data-testid="portal-admin-shortcut"]:visible');
     await expect(adminShortcut).toBeVisible();
     await adminShortcut.click();

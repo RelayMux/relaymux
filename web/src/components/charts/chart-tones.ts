@@ -9,29 +9,19 @@ export interface TrendSeries {
   values: Array<number | null>;
 }
 
-export const TONE_STROKE: Record<ChartTone, string> = {
-  accent: "stroke-accent",
-  healthy: "stroke-healthy",
-  warning: "stroke-warning",
-  danger: "stroke-danger",
-  secondary: "stroke-secondary",
+const TONE_COLOR: Record<ChartTone, string> = {
+  accent: "rgb(var(--primary-6))",
+  healthy: "rgb(var(--success-6))",
+  warning: "rgb(var(--warning-6))",
+  danger: "rgb(var(--danger-6))",
+  // Native Arco purple stays distinct from the primary series and keeps
+  // graphic contrast above 3:1 on both light and dark surfaces.
+  secondary: "rgb(var(--purple-6))",
 };
 
-export const TONE_FILL: Record<ChartTone, string> = {
-  accent: "fill-accent",
-  healthy: "fill-healthy",
-  warning: "fill-warning",
-  danger: "fill-danger",
-  secondary: "fill-secondary",
-};
-
-export const TONE_BG: Record<ChartTone, string> = {
-  accent: "bg-accent",
-  healthy: "bg-healthy",
-  warning: "bg-warning",
-  danger: "bg-danger",
-  secondary: "bg-secondary",
-};
+export function chartToneColor(tone: ChartTone | undefined): string {
+  return TONE_COLOR[tone ?? "accent"];
+}
 
 export function formatCompactNumber(value: number): string {
   const abs = Math.abs(value);

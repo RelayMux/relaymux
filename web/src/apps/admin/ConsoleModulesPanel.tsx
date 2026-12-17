@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, Panel } from "@/components/ui";
+import { Button, Panel, PanelHeader } from "@/components/ui";
+import { Checkbox } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { ConsoleResourcesPanel } from "./ConsoleResourcesPanel";
 import { useAdminText } from "./i18n";
@@ -59,48 +60,59 @@ export function ConsoleModulesPanel() {
 
   return (
     <div className="space-y-4">
-      <Panel className="h-fit p-5 md:p-6">
-        <h2 className="text-[16px] font-semibold text-primary">{ta("consoleModulesTitle")}</h2>
-        <p className="mt-1 text-[14px] leading-5 text-secondary">
-          {ta("consoleModulesDesc")}
-        </p>
-        {msg ? (
-          <div className="mt-3 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[14px] text-healthy">
-            {msg}
-          </div>
-        ) : null}
-        {errMsg ? (
-          <div role="alert" className="mt-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger">
-            {errMsg}
-          </div>
-        ) : null}
-        <div className="mt-4 space-y-3">
-          <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
-            <input
-              type="checkbox"
-              checked={registrationEnabled}
-              onChange={(e) => setRegistrationEnabled(e.target.checked)}
-            />
-            <span>{ta("registrationEnabledLabel")}</span>
-          </label>
-          <div className="border-t border-hairline pt-3 text-[14px] font-semibold text-secondary">
-            {ta("portalModulesLabel")}
-          </div>
-          {PORTAL_MODULES.map((mod) => (
-            <label key={mod.key} className="flex items-center gap-2 text-[14px] text-secondary">
-              <input
-                type="checkbox"
-                checked={Boolean(modules[mod.key])}
-                onChange={(e) => setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))}
-              />
-              <span>{ta(mod.labelKey)}</span>
-              <span className="ml-auto text-[12px] text-tertiary tabular-mono">{mod.key}</span>
-            </label>
-          ))}
-          <div className="flex justify-end border-t border-hairline pt-3">
-            <Button type="button" variant="primary" onClick={() => void handleSaveConfig()}>
+      <Panel>
+        <PanelHeader
+          title={ta("consoleModulesTitle")}
+          subtitle={ta("consoleModulesDesc")}
+          action={
+            <Button type="button" size="sm" variant="primary" onClick={() => void handleSaveConfig()}>
               {ta("saveConsoleConfigBtn")}
             </Button>
+          }
+        />
+        <div className="space-y-4 p-4 md:p-5">
+          {msg ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+            >
+              {msg}
+            </div>
+          ) : null}
+          {errMsg ? (
+            <div
+              role="alert"
+              className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            >
+              {errMsg}
+            </div>
+          ) : null}
+          <Checkbox
+            checked={registrationEnabled}
+            onChange={(e) => setRegistrationEnabled(e.target.checked)}
+          >
+            {ta("registrationEnabledLabel")}
+          </Checkbox>
+          <div className="border-t border-arco-border-2 pt-4">
+            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+              {ta("portalModulesLabel")}
+            </div>
+            <div className="mt-3 space-y-3">
+              {PORTAL_MODULES.map((mod) => (
+                <div key={mod.key} className="flex items-center justify-between gap-3">
+                  <Checkbox
+                    checked={Boolean(modules[mod.key])}
+                    onChange={(e) =>
+                      setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))
+                    }
+                  >
+                    {ta(mod.labelKey)}
+                  </Checkbox>
+                  <span className="text-[12px] text-arco-text-3 tabular-mono">{mod.key}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </Panel>

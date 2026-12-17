@@ -33,6 +33,7 @@ import type {
 function marginPct(bps: number): string {
   return `${(bps / 100).toFixed(1)}%`;
 }
+
 function WindowPanel({
   title,
   w,
@@ -45,9 +46,10 @@ function WindowPanel({
   ta: (key: AdminMessageKey) => string;
 }) {
   return (
-    <Panel>
+    <Panel className="min-w-0">
       <PanelHeader title={title} />
       <MetricStrip
+        compact
         framed={false}
         items={[
           { label: ta("dashRevenue"), value: formatMicroAmount(w.revenue_micro, currency), tone: "accent" },
@@ -105,7 +107,7 @@ export function DashboardView({
     {
       key: "provider",
       header: ta("providerLabel"),
-      cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.provider_name}</span>,
     },
     {
       key: "until",
@@ -115,13 +117,14 @@ export function DashboardView({
     {
       key: "error",
       header: ta("dashLastError"),
-      cell: (r) => <span className="text-secondary">{r.last_error || "--"}</span>,
+      cell: (r) => <span className="break-words text-arco-text-2">{r.last_error || "--"}</span>,
     },
   ];
 
   const currency = data?.base_currency || "";
   const healthy = Boolean(data && data.health.status === "ok");
-  const openCircuits = data?.open_circuits ?? []; const recentAlerts = data?.recent_alerts ?? [];
+  const openCircuits = data?.open_circuits ?? [];
+  const recentAlerts = data?.recent_alerts ?? [];
   const marginDaily = marginData?.daily ?? [];
   const trendSeries: TrendSeries[] = [
     {
@@ -169,15 +172,29 @@ export function DashboardView({
         </span>
       ),
     }));
+
   return (
-    <div data-testid="admin-dashboard" className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
-      <AdminPageHeader section="dashboard" />
+    <div
+      data-testid="admin-dashboard"
+      aria-busy={loading}
+      className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6"
+    >
+      <AdminPageHeader
+        section="dashboard"
+        actions={
+          <Button variant="secondary" loading={loading} onClick={() => void load()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{ta("refresh")}</span>
+          </Button>
+        }
+      />
+
       {errMsg ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
-          <span>{errMsg}</span>
+          <span className="min-w-0 break-words">{errMsg}</span>
           <Button size="sm" variant="secondary" onClick={() => void load()}>
             {ta("refresh")}
           </Button>
@@ -185,35 +202,34 @@ export function DashboardView({
       ) : null}
 
       {!data && loading ? (
-        <Panel className="space-y-3 p-5">
-          <SkeletonBar className="h-6 w-1/3" />
-          <SkeletonBar className="h-20 w-full" />
-          <SkeletonBar className="h-20 w-full" />
+        <Panel className="p-5">
+          <div className="space-y-3">
+            <SkeletonBar className="h-6 w-1/3" />
+            <SkeletonBar className="h-20 w-full" />
+            <SkeletonBar className="h-20 w-full" />
+          </div>
         </Panel>
       ) : null}
 
       {data ? (
-        <>
-          <Panel className="p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Activity className="h-4 w-4 text-accent" />
-                <h2 className="text-[16px] font-semibold text-primary">{ta("dashHealth")}</h2>
+        <div className="space-y-6">
+          <Panel className="min-w-0">
+            <PanelHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <Activity className="h-4 w-4 shrink-0 text-arco-primary-6" />
+                  <span>{ta("dashHealth")}</span>
+                </span>
+              }
+              action={
                 <StatusDot
                   tone={healthy ? "healthy" : "danger"}
                   label={`${data.health.database} · ${adminEnumLabel(ta, data.health.status)}`}
-                  className="text-secondary"
                 />
-              </div>
-              <Button variant="secondary" onClick={() => void load()}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>{ta("refresh")}</span>
-              </Button>
-            </div>
+              }
+            />
             <MetricStrip
-              compact
               framed={false}
-              className="mt-4"
               items={[
                 {
                   label: ta("dashDatabase"),
@@ -246,91 +262,111 @@ export function DashboardView({
           </div>
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-            <Panel className="p-5">
-              <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryDashTrendTitle")}</h2>
-              <p className="mt-1 text-[14px] leading-5 text-secondary">{ta("telemetryDashTrendSubtitle")}</p>
-              <InteractiveTrendChart
-                className="mt-4"
-                labels={marginDaily.map((d) => d.date.slice(5))}
-                series={trendSeries}
-                height={210}
-                formatValue={(value) => formatMicroAmount(value, currency)}
-                emptyMessage={ta("telemetryEmptyData")}
+            <Panel className="min-w-0">
+              <PanelHeader
+                title={ta("telemetryDashTrendTitle")}
+                subtitle={ta("telemetryDashTrendSubtitle")}
               />
+              <div className="p-4 md:p-5">
+                <InteractiveTrendChart
+                  labels={marginDaily.map((d) => d.date.slice(5))}
+                  series={trendSeries}
+                  height={220}
+                  formatValue={(value) => formatMicroAmount(value, currency)}
+                  emptyMessage={ta("telemetryEmptyData")}
+                />
+              </div>
             </Panel>
-            <Panel className="p-5">
-              <h2 className="text-[16px] font-semibold text-primary">{ta("analyticsRevenueSplit")}</h2>
-              <DonutShareChart
-                className="mt-4"
-                slices={revenueSlices}
-                centerLabel={ta("dashLast7d")}
-                formatValue={(value) => formatMicroAmount(value, currency)}
-                emptyMessage={ta("telemetryEmptyData")}
-              />
+            <Panel className="min-w-0">
+              <PanelHeader title={ta("analyticsRevenueSplit")} />
+              <div className="p-4 md:p-5">
+                <DonutShareChart
+                  slices={revenueSlices}
+                  centerLabel={ta("dashLast7d")}
+                  formatValue={(value) => formatMicroAmount(value, currency)}
+                  emptyMessage={ta("telemetryEmptyData")}
+                />
+              </div>
             </Panel>
           </div>
 
-          <Panel className="p-5">
-            <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryDashRankTitle")}</h2>
-            <HorizontalRankChart
-              className="mt-4"
-              items={providerItems}
-              emptyMessage={ta("telemetryDashRankEmpty")}
-            />
-          </Panel>
-
-          <Panel>
-            <PanelHeader title={ta("dashOpenCircuits")} />
-            <div className="overflow-x-auto p-4 md:p-5">
-              <DataTable
-                columns={circuitCols}
-                rows={openCircuits}
-                rowKey={(r) => r.provider_id}
-                emptyMessage={ta("dashOpenCircuitsEmpty")}
-                framed={false}
+          <Panel className="min-w-0">
+            <PanelHeader title={ta("telemetryDashRankTitle")} />
+            <div className="p-4 md:p-5">
+              <HorizontalRankChart
+                items={providerItems}
+                emptyMessage={ta("telemetryDashRankEmpty")}
               />
             </div>
           </Panel>
 
-          <Panel>
-            <PanelHeader
-              title={ta("dashRecentAlerts")}
-              action={
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={() => onNavigateSection("models")}>
-                    {ta("modelsRoutes")}
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => onNavigateSection("providers")}>
-                    {ta("providersEgress")}
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => onNavigateSection("logs")}>
-                    {ta("requestLogs")}
-                  </Button>
-                </div>
-              }
-            />
-            <div className="divide-y divide-hairline">
-              {recentAlerts.length === 0 ? (
-                <div className="p-5 text-[14px] text-tertiary">{ta("dashNoAlerts")}</div>
-              ) : (
-                recentAlerts.slice(0, 10).map((a) => (
-                  <div
-                    key={a.route_id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-[14px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium text-primary tabular-mono">{a.model_id}</div>
-                      <div className="truncate text-[12px] text-tertiary">
-                        {a.provider_name} · {a.route_id}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+            <Panel className="min-w-0">
+              <PanelHeader
+                title={ta("dashOpenCircuits")}
+                action={
+                  <Badge tone={openCircuits.length > 0 ? "danger" : "neutral"}>
+                    {openCircuits.length}
+                  </Badge>
+                }
+              />
+              <div className="overflow-x-auto p-4 md:p-5">
+                <DataTable
+                  columns={circuitCols}
+                  rows={openCircuits}
+                  rowKey={(r) => r.provider_id}
+                  emptyMessage={ta("dashOpenCircuitsEmpty")}
+                  framed={false}
+                />
+              </div>
+            </Panel>
+
+            <Panel className="min-w-0">
+              <PanelHeader
+                title={ta("dashRecentAlerts")}
+                action={
+                  <Badge tone={recentAlerts.length > 0 ? "warning" : "neutral"}>
+                    {recentAlerts.length}
+                  </Badge>
+                }
+              />
+              <div className="flex flex-col">
+                {recentAlerts.length === 0 ? (
+                  <div className="p-5 text-[14px] text-arco-text-3">{ta("dashNoAlerts")}</div>
+                ) : (
+                  recentAlerts.slice(0, 10).map((a) => (
+                    <div
+                      key={a.route_id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[14px] md:px-5"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-mono font-medium tabular-nums text-arco-text-1">{a.model_id}</div>
+                        <div className="truncate text-[12px] text-arco-text-3">
+                          {a.provider_name} · {a.route_id}
+                        </div>
                       </div>
+                      <Badge tone={a.status === "margin_inversion" ? "danger" : "warning"}>
+                        {adminEnumLabel(ta, a.status)}
+                      </Badge>
                     </div>
-                    <Badge tone={a.status === "margin_inversion" ? "danger" : "warning"}>{adminEnumLabel(ta, a.status)}</Badge>
-                  </div>
-                ))
-              )}
-            </div>
-          </Panel>
-        </>
+                  ))
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 p-4 md:px-5">
+                <span className="text-[12px] font-medium text-arco-text-2">{ta("dashQuickNav")}</span>
+                <Button size="sm" variant="secondary" onClick={() => onNavigateSection("models")}>
+                  {ta("modelsRoutes")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => onNavigateSection("providers")}>
+                  {ta("providersEgress")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => onNavigateSection("logs")}>
+                  {ta("requestLogs")}
+                </Button>
+              </div>
+            </Panel>
+          </div>
+        </div>
       ) : null}
     </div>
   );

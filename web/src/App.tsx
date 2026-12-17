@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { SkeletonBar, ToastProvider } from "@/components/ui";
+import { ArcoProvider } from "@/components/ui/arco-provider";
 import { I18nProvider } from "@/i18n";
 import { getRuntimeBrand } from "@/lib/brand";
 import { resolveSurface } from "@/lib/router";
@@ -11,7 +12,7 @@ const AdminApp = lazy(() => import("@/apps/admin/AdminApp"));
 
 function SurfaceLoader() {
   return (
-    <div className="flex min-h-screen flex-col gap-3 bg-canvas p-6">
+    <div className="flex min-h-screen flex-col gap-3 p-6">
       <SkeletonBar className="h-8 w-48" />
       <SkeletonBar className="h-32 w-full" />
       <SkeletonBar className="h-64 w-full" />
@@ -49,17 +50,19 @@ export function App() {
   return (
     <ThemeProvider>
       <I18nProvider>
-        <ToastProvider>
-          <Suspense fallback={<SurfaceLoader />}>
-            {surface === "admin" ? (
-              <AdminApp brand={brand} pathname={pathname} onNavigate={navigate} />
-            ) : surface === "portal" ? (
-              <PortalApp brand={brand} pathname={pathname} onNavigate={navigate} />
-            ) : (
-              <DocsApp brand={brand} pathname={pathname} onNavigate={navigate} />
-            )}
-          </Suspense>
-        </ToastProvider>
+        <ArcoProvider>
+          <ToastProvider>
+            <Suspense fallback={<SurfaceLoader />}>
+              {surface === "admin" ? (
+                <AdminApp brand={brand} pathname={pathname} onNavigate={navigate} />
+              ) : surface === "portal" ? (
+                <PortalApp brand={brand} pathname={pathname} onNavigate={navigate} />
+              ) : (
+                <DocsApp brand={brand} pathname={pathname} onNavigate={navigate} />
+              )}
+            </Suspense>
+          </ToastProvider>
+        </ArcoProvider>
       </I18nProvider>
     </ThemeProvider>
   );

@@ -1,14 +1,16 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   Badge,
   Button,
   DataTable,
+  Input,
   Panel,
   PanelHeader,
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminText } from "./i18n";
 import { ProxyFormDrawer } from "./ProxyFormDrawer";
@@ -24,6 +26,8 @@ export function ProxiesPanel({
   const ta = useAdminText();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingProxy, setEditingProxy] = useState<AdminProxy | null>(null);
+  const [query, setQuery] = useState("");
+  const [protocolFilter, setProtocolFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -91,13 +95,31 @@ export function ProxiesPanel({
     }
   }
 
+  function resetFilters() {
+    setQuery("");
+    setProtocolFilter("all");
+  }
+
+  const protocolOptions = Array.from(new Set(proxies.map((p) => p.protocol))).sort();
+  const trimmedQuery = query.trim().toLowerCase();
+  const filteredProxies = proxies.filter((p) => {
+    const qMatch =
+      !trimmedQuery ||
+      p.name.toLowerCase().includes(trimmedQuery) ||
+      p.host.toLowerCase().includes(trimmedQuery) ||
+      String(p.port).includes(trimmedQuery);
+    const protoMatch = protocolFilter === "all" || p.protocol === protocolFilter;
+    return qMatch && protoMatch;
+  });
+  const hasActiveFilters = query.trim() !== "" || protocolFilter !== "all";
+
   const cols: ColumnDef<AdminProxy>[] = [
     {
       key: "name",
       header: ta("proxyColName"),
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => <span className="font-medium text-primary">{r.name}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.name}</span>,
     },
     {
       key: "proto",
@@ -108,14 +130,14 @@ export function ProxiesPanel({
       cell: (r) => <Badge>{r.protocol}</Badge>,
     },
     { key: "endpoint", header: ta("proxyColHostPort"), mono: true, cell: (r) => `${r.host}:${r.port}` },
-    { key: "auth", header: ta("proxyColAuth"), cell: (r) => <span className="text-secondary">{r.username || (r.has_password ? ta("authSet") : ta("noneValue"))}</span> },
+    { key: "auth", header: ta("proxyColAuth"), cell: (r) => <span className="text-arco-text-2">{r.username || (r.has_password ? ta("authSet") : ta("noneValue"))}</span> },
     { key: "status", header: ta("statusCol"), cell: (r) => <StatusDot tone={r.enabled ? "healthy" : "neutral"} label={r.enabled ? ta("enabledLabel") : ta("disabledLabel")} /> },
     {
       key: "probe",
       header: ta("proxyColConnectivity"),
       cell: (r) => {
         const res = testResults[r.id];
-        if (!res) return <span className="text-[12px] text-tertiary">--</span>;
+        if (!res) return <span className="text-[12px] text-arco-text-3">--</span>;
         const text = res.ok
           ? `${ta("probeOk")} · ${res.status_code} · ${res.latency_ms}ms`
           : res.error || `${ta("probeFailed")} · ${res.status_code}`;
@@ -130,8 +152,9 @@ export function ProxiesPanel({
       key: "actions",
       header: "",
       align: "right",
+      hideable: false,
       cell: (r) => (
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           <Button
             size="sm"
             variant="secondary"
@@ -143,7 +166,7 @@ export function ProxiesPanel({
           </Button>
           <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>{ta("edit")}</Button>
           <Button size="sm" variant="ghost" aria-label={ta("delete")} onClick={() => void handleDelete(r.id)}>
-            <Trash2 className="h-3.5 w-3.5 text-danger" />
+            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
           </Button>
         </div>
       ),
@@ -162,9 +185,44 @@ export function ProxiesPanel({
         }
       />
       <div className="space-y-4 p-4 md:p-5">
-        {msg ? <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[12px] text-healthy">{msg}</div> : null}
-        {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">{errMsg}</div> : null}
-        <DataTable columns={cols} rows={proxies} rowKey={(r) => r.id} emptyMessage={ta("proxiesEmpty")} framed={false} />
+        {msg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{msg}</div> : null}
+        {errMsg ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{errMsg}</div> : null}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <Input
+            id="proxy-filter-query"
+            label={ta("proxyColName")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={ta("searchPlaceholder")}
+            leadingIcon={<Search className="h-3.5 w-3.5" />}
+            containerClassName="sm:col-span-2 lg:col-span-2"
+          />
+          <div className="sm:col-span-2 lg:col-span-1">
+            <Select
+              id="proxy-filter-protocol"
+              label={ta("protocolLabel")}
+              value={protocolFilter}
+              onChange={setProtocolFilter}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {protocolOptions.map((protocol) => (
+                <SelectOption key={protocol} value={protocol}>
+                  {protocol}
+                </SelectOption>
+              ))}
+            </Select>
+          </div>
+        </div>
+        <DataTable
+          columns={cols}
+          rows={filteredProxies}
+          rowKey={(r) => r.id}
+          emptyMessage={ta("proxiesEmpty")}
+          framed={false}
+          enableColumnToggle
+          onResetFilters={resetFilters}
+          hasActiveFilters={hasActiveFilters}
+        />
       </div>
 
       <ProxyFormDrawer

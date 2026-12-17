@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Drawer, MetricStrip, Panel, SkeletonBar } from "@/components/ui";
+import { Badge, Drawer, MetricStrip, Panel, PanelHeader, SkeletonBar } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableAdminText } from "./adminStableText";
@@ -9,11 +9,17 @@ import type { AdminUsageDetailResponse } from "./types";
 
 function MetaRow({ label, value, mono = true }: { label: string; value: ReactNode; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-1.5 text-[14px] last:border-b-0">
-      <span className="shrink-0 text-secondary">{label}</span>
-      <span className={mono ? "min-w-0 truncate text-right text-primary tabular-mono" : "min-w-0 truncate text-right text-primary"}>
+    <div className="min-w-0 py-2">
+      <dt className="text-[12px] font-medium text-arco-text-2">{label}</dt>
+      <dd
+        className={
+          mono
+            ? "mt-0.5 break-all font-mono text-[14px] tabular-nums text-arco-text-1"
+            : "mt-0.5 break-words text-[14px] text-arco-text-1"
+        }
+      >
         {value}
-      </span>
+      </dd>
     </div>
   );
 }
@@ -79,13 +85,16 @@ export function RequestDetailDrawer({
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
-          {errMsg}
+        <div
+          role="alert"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+        >
+          <span className="break-words">{errMsg}</span>
         </div>
       ) : null}
 
       {detail && record ? (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <MetricStrip
             compact
             items={[
@@ -104,9 +113,9 @@ export function RequestDetailDrawer({
             ]}
           />
 
-          <Panel className="p-5">
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">{ta("detailMetaTitle")}</h3>
-            <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
+          <Panel className="min-w-0">
+            <PanelHeader title={ta("detailMetaTitle")} />
+            <dl className="grid grid-cols-1 gap-x-5 px-4 pb-2 sm:grid-cols-2 md:px-5">
               <MetaRow label={ta("logsColRequestId")} value={record.request_id} />
               <MetaRow label={ta("logsUserId")} value={record.user_id || "--"} />
               <MetaRow label={ta("detailApiKeyId")} value={record.api_key_id || "--"} />
@@ -132,48 +141,52 @@ export function RequestDetailDrawer({
               <MetaRow label={ta("detailHttpStatus")} value={record.status_code} />
               <MetaRow label={ta("logsErrorCode")} value={record.error_code || "--"} />
               <MetaRow label={ta("detailSettledCostProfit")} value={`${formatMicroAmount(record.settled_cost_micro, currency)} / ${formatMicroAmount(record.profit_micro, currency)}`} />
-            </div>
+            </dl>
           </Panel>
 
-          <div>
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">
-              {ta("logsRetryChain")} · {attempts.length}
-            </h3>
+          <Panel className="min-w-0">
+            <PanelHeader title={`${ta("logsRetryChain")} · ${attempts.length}`} />
             {attempts.length === 0 ? (
-              <div className="rounded-control border border-hairline bg-canvas px-3 py-3 text-[14px] text-tertiary">
-                {ta("detailNoAttempts")}
-              </div>
+              <div className="p-4 text-[14px] text-arco-text-3 md:p-5">{ta("detailNoAttempts")}</div>
             ) : (
-              <div className="space-y-2">
+              <div className="flex flex-col gap-4 p-4 md:p-5">
                 {attempts
                   .slice()
                   .sort((a, b) => a.attempt - b.attempt)
                   .map((att) => (
-                    <div key={`${att.attempt}-${att.route_id}`} className="rounded-control border border-hairline bg-canvas p-4 text-[14px]">
+                    <div key={`${att.attempt}-${att.route_id}`} className="min-w-0 space-y-2 text-[14px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium text-primary">
-                          <span className="tabular-mono">#{att.attempt}</span> · {att.provider_name || att.provider_id}
+                        <span className="min-w-0 break-all font-medium text-arco-text-1">
+                          <span className="font-mono tabular-nums">#{att.attempt}</span> · {att.provider_name || att.provider_id}
                         </span>
                         <Badge tone={att.status === "settled" ? "healthy" : att.status === "unknown" ? "warning" : "neutral"}>
                           {adminEnumLabel(ta, att.status)}
                         </Badge>
                       </div>
-                      <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-[12px] text-secondary md:grid-cols-2">
-                        <span>{ta("detailRouteLabel")}: <span className="tabular-mono text-primary">{att.route_id}</span></span>
-                        <span>{ta("providerLabel")}: <span className="tabular-mono text-primary">{att.provider_id}</span></span>
-                        <span>{ta("detailCostRevLabel")}: <span className="tabular-mono text-primary">{att.cost_revision}</span></span>
-                        <span>
-                          <span className="tabular-mono text-primary">{formatMicroAmount(att.original_micro, att.currency)}</span> →{" "}
-                          <span className="tabular-mono text-primary">{formatMicroAmount(att.cost_micro, att.currency)}</span>
+                      <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-[12px] text-arco-text-2 sm:grid-cols-2">
+                        <span className="min-w-0 break-all">
+                          {ta("detailRouteLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.route_id}</span>
                         </span>
-                        <span>{ta("currencyLabel")}: <span className="tabular-mono text-primary">{att.currency}</span></span>
+                        <span className="min-w-0 break-all">
+                          {ta("providerLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.provider_id}</span>
+                        </span>
+                        <span>
+                          {ta("detailCostRevLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.cost_revision}</span>
+                        </span>
+                        <span className="min-w-0 break-all">
+                          <span className="font-mono tabular-nums text-arco-text-1">{formatMicroAmount(att.original_micro, att.currency)}</span> →{" "}
+                          <span className="font-mono tabular-nums text-arco-text-1">{formatMicroAmount(att.cost_micro, att.currency)}</span>
+                        </span>
+                        <span>
+                          {ta("currencyLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.currency}</span>
+                        </span>
                         <span>{new Date(att.created_at).toLocaleString()}</span>
                       </div>
                     </div>
                   ))}
               </div>
             )}
-          </div>
+          </Panel>
         </div>
       ) : null}
     </Drawer>

@@ -1,9 +1,14 @@
+import { Select as ArcoSelect } from "@arco-design/web-react";
+import type { SelectProps as ArcoSelectProps } from "@arco-design/web-react";
 import { RotateCcw } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
 import { TableColumnsMenu, type TableColumnToggleOption } from "./table-columns-menu";
+
+type AriaSelectProps = ArcoSelectProps & { "aria-label"?: string };
+const Select = ArcoSelect as unknown as ComponentType<AriaSelectProps>;
 
 export interface TableToolbarLabels {
   columns?: string;
@@ -61,7 +66,7 @@ export function TableToolbar({
       <div className="flex flex-wrap items-center gap-2">
         {toggleColumns.length > 0 ? (
           <TableColumnsMenu
-            columns={toggleColumns}
+            columns={columns ?? []}
             onToggleColumn={onToggleColumn}
             label={text.columns}
             lockedLabel={t("table.keepOneColumn")}
@@ -84,22 +89,18 @@ export function TableToolbar({
       {showPageSize || toolbarRight ? (
         <div className="flex flex-wrap items-center gap-2">
           {showPageSize ? (
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-secondary">
+            <div className="inline-flex items-center gap-1.5 text-[12px] text-arco-text-2">
               <span>{text.rowsPerPage}</span>
-              <select
-                value={currentSize}
-                onChange={(event) => onPageSizeChange?.(Number(event.target.value))}
+              <Select
                 aria-label={text.rowsPerPage}
+                size="small"
+                value={currentSize}
+                options={options.map((option) => ({ label: String(option), value: option }))}
+                onChange={(value) => onPageSizeChange?.(Number(value))}
+                style={{ width: 76 }}
                 data-testid="table-page-size"
-                className="h-9 rounded-control border border-hairline bg-panel px-2 text-[12px] text-primary transition-colors focus:border-accent focus:outline-none"
-              >
-                {options.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
           ) : null}
           {toolbarRight}
         </div>

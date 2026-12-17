@@ -10,9 +10,9 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
-import { CommerceSelect } from "./CommerceSelect";
 import { useStableCommerceText } from "./commerceI18n";
 import type {
   AdminOrderRow,
@@ -36,14 +36,14 @@ function WindowMini({
   const pct = w.limit_micro > 0 ? Math.min(100, Math.round((used * 1000) / w.limit_micro) / 10) : 0;
   return (
     <div className="min-w-[140px]">
-      <div className="flex justify-between gap-2 text-[12px] text-secondary tabular-mono">
+      <div className="flex justify-between gap-2 text-[12px] text-arco-text-2 tabular-mono">
         <span>{label} {pct.toFixed(1)}%</span>
-        <span className="text-tertiary">
+        <span className="text-arco-text-3">
           {formatMicroAmount(used, currency)} / {formatMicroAmount(w.limit_micro, currency)}
         </span>
       </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-arco-large bg-arco-fill-3">
+        <div className="h-full bg-arco-primary-6" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -171,8 +171,8 @@ export function BillingSubsOrdersPanel({
   }
 
   const subCols: ColumnDef<AdminSubscriptionRow>[] = [
-    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-primary">{r.user_email || r.user_id}</span> },
-    { key: "plan", header: ta("planLabel"), cell: (r) => <span className="font-medium text-primary">{r.plan_name || r.plan_id} <span className="text-tertiary tabular-mono">v{r.plan_revision}</span></span> },
+    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-arco-text-1">{r.user_email || r.user_id}</span> },
+    { key: "plan", header: ta("planLabel"), cell: (r) => <span className="font-medium text-arco-text-1">{r.plan_name || r.plan_id} <span className="text-arco-text-3 tabular-mono">v{r.plan_revision}</span></span> },
     { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
     { key: "expires", header: ta("expiresLabel"), cell: (r) => (r.expires_at ? new Date(r.expires_at).toLocaleDateString() : "--") },
     { key: "windows", header: ta("windowsCol"), cell: (r) => (
@@ -181,7 +181,7 @@ export function BillingSubsOrdersPanel({
           <WindowMini label={ta("commerceWindow5h")} w={r.window_5h} currency={currency} />
           <WindowMini label={ta("commerceWindow7d")} w={r.window_7d} currency={currency} />
         </div>
-      ) : <span className="text-[12px] text-tertiary">--</span>
+      ) : <span className="text-[12px] text-arco-text-3">--</span>
     ) },
     { key: "actions", header: ta("actionsCol"), align: "right", cell: (r) => (
       <div className="flex justify-end gap-1">
@@ -193,13 +193,13 @@ export function BillingSubsOrdersPanel({
   ];
 
   const orderCols: ColumnDef<AdminOrderRow>[] = [
-    { key: "id", header: ta("orderIdLabel"), mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
-    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-secondary">{r.user_email || r.user_id}</span> },
+    { key: "id", header: ta("orderIdLabel"), mono: true, cell: (r) => <span className="font-medium text-arco-text-1">{r.id}</span> },
+    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-arco-text-2">{r.user_email || r.user_id}</span> },
     { key: "kind", header: ta("kindLabel"), cell: (r) => <Badge tone={r.kind === "plan" ? "accent" : "neutral"}>{adminEnumLabel(ta, r.kind)}</Badge> },
     { key: "plan", header: ta("planLabel"), mono: true, cell: (r) => (r.plan_id ? `${r.plan_id}${r.plan_revision ? ` v${r.plan_revision}` : ""}` : "--") },
     { key: "amount", header: ta("amountLabel"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.amount_micro, r.currency || currency) },
     { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
-    { key: "paymux", header: ta("paymuxRefCol"), mono: true, cell: (r) => <span className="text-secondary">{r.paymux_order_id || "--"}</span> },
+    { key: "paymux", header: ta("paymuxRefCol"), mono: true, cell: (r) => <span className="text-arco-text-2">{r.paymux_order_id || "--"}</span> },
     { key: "created", header: ta("createdLabel"), align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
     { key: "paid", header: ta("paidLabel"), align: "right", cell: (r) => (r.paid_at ? new Date(r.paid_at).toLocaleString() : "--") },
   ];
@@ -211,48 +211,98 @@ export function BillingSubsOrdersPanel({
 
   return (
     <div className="space-y-4">
-      {msg ? <div role="status" aria-live="polite" className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div> : null}
-      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div> : null}
+      {msg ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+        >
+          {msg}
+        </div>
+      ) : null}
+      {errMsg ? (
+        <div
+          role="alert"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+        >
+          {errMsg}
+        </div>
+      ) : null}
 
       <Panel data-testid={mode === "subscriptions" ? "billing-subs-panel" : "billing-orders-panel"}>
         <PanelHeader
           title={mode === "subscriptions" ? ta("billingTabSubscriptions") : ta("billingTabOrders")}
-          action={<span className="text-[12px] text-tertiary">{ta("recordsCount").replace("{count}", total.toLocaleString())}</span>}
+          action={<span className="text-[12px] text-arco-text-3">{ta("recordsCount").replace("{count}", total.toLocaleString())}</span>}
         />
-        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 sm:grid-cols-2 md:grid-cols-4 md:p-5">
-          <CommerceSelect
-            id={`billing-${mode}-status`}
-            label={ta("statusCol")}
-            value={status}
-            onChange={(e) => applyFilter(setStatus, e.target.value)}
-          >
-            <option value="all">{ta("logsAll")}</option>
-            {statusOptions.map((s) => <option key={s} value={s}>{adminEnumLabel(ta, s)}</option>)}
-          </CommerceSelect>
-          <Input id={`billing-${mode}-user-id`} label={ta("logsUserId")} value={userId} onChange={(e) => applyFilter(setUserId, e.target.value)} placeholder={ta("logsUserIdPlaceholder")} className="tabular-mono" />
-          {mode === "subscriptions" ? (
-            <Input id={`billing-${mode}-plan-id`} label={ta("planIdLabel")} value={planId} onChange={(e) => applyFilter(setPlanId, e.target.value)} placeholder={ta("planIdPlaceholder")} className="tabular-mono" />
-          ) : (
-            <CommerceSelect
-              id="billing-orders-kind"
-              label={ta("kindLabel")}
-              value={kind}
-              onChange={(e) => applyFilter(setKind, e.target.value)}
+        <div className="space-y-4 p-4 md:p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Select
+              id={`billing-${mode}-status`}
+              label={ta("statusCol")}
+              value={status}
+              onChange={(value) => applyFilter(setStatus, value)}
             >
-              <option value="all">{ta("logsAll")}</option>
-              <option value="plan">{ta("kindPlan")}</option>
-              <option value="topup">{ta("kindTopup")}</option>
-            </CommerceSelect>
-          )}
-        </div>
-        <div className="overflow-x-auto p-4 md:p-5">
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {statusOptions.map((s) => (
+                <SelectOption key={s} value={s}>
+                  {adminEnumLabel(ta, s)}
+                </SelectOption>
+              ))}
+            </Select>
+            <Input
+              id={`billing-${mode}-user-id`}
+              label={ta("logsUserId")}
+              value={userId}
+              onChange={(e) => applyFilter(setUserId, e.target.value)}
+              placeholder={ta("logsUserIdPlaceholder")}
+              className="tabular-mono"
+            />
+            {mode === "subscriptions" ? (
+              <Input
+                id={`billing-${mode}-plan-id`}
+                label={ta("planIdLabel")}
+                value={planId}
+                onChange={(e) => applyFilter(setPlanId, e.target.value)}
+                placeholder={ta("planIdPlaceholder")}
+                className="tabular-mono"
+              />
+            ) : (
+              <Select
+                id="billing-orders-kind"
+                label={ta("kindLabel")}
+                value={kind}
+                onChange={(value) => applyFilter(setKind, value)}
+              >
+                <SelectOption value="all">{ta("logsAll")}</SelectOption>
+                <SelectOption value="plan">{ta("kindPlan")}</SelectOption>
+                <SelectOption value="topup">{ta("kindTopup")}</SelectOption>
+              </Select>
+            )}
+          </div>
           {mode === "subscriptions" ? (
-            <DataTable columns={subCols} rows={subs} rowKey={(r) => r.id} emptyMessage={loading ? ta("loadingLabel") : ta("subsEmptyFilter")} framed={false} />
+            <DataTable
+              columns={subCols}
+              rows={subs}
+              rowKey={(r) => r.id}
+              emptyMessage={loading ? ta("loadingLabel") : ta("subsEmptyFilter")}
+              framed={false}
+            />
           ) : (
-            <DataTable columns={orderCols} rows={orders} rowKey={(r) => r.id} emptyMessage={loading ? ta("loadingLabel") : ta("ordersEmptyFilter")} framed={false} />
+            <DataTable
+              columns={orderCols}
+              rows={orders}
+              rowKey={(r) => r.id}
+              emptyMessage={loading ? ta("loadingLabel") : ta("ordersEmptyFilter")}
+              framed={false}
+            />
           )}
         </div>
-        <Pagination page={Math.floor(offset / PAGE_LIMIT) + 1} pageSize={PAGE_LIMIT} total={total} onPageChange={(p) => setOffset((p - 1) * PAGE_LIMIT)} />
+        <Pagination
+          page={Math.floor(offset / PAGE_LIMIT) + 1}
+          pageSize={PAGE_LIMIT}
+          total={total}
+          onPageChange={(p) => setOffset((p - 1) * PAGE_LIMIT)}
+        />
       </Panel>
 
       <Modal
@@ -268,7 +318,7 @@ export function BillingSubsOrdersPanel({
         }
       >
         {extendErr ? (
-          <div role="alert" className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
+          <div role="alert" className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">
             {extendErr}
           </div>
         ) : null}

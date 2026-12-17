@@ -1,7 +1,8 @@
 import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { formatCompactNumber, TONE_BG, TONE_STROKE, type ChartTone } from "./chart-tones";
+import { formatCompactNumber, chartToneColor, type ChartTone } from "./chart-tones";
 
 export interface DonutSlice {
   id: string;
@@ -36,7 +37,7 @@ export function DonutShareChart({
     return (
       <div
         className={cn(
-          "rounded-panel border border-dashed border-hairline px-4 py-8 text-center text-[13px] text-tertiary",
+          "rounded-arco-medium border border-dashed border-arco-border-2 bg-arco-fill-1 px-4 py-8 text-center text-[13px] text-arco-text-3",
           className,
         )}
       >
@@ -72,22 +73,29 @@ export function DonutShareChart({
   }
 
   function handleArcKeyDown(event: KeyboardEvent<SVGCircleElement>, id: string) {
-    if (event.key === "Enter" || event.key === " ") {
+    if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
       event.preventDefault();
       toggleSlice(id);
     }
   }
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-5", className)}>
-      <div className="relative h-40 w-40 shrink-0">
+    <div className={cn("flex flex-wrap items-center gap-4", className)}>
+      <div className="relative h-36 w-36 shrink-0">
         <svg
           viewBox="0 0 160 160"
           className="h-full w-full -rotate-90"
           role="img"
           aria-label={centerLabel ?? t("charts.shareAria")}
         >
-          <circle cx="80" cy="80" r={RADIUS} fill="none" strokeWidth="16" className="stroke-elevated" />
+          <circle
+            cx="80"
+            cy="80"
+            r={RADIUS}
+            fill="none"
+            strokeWidth="16"
+            style={{ stroke: "var(--color-fill-3)" }}
+          />
           {arcs.map(({ slice, pct, dash, offset: dashOffset }) => {
             const active = activeId === slice.id;
             const dimmed = activeId !== null && !active;
@@ -112,62 +120,66 @@ export function DonutShareChart({
                 onClick={() => toggleSlice(slice.id)}
                 onKeyDown={(event) => handleArcKeyDown(event, slice.id)}
                 className={cn(
-                  "cursor-pointer outline-none transition-opacity duration-150",
-                  TONE_STROKE[slice.tone ?? "accent"],
+                  "cursor-pointer outline-none transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-arco-primary-6",
                   dimmed ? "opacity-30" : "opacity-100",
                 )}
+                style={{ stroke: chartToneColor(slice.tone) }}
               />
             );
           })}
         </svg>
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
           {activeSlice ? (
             <>
-              <span className="max-w-full truncate text-[12px] text-secondary">{activeSlice.label}</span>
-              <span className="text-[15px] font-semibold text-primary tabular-mono">
+              <span className="max-w-full truncate text-[12px] text-arco-text-2">{activeSlice.label}</span>
+              <span className="text-[14px] font-semibold text-arco-text-1 tabular-mono">
                 {formatValue(activeSlice.value)}
               </span>
-              <span className="text-[12px] text-tertiary tabular-mono">{activePct.toFixed(1)}%</span>
+              <span className="text-[12px] text-arco-text-3 tabular-mono">{activePct.toFixed(1)}%</span>
             </>
           ) : (
             <>
               {centerLabel ? (
-                <span className="max-w-full truncate text-[12px] text-secondary">{centerLabel}</span>
+                <span className="max-w-full truncate text-[12px] text-arco-text-2">{centerLabel}</span>
               ) : null}
-              <span className="text-[15px] font-semibold text-primary tabular-mono">
+              <span className="text-[14px] font-semibold text-arco-text-1 tabular-mono">
                 {formatValue(total)}
               </span>
             </>
           )}
         </div>
       </div>
-      <div className="flex min-w-[180px] flex-1 flex-col gap-1">
+      <div className="flex min-w-[168px] flex-1 flex-col gap-1">
         {arcs.map(({ slice, pct }) => {
           const active = activeId === slice.id;
           const tone = slice.tone ?? "accent";
           return (
-            <button
+            <Button
               key={slice.id}
-              type="button"
+              size="sm"
+              variant={active ? "secondary" : "ghost"}
               aria-pressed={active}
               onPointerEnter={(event) => handlePointerEnter(event, slice.id)}
               onPointerLeave={(event) => handlePointerLeave(event, slice.id)}
               onFocus={() => setActiveId(slice.id)}
               onBlur={() => setActiveId((prev) => (prev === slice.id ? null : prev))}
               onClick={() => toggleSlice(slice.id)}
-              className={cn(
-                "flex w-full items-center justify-between gap-3 rounded-control border px-2.5 py-2 text-left text-[12px] transition-colors cursor-pointer",
-                active ? "border-accent-border bg-elevated" : "border-transparent hover:bg-elevated",
-              )}
+              className="w-full"
             >
-              <span className="flex min-w-0 items-center gap-2">
-                <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", TONE_BG[tone])} />
-                <span className="truncate text-primary">{slice.label}</span>
+              <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: chartToneColor(tone) }}
+                  />
+                  <span className="truncate text-[12px] text-arco-text-1">{slice.label}</span>
+                </span>
+                <span className="shrink-0 text-[12px] text-arco-text-2 tabular-mono">
+                  {formatValue(slice.value)} · {pct.toFixed(1)}%
+                </span>
               </span>
-              <span className="shrink-0 text-secondary tabular-mono">
-                {formatValue(slice.value)} · {pct.toFixed(1)}%
-              </span>
-            </button>
+            </Button>
           );
         })}
       </div>

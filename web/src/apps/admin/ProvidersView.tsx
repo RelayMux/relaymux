@@ -1,14 +1,16 @@
-import { Activity, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Activity, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
   Button,
   DataTable,
+  Input,
   Panel,
   PanelHeader,
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
@@ -48,6 +50,9 @@ export function ProvidersView() {
   const [probeResults, setProbeResults] = useState<Record<string, ProbeResult>>({});
   const [syncCurrency, setSyncCurrency] = useState("USD");
   const [preview, setPreview] = useState<PricingSyncPreview | null>(null);
+  const [query, setQuery] = useState("");
+  const [protocolFilter, setProtocolFilter] = useState("all");
+  const [healthFilter, setHealthFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
 
@@ -212,17 +217,40 @@ export function ProvidersView() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   }
 
+  function resetFilters() {
+    setQuery("");
+    setProtocolFilter("all");
+    setHealthFilter("all");
+  }
+
+  const protocolOptions = Array.from(new Set(providers.map((p) => p.protocol_type))).sort();
+  const healthOptions = Array.from(
+    new Set(["healthy", "circuit_open", "degraded", ...providers.map((p) => p.health_status)]),
+  ).filter(Boolean);
+  const trimmedQuery = query.trim().toLowerCase();
+  const filteredProviders = providers.filter((p) => {
+    const qMatch =
+      !trimmedQuery ||
+      p.name.toLowerCase().includes(trimmedQuery) ||
+      p.base_url.toLowerCase().includes(trimmedQuery) ||
+      p.protocol_type.toLowerCase().includes(trimmedQuery);
+    const protoMatch = protocolFilter === "all" || p.protocol_type === protocolFilter;
+    const healthMatch = healthFilter === "all" || p.health_status === healthFilter;
+    return qMatch && protoMatch && healthMatch;
+  });
+  const hasActiveFilters =
+    query.trim() !== "" || protocolFilter !== "all" || healthFilter !== "all";
+
   const columns: ColumnDef<AdminProvider>[] = [
     {
       key: "select",
       header: "",
+      hideable: false,
       cell: (r) => (
-        <input
-          type="checkbox"
+        <Checkbox
           checked={selectedIds.includes(r.id)}
           onChange={() => toggleSelection(r.id)}
           aria-label={tc("catalogSelectProvider").replace("{name}", r.name)}
-          className="h-4 w-4 cursor-pointer"
         />
       ),
     },
@@ -231,7 +259,7 @@ export function ProvidersView() {
       header: ta("providerLabel"),
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => <span className="font-medium text-primary">{r.name}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.name}</span>,
     },
     {
       key: "proto",
@@ -252,7 +280,7 @@ export function ProvidersView() {
       key: "url",
       header: ta("baseUrlLabel"),
       mono: true,
-      cell: (r) => <span className="text-secondary">{r.base_url}</span>,
+      cell: (r) => <span className="text-arco-text-2">{r.base_url}</span>,
     },
     {
       key: "health",
@@ -271,14 +299,14 @@ export function ProvidersView() {
       header: ta("probeResult"),
       cell: (r) => {
         const result = probeResults[r.id];
-        if (!result) return <span className="text-[12px] text-tertiary">--</span>;
+        if (!result) return <span className="text-[12px] text-arco-text-3">--</span>;
         return (
           <div className="flex flex-col items-start gap-0.5" data-testid={`provider-probe-result-${r.id}`}>
             <Badge tone={result.ok ? "healthy" : "danger"}>
               {result.ok ? ta("probeOk") : ta("probeFailed")}
               {typeof result.status_code === "number" && result.status_code > 0 ? ` · HTTP ${result.status_code}` : ""}
             </Badge>
-            <span className="max-w-[200px] truncate text-[12px] text-tertiary" title={result.error ?? undefined}>
+            <span className="max-w-[200px] truncate text-[12px] text-arco-text-3" title={result.error ?? undefined}>
               {typeof result.latency_ms === "number" ? `${result.latency_ms}ms` : ""}
               {!result.ok && result.error ? `${typeof result.latency_ms === "number" ? " · " : ""}${result.error}` : ""}
             </span>
@@ -290,24 +318,25 @@ export function ProvidersView() {
       key: "actions",
       header: ta("actionsCol"),
       align: "right",
+      hideable: false,
       cell: (r) => (
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           <Button size="sm" variant="ghost" aria-label={ta("ariaEditName").replace("{name}", r.name)} onClick={() => openEdit(r)}>
-            <Pencil className="h-3.5 w-3.5 text-secondary" />
+            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void handleProbe(r.id)}>
             <Activity className="h-3.5 w-3.5" />
             <span>{ta("probeBtn")}</span>
           </Button>
           <Button size="sm" variant="ghost" aria-label={ta("ariaResetCircuit").replace("{name}", r.name)} onClick={() => void handleResetCircuit(r.id)}>
-            <RotateCcw className="h-3.5 w-3.5 text-secondary" />
+            <RotateCcw className="h-3.5 w-3.5 text-arco-text-2" />
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void handlePreviewSync(r.id)}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{ta("syncBtn")}</span>
           </Button>
           <Button size="sm" variant="ghost" aria-label={ta("delete")} onClick={() => void handleDelete(r.id)}>
-            <Trash2 className="h-3.5 w-3.5 text-danger" />
+            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
           </Button>
         </div>
       ),
@@ -315,7 +344,7 @@ export function ProvidersView() {
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader
         section="providers"
         actions={
@@ -325,77 +354,110 @@ export function ProvidersView() {
           </Button>
         }
       />
-      {msg ? <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div> : null}
-      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div> : null}
+      {msg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{errMsg}</div> : null}
 
       <Panel>
         <PanelHeader
           title={ta("configuredProvidersTitle")}
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="provider-sync-currency" className="inline-flex items-center gap-1.5 text-[12px] text-secondary">
-                <span>{ta("quickSyncCurrencyLabel")}</span>
-                <select
-                  id="provider-sync-currency"
-                  value={syncCurrency}
-                  onChange={(e) => setSyncCurrency(e.target.value)}
-                  className="h-9 rounded-control border border-hairline bg-panel px-2 text-[14px] text-primary"
-                >
-                  <option value="USD">USD</option>
-                  <option value="CNY">CNY</option>
-                </select>
-              </label>
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="probe-batch"
-                title={tc("catalogProbeBatchHint")}
-                loading={probingBatch}
-                disabled={probingBatch}
-                onClick={() => void handleProbeBatch()}
-              >
-                <Activity className="h-3.5 w-3.5" />
-                <span>{tc("catalogProbeBatch")}</span>
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="probe-batch"
+              title={tc("catalogProbeBatchHint")}
+              loading={probingBatch}
+              disabled={probingBatch}
+              onClick={() => void handleProbeBatch()}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>{tc("catalogProbeBatch")}</span>
+            </Button>
           }
         />
-        <div className="overflow-x-auto p-4 md:p-5">
+        <div className="space-y-4 p-4 md:p-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <Input
+              id="provider-filter-query"
+              label={ta("providerLabel")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={ta("searchPlaceholder")}
+              leadingIcon={<Search className="h-3.5 w-3.5" />}
+              containerClassName="xl:col-span-2"
+            />
+            <Select
+              id="provider-filter-protocol"
+              label={ta("protocolLabel")}
+              value={protocolFilter}
+              onChange={setProtocolFilter}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {protocolOptions.map((protocol) => (
+                <SelectOption key={protocol} value={protocol}>
+                  {protocol}
+                </SelectOption>
+              ))}
+            </Select>
+            <Select
+              id="provider-filter-health"
+              label={ta("colHealth")}
+              value={healthFilter}
+              onChange={setHealthFilter}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {healthOptions.map((health) => (
+                <SelectOption key={health} value={health}>
+                  {adminEnumLabel(ta, health)}
+                </SelectOption>
+              ))}
+            </Select>
+            <Select
+              id="provider-sync-currency"
+              label={ta("currencyLabel")}
+              value={syncCurrency}
+              onChange={setSyncCurrency}
+            >
+              <SelectOption value="USD">USD</SelectOption>
+              <SelectOption value="CNY">CNY</SelectOption>
+            </Select>
+          </div>
           <DataTable
             columns={columns}
-            rows={providers}
+            rows={filteredProviders}
             rowKey={(r) => r.id}
             emptyMessage={ta("providersEmpty")}
             framed={false}
-            toolbarRight={<span className="text-[12px] text-tertiary">{tc("catalogProbeBatchHint")}</span>}
+            enableColumnToggle
+            onResetFilters={resetFilters}
+            hasActiveFilters={hasActiveFilters}
+            toolbarRight={<span className="text-[12px] text-arco-text-3">{tc("catalogProbeBatchHint")}</span>}
           />
         </div>
       </Panel>
 
       {preview ? (
-        <Panel className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[16px] font-semibold text-primary">{ta("providerSyncPreviewTitle").replace("{name}", preview.provider_name)}</h3>
-              <p className="text-[14px] text-secondary">
-                {ta("providerSyncCounts")
-                  .replace("{ready}", String(preview.ready_count))
-                  .replace("{blocked}", String(preview.blocked_count))}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setPreview(null)}>{ta("pluginDismiss")}</Button>
-              <Button size="sm" variant="primary" disabled={preview.ready_count === 0} onClick={() => void handleApplySync()}>
-                {ta("providerSyncConfirm").replace("{count}", String(preview.ready_count))}
-              </Button>
-            </div>
-          </div>
-          <div className="mt-3 divide-y divide-hairline border-t border-hairline">
+        <Panel>
+          <PanelHeader
+            title={ta("providerSyncPreviewTitle").replace("{name}", preview.provider_name)}
+            subtitle={ta("providerSyncCounts")
+              .replace("{ready}", String(preview.ready_count))
+              .replace("{blocked}", String(preview.blocked_count))}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={() => setPreview(null)}>{ta("pluginDismiss")}</Button>
+                <Button size="sm" variant="primary" disabled={preview.ready_count === 0} onClick={() => void handleApplySync()}>
+                  {ta("providerSyncConfirm").replace("{count}", String(preview.ready_count))}
+                </Button>
+              </div>
+            }
+          />
+          <div className="divide-y divide-arco-border-2 px-4 py-2 md:px-5">
             {preview.routes.map((d) => (
-              <div key={d.route_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-[12px]">
-                <span className="font-medium text-primary tabular-mono">{d.model_id} -&gt; {d.upstream_model}</span>
-                <div className="flex items-center gap-2">
-                  {d.reason ? <span className="text-tertiary">{d.reason}</span> : null}
+              <div key={d.route_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12px]">
+                <span className="font-medium text-arco-text-1 tabular-mono">{d.model_id} -&gt; {d.upstream_model}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {d.reason ? <span className="text-arco-text-3">{d.reason}</span> : null}
                   <Badge tone={d.status === "ready" ? "healthy" : d.status === "unchanged" ? "neutral" : "warning"}>{adminEnumLabel(ta, d.status)}</Badge>
                 </div>
               </div>

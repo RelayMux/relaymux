@@ -25,13 +25,13 @@ function DetailRow({
   mono?: boolean;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-2 last:border-b-0">
-      <dt className="shrink-0 text-[12px] text-secondary">{label}</dt>
+    <div className="flex items-baseline justify-between gap-3 border-b border-arco-border-2 py-2 last:border-b-0">
+      <dt className="shrink-0 text-[12px] text-arco-text-2">{label}</dt>
       <dd
         className={
           mono
-            ? "min-w-0 break-all text-right text-[14px] text-primary tabular-mono"
-            : "min-w-0 break-words text-right text-[14px] text-primary"
+            ? "min-w-0 break-all text-right text-[14px] text-arco-text-1 tabular-mono"
+            : "min-w-0 break-words text-right text-[14px] text-arco-text-1"
         }
       >
         {children}
@@ -61,9 +61,9 @@ export function PortalModelDetailDrawer({
   const unitLabel = unit === "1K" ? mtx("market.per1K") : mtx("market.per1M");
   const itemLines = model
     ? parseRetailLines(model.retail_spec_json, currency, {
-        perCall: tx("surface.retailPerCall"),
-        perUnit: tx("surface.retailPerUnit"),
-      })
+      perCall: tx("surface.retailPerCall"),
+      perUnit: tx("surface.retailPerUnit"),
+    })
     : [];
   const billingLabel = !model
     ? ""
@@ -86,12 +86,12 @@ export function PortalModelDetailDrawer({
         <div data-testid="portal-model-detail-drawer" className="space-y-5">
           <section>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-[14px] font-semibold text-primary">
+              <h3 className="text-[14px] font-semibold text-arco-text-1">
                 {mtx("market.modelInfoTitle")}
               </h3>
               <CopyModelIdButton modelId={model.id} testId="portal-model-detail-copy" />
             </div>
-            <dl className="rounded-control border border-hairline bg-canvas px-3.5 py-1">
+            <dl className="m-0 rounded-arco-medium bg-arco-fill-2 px-3.5 py-1">
               <DetailRow label={t("common.modelId")} mono>
                 {model.id}
               </DetailRow>
@@ -118,16 +118,16 @@ export function PortalModelDetailDrawer({
           </section>
 
           <section>
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">
+            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">
               {mtx("market.pricingTitle")}
             </h3>
-            <dl className="rounded-control border border-hairline bg-canvas px-3.5 py-1">
+            <dl className="m-0 rounded-arco-medium bg-arco-fill-2 px-3.5 py-1">
               {model.billing_mode === "per_call" ? (
                 <DetailRow label={t("portal.price")}>
                   <span className="tabular-mono">
                     {formatPriceMicro(model.fixed_micro, currency)}
                   </span>{" "}
-                  <span className="text-secondary">{t("portal.perCall")}</span>
+                  <span className="text-arco-text-2">{t("portal.perCall")}</span>
                 </DetailRow>
               ) : null}
               {model.billing_mode === "items" ? (
@@ -168,10 +168,10 @@ export function PortalModelDetailDrawer({
           </section>
 
           <section>
-            <h3 className="mb-1 text-[14px] font-semibold text-primary">
+            <h3 className="mb-1 text-[14px] font-semibold text-arco-text-1">
               {mtx("market.metricsTitle")}
             </h3>
-            <p className="mb-3 text-[12px] text-secondary">{mtx("market.metricsSubtitle")}</p>
+            <p className="mb-3 text-[12px] text-arco-text-2">{mtx("market.metricsSubtitle")}</p>
             <MarketHealthDrawer metric={metric} modelId={model.id} />
           </section>
         </div>

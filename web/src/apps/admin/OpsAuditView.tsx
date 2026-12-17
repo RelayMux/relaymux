@@ -10,6 +10,7 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { Checkbox } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
@@ -239,63 +240,87 @@ export function OpsAuditView() {
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="ops" />
 
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div>
+        <div
+          role="status"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+        >
+          <span className="break-words">{msg}</span>
+        </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div>
+        <div
+          role="alert"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+        >
+          <span className="break-words">{errMsg}</span>
+        </div>
       ) : null}
 
-      <Panel className="p-5">
-        <h2 className="text-[16px] font-semibold text-primary">{ta("opsS3Title")}</h2>
-        <form onSubmit={handleSaveS3} className="mt-4 space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="space-y-3">
-              <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
-                <input type="checkbox" checked={mediaEnabled} onChange={(e) => setMediaEnabled(e.target.checked)} />
-                <span>{ta("opsMediaS3Label")}</span>
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                <Input label={ta("endpointLabel")} value={mediaEndpoint} onChange={(e) => setMediaEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="tabular-mono" containerClassName="col-span-2" />
-                <Input label={ta("bucketLabel")} value={mediaBucket} onChange={(e) => setMediaBucket(e.target.value)} className="tabular-mono" />
-                <Input label={ta("regionLabel")} value={mediaRegion} onChange={(e) => setMediaRegion(e.target.value)} className="tabular-mono" />
-                <Input label={ta("objectPrefix")} value={mediaPrefix} onChange={(e) => setMediaPrefix(e.target.value)} className="tabular-mono" />
-                <Input label={ta("accessKeyIdLabel")} value={mediaAccessKey} onChange={(e) => setMediaAccessKey(e.target.value)} className="tabular-mono" />
-                <Input label={settings?.media_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={mediaSecret} onChange={(e) => setMediaSecret(e.target.value)} containerClassName="col-span-2" />
-                <Input label={ta("signedUrlTtl")} type="number" min="0" value={mediaSignedTtl} onChange={(e) => setMediaSignedTtl(e.target.value)} className="tabular-mono" />
-                <Input label={ta("retentionDays")} type="number" min="0" value={mediaRetentionDays} onChange={(e) => setMediaRetentionDays(e.target.value)} className="tabular-mono" />
-                <Input label={ta("maxStageBytes")} type="number" min="0" value={mediaMaxStageBytes} onChange={(e) => setMediaMaxStageBytes(e.target.value)} className="tabular-mono" />
-                <label className="col-span-2 flex items-center gap-2 text-[14px] text-secondary">
-                  <input type="checkbox" checked={mediaForcePathStyle} onChange={(e) => setMediaForcePathStyle(e.target.checked)} />
-                  <span>{ta("forcePathStyle")}</span>
-                </label>
+      <Panel className="min-w-0">
+        <PanelHeader title={ta("opsS3Title")} />
+        <form onSubmit={handleSaveS3}>
+          <div className="grid grid-cols-1 gap-6 p-4 md:p-5 lg:grid-cols-2">
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="sr-only">{ta("opsMediaS3Label")}</legend>
+              <Checkbox
+                checked={mediaEnabled}
+                onChange={(e) => setMediaEnabled(e.target.checked)}
+              >
+                {ta("opsMediaS3Label")}
+              </Checkbox>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input label={ta("endpointLabel")} value={mediaEndpoint} onChange={(e) => setMediaEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="font-mono tabular-nums" containerClassName="min-w-0 sm:col-span-2" />
+                <Input label={ta("bucketLabel")} value={mediaBucket} onChange={(e) => setMediaBucket(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("regionLabel")} value={mediaRegion} onChange={(e) => setMediaRegion(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("objectPrefix")} value={mediaPrefix} onChange={(e) => setMediaPrefix(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("accessKeyIdLabel")} value={mediaAccessKey} onChange={(e) => setMediaAccessKey(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={settings?.media_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={mediaSecret} onChange={(e) => setMediaSecret(e.target.value)} containerClassName="min-w-0 sm:col-span-2" />
+                <Input label={ta("signedUrlTtl")} type="number" min="0" value={mediaSignedTtl} onChange={(e) => setMediaSignedTtl(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("retentionDays")} type="number" min="0" value={mediaRetentionDays} onChange={(e) => setMediaRetentionDays(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("maxStageBytes")} type="number" min="0" value={mediaMaxStageBytes} onChange={(e) => setMediaMaxStageBytes(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <div className="flex items-center sm:col-span-2">
+                  <Checkbox
+                    checked={mediaForcePathStyle}
+                    onChange={(e) => setMediaForcePathStyle(e.target.checked)}
+                  >
+                    {ta("forcePathStyle")}
+                  </Checkbox>
+                </div>
               </div>
-            </div>
+            </fieldset>
 
-            <div className="space-y-3">
-              <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
-                <input type="checkbox" checked={bkpEnabled} onChange={(e) => setBkpEnabled(e.target.checked)} />
-                <span>{ta("opsBackupS3Label")}</span>
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                <Input label={ta("endpointLabel")} value={bkpEndpoint} onChange={(e) => setBkpEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="tabular-mono" containerClassName="col-span-2" />
-                <Input label={ta("bucketLabel")} value={bkpBucket} onChange={(e) => setBkpBucket(e.target.value)} className="tabular-mono" />
-                <Input label={ta("regionLabel")} value={bkpRegion} onChange={(e) => setBkpRegion(e.target.value)} className="tabular-mono" />
-                <Input label={ta("objectPrefix")} value={bkpPrefix} onChange={(e) => setBkpPrefix(e.target.value)} className="tabular-mono" />
-                <Input label={ta("opsBackupScheduleLabel")} type="number" min="0" value={bkpScheduleHours} onChange={(e) => setBkpScheduleHours(e.target.value)} className="tabular-mono" />
-                <Input label={ta("accessKeyIdLabel")} value={bkpAccessKey} onChange={(e) => setBkpAccessKey(e.target.value)} className="tabular-mono" />
-                <Input label={settings?.backup_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={bkpSecret} onChange={(e) => setBkpSecret(e.target.value)} containerClassName="col-span-2" />
-                <label className="col-span-2 flex items-center gap-2 text-[14px] text-secondary">
-                  <input type="checkbox" checked={bkpForcePathStyle} onChange={(e) => setBkpForcePathStyle(e.target.checked)} />
-                  <span>{ta("forcePathStyle")}</span>
-                </label>
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="sr-only">{ta("opsBackupS3Label")}</legend>
+              <Checkbox
+                checked={bkpEnabled}
+                onChange={(e) => setBkpEnabled(e.target.checked)}
+              >
+                {ta("opsBackupS3Label")}
+              </Checkbox>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input label={ta("endpointLabel")} value={bkpEndpoint} onChange={(e) => setBkpEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="font-mono tabular-nums" containerClassName="min-w-0 sm:col-span-2" />
+                <Input label={ta("bucketLabel")} value={bkpBucket} onChange={(e) => setBkpBucket(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("regionLabel")} value={bkpRegion} onChange={(e) => setBkpRegion(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("objectPrefix")} value={bkpPrefix} onChange={(e) => setBkpPrefix(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("opsBackupScheduleLabel")} type="number" min="0" value={bkpScheduleHours} onChange={(e) => setBkpScheduleHours(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={ta("accessKeyIdLabel")} value={bkpAccessKey} onChange={(e) => setBkpAccessKey(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
+                <Input label={settings?.backup_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={bkpSecret} onChange={(e) => setBkpSecret(e.target.value)} containerClassName="min-w-0 sm:col-span-2" />
+                <div className="flex items-center sm:col-span-2">
+                  <Checkbox
+                    checked={bkpForcePathStyle}
+                    onChange={(e) => setBkpForcePathStyle(e.target.checked)}
+                  >
+                    {ta("forcePathStyle")}
+                  </Checkbox>
+                </div>
               </div>
-            </div>
+            </fieldset>
           </div>
-          <div className="flex justify-end border-t border-hairline pt-3">
+          <div className="flex flex-wrap items-center justify-end px-4 pb-4 md:px-5">
             <Button type="submit" variant="primary" disabled={busy} data-testid="save-s3-btn">
               {ta("saveS3Config")}
             </Button>
@@ -303,7 +328,7 @@ export function OpsAuditView() {
         </form>
       </Panel>
 
-      <Panel>
+      <Panel className="min-w-0">
         <PanelHeader
           title={ta("opsBackupRunsTitle")}
           action={
@@ -313,33 +338,37 @@ export function OpsAuditView() {
             </Button>
           }
         />
-        <div className="p-4 md:p-5">
+        <div className="overflow-x-auto p-4 md:p-5">
           <DataTable columns={backupCols} rows={backups} rowKey={(r) => r.id} emptyMessage={ta("opsBackupEmpty")} framed={false} />
         </div>
       </Panel>
 
-      <Panel>
+      <Panel aria-busy={auditLoading} className="min-w-0">
         <PanelHeader
           title={ta("opsAuditTitle")}
-          action={<span className="text-[12px] text-tertiary">{ta("opsAuditCountHint").replace("{count}", auditTotal.toLocaleString())}</span>}
+          action={<span className="text-[12px] text-arco-text-3">{ta("opsAuditCountHint").replace("{count}", auditTotal.toLocaleString())}</span>}
         />
-        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 md:grid-cols-3 md:p-5">
-          <Input
-            label={ta("opsActionFilterLabel")}
-            value={actionFilter}
-            onChange={(e) => { setActionFilter(e.target.value); setAuditOffset(0); }}
-            placeholder="settings.update"
-            className="tabular-mono"
-          />
-          <Input
-            label={ta("opsActorFilterLabel")}
-            value={actorFilter}
-            onChange={(e) => { setActorFilter(e.target.value); setAuditOffset(0); }}
-            placeholder={ta("opsActorPlaceholder")}
-            className="tabular-mono"
-          />
-          <div className="flex items-end text-[14px] text-tertiary">
-            {auditLoading ? ta("opsAuditLoading") : ta("opsAuditFilterHint")}
+        <div className="p-4 md:p-5">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+            <Input
+              label={ta("opsActionFilterLabel")}
+              value={actionFilter}
+              onChange={(e) => { setActionFilter(e.target.value); setAuditOffset(0); }}
+              placeholder="settings.update"
+              className="font-mono tabular-nums"
+              containerClassName="min-w-0"
+            />
+            <Input
+              label={ta("opsActorFilterLabel")}
+              value={actorFilter}
+              onChange={(e) => { setActorFilter(e.target.value); setAuditOffset(0); }}
+              placeholder={ta("opsActorPlaceholder")}
+              className="font-mono tabular-nums"
+              containerClassName="min-w-0"
+            />
+            <div className="flex items-end text-[14px] text-arco-text-3 xl:pb-2.5">
+              {auditLoading ? ta("opsAuditLoading") : ta("opsAuditFilterHint")}
+            </div>
           </div>
         </div>
         <DataTable
@@ -358,7 +387,7 @@ export function OpsAuditView() {
           }}
           onResetFilters={resetAuditFilters}
           hasActiveFilters={hasActiveFilters}
-          toolbarRight={<span className="text-[12px] text-tertiary">{ta("tableSortScopeHint")}</span>}
+          toolbarRight={<span className="text-[12px] text-arco-text-3">{ta("tableSortScopeHint")}</span>}
           framed={false}
         />
         <Pagination

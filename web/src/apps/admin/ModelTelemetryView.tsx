@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HorizontalRankChart, type RankChartItem } from "@/components/charts";
 import { UsageTrendCharts } from "@/components/charts/UsageTrendCharts";
-import { Button, Panel, SkeletonBar } from "@/components/ui";
+import { Button, Panel, PanelHeader, SkeletonBar } from "@/components/ui";
 import { UsageTimeFilter } from "@/components/ui/usage-time-filter";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import {
@@ -134,7 +134,7 @@ export function ModelTelemetryView({
     <div
       data-testid="admin-model-telemetry"
       aria-busy={loading}
-      className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6"
+      className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6"
     >
       <AdminPageHeader
         section="telemetry"
@@ -149,16 +149,16 @@ export function ModelTelemetryView({
       {errMsg ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
-          <span>{errMsg}</span>
+          <span className="min-w-0 break-words">{errMsg}</span>
           <Button size="sm" variant="secondary" onClick={refresh}>
             {ta("refresh")}
           </Button>
         </div>
       ) : null}
 
-      <Panel className="p-4 md:p-5">
+      <Panel className="min-w-0 p-3 md:p-4">
         <UsageTimeFilter
           value={usageWindow}
           onChange={applyWindow}
@@ -168,10 +168,12 @@ export function ModelTelemetryView({
       </Panel>
 
       {!data && loading ? (
-        <Panel className="space-y-3 p-5">
-          <SkeletonBar className="h-6 w-1/3" />
-          <SkeletonBar className="h-24 w-full" />
-          <SkeletonBar className="h-48 w-full" />
+        <Panel className="p-5">
+          <div className="space-y-3">
+            <SkeletonBar className="h-6 w-1/3" />
+            <SkeletonBar className="h-24 w-full" />
+            <SkeletonBar className="h-48 w-full" />
+          </div>
         </Panel>
       ) : null}
 
@@ -186,7 +188,7 @@ export function ModelTelemetryView({
           <ModelTelemetrySummary data={data} ta={ta} />
 
           {trend ? (
-            <Panel className="p-4 md:p-5">
+            <Panel className="min-w-0 p-4 md:p-5">
               <UsageTrendCharts
                 trend={trend}
                 onSelectBucket={drilldownRange ? openBucket : undefined}
@@ -194,51 +196,57 @@ export function ModelTelemetryView({
               />
             </Panel>
           ) : (
-            <Panel className="p-5">
-              <p className="text-[14px] text-secondary">{ta("telemetryTrendUnavailable")}</p>
+            <Panel className="min-w-0 p-4 md:p-5">
+              <p className="text-[14px] text-arco-text-2">{ta("telemetryTrendUnavailable")}</p>
             </Panel>
           )}
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <Panel className="p-5">
-              <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryTopModelsTitle")}</h2>
-              <p className="mt-1 text-[14px] leading-5 text-secondary">{ta("telemetryTopModelsSubtitle")}</p>
-              <HorizontalRankChart
-                className="mt-4"
-                items={modelItems}
-                emptyMessage={ta("telemetryTopModelsEmpty")}
-                onSelect={
-                  drilldownRange
-                    ? (item) =>
-                        onOpenLogs(
-                          telemetryDrilldown(drilldownRange, {
-                            modelId: item.id,
-                            ...(drilldownBucket ? { bucket: drilldownBucket } : {}),
-                          }),
-                        )
-                    : undefined
-                }
+            <Panel className="min-w-0">
+              <PanelHeader
+                title={ta("telemetryTopModelsTitle")}
+                subtitle={ta("telemetryTopModelsSubtitle")}
               />
+              <div className="p-4 md:p-5">
+                <HorizontalRankChart
+                  items={modelItems}
+                  emptyMessage={ta("telemetryTopModelsEmpty")}
+                  onSelect={
+                    drilldownRange
+                      ? (item) =>
+                          onOpenLogs(
+                            telemetryDrilldown(drilldownRange, {
+                              modelId: item.id,
+                              ...(drilldownBucket ? { bucket: drilldownBucket } : {}),
+                            }),
+                          )
+                      : undefined
+                  }
+                />
+              </div>
             </Panel>
-            <Panel className="p-5">
-              <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryTopUsersTitle")}</h2>
-              <p className="mt-1 text-[14px] leading-5 text-secondary">{ta("telemetryTopUsersSubtitle")}</p>
-              <HorizontalRankChart
-                className="mt-4"
-                items={userItems}
-                emptyMessage={ta("telemetryTopUsersEmpty")}
-                onSelect={
-                  drilldownRange
-                    ? (item) =>
-                        onOpenLogs(
-                          telemetryDrilldown(drilldownRange, {
-                            userId: item.id,
-                            ...(drilldownBucket ? { bucket: drilldownBucket } : {}),
-                          }),
-                        )
-                    : undefined
-                }
+            <Panel className="min-w-0">
+              <PanelHeader
+                title={ta("telemetryTopUsersTitle")}
+                subtitle={ta("telemetryTopUsersSubtitle")}
               />
+              <div className="p-4 md:p-5">
+                <HorizontalRankChart
+                  items={userItems}
+                  emptyMessage={ta("telemetryTopUsersEmpty")}
+                  onSelect={
+                    drilldownRange
+                      ? (item) =>
+                          onOpenLogs(
+                            telemetryDrilldown(drilldownRange, {
+                              userId: item.id,
+                              ...(drilldownBucket ? { bucket: drilldownBucket } : {}),
+                            }),
+                          )
+                      : undefined
+                  }
+                />
+              </div>
             </Panel>
           </div>
         </div>

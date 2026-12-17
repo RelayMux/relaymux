@@ -14,10 +14,10 @@ import {
   TabsTrigger,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
-import { CommerceSelect } from "./CommerceSelect";
 import { useCommerceText } from "./commerceI18n";
 import { TiersKeysPanel } from "./TiersKeysPanel";
 import { UserDetailDrawer } from "./UserDetailDrawer";
@@ -39,6 +39,8 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   const [newPass, setNewPass] = useState("");
   const [newRole, setNewRole] = useState<"user" | "admin">("user");
   const [newBal, setNewBal] = useState("0");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   const load = useCallback(async () => {
     try {
@@ -111,13 +113,25 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
     }
   }
 
+  function resetFilters() {
+    setRoleFilter("all");
+    setStatusFilter("all");
+  }
+
+  const hasActiveFilters = roleFilter !== "all" || statusFilter !== "all";
+  const filteredUsers = users.filter(
+    (u) =>
+      (roleFilter === "all" || u.role === roleFilter) &&
+      (statusFilter === "all" || u.status === statusFilter),
+  );
+
   const userCols: ColumnDef<AdminUser>[] = [
     {
       key: "email",
       header: ta("emailLabel"),
       sortable: true,
       sortValue: (r) => r.email,
-      cell: (r) => <span className="font-medium text-primary">{r.email}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.email}</span>,
     },
     {
       key: "role",
@@ -170,13 +184,13 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="users" />
       {msg ? (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy"
+          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
         >
           {msg}
         </div>
@@ -184,7 +198,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
@@ -202,7 +216,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
               title={ta("usersPanelTitle")}
               action={
                 <>
-                  <span className="text-[12px] text-tertiary">
+                  <span className="text-[12px] text-arco-text-3">
                     {ta("accountsCount").replace("{count}", String(users.length))}
                   </span>
                   <Button
@@ -217,10 +231,32 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
                 </>
               }
             />
-            <div className="overflow-x-auto p-4 md:p-5">
+            <div className="space-y-4 p-4 md:p-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Select
+                  id="users-filter-role"
+                  label={ta("roleLabel")}
+                  value={roleFilter}
+                  onChange={setRoleFilter}
+                >
+                  <SelectOption value="all">{ta("logsAll")}</SelectOption>
+                  <SelectOption value="user">{adminEnumLabel(ta, "user")}</SelectOption>
+                  <SelectOption value="admin">{adminEnumLabel(ta, "admin")}</SelectOption>
+                </Select>
+                <Select
+                  id="users-filter-status"
+                  label={ta("statusCol")}
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                >
+                  <SelectOption value="all">{ta("logsAll")}</SelectOption>
+                  <SelectOption value="active">{adminEnumLabel(ta, "active")}</SelectOption>
+                  <SelectOption value="disabled">{adminEnumLabel(ta, "disabled")}</SelectOption>
+                </Select>
+              </div>
               <DataTable
                 columns={userCols}
-                rows={users}
+                rows={filteredUsers}
                 rowKey={(r) => r.id}
                 selectedKey={selectedUserId ?? undefined}
                 onRowSelect={(row) => setSelectedUserId(row.id)}
@@ -228,6 +264,8 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
                 framed={false}
                 enableColumnToggle
                 pageSizeOptions={[20, 50, 100]}
+                onResetFilters={resetFilters}
+                hasActiveFilters={hasActiveFilters}
               />
             </div>
           </Panel>
@@ -271,7 +309,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
         {createErr ? (
           <div
             role="alert"
-            className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+            className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
           >
             {createErr}
           </div>
@@ -296,15 +334,15 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
             placeholder={ta("passwordMinPlaceholder")}
             required
           />
-          <CommerceSelect
+          <Select
             id="new-user-role"
             label={ta("roleLabel")}
             value={newRole}
-            onChange={(e) => setNewRole(e.target.value as "user" | "admin")}
+            onChange={(value) => setNewRole(value as "user" | "admin")}
           >
-            <option value="user">{adminEnumLabel(ta, "user")}</option>
-            <option value="admin">{adminEnumLabel(ta, "admin")}</option>
-          </CommerceSelect>
+            <SelectOption value="user">{adminEnumLabel(ta, "user")}</SelectOption>
+            <SelectOption value="admin">{adminEnumLabel(ta, "admin")}</SelectOption>
+          </Select>
           <Input
             id="new-user-balance"
             label={ta("initialBalanceLabel").replace("{cur}", currency || ta("currencyBase"))}

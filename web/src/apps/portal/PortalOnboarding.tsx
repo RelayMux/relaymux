@@ -1,6 +1,7 @@
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Badge, Button, Panel } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useOnboardingText } from "@/i18n/onboarding";
 import { apiRequest } from "@/lib/api";
 import type {
@@ -39,26 +40,26 @@ function StepCard({
   children: ReactNode;
 }) {
   return (
-    <li className="flex min-w-0 flex-col justify-between gap-3 rounded-control border border-hairline bg-canvas p-4">
+    <li className="flex min-w-0 flex-col justify-between gap-3 rounded-arco-medium bg-arco-fill-2 p-4">
       <div className="flex items-start gap-3">
         <span
           aria-hidden="true"
           className={
             done
-              ? "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-healthy-border bg-healthy-bg text-healthy"
-              : "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-panel text-[12px] font-medium text-secondary tabular-mono"
+              ? "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-arco-success-light-2 bg-arco-success-light-1 text-arco-success-6"
+              : "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-arco-border-2 bg-arco-bg-2 text-[12px] font-medium text-arco-text-2 tabular-mono"
           }
         >
           {done ? <Check className="h-3.5 w-3.5" /> : index}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[14px] font-semibold text-primary">{title}</h3>
+            <h3 className="text-[14px] font-semibold text-arco-text-1">{title}</h3>
             <Badge tone={done ? "healthy" : "neutral"} className="text-[12px]">
               {done ? doneLabel : todoLabel}
             </Badge>
           </div>
-          <p className="mt-1 text-[12px] text-secondary">{description}</p>
+          <p className="mt-1 text-[12px] text-arco-text-2">{description}</p>
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-2">{children}</div>
@@ -87,16 +88,15 @@ export function PortalOnboarding({
   const [usageConfirmed, setUsageConfirmed] = useState(false);
   const overviewHasUsage = Boolean(
     overview &&
-      (overview.today_spend_micro > 0 ||
-        overview.seven_day_spend_micro > 0 ||
-        overview.daily_usage.some((day) => day.llm_micro > 0 || day.multimodal_micro > 0)),
+    (overview.today_spend_micro > 0 ||
+      overview.seven_day_spend_micro > 0 ||
+      overview.daily_usage.some((day) => day.llm_micro > 0 || day.multimodal_micro > 0)),
   );
 
   useEffect(() => {
     if (!modules.usage || overviewHasUsage) return;
     let active = true;
-    apiRequest<{ total?: number; summary?: { requests?: number } }>(
-      "/api/v1/portal/usage?days=30&limit=1",
+    apiRequest<{ total?: number; summary?: { requests?: number } }>("/api/v1/portal/usage?days=30&limit=1",
     )
       .then((res) => {
         if (active && ((res.total ?? 0) > 0 || (res.summary?.requests ?? 0) > 0)) {
@@ -149,11 +149,11 @@ export function PortalOnboarding({
   }
 
   return (
-    <Panel data-testid="portal-onboarding" className="p-5">
+    <Panel data-testid="portal-onboarding" className="min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[16px] font-semibold text-primary">{tx("onboardingTitle")}</h2>
+            <h2 className="text-[16px] font-semibold text-arco-text-1">{tx("onboardingTitle")}</h2>
             <Badge
               tone={doneCount === 3 ? "healthy" : "neutral"}
               className="text-[12px]"
@@ -162,7 +162,7 @@ export function PortalOnboarding({
               {tx("onboardingProgress").replace("{done}", String(doneCount))}
             </Badge>
           </div>
-          <p className="mt-1 text-[14px] text-secondary">{tx("onboardingSubtitle")}</p>
+          <p className="mt-1 text-[14px] text-arco-text-2">{tx("onboardingSubtitle")}</p>
         </div>
         <Button
           variant="ghost"
@@ -211,23 +211,24 @@ export function PortalOnboarding({
           >
             {modules.models ? (
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <Select
                   value={modelDone ? selectedModel : ""}
-                  onChange={(event) => chooseModel(event.target.value)}
+                  onChange={(value) => chooseModel(String(value))}
                   disabled={models.length === 0}
                   aria-label={tx("onboardingSelectModel")}
-                  className="h-9 min-w-0 flex-1 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary disabled:opacity-50"
+                  placeholder={models.length === 0 ? tx("onboardingNoModels") : tx("onboardingSelectModel")}
+                  className="min-w-0 flex-1"
                   data-testid="portal-onboarding-model-select"
                 >
-                  <option value="">
+                  <SelectOption value="">
                     {models.length === 0 ? tx("onboardingNoModels") : tx("onboardingSelectModel")}
-                  </option>
+                  </SelectOption>
                   {models.map((model) => (
-                    <option key={model.id} value={model.id}>
+                    <SelectOption key={model.id} value={model.id}>
                       {model.id}
-                    </option>
+                    </SelectOption>
                   ))}
-                </select>
+                </Select>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -239,9 +240,9 @@ export function PortalOnboarding({
               </div>
             ) : null}
             {modelDone ? (
-              <div className="truncate text-[12px] text-secondary">
+              <div className="truncate text-[12px] text-arco-text-2">
                 {tx("onboardingSelectedModel")}{" "}
-                <span className="tabular-mono text-primary">{selectedModel}</span>
+                <span className="tabular-mono text-arco-text-1">{selectedModel}</span>
               </div>
             ) : null}
           </StepCard>

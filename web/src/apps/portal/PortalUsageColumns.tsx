@@ -29,7 +29,7 @@ export function buildPortalUsageColumns({
       sortable: true,
       sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
       cell: (r) => (
-        <span className="whitespace-nowrap text-secondary">
+        <span className="whitespace-nowrap text-arco-text-2">
           {r.created_at ? new Date(r.created_at).toLocaleString() : "--"}
         </span>
       ),
@@ -41,8 +41,8 @@ export function buildPortalUsageColumns({
       sortValue: (r) => r.model_id,
       cell: (r) => (
         <div className="flex flex-col items-start gap-0.5">
-          <span className="font-medium text-primary tabular-mono">{r.model_id}</span>
-          <span className="text-[12px] text-tertiary">
+          <span className="font-medium text-arco-text-1 tabular-mono">{r.model_id}</span>
+          <span className="text-[12px] text-arco-text-3">
             {fundingLabel(r.funding_source || "wallet", tx)}
           </span>
         </div>
@@ -53,7 +53,7 @@ export function buildPortalUsageColumns({
       header: t("portal.usageProtocol"),
       sortable: true,
       sortValue: (r) => r.protocol || "",
-      cell: (r) => <span className="text-[12px] text-secondary tabular-mono">{r.protocol || "--"}</span>,
+      cell: (r) => <span className="text-[12px] text-arco-text-2 tabular-mono">{r.protocol || "--"}</span>,
     },
     {
       key: "tokens",
@@ -91,7 +91,7 @@ export function buildPortalUsageColumns({
       cell: (r) => (
         <span className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap tabular-mono">
           <span>{portalUsageTtftLabel(r)}</span>
-          <span className="text-[12px] text-tertiary">{portalUsageDurationLabel(r)}</span>
+          <span className="text-[12px] text-arco-text-3">{portalUsageDurationLabel(r)}</span>
         </span>
       ),
     },
@@ -126,11 +126,11 @@ export function buildPortalUsageColumns({
         return (
           <span className="inline-flex items-center gap-1.5">
             <StatusDot tone={failed ? "danger" : "healthy"} />
-            <span className={`tabular-mono ${failed ? "text-danger" : "text-healthy"}`}>
+            <span className={`tabular-mono ${failed ? "text-arco-danger-6" : "text-arco-success-6"}`}>
               {r.status_code}
             </span>
             {r.error_code ? (
-              <span className="text-[12px] text-danger">{r.error_code}</span>
+              <span className="text-[12px] text-arco-danger-6">{r.error_code}</span>
             ) : null}
           </span>
         );

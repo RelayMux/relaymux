@@ -1,4 +1,4 @@
-import { CodeBlock, Drawer, Panel } from "@/components/ui";
+import { CodeBlock, Drawer, Panel, PanelHeader } from "@/components/ui";
 import { useAdminText } from "./i18n";
 import type { AuditLogEntry } from "./types";
 
@@ -12,6 +12,23 @@ function formatDetail(detail: unknown): string {
     }
   }
   return JSON.stringify(detail, null, 2);
+}
+
+function DetailRow({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="min-w-0 py-2">
+      <dt className="text-[12px] font-medium text-arco-text-2">{label}</dt>
+      <dd
+        className={
+          mono
+            ? "mt-0.5 break-all font-mono text-[14px] tabular-nums text-arco-text-1"
+            : "mt-0.5 break-words text-[14px] text-arco-text-1"
+        }
+      >
+        {value}
+      </dd>
+    </div>
+  );
 }
 
 export function AuditDetailDrawer({
@@ -32,39 +49,22 @@ export function AuditDetailDrawer({
       subtitle={entry ? new Date(entry.created_at).toLocaleString() : undefined}
     >
       {entry ? (
-        <div className="space-y-4">
-          <Panel className="p-5 text-[14px]">
-            <div className="flex justify-between gap-3 border-b border-hairline py-1.5">
-              <span className="text-secondary">{ta("auditIdLabel")}</span>
-              <span className="truncate text-primary tabular-mono">{entry.id}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-hairline py-1.5">
-              <span className="text-secondary">{ta("actionCol")}</span>
-              <span className="truncate text-primary tabular-mono">{entry.action}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-hairline py-1.5">
-              <span className="text-secondary">{ta("targetCol")}</span>
-              <span className="truncate text-primary tabular-mono">{entry.target || "--"}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-hairline py-1.5">
-              <span className="text-secondary">{ta("actorCol")}</span>
-              <span className="truncate text-primary tabular-mono">{entry.actor_user_id || "--"}</span>
-            </div>
-            <div className="flex justify-between gap-3 border-b border-hairline py-1.5">
-              <span className="text-secondary">{ta("ipCol")}</span>
-              <span className="truncate text-primary tabular-mono">{entry.ip || "--"}</span>
-            </div>
-            <div className="flex justify-between gap-3 py-1.5">
-              <span className="text-secondary">{ta("createdAtLabel")}</span>
-              <span className="truncate text-primary">
-                {new Date(entry.created_at).toLocaleString()}
-              </span>
-            </div>
+        <div className="space-y-5">
+          <Panel className="min-w-0">
+            <PanelHeader title={ta("auditDetailTitle")} />
+            <dl className="grid grid-cols-1 gap-x-5 px-4 pb-2 sm:grid-cols-2 md:px-5">
+              <DetailRow label={ta("auditIdLabel")} value={entry.id} />
+              <DetailRow label={ta("actionCol")} value={entry.action} />
+              <DetailRow label={ta("targetCol")} value={entry.target || "--"} />
+              <DetailRow label={ta("actorCol")} value={entry.actor_user_id || "--"} />
+              <DetailRow label={ta("ipCol")} value={entry.ip || "--"} />
+              <DetailRow label={ta("createdAtLabel")} value={new Date(entry.created_at).toLocaleString()} mono={false} />
+            </dl>
           </Panel>
-          <div>
-            <h3 className="mb-2 text-[14px] font-semibold text-primary">{ta("auditDetailJson")}</h3>
+          <section className="space-y-2">
+            <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("auditDetailJson")}</h3>
             <CodeBlock code={formatDetail(entry.detail)} copyLabel={ta("copyJsonLabel")} copiedLabel={ta("copiedLabel")} />
-          </div>
+          </section>
         </div>
       ) : null}
     </Drawer>

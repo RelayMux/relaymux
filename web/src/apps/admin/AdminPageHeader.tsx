@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PageHeader } from "@/components/ui";
 import { useAdminText, type AdminMessageKey } from "./i18n";
 
 export type AdminSection =
@@ -40,18 +41,10 @@ export function AdminPageHeader({
   const ta = useAdminText();
   const meta = SECTION_KEYS[section];
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0 space-y-1">
-        <h1 className="text-[22px] font-semibold text-primary md:text-[24px]">
-          {ta(meta.title)}
-        </h1>
-        <p className="max-w-3xl text-[14px] leading-5 text-secondary">
-          {ta(meta.subtitle)}
-        </p>
-      </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
-      ) : null}
-    </div>
+    <PageHeader
+      title={ta(meta.title)}
+      subtitle={ta(meta.subtitle)}
+      actions={actions}
+    />
   );
 }

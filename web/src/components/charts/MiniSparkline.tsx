@@ -1,6 +1,6 @@
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { TONE_FILL } from "./chart-tones";
+import { chartToneColor } from "./chart-tones";
 
 export interface MiniSparklineProps {
   values: Array<number | null | undefined>;
@@ -54,7 +54,14 @@ export function MiniSparkline({
         aria-label={label}
         className={cn("shrink-0", className)}
       >
-        <line x1="0" y1={height - 1} x2={width} y2={height - 1} strokeWidth="1" className="stroke-hairline" />
+        <line
+          x1="0"
+          y1={height - 1}
+          x2={width}
+          y2={height - 1}
+          strokeWidth="1"
+          style={{ stroke: "var(--color-border-2)" }}
+        />
       </svg>
     );
   }
@@ -73,7 +80,7 @@ export function MiniSparkline({
         aria-label={label}
         className={cn("shrink-0 overflow-visible", className)}
       >
-        <circle cx={cx} cy={y} r={radius} className={TONE_FILL[tone]} />
+        <circle cx={cx} cy={y} r={radius} style={{ fill: chartToneColor(tone) }} />
       </svg>
     );
   }
@@ -98,7 +105,7 @@ export function MiniSparkline({
             width={barWidth}
             height={barHeight}
             rx={barWidth > 3 ? 1 : 0.5}
-            className={TONE_FILL[tone]}
+            style={{ fill: chartToneColor(tone) }}
           />
         );
       })}

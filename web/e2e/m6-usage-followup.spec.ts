@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { chooseSelectOption } from "./arco";
 import {
   ADMIN_EMAIL,
   ADMIN_PASS,
@@ -275,6 +276,9 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
     await page.goto("/portal/keys?theme=light", { waitUntil: "networkidle" });
     await signInViaUI(page, user.email, user.password);
     const keyName = `minted-denied-${Date.now()}`;
+    const openCreate = page.getByTestId("portal-open-create-key");
+    await expect(openCreate).toBeVisible({ timeout: 15_000 });
+    await openCreate.click();
     await expect(page.locator("#portal-key-name")).toBeVisible({ timeout: 15_000 });
     await page.locator("#portal-key-name").fill(keyName);
     await page.getByTestId("portal-create-key-btn").click();
@@ -324,7 +328,7 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
       }),
     );
     expect(containsSecret(storedAfterClose, secret)).toBe(false);
-    await expect(page.locator("#portal-key-name")).toBeVisible();
+    await expect(page.getByTestId("portal-open-create-key")).toBeVisible();
     await assertNoHorizontalOverflow(page);
     expect(errors).toEqual([]);
   });
@@ -407,6 +411,13 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
     releasedFirst = true;
     releaseFirst.resolve();
     await expect(root).toHaveAttribute("aria-busy", "false", { timeout: 15_000 });
+    // Regression guard: Arco Statistic must render the preformatted RPM value once
+    // (avg_rpm 0.1 -> "0.10"), not append a duplicated decimal like "0.10.00".
+    const avgRpmStat = root
+      .locator(".arco-statistic")
+      .filter({ hasText: "Avg RPM" });
+    await expect(avgRpmStat).toBeVisible({ timeout: 15_000 });
+    await expect(avgRpmStat.locator(".arco-statistic-value")).toHaveText("0.10");
     const charts = page.getByTestId("usage-trend-charts");
     await expect(charts).toBeVisible({ timeout: 15_000 });
     await assertNoHorizontalOverflow(page);
@@ -563,10 +574,13 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
     await assertTrendTabsAndSemantics(page, charts);
 
     // Same api_key_id/model scope is forwarded to both the trend and usage-log endpoints.
-    await expect(page.locator(`#portal-usage-key option[value="${keyId}"]`)).toHaveCount(1);
+    const keySelect = page.locator("#portal-usage-key");
+    await expect(keySelect).toBeVisible();
+    await expect(keySelect).toHaveAttribute("role", "combobox");
     const beforeKeyTrend = trendRequests.length;
     const beforeKeyLogs = logsRequests.length;
-    await page.locator("#portal-usage-key").selectOption(keyId!);
+    await chooseSelectOption(page, keySelect, new RegExp(keyName));
+    await expect(keySelect).toContainText(keyName);
     await expect.poll(() => trendRequests.length).toBeGreaterThan(beforeKeyTrend);
     await expect.poll(() => logsRequests.length).toBeGreaterThan(beforeKeyLogs);
     const keyTrend = trendRequests[trendRequests.length - 1];

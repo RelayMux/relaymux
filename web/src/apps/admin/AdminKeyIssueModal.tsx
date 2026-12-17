@@ -1,8 +1,8 @@
 import { KeyRound } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Input, Modal } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
-import { CommerceSelect } from "./CommerceSelect";
 import { useCommerceText } from "./commerceI18n";
 import type { AdminUser } from "./types";
 
@@ -103,25 +103,25 @@ export function AdminKeyIssueModal({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
         >
           {errMsg}
         </div>
       ) : null}
       <form id="admin-key-form" onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <CommerceSelect
+        <Select
           id="admin-key-owner"
           label={ta("ownerLabel")}
           value={userId}
-          onChange={(e) => setUserId(e.target.value)}
+          onChange={setUserId}
           disabled={users.length === 0}
         >
           {users.map((u) => (
-            <option key={u.id} value={u.id}>
+            <SelectOption key={u.id} value={u.id}>
               {u.email}
-            </option>
+            </SelectOption>
           ))}
-        </CommerceSelect>
+        </Select>
         <Input
           id="admin-key-name"
           label={ta("keyNameLabel")}

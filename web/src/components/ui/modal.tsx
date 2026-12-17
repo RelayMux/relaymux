@@ -1,8 +1,12 @@
-import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Modal as ArcoModal } from "@arco-design/web-react";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "@/i18n";
-import { cn } from "@/lib/cn";
+import { parseMaxWidthPx, useOverlayA11y } from "./overlay-a11y";
+import "./overlays.css";
+
+const OVERLAY_CLOSE_CLASS =
+  "inline-flex h-7 w-7 items-center justify-center rounded-arco-medium text-arco-text-2 transition-colors hover:bg-arco-fill-2 hover:text-arco-text-1 focus-visible:outline-2 focus-visible:outline-arco-primary-6 cursor-pointer";
 
 export function Modal({
   open,
@@ -22,46 +26,45 @@ export function Modal({
   maxWidthClass?: string;
 }) {
   const { t } = useI18n();
+  useOverlayA11y(open, () => onOpenChange(false));
+  const maxWidthPx = parseMaxWidthPx(maxWidthClass, 480);
+
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="rm-overlay fixed inset-0 z-40 bg-canvas/80 backdrop-blur-[1px]" />
-        <DialogPrimitive.Content
-          className={cn(
-            "rm-modal fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-panel border border-hairline bg-panel shadow-panel focus:outline-none",
-            maxWidthClass,
-          )}
-        >
-          <div className="flex items-start justify-between gap-3 border-b border-hairline px-5 py-4">
-            <div className="min-w-0">
-              <DialogPrimitive.Title className="text-[16px] font-semibold tracking-[-0.01em] text-primary">
-                {title}
-              </DialogPrimitive.Title>
-              {description ? (
-                <DialogPrimitive.Description className="mt-0.5 text-[13px] text-secondary">
-                  {description}
-                </DialogPrimitive.Description>
-              ) : (
-                <DialogPrimitive.Description className="sr-only">
-                  {title}
-                </DialogPrimitive.Description>
-              )}
-            </div>
-            <DialogPrimitive.Close
-              aria-label={t("common.closeDialog")}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-hairline text-secondary hover:bg-elevated hover:text-primary cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </DialogPrimitive.Close>
-          </div>
-          <div className="flex-1 overflow-y-auto p-5">{children}</div>
-          {footer ? (
-            <div className="flex items-center justify-end gap-2 border-t border-hairline px-5 py-4">
-              {footer}
-            </div>
+    <ArcoModal
+      visible={open}
+      onCancel={() => onOpenChange(false)}
+      title={
+        <div className="min-w-0 pr-10 text-left">
+          <div className="truncate">{title}</div>
+          {description ? (
+            <p className="mt-0.5 truncate text-[14px] leading-5 font-normal text-arco-text-2">
+              {description}
+            </p>
           ) : null}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+        </div>
+      }
+      footer={
+        footer ? <div className="flex items-center justify-end gap-2">{footer}</div> : null
+      }
+      closable
+      closeIcon={
+        <button type="button" aria-label={t("common.closeDialog")} className={OVERLAY_CLOSE_CLASS}>
+          <X aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      }
+      className="rm-arco-modal"
+      wrapClassName="rm-arco-modal-wrap"
+      style={{ width: `min(${maxWidthPx}px, calc(100vw - 2rem))` }}
+      alignCenter
+      mask
+      maskClosable
+      escToExit={false}
+      focusLock
+      autoFocus
+      mountOnEnter
+      unmountOnExit
+    >
+      {children}
+    </ArcoModal>
   );
 }

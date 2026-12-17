@@ -1,99 +1,88 @@
-import { Slot } from "@radix-ui/react-slot";
-import { cva, type VariantProps } from "class-variance-authority";
-import { Loader2 } from "lucide-react";
-import type { ButtonHTMLAttributes, MouseEvent as ReactMouseEvent } from "react";
+import { Button as ArcoButton } from "@arco-design/web-react";
+import type { ButtonProps as ArcoButtonProps } from "@arco-design/web-react";
+import type {
+  ButtonHTMLAttributes,
+  MouseEvent as ReactMouseEvent,
+} from "react";
 import { cn } from "@/lib/cn";
+import "./button.css";
 
-const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-control border font-medium transition-colors focus-visible:outline-none focus-visible:border-accent disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
-  {
-    variants: {
-      variant: {
-        primary:
-          "border-accent bg-accent text-on-accent hover:bg-accent-hover",
-        secondary:
-          "border-hairline bg-elevated text-primary hover:bg-hover hover:border-strong",
-        outline:
-          "border-hairline bg-transparent text-primary hover:bg-elevated hover:border-strong",
-        ghost:
-          "border-transparent bg-transparent text-secondary hover:bg-elevated hover:text-primary",
-        danger:
-          "border-danger-border bg-danger-bg text-danger hover:border-danger",
-      },
-      size: {
-        sm: "h-8 px-2.5 text-[12px]",
-        default: "h-9 px-3.5 text-[14px]",
-        lg: "h-10 px-4 text-[14px]",
-        icon: "h-9 w-9 p-0",
-      },
-    },
-    defaultVariants: {
-      variant: "secondary",
-      size: "default",
-    },
-  },
-);
+type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
+type ButtonSize = "sm" | "default" | "lg" | "icon";
 
-export interface ButtonProps
-  extends ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean;
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant | null;
+  size?: ButtonSize | null;
   loading?: boolean;
+  href?: string;
+  target?: string;
+  rel?: string;
+  download?: string | boolean;
 }
+
+const VARIANT_PROPS: Record<ButtonVariant, Pick<ArcoButtonProps, "type" | "status">> = {
+  primary: { type: "primary" },
+  secondary: { type: "secondary" },
+  outline: { type: "outline" },
+  ghost: { type: "text" },
+  danger: { type: "secondary", status: "danger" },
+};
+
+const SIZE_MAP: Record<ButtonSize, NonNullable<ArcoButtonProps["size"]>> = {
+  sm: "small",
+  default: "default",
+  lg: "large",
+  icon: "default",
+};
 
 export function Button({
   className,
   variant,
   size,
-  asChild = false,
   type = "button",
   loading = false,
   disabled,
+  href,
+  target,
+  rel,
+  download,
   children,
+  onClick,
   ...props
 }: ButtonProps) {
   const disabledState = disabled === true || loading;
-  const classes = cn(
-    buttonVariants({ variant, size }),
-    asChild && disabledState ? "pointer-events-none opacity-50" : undefined,
-    loading ? "cursor-wait" : undefined,
-    className,
-  );
-
-  if (asChild) {
-    if (disabledState) {
-      return (
-        <Slot
-          {...props}
-          aria-busy={loading ? true : undefined}
-          aria-disabled={true}
-          onClickCapture={(event: ReactMouseEvent<HTMLElement>) => {
-            event.preventDefault();
-            event.stopPropagation();
-          }}
-          className={classes}
-        >
-          {children}
-        </Slot>
-      );
-    }
-    return (
-      <Slot {...props} className={classes}>
-        {children}
-      </Slot>
-    );
-  }
+  const variantProps = VARIANT_PROPS[variant ?? "secondary"];
+  const arcoSize = SIZE_MAP[size ?? "default"];
+  const iconOnly = size === "icon" ? true : undefined;
+  const handleClick = onClick
+    ? (event: unknown) => onClick(event as ReactMouseEvent<HTMLButtonElement>)
+    : undefined;
+  const anchorProps =
+    href && (rel !== undefined || download !== undefined)
+      ? {
+          ...(rel !== undefined ? { rel } : {}),
+          ...(download !== undefined ? { download } : {}),
+        }
+      : undefined;
 
   return (
-    <button
-      type={type}
+    <ArcoButton
+      {...props}
+      htmlType={type}
+      type={variantProps.type}
+      status={variantProps.status}
+      size={arcoSize}
+      iconOnly={iconOnly}
+      loading={loading}
       disabled={disabledState}
       aria-busy={loading ? true : undefined}
-      className={classes}
-      {...props}
+      className={cn("shared-button", className) || undefined}
+      href={href}
+      target={href ? target : undefined}
+      anchorProps={anchorProps}
+      onClick={handleClick as ArcoButtonProps["onClick"]}
     >
-      {loading ? <Loader2 aria-hidden="true" className="rm-spin h-3.5 w-3.5 shrink-0" /> : null}
       {children}
-    </button>
+    </ArcoButton>
   );
 }

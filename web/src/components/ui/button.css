@@ -1,0 +1,6 @@
+/* Shared Button layout fix: keep icon + label on one flex line. */
+.shared-button.arco-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

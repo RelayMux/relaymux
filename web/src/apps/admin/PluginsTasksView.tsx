@@ -9,6 +9,7 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminModalityLabel } from "./adminEnums";
@@ -171,7 +172,7 @@ export function PluginsTasksView() {
   }
 
   const pluginCols: ColumnDef<AdminPluginBundle>[] = [
-    { key: "id", header: ta("pluginIdLabel"), mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
+    { key: "id", header: ta("pluginIdLabel"), mono: true, cell: (r) => <span className="font-medium text-arco-text-1">{r.id}</span> },
     { key: "modality", header: ta("pluginModality"), cell: (r) => <Badge tone="accent">{adminModalityLabel(ta, r.modality)}</Badge> },
     { key: "version", header: ta("pluginColVersion"), mono: true, cell: (r) => r.version },
     { key: "sha256", header: ta("pluginColSha"), mono: true, cell: (r) => r.sha256.slice(0, 12) },
@@ -180,15 +181,16 @@ export function PluginsTasksView() {
       key: "actions",
       header: ta("pluginColActions"),
       align: "right",
+      hideable: false,
       cell: (r) => (
-        <div className="flex justify-end gap-1.5">
+        <div className="flex flex-wrap justify-end gap-1.5">
           <Button size="sm" variant="secondary" data-testid={`test-plugin-${r.id}`} onClick={() => void handleTestPlugin(r.id)}>
             <Play className="h-3 w-3" />
             <span>{ta("pluginTest")}</span>
           </Button>
           <Button size="sm" variant="ghost" onClick={() => openEditPlugin(r)}>{ta("edit")}</Button>
           <Button size="sm" variant="ghost" onClick={() => void handleDeletePlugin(r.id)} aria-label={`${ta("pluginDelete")} ${r.id}`}>
-            <Trash2 className="h-3.5 w-3.5 text-danger" />
+            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
           </Button>
         </div>
       ),
@@ -231,6 +233,7 @@ export function PluginsTasksView() {
       key: "action",
       header: ta("taskColAction"),
       align: "right",
+      hideable: false,
       cell: (r) =>
         r.status === "queued" || r.status === "submitting" || r.status === "in_progress" ? (
           <Button
@@ -241,36 +244,50 @@ export function PluginsTasksView() {
               void handleCancelTask(r.id);
             }}
           >
-            <XCircle className="h-3.5 w-3.5 text-danger" />
+            <XCircle className="h-3.5 w-3.5 text-arco-danger-6" />
             <span>{ta("cancel")}</span>
           </Button>
         ) : (
-          <span className="text-[12px] text-tertiary tabular-mono">{r.error_code || "—"}</span>
+          <span className="text-[12px] text-arco-text-3 tabular-mono">{r.error_code || "—"}</span>
         ),
     },
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
-      <AdminPageHeader section="plugins" />
-      {msg ? <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div> : null}
-      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div> : null}
+    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader
+        section="plugins"
+        actions={
+          <Button variant="primary" data-testid="create-plugin" onClick={openCreatePlugin}>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{ta("pluginNew")}</span>
+          </Button>
+        }
+      />
+      {msg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{errMsg}</div> : null}
 
       {testReport ? (
-        <Panel className="p-5" data-testid="plugin-test-report">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Badge tone={testReport.report.passed ? "healthy" : "danger"}>
-                {testReport.report.passed ? ta("contractPass") : ta("contractFail")}
-              </Badge>
-              <span className="text-[14px] font-medium text-primary">
-                <span className="tabular-mono">{testReport.id}</span> · {ta("pluginStaged")}=
-                <span className="tabular-mono">{testReport.report.staged_assets}</span>
+        <Panel data-testid="plugin-test-report">
+          <PanelHeader
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <Badge tone={testReport.report.passed ? "healthy" : "danger"}>
+                  {testReport.report.passed ? ta("contractPass") : ta("contractFail")}
+                </Badge>
+                <span className="text-[14px] font-medium text-arco-text-1">
+                  <span className="tabular-mono">{testReport.id}</span> · {ta("pluginStaged")}=
+                  <span className="tabular-mono">{testReport.report.staged_assets}</span>
+                </span>
               </span>
-            </div>
-            <Button size="sm" variant="ghost" onClick={() => setTestReport(null)}>{ta("pluginDismiss")}</Button>
-          </div>
-          <div className="mt-2 text-[14px] text-secondary">
+            }
+            action={
+              <Button size="sm" variant="ghost" onClick={() => setTestReport(null)}>
+                {ta("pluginDismiss")}
+              </Button>
+            }
+          />
+          <div className="p-4 text-[14px] text-arco-text-2 md:p-5">
             {ta("pluginChecks")}: {testReport.report.checks.join(" · ")}
             {testReport.report.errors?.length ? ` | ${ta("pluginErrors")}: ${testReport.report.errors.join("; ")}` : ""}
           </div>
@@ -280,15 +297,17 @@ export function PluginsTasksView() {
       <Panel>
         <PanelHeader
           title={ta("pluginsBundlesTitle")}
-          action={
-            <Button size="sm" variant="primary" data-testid="create-plugin" onClick={openCreatePlugin}>
-              <Plus className="h-3.5 w-3.5" />
-              <span>{ta("pluginNew")}</span>
-            </Button>
-          }
+          action={<Badge>{ta("recordsCount").replace("{count}", String(plugins.length))}</Badge>}
         />
-        <div className="overflow-x-auto p-4 md:p-5">
-          <DataTable columns={pluginCols} rows={plugins} rowKey={(r) => r.id} emptyMessage={ta("pluginsEmpty")} framed={false} />
+        <div className="p-4 md:p-5">
+          <DataTable
+            columns={pluginCols}
+            rows={plugins}
+            rowKey={(r) => r.id}
+            emptyMessage={ta("pluginsEmpty")}
+            framed={false}
+            enableColumnToggle
+          />
         </div>
       </Panel>
 
@@ -302,48 +321,47 @@ export function PluginsTasksView() {
             </Button>
           }
         />
-        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 md:p-5 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="admin-task-status" className="text-[12px] font-medium text-secondary">{ta("logsStatus")}</label>
-            <select
+        <div className="space-y-4 p-4 md:p-5">
+          <div className="grid grid-cols-1 gap-3 border-b border-arco-border-2 pb-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Select
               id="admin-task-status"
+              label={ta("logsStatus")}
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+              onChange={setStatusFilter}
             >
-              <option value="">{ta("tasksAllStates")}</option>
+              <SelectOption value="">{ta("tasksAllStates")}</SelectOption>
               {Object.entries(TASK_STATUS_KEY).map(([value, key]) => (
-                <option key={value} value={value}>{ta(key)}</option>
+                <SelectOption key={value} value={value}>
+                  {ta(key)}
+                </SelectOption>
               ))}
-            </select>
+            </Select>
+            <Input
+              id="admin-task-id"
+              label={tc("catalogTaskId")}
+              data-testid="admin-task-id"
+              value={taskId}
+              onChange={(e) => setTaskId(e.target.value)}
+              placeholder={tc("catalogTaskIdPlaceholder")}
+              className="tabular-mono"
+            />
+            <Input
+              id="admin-task-from"
+              type="date"
+              label={ta("logsDateFrom")}
+              data-testid="admin-task-from"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+            />
+            <Input
+              id="admin-task-to"
+              type="date"
+              label={ta("logsDateTo")}
+              data-testid="admin-task-to"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+            />
           </div>
-          <Input
-            id="admin-task-id"
-            label={tc("catalogTaskId")}
-            data-testid="admin-task-id"
-            value={taskId}
-            onChange={(e) => setTaskId(e.target.value)}
-            placeholder={tc("catalogTaskIdPlaceholder")}
-            className="tabular-mono"
-          />
-          <Input
-            id="admin-task-from"
-            type="date"
-            label={ta("logsDateFrom")}
-            data-testid="admin-task-from"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-          />
-          <Input
-            id="admin-task-to"
-            type="date"
-            label={ta("logsDateTo")}
-            data-testid="admin-task-to"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-          />
-        </div>
-        <div className="overflow-x-auto p-4 md:p-5">
           <DataTable
             columns={taskCols}
             rows={tasks}
@@ -356,7 +374,7 @@ export function PluginsTasksView() {
             pageSizeOptions={[20, 50, 100]}
             onResetFilters={resetTaskFilters}
             hasActiveFilters={hasActiveFilters}
-            toolbarRight={<span className="text-[12px] text-tertiary">{ta("tableSortScopeHint")}</span>}
+            toolbarRight={<span className="text-[12px] text-arco-text-3">{ta("tableSortScopeHint")}</span>}
             framed={false}
           />
         </div>

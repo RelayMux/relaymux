@@ -29,22 +29,17 @@ export function PortalQuickConnectPanel({
   }
 
   return (
-    <Panel className="min-w-0 p-5">
-      <Tabs defaultValue="openai">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[16px] font-semibold text-primary">{t("portal.quickConnect")}</h2>
-          <TabsList>
-            <TabsTrigger value="openai">OpenAI SDK</TabsTrigger>
-            <TabsTrigger value="claude">Claude Code</TabsTrigger>
-            <TabsTrigger value="curl">cURL</TabsTrigger>
-          </TabsList>
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-2 rounded-control border border-hairline bg-code py-1 pl-3 pr-1 text-[14px]">
+    <Panel className="min-w-0">
+      <div className="flex min-w-0 flex-col gap-3">
+        <h2 className="m-0 text-[16px] font-medium leading-6 text-arco-text-1">
+          {t("portal.quickConnect")}
+        </h2>
+        <div className="flex items-center justify-between gap-2 rounded-arco-medium bg-arco-fill-2 py-1 pl-3 pr-1 text-[14px]">
           <div className="min-w-0 truncate">
-            <span className="mr-2 text-[12px] uppercase tracking-[0.06em] text-tertiary">
+            <span className="mr-2 text-[12px] uppercase tracking-[0.06em] text-arco-text-3">
               {t("docs.baseUrl")}
             </span>
-            <span className="tabular-mono text-accent">{brand.apiBaseUrl}</span>
+            <span className="tabular-mono text-arco-primary-6">{brand.apiBaseUrl}</span>
           </div>
           <Button
             size="icon"
@@ -53,19 +48,26 @@ export function PortalQuickConnectPanel({
             aria-label={t("docs.copyBaseUrl")}
             className="shrink-0"
           >
-            {copiedBase ? <Check className="h-3.5 w-3.5 text-healthy" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedBase ? <Check className="h-3.5 w-3.5 text-arco-success-6" /> : <Copy className="h-3.5 w-3.5" />}
           </Button>
         </div>
-        <TabsContent value="openai">
-          <CodeBlock code={openAiSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
-        </TabsContent>
-        <TabsContent value="claude">
-          <CodeBlock code={claudeCodeSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
-        </TabsContent>
-        <TabsContent value="curl">
-          <CodeBlock code={curlSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
-        </TabsContent>
-      </Tabs>
+        <Tabs defaultValue="openai">
+          <TabsList>
+            <TabsTrigger value="openai">OpenAI SDK</TabsTrigger>
+            <TabsTrigger value="claude">Claude Code</TabsTrigger>
+            <TabsTrigger value="curl">cURL</TabsTrigger>
+          </TabsList>
+          <TabsContent value="openai">
+            <CodeBlock code={openAiSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
+          </TabsContent>
+          <TabsContent value="claude">
+            <CodeBlock code={claudeCodeSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
+          </TabsContent>
+          <TabsContent value="curl">
+            <CodeBlock code={curlSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
+          </TabsContent>
+        </Tabs>
+      </div>
     </Panel>
   );
 }

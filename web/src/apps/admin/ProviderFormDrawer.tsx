@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
+import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
@@ -151,7 +152,7 @@ export function ProviderFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
           {errMsg}
         </div>
       ) : null}
@@ -164,20 +165,12 @@ export function ProviderFormDrawer({
           placeholder={tc("catalogProviderNamePlaceholder")}
           required
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="provider-protocol" className="text-[12px] font-medium text-secondary">{ta("protocolLabel")}</label>
-          <select
-            id="provider-protocol"
-            value={proto}
-            onChange={(e) => setProto(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="openai_chat">openai_chat</option>
-            <option value="openai_responses">openai_responses</option>
-            <option value="anthropic">anthropic</option>
-            <option value="gemini">gemini</option>
-          </select>
-        </div>
+        <Select id="provider-protocol" label={ta("protocolLabel")} value={proto} onChange={setProto}>
+          <SelectOption value="openai_chat">openai_chat</SelectOption>
+          <SelectOption value="openai_responses">openai_responses</SelectOption>
+          <SelectOption value="anthropic">anthropic</SelectOption>
+          <SelectOption value="gemini">gemini</SelectOption>
+        </Select>
         <Input
           id="provider-base-url"
           label={ta("baseUrlLabel")}
@@ -196,31 +189,24 @@ export function ProviderFormDrawer({
           onChange={(e) => setApiKey(e.target.value)}
           placeholder="sk-..."
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="provider-egress-mode" className="text-[12px] font-medium text-secondary">{ta("egressModeLabel")}</label>
-          <select
-            id="provider-egress-mode"
-            value={egressMode}
-            onChange={(e) => setEgressMode(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            <option value="direct">{ta("egressDirectOption")}</option>
-            <option value="proxy_required">{ta("egressProxyOption")}</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="provider-bound-proxy" className="text-[12px] font-medium text-secondary">{ta("boundProxyLabel")}</label>
-          <select
+        <Select id="provider-egress-mode" label={ta("egressModeLabel")} value={egressMode} onChange={setEgressMode}>
+          <SelectOption value="direct">{ta("egressDirectOption")}</SelectOption>
+          <SelectOption value="proxy_required">{ta("egressProxyOption")}</SelectOption>
+        </Select>
+        <div className="sm:col-span-2">
+          <Select
             id="provider-bound-proxy"
+            label={ta("boundProxyLabel")}
             value={proxyId}
-            onChange={(e) => setProxyId(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+            onChange={setProxyId}
           >
-            <option value="">{ta("noneDirectOption")}</option>
+            <SelectOption value="">{ta("noneDirectOption")}</SelectOption>
             {proxies.map((x) => (
-              <option key={x.id} value={x.id}>{x.name} ({x.protocol}://{x.host}:{x.port})</option>
+              <SelectOption key={x.id} value={x.id}>
+                {x.name} ({x.protocol}://{x.host}:{x.port})
+              </SelectOption>
             ))}
-          </select>
+          </Select>
         </div>
         <Input
           id="provider-timeout-ms"
@@ -238,31 +224,32 @@ export function ProviderFormDrawer({
           onChange={(e) => setMaxConc(e.target.value)}
           className="tabular-mono"
         />
-        <div className="flex flex-col gap-1.5 sm:col-span-2">
-          <label htmlFor="provider-extra-headers" className="text-[12px] font-medium text-secondary">{ta("extraHeadersLabel")}</label>
-          <textarea
+        <div className="sm:col-span-2">
+          <TextArea
             id="provider-extra-headers"
+            label={ta("extraHeadersLabel")}
             rows={3}
             value={extraHeaders}
             onChange={(e) => setExtraHeaders(e.target.value)}
             placeholder="X-Custom-Header: value"
-            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary tabular-mono"
+            className="tabular-mono"
           />
         </div>
-        <div className="flex flex-col gap-1.5 sm:col-span-2">
-          <label htmlFor="provider-pricing-sync" className="text-[12px] font-medium text-secondary">{ta("providerPricingSyncLabel")}</label>
-          <textarea
+        <div className="sm:col-span-2">
+          <TextArea
             id="provider-pricing-sync"
+            label={ta("providerPricingSyncLabel")}
             rows={2}
             value={pricingSyncJSON}
             onChange={(e) => setPricingSyncJSON(e.target.value)}
-            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary tabular-mono"
+            className="tabular-mono"
           />
         </div>
-        <label className="flex items-center gap-2 text-[14px] text-secondary sm:col-span-2">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          <span>{ta("enabledLabel")}</span>
-        </label>
+        <div className="sm:col-span-2">
+          <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
+            {ta("enabledLabel")}
+          </Checkbox>
+        </div>
       </form>
     </Drawer>
   );

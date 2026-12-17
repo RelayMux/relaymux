@@ -1,3 +1,4 @@
+import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UsageTrendCharts } from "@/components/charts/UsageTrendCharts";
 import {
@@ -6,8 +7,10 @@ import {
   MetricStrip,
   Pagination,
   Panel,
+  PanelHeader,
   SkeletonBar,
 } from "@/components/ui";
+import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { usePortalUsageText } from "@/i18n/portal-usage";
 import { useSurfaceText } from "@/i18n/surface";
@@ -306,18 +309,32 @@ export function PortalUsageSection({
     <div
       data-testid="portal-usage-section"
       aria-busy={loading || trendLoading}
-      className="space-y-6"
+      className="space-y-4"
     >
-      <header className="min-w-0">
-        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">
-          {t("portal.usageLedger")}
-        </h1>
-      </header>
+      <PageHeader
+        title={t("portal.usageLedger")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              loading={loading || trendLoading}
+              onClick={refreshAll}
+            >
+              {loading || trendLoading ? null : <RefreshCw className="h-3.5 w-3.5" />}
+              <span>{t("portal.refresh")}</span>
+            </Button>
+            <Button variant="secondary" onClick={exportCsv} data-testid="portal-usage-export">
+              <Download className="h-3.5 w-3.5" />
+              <span>{t("portal.usageExportCsv")}</span>
+            </Button>
+          </div>
+        }
+      />
 
       {displayError ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger"
+          className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
         >
           {displayError}
         </div>
@@ -356,42 +373,41 @@ export function PortalUsageSection({
         apiKeyId={apiKeyId}
         onApiKeyChange={(value) => applyFilter(setApiKeyId, value)}
         keys={keys}
-        loading={loading || trendLoading}
-        onRefresh={refreshAll}
-        onExport={exportCsv}
       />
 
       {trendPending ? (
-        <Panel className="space-y-3 p-5">
-          <SkeletonBar className="h-5 w-40" />
-          <SkeletonBar className="h-56 w-full" />
+        <Panel>
+          <div className="space-y-3">
+            <SkeletonBar className="h-5 w-40" />
+            <SkeletonBar className="h-56 w-full" />
+          </div>
         </Panel>
       ) : trendCurrent && trend ? (
-        <Panel className="space-y-4 p-5">
-          <div>
-            <h2 className="text-[16px] font-semibold text-primary">{tu("portalUsage.trendTitle")}</h2>
-            <p className="mt-1 text-[14px] leading-5 text-secondary">
-              {tu("portalUsage.trendSubtitle")}
-            </p>
-          </div>
-          <UsageTrendCharts
-            trend={trend}
-            onSelectBucket={trendCurrent ? handleSelectBucket : undefined}
-            currency={currency}
+        <Panel className="min-w-0">
+          <PanelHeader
+            title={tu("portalUsage.trendTitle")}
+            subtitle={tu("portalUsage.trendSubtitle")}
           />
+          <div className="p-4">
+            <UsageTrendCharts
+              trend={trend}
+              onSelectBucket={trendCurrent ? handleSelectBucket : undefined}
+              currency={currency}
+            />
+          </div>
         </Panel>
       ) : null}
 
       {selectedBucket ? (
         <div
           data-testid="portal-usage-bucket-range"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-hairline bg-panel px-3.5 py-2.5 shadow-panel"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium border border-arco-primary-light-3 bg-arco-primary-light-1 px-3.5 py-2.5"
         >
           <div className="min-w-0">
-            <div className="text-[12px] font-medium text-accent">
+            <div className="text-[12px] font-medium text-arco-primary-6">
               {tu("portalUsage.bucketActive")}
             </div>
-            <div className="mt-0.5 text-[12px] text-secondary tabular-mono">
+            <div className="mt-0.5 text-[12px] text-arco-text-2 tabular-mono">
               {formatUtcRange(selectedBucket.start, selectedBucket.end)}
             </div>
           </div>
@@ -406,9 +422,11 @@ export function PortalUsageSection({
         </div>
       ) : null}
 
-      <Panel className="p-5">
+      <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
         {loading && !data ? (
-          <SkeletonBar className="h-40 w-full" />
+          <div className="p-4">
+            <SkeletonBar className="h-40 w-full" />
+          </div>
         ) : (
           <DataTable
             columns={columns}
@@ -425,7 +443,7 @@ export function PortalUsageSection({
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
             toolbarRight={
-              <span className="flex flex-wrap items-center gap-3 text-[12px] text-tertiary">
+              <span className="flex flex-wrap items-center gap-3 text-[12px] text-arco-text-3">
                 <span>{tx("surface.sortCurrentPage")}</span>
                 <span>
                   <span className="tabular-mono">{(data?.total ?? 0).toLocaleString()}</span>{" "}

@@ -37,24 +37,26 @@ export function PortalAnnouncementsBanner() {
   return (
     <div data-testid="portal-announcements" className="space-y-3">
       {items.map((item) => (
-        <Panel key={item.id} className="flex flex-wrap items-start justify-between gap-3 p-5">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              {item.pinned ? (
-                <Badge tone="accent" className="text-[12px]">{t("portal.pinned")}</Badge>
-              ) : null}
-              <Badge tone={levelTone(item.level)} className="text-[12px]">
-                {levelLabel(item.level)}
-              </Badge>
-              <span className="text-[14px] font-medium text-primary">{item.title}</span>
+        <Panel key={item.id}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {item.pinned ? (
+                  <Badge tone="accent" className="text-[12px]">{t("portal.pinned")}</Badge>
+                ) : null}
+                <Badge tone={levelTone(item.level)} className="text-[12px]">
+                  {levelLabel(item.level)}
+                </Badge>
+                <span className="text-[14px] font-medium text-arco-text-1">{item.title}</span>
+              </div>
+              <p className="mt-1.5 whitespace-pre-wrap text-[14px] text-arco-text-2">{item.body}</p>
             </div>
-            <p className="mt-1.5 whitespace-pre-wrap text-[14px] text-secondary">{item.body}</p>
+            {item.created_at ? (
+              <span className="shrink-0 text-[12px] text-arco-text-3">
+                {new Date(item.created_at).toLocaleDateString()}
+              </span>
+            ) : null}
           </div>
-          {item.created_at ? (
-            <span className="shrink-0 text-[12px] text-tertiary">
-              {new Date(item.created_at).toLocaleDateString()}
-            </span>
-          ) : null}
         </Panel>
       ))}
     </div>

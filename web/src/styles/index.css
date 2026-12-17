@@ -1,66 +1,78 @@
-@import "@fontsource-variable/geist";
+@layer theme, base, components, utilities, arco, relaymux-base;
+
 @import "@fontsource-variable/jetbrains-mono";
-@import "./tokens.css";
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "@arco-design/web-react/dist/css/arco.css" layer(arco);
 @import "./motion.css";
-@import "tailwindcss";
 
 @theme inline {
-  --color-canvas: var(--surface-canvas);
-  --color-panel: var(--surface-panel);
-  --color-elevated: var(--surface-elevated);
-  --color-hover: var(--surface-hover);
-  --color-code: var(--surface-code);
+  --color-arco-fill-1: var(--color-fill-1);
+  --color-arco-fill-2: var(--color-fill-2);
+  --color-arco-fill-3: var(--color-fill-3);
+  --color-arco-fill-4: var(--color-fill-4);
 
-  --color-hairline: var(--border-hairline);
-  --color-strong: var(--border-strong);
+  --color-arco-bg-1: var(--color-bg-1);
+  --color-arco-bg-2: var(--color-bg-2);
+  --color-arco-bg-3: var(--color-bg-3);
+  --color-arco-bg-4: var(--color-bg-4);
+  --color-arco-bg-5: var(--color-bg-5);
 
-  --color-primary: var(--text-primary);
-  --color-secondary: var(--text-secondary);
-  --color-tertiary: var(--text-tertiary);
-  --color-on-accent: var(--text-on-accent);
+  --color-arco-text-1: var(--color-text-1);
+  --color-arco-text-2: var(--color-text-2);
+  --color-arco-text-3: var(--color-text-3);
+  --color-arco-text-4: var(--color-text-4);
 
-  --color-accent: var(--brand-accent);
-  --color-accent-hover: var(--brand-accent-hover);
-  --color-accent-subtle: var(--brand-accent-subtle);
-  --color-accent-border: var(--brand-accent-border);
+  --color-arco-border-1: var(--color-border-1);
+  --color-arco-border-2: var(--color-border-2);
+  --color-arco-border-3: var(--color-border-3);
+  --color-arco-border-4: var(--color-border-4);
 
-  --color-healthy: var(--signal-healthy);
-  --color-healthy-bg: var(--signal-healthy-bg);
-  --color-healthy-subtle: var(--signal-healthy-subtle);
-  --color-healthy-border: var(--signal-healthy-border);
+  --color-arco-primary-5: rgb(var(--primary-5));
+  --color-arco-primary-6: rgb(var(--primary-6));
+  --color-arco-primary-7: rgb(var(--primary-7));
 
-  --color-warning: var(--signal-warning);
-  --color-warning-bg: var(--signal-warning-bg);
-  --color-warning-subtle: var(--signal-warning-subtle);
-  --color-warning-border: var(--signal-warning-border);
+  --color-arco-primary-light-1: var(--color-primary-light-1);
+  --color-arco-primary-light-2: var(--color-primary-light-2);
+  --color-arco-primary-light-3: var(--color-primary-light-3);
+  --color-arco-primary-light-4: var(--color-primary-light-4);
 
-  --color-danger: var(--signal-danger);
-  --color-danger-bg: var(--signal-danger-bg);
-  --color-danger-subtle: var(--signal-danger-subtle);
-  --color-danger-border: var(--signal-danger-border);
+  --color-arco-success-6: rgb(var(--success-6));
+  --color-arco-warning-6: rgb(var(--warning-6));
+  --color-arco-danger-6: rgb(var(--danger-6));
 
-  --font-sans: var(--brand-font-sans);
-  --font-mono: var(--brand-font-mono);
+  --color-arco-success-light-1: var(--color-success-light-1);
+  --color-arco-success-light-2: var(--color-success-light-2);
+  --color-arco-success-light-3: var(--color-success-light-3);
+  --color-arco-success-light-4: var(--color-success-light-4);
+  --color-arco-warning-light-1: var(--color-warning-light-1);
+  --color-arco-warning-light-2: var(--color-warning-light-2);
+  --color-arco-warning-light-3: var(--color-warning-light-3);
+  --color-arco-warning-light-4: var(--color-warning-light-4);
+  --color-arco-danger-light-1: var(--color-danger-light-1);
+  --color-arco-danger-light-2: var(--color-danger-light-2);
+  --color-arco-danger-light-3: var(--color-danger-light-3);
+  --color-arco-danger-light-4: var(--color-danger-light-4);
 
-  --radius-control: var(--brand-radius-control);
-  --radius-panel: var(--brand-radius-panel);
-}
+  --color-arco-white: var(--color-white);
 
-@utility shadow-panel {
-  box-shadow: var(--shadow-panel);
-}
+  --radius-arco-small: var(--border-radius-small);
+  --radius-arco-medium: var(--border-radius-medium);
+  --radius-arco-large: var(--border-radius-large);
 
-html[lang="zh-CN"] [class*="tracking-[-"] {
-  letter-spacing: 0;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @layer base {
   *,
   *::before,
   *::after {
-    border-color: var(--border-hairline);
+    border-color: var(--color-border-2);
   }
+}
 
+@layer relaymux-base {
   html {
     font-size: 16px;
     line-height: 1.5;
@@ -70,30 +82,32 @@ html[lang="zh-CN"] [class*="tracking-[-"] {
   body,
   #root {
     min-height: 100%;
-    background-color: var(--surface-canvas);
-    color: var(--text-primary);
-    font-family: var(--brand-font-sans);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html,
+  body {
     overflow-x: clip;
   }
 
-  body,
-  #root {
-    font-size: 14px;
-    line-height: 1.5;
+  body {
+    background-color: var(--color-fill-1);
+    color: var(--color-text-1);
+  }
+
+  body[arco-theme="dark"] {
+    background-color: var(--color-bg-1);
   }
 
   code,
   pre,
   kbd,
-  .font-mono {
-    font-family: var(--brand-font-mono);
+  .font-mono,
+  .tabular-mono {
+    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-variant-numeric: tabular-nums;
   }
 }
 
-.tabular-mono {
-  font-family: var(--brand-font-mono);
-  font-variant-numeric: tabular-nums;
+html[lang="zh-CN"] [class*="tracking-[-"] {
+  letter-spacing: 0;
 }

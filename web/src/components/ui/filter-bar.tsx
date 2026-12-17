@@ -2,6 +2,7 @@ import { Search } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { Input } from "./input";
+import { Tabs, TabsList, TabsTrigger } from "./tabs";
 
 export interface FilterOption {
   value: string;
@@ -28,28 +29,15 @@ export function FilterBar({
   const { t } = useI18n();
   return (
     <div className={cn("flex flex-wrap items-center justify-between gap-2.5", className)}>
-      <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label={t("common.filterCategory")}>
-        {options.map((opt) => {
-          const active = opt.value === activeValue;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onValueChange(opt.value)}
-              className={cn(
-                "h-9 rounded-control border px-3 text-[12px] font-medium transition-colors cursor-pointer",
-                active
-                  ? "border-strong bg-elevated text-primary"
-                  : "border-transparent bg-transparent text-secondary hover:bg-elevated hover:text-primary",
-              )}
-            >
+      <Tabs value={activeValue} onValueChange={onValueChange} className="min-w-0">
+        <TabsList aria-label={t("common.filterCategory")}>
+          {options.map((opt) => (
+            <TabsTrigger key={opt.value} value={opt.value}>
               {opt.label}
-            </button>
-          );
-        })}
-      </div>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
       <Input
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}

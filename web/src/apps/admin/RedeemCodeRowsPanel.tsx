@@ -11,9 +11,9 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
-import { CommerceSelect } from "./CommerceSelect";
 import { useStableCommerceText, type CommerceTextKey } from "./commerceI18n";
 
 interface RedeemCodeRow {
@@ -158,13 +158,13 @@ export function RedeemCodeRowsPanel({
       key: "hint",
       header: ta("commerceCodeHintCol"),
       mono: true,
-      cell: (r) => <span className="font-medium text-primary">{r.code_hint}</span>,
+      cell: (r) => <span className="font-medium text-arco-text-1">{r.code_hint}</span>,
     },
     {
       key: "batch",
       header: ta("commerceCodeBatchCol"),
       mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.batch_id}</span>,
+      cell: (r) => <span className="text-[12px] text-arco-text-2">{r.batch_id}</span>,
     },
     {
       key: "kind",
@@ -193,7 +193,7 @@ export function RedeemCodeRowsPanel({
       key: "redeemer",
       header: ta("commerceRedeemedByCol"),
       cell: (r) => (
-        <span className="text-secondary">{r.redeemed_by_email || "--"}</span>
+        <span className="text-arco-text-2">{r.redeemed_by_email || "--"}</span>
       ),
     },
     {
@@ -235,7 +235,7 @@ export function RedeemCodeRowsPanel({
         title={ta("commerceCodesTitle")}
         action={
           <>
-            <span className="text-[12px] text-tertiary">
+            <span className="text-[12px] text-arco-text-3">
               {ta("recordsCount").replace("{count}", total.toLocaleString())}
             </span>
             <Button
@@ -252,52 +252,52 @@ export function RedeemCodeRowsPanel({
         }
       />
 
-      {msg ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mx-4 mt-4 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy md:mx-5"
-        >
-          {msg}
-        </div>
-      ) : null}
-      {loadErr ? (
-        <div
-          role="alert"
-          className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger md:mx-5"
-        >
-          <span>{loadErr}</span>
-          <Button size="sm" variant="secondary" onClick={() => void loadCodes()}>
-            {ta("refresh")}
-          </Button>
-        </div>
-      ) : null}
+      <div className="space-y-4 p-4 md:p-5">
+        {msg ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          >
+            {msg}
+          </div>
+        ) : null}
+        {loadErr ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          >
+            <span>{loadErr}</span>
+            <Button size="sm" variant="secondary" onClick={() => void loadCodes()}>
+              {ta("refresh")}
+            </Button>
+          </div>
+        ) : null}
 
-      <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 sm:grid-cols-2 md:p-5">
-        <Input
-          id="redeem-code-batch-filter"
-          label={ta("commerceCodeBatchCol")}
-          value={batchId}
-          onChange={(e) => handleBatchFilter(e.target.value)}
-          placeholder={ta("commerceBatchIdPlaceholder")}
-          className="tabular-mono"
-          data-testid="redeem-code-batch-filter"
-        />
-        <CommerceSelect
-          id="redeem-code-status-filter"
-          label={ta("statusCol")}
-          value={status}
-          onChange={(e) => handleStatusFilter(e.target.value)}
-          data-testid="redeem-code-status-filter"
-        >
-          <option value="all">{ta("logsAll")}</option>
-          <option value="unused">{ta("commerceStatusUnused")}</option>
-          <option value="redeemed">{ta("commerceStatusRedeemed")}</option>
-          <option value="revoked">{ta("statusRevoked")}</option>
-        </CommerceSelect>
-      </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input
+            id="redeem-code-batch-filter"
+            label={ta("commerceCodeBatchCol")}
+            value={batchId}
+            onChange={(e) => handleBatchFilter(e.target.value)}
+            placeholder={ta("commerceBatchIdPlaceholder")}
+            className="tabular-mono"
+            data-testid="redeem-code-batch-filter"
+          />
+          <Select
+            id="redeem-code-status-filter"
+            label={ta("statusCol")}
+            value={status}
+            onChange={handleStatusFilter}
+            data-testid="redeem-code-status-filter"
+          >
+            <SelectOption value="all">{ta("logsAll")}</SelectOption>
+            <SelectOption value="unused">{ta("commerceStatusUnused")}</SelectOption>
+            <SelectOption value="redeemed">{ta("commerceStatusRedeemed")}</SelectOption>
+            <SelectOption value="revoked">{ta("statusRevoked")}</SelectOption>
+          </Select>
+        </div>
 
-      <div className="p-4 md:p-5">
         <DataTable
           columns={columns}
           rows={rows}
@@ -346,13 +346,13 @@ export function RedeemCodeRowsPanel({
           </>
         }
       >
-        <p className="text-[14px] leading-5 text-secondary">
+        <p className="text-[14px] leading-5 text-arco-text-2">
           {ta("commercePurgeDesc")}
         </p>
         {purgeErr ? (
           <div
             role="alert"
-            className="mt-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+            className="mt-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
           >
             {purgeErr}
           </div>

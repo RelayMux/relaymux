@@ -1,4 +1,5 @@
 import { Button, Input, Panel } from "@/components/ui";
+import { Select, SelectOption } from "@/components/ui/form-controls";
 import type { AdminMessageKey } from "./i18n";
 import {
   hasRangeSelection,
@@ -51,128 +52,138 @@ export function RequestLogsFilters({
   const summary = logsRangeSummary(range);
 
   return (
-    <Panel className="p-4 md:p-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <div className="col-span-2 flex min-w-0 flex-col gap-1.5 md:col-span-1">
-          <span className="text-[12px] font-medium text-secondary">{ta("logsDays")}</span>
-          <div className="flex flex-wrap items-center gap-1">
-            {LOG_DAY_PRESETS.map((d) => (
-              <Button
-                key={d}
-                size="sm"
-                variant={!customRange && range.days === d ? "primary" : "secondary"}
-                onClick={() => onDays(d)}
-              >
-                {ta("dayShort").replace("{d}", String(d))}
-              </Button>
-            ))}
-            {customRange ? (
-              <Button size="sm" variant="ghost" onClick={onClearRange}>
-                {ta("logsDateClear")}
-              </Button>
-            ) : null}
+    <Panel className="min-w-0 p-4 md:p-5">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-[12px] font-medium text-arco-text-2">{ta("logsDays")}</span>
+            <div
+              role="group"
+              aria-label={ta("logsDays")}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {LOG_DAY_PRESETS.map((d) => (
+                <Button
+                  key={d}
+                  size="sm"
+                  variant={!customRange && range.days === d ? "primary" : "secondary"}
+                  aria-pressed={!customRange && range.days === d}
+                  onClick={() => onDays(d)}
+                >
+                  {ta("dayShort").replace("{d}", String(d))}
+                </Button>
+              ))}
+              {customRange ? (
+                <Button size="sm" variant="ghost" onClick={onClearRange}>
+                  {ta("logsDateClear")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="w-full min-w-0 sm:w-[176px]">
+            <Select
+              id="logs-status-filter"
+              label={ta("logsStatus")}
+              className="w-full"
+              value={status}
+              onChange={(value) => onStatusChange(String(value))}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              <SelectOption value="ok">{ta("logsOk")}</SelectOption>
+              <SelectOption value="error">{ta("logsError")}</SelectOption>
+            </Select>
           </div>
         </div>
 
-        <div className="col-span-2 flex min-w-0 flex-col gap-1.5 md:col-span-1">
-          <label htmlFor="logs-status-filter" className="text-[12px] font-medium text-secondary">
-            {ta("logsStatus")}
-          </label>
-          <select
-            id="logs-status-filter"
-            value={status}
-            onChange={(e) => onStatusChange(e.target.value)}
-            className="h-9 w-full rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Input
+            id="logs-date-from"
+            type="date"
+            label={ta("logsDateFromUtc")}
+            data-testid="logs-date-from"
+            value={range.dateFrom}
+            onChange={(e) => onDateFrom(e.target.value)}
+            containerClassName="min-w-0"
+          />
+          <Input
+            id="logs-date-to"
+            type="date"
+            label={ta("logsDateToUtc")}
+            data-testid="logs-date-to"
+            value={range.dateTo}
+            onChange={(e) => onDateTo(e.target.value)}
+            containerClassName="min-w-0"
+          />
+          <Input
+            id="logs-time-from"
+            type="time"
+            step={1}
+            label={ta("logsTimeFromUtc")}
+            data-testid="logs-time-from"
+            value={range.timeFrom}
+            onChange={(e) => onTimeFrom(e.target.value)}
+            containerClassName="min-w-0"
+          />
+          <Input
+            id="logs-time-to"
+            type="time"
+            step={1}
+            label={ta("logsTimeToUtc")}
+            data-testid="logs-time-to"
+            value={range.timeTo}
+            onChange={(e) => onTimeTo(e.target.value)}
+            containerClassName="min-w-0"
+          />
+        </div>
+
+        {customRange && summary ? (
+          <div
+            data-testid="logs-active-range"
+            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 rounded-arco-medium bg-arco-fill-1 px-3 py-2 text-[12px] text-arco-text-2"
           >
-            <option value="all">{ta("logsAll")}</option>
-            <option value="ok">{ta("logsOk")}</option>
-            <option value="error">{ta("logsError")}</option>
-          </select>
+            <span className="font-medium">{ta("logsActiveRange")}</span>
+            <span className="min-w-0 break-all font-mono tabular-nums text-arco-text-1">{summary}</span>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Input
+            label={ta("logsUserId")}
+            value={userId}
+            onChange={(e) => onUserIdChange(e.target.value)}
+            placeholder={ta("logsUserIdPlaceholder")}
+            className="font-mono tabular-nums"
+            containerClassName="min-w-0"
+          />
+          <Input
+            label={ta("logsModelId")}
+            value={modelId}
+            onChange={(e) => onModelIdChange(e.target.value)}
+            placeholder={ta("logsModelIdPlaceholder")}
+            className="font-mono tabular-nums"
+            containerClassName="min-w-0"
+          />
+          <Input
+            label={ta("logsProviderId")}
+            value={providerId}
+            onChange={(e) => onProviderIdChange(e.target.value)}
+            placeholder={ta("logsProviderIdPlaceholder")}
+            className="font-mono tabular-nums"
+            containerClassName="min-w-0"
+          />
+          <Input
+            label={ta("logsErrorCode")}
+            value={errorCode}
+            onChange={(e) => onErrorCodeChange(e.target.value)}
+            placeholder={ta("logsErrorCodePlaceholder")}
+            className="font-mono tabular-nums"
+            containerClassName="min-w-0"
+          />
         </div>
 
-        <Input
-          id="logs-date-from"
-          type="date"
-          label={ta("logsDateFromUtc")}
-          data-testid="logs-date-from"
-          value={range.dateFrom}
-          onChange={(e) => onDateFrom(e.target.value)}
-          containerClassName="min-w-0"
-        />
-        <Input
-          id="logs-date-to"
-          type="date"
-          label={ta("logsDateToUtc")}
-          data-testid="logs-date-to"
-          value={range.dateTo}
-          onChange={(e) => onDateTo(e.target.value)}
-          containerClassName="min-w-0"
-        />
-        <Input
-          id="logs-time-from"
-          type="time"
-          step={1}
-          label={ta("logsTimeFromUtc")}
-          data-testid="logs-time-from"
-          value={range.timeFrom}
-          onChange={(e) => onTimeFrom(e.target.value)}
-          containerClassName="min-w-0"
-        />
-        <Input
-          id="logs-time-to"
-          type="time"
-          step={1}
-          label={ta("logsTimeToUtc")}
-          data-testid="logs-time-to"
-          value={range.timeTo}
-          onChange={(e) => onTimeTo(e.target.value)}
-          containerClassName="min-w-0"
-        />
-
-        <Input
-          label={ta("logsUserId")}
-          value={userId}
-          onChange={(e) => onUserIdChange(e.target.value)}
-          placeholder={ta("logsUserIdPlaceholder")}
-          className="tabular-mono"
-          containerClassName="min-w-0"
-        />
-        <Input
-          label={ta("logsModelId")}
-          value={modelId}
-          onChange={(e) => onModelIdChange(e.target.value)}
-          placeholder={ta("logsModelIdPlaceholder")}
-          className="tabular-mono"
-          containerClassName="min-w-0"
-        />
-        <Input
-          label={ta("logsProviderId")}
-          value={providerId}
-          onChange={(e) => onProviderIdChange(e.target.value)}
-          placeholder={ta("logsProviderIdPlaceholder")}
-          className="tabular-mono"
-          containerClassName="min-w-0"
-        />
-        <Input
-          label={ta("logsErrorCode")}
-          value={errorCode}
-          onChange={(e) => onErrorCodeChange(e.target.value)}
-          placeholder={ta("logsErrorCodePlaceholder")}
-          className="tabular-mono"
-          containerClassName="min-w-0"
-        />
+        <p className="text-[12px] leading-5 text-arco-text-3">{ta("logsTimeStepHint")}</p>
       </div>
-
-      {customRange && summary ? (
-        <div
-          data-testid="logs-active-range"
-          className="mt-3 flex min-w-0 flex-col gap-1 border-t border-hairline pt-3 text-[12px] text-secondary"
-        >
-          <span className="font-medium">{ta("logsActiveRange")}</span>
-          <span className="min-w-0 break-all text-primary tabular-mono">{summary}</span>
-        </div>
-      ) : null}
-      <p className="mt-2 text-[12px] leading-4 text-tertiary">{ta("logsTimeStepHint")}</p>
     </Panel>
   );
 }
