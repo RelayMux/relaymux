@@ -1,8 +1,14 @@
 import { Badge, Drawer } from "@/components/ui";
+import {
+  formatOutputTps,
+  requestOutputTps,
+} from "@/lib/usage-trend";
 import { useI18n } from "@/i18n";
+import { usePortalUsageText } from "@/i18n/portal-usage";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
 import { fundingLabel } from "./portal-labels";
+import { portalUsageDurationLabel, portalUsageTtftLabel } from "./PortalUsageUtils";
 import type { PortalUsageRow } from "./types";
 
 function MetaRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
@@ -32,6 +38,7 @@ export function PortalUsageDrawer({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const tu = usePortalUsageText();
   const tx = useSurfaceText();
 
   return (
@@ -57,10 +64,18 @@ export function PortalUsageDrawer({
           </div>
           <div>
             <MetaRow label={t("portal.usageTokens")} value={`${row.input_tokens.toLocaleString()} / ${row.output_tokens.toLocaleString()}`} mono />
-            <MetaRow label={t("portal.usageCached")} value={(row.cached_input_tokens ?? 0).toLocaleString()} mono />
-            <MetaRow label={t("portal.usageCacheWrite")} value={(row.cache_write_tokens ?? 0).toLocaleString()} mono />
+            <MetaRow label={tu("portalUsage.cacheRead")} value={(row.cached_input_tokens ?? 0).toLocaleString()} mono />
+            <MetaRow label={tu("portalUsage.cacheWrite")} value={(row.cache_write_tokens ?? 0).toLocaleString()} mono />
             <MetaRow label={t("portal.usageReasoning")} value={(row.reasoning_tokens ?? 0).toLocaleString()} mono />
-            <MetaRow label={t("portal.usageLatency")} value={`${row.ttft_ms ?? 0}ms / ${row.duration_ms ?? 0}ms`} mono />
+          </div>
+          <div>
+            <MetaRow label={tu("portalUsage.ttft")} value={portalUsageTtftLabel(row)} mono />
+            <MetaRow label={tu("portalUsage.duration")} value={portalUsageDurationLabel(row)} mono />
+            <MetaRow
+              label={tu("portalUsage.generationSpeed")}
+              value={formatOutputTps(requestOutputTps(row))}
+              mono
+            />
           </div>
           <div>
             <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-2 text-[14px]">

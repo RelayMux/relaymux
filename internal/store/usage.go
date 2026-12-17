@@ -58,6 +58,7 @@ func (s *Store) ListUsageRecordsSince(ctx context.Context, userID string, since 
 		err  error
 	)
 	if !since.IsZero() {
+		cond, cargs := s.usageTimeCond("created_at", since, false)
 		q := s.rebind(`
 			SELECT request_id, user_id, api_key_id, model_id, provider_id, route_id, upstream_model,
 			       protocol, endpoint, is_stream, input_tokens, output_tokens, cached_input_tokens,
@@ -66,11 +67,13 @@ func (s *Store) ListUsageRecordsSince(ctx context.Context, userID string, since 
 			       COALESCE(wallet_debit_micro, charge_micro), COALESCE(debt_micro, 0), COALESCE(allowance_micro, 0),
 			       COALESCE(estimated_fields_json,'[]'), COALESCE(line_items_json,'')
 			FROM usage_records
-			WHERE user_id = ? AND created_at >= ?
+			WHERE user_id = ? AND ` + cond + `
 			ORDER BY created_at DESC
 			LIMIT ?
 		`)
-		rows, err = s.db.QueryContext(ctx, q, strings.TrimSpace(userID), s.nowParam(since.UTC()), limit)
+		args := append([]any{strings.TrimSpace(userID)}, cargs...)
+		args = append(args, limit)
+		rows, err = s.db.QueryContext(ctx, q, args...)
 	} else {
 		q := s.rebind(`
 			SELECT request_id, user_id, api_key_id, model_id, provider_id, route_id, upstream_model,

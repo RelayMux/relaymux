@@ -20,6 +20,7 @@ type ModelAnalyticsQuery struct {
 	Days          int
 	WindowSeconds int64
 	TopLimit      int
+	Bucket        string
 }
 
 type ModelTelemetryDaily struct {
@@ -65,6 +66,7 @@ type ModelTelemetry struct {
 	Daily            []ModelTelemetryDaily    `json:"daily"`
 	TopModels        []ModelTelemetryTopModel `json:"top_models"`
 	TopUsers         []ModelTelemetryTopUser  `json:"top_users"`
+	Trend            *UsageTrend              `json:"trend,omitempty"`
 }
 
 // PortalModelShare is one owner-scoped model row; it intentionally carries no

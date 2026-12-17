@@ -1,5 +1,5 @@
-import { Check, Copy, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -13,6 +13,7 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
+import { PortalMintedKeyDialog } from "./PortalMintedKeyDialog";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalApiKey, PortalKeyStatusResult } from "./types";
 
@@ -32,7 +33,7 @@ export function PortalKeysSection({
   const [budgetInput, setBudgetInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
   const [mintedSecret, setMintedSecret] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const creatingRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [tableError, setTableError] = useState("");
@@ -62,6 +63,8 @@ export function PortalKeysSection({
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     setErrorMsg("");
     setBusy(true);
     try {
@@ -81,10 +84,15 @@ export function PortalKeysSection({
       setName("");
       setBudgetInput("");
       setRpmInput("");
-      await onReload();
+      try {
+        await onReload();
+      } catch {
+        // Key issuance succeeded and the one-time secret is already shown; don't misreport a list refresh failure.
+      }
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : t("portal.keyCreateFailed"));
     } finally {
+      creatingRef.current = false;
       setBusy(false);
     }
   }
@@ -120,17 +128,6 @@ export function PortalKeysSection({
     } finally {
       setTogglingId(null);
     }
-  }
-
-  async function copySecret() {
-    if (!mintedSecret) return;
-    try {
-      await navigator.clipboard.writeText(mintedSecret);
-    } catch {
-      // Ignore clipboard failures in restricted browsers.
-    }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
   }
 
   const columns: ColumnDef<PortalApiKey>[] = [
@@ -298,22 +295,6 @@ export function PortalKeysSection({
             </Button>
           </div>
         </form>
-
-        {mintedSecret ? (
-          <div
-            data-testid="minted-key-secret"
-            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent-border bg-accent-subtle px-3.5 py-3 text-[14px]"
-          >
-            <div className="min-w-0">
-              <div className="font-medium text-primary">{t("portal.secretShownOnce")}</div>
-              <code className="block truncate text-accent tabular-mono">{mintedSecret}</code>
-            </div>
-            <Button variant="secondary" onClick={() => void copySecret()}>
-              {copied ? <Check className="h-3.5 w-3.5 text-healthy" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copied ? t("common.copied") : t("common.copy")}</span>
-            </Button>
-          </div>
-        ) : null}
       </Panel>
 
       {tableError ? (
@@ -330,6 +311,10 @@ export function PortalKeysSection({
         enableColumnToggle
         pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
       />
+
+      {mintedSecret ? (
+        <PortalMintedKeyDialog secret={mintedSecret} onClose={() => setMintedSecret(null)} />
+      ) : null}
 
       {editingKey ? (
         <PortalEditKeyModal

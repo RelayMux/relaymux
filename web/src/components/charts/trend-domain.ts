@@ -13,9 +13,9 @@ function niceCeil(value: number): number {
   return nice * 10 ** exponent;
 }
 
-function safeValue(series: TrendSeries, idx: number): number {
-  const raw = series.values[idx] ?? 0;
-  return Number.isFinite(raw) ? raw : 0;
+function safeValue(series: TrendSeries, idx: number): number | null {
+  const raw = series.values[idx];
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
 }
 
 export function computeTrendDomain(
@@ -31,6 +31,7 @@ export function computeTrendDomain(
       let negative = 0;
       for (const item of series) {
         const value = safeValue(item, idx);
+        if (value === null) continue;
         if (value >= 0) positive += value;
         else negative += value;
       }
@@ -41,6 +42,7 @@ export function computeTrendDomain(
     for (const item of series) {
       for (let idx = 0; idx < count; idx += 1) {
         const value = safeValue(item, idx);
+        if (value === null) continue;
         rawMax = Math.max(rawMax, value);
         rawMin = Math.min(rawMin, value);
       }

@@ -6,7 +6,7 @@ export interface TrendSeries {
   key: string;
   label: string;
   tone?: ChartTone;
-  values: number[];
+  values: Array<number | null>;
 }
 
 export const TONE_STROKE: Record<ChartTone, string> = {

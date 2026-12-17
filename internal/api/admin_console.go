@@ -62,10 +62,12 @@ func parseUsageBound(raw string, upper bool) (time.Time, bool) {
 
 // parseUsageDateRange resolves either a relative days window or a custom
 // inclusive from/to date range into a half-open [since, until) interval.
+// Additive until is a strict RFC3339 exclusive upper bound.
 func parseUsageDateRange(r *http.Request, defaultDays int) (days int, since, until time.Time, fromRaw, toRaw, errMsg string) {
 	q := r.URL.Query()
 	fromRaw = strings.TrimSpace(q.Get("from"))
 	toRaw = strings.TrimSpace(q.Get("to"))
+	untilRaw := strings.TrimSpace(q.Get("until"))
 	days = defaultDays
 	daysExplicit := q.Has("days")
 	if daysExplicit {
@@ -76,7 +78,7 @@ func parseUsageDateRange(r *http.Request, defaultDays int) (days int, since, unt
 		days = parsed
 	}
 	now := time.Now().UTC()
-	if fromRaw == "" && toRaw == "" {
+	if fromRaw == "" && toRaw == "" && untilRaw == "" {
 		return days, now.AddDate(0, 0, -days), time.Time{}, fromRaw, toRaw, ""
 	}
 	if fromRaw != "" {
@@ -92,6 +94,16 @@ func parseUsageDateRange(r *http.Request, defaultDays int) (days int, since, unt
 			return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "from and to must use YYYY-MM-DD or RFC3339 format"
 		}
 		until = t
+	}
+	if untilRaw != "" {
+		if toRaw != "" {
+			return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "use either to or until, not both"
+		}
+		t, err := time.Parse(time.RFC3339Nano, untilRaw)
+		if err != nil {
+			return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "until must use RFC3339 format"
+		}
+		until = t.UTC()
 	}
 	if fromRaw == "" && daysExplicit {
 		since = now.AddDate(0, 0, -days)

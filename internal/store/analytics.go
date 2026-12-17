@@ -33,15 +33,16 @@ type AnalyticsPlanOrderRow struct {
 
 // ListAnalyticsUsage returns usage records since the cutoff timestamp.
 func (s *Store) ListAnalyticsUsage(ctx context.Context, since time.Time) ([]AnalyticsUsageRow, error) {
+	cond, args := s.usageTimeCond("created_at", since, false)
 	q := s.rebind(`
 		SELECT provider_id, funding_source, charge_micro,
 		       COALESCE(wallet_debit_micro, charge_micro), COALESCE(debt_micro, 0),
 		       error_code, created_at
 		FROM usage_records
-		WHERE created_at >= ?
+		WHERE ` + cond + `
 		ORDER BY created_at ASC
 	`)
-	rows, err := s.db.QueryContext(ctx, q, s.nowParam(since.UTC()))
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

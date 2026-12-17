@@ -3,6 +3,8 @@ import { Badge, Drawer, MetricStrip, Panel, SkeletonBar } from "@/components/ui"
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableAdminText } from "./adminStableText";
+import { formatLogDuration, formatLogOutputTps } from "./requestLogFormat";
+import { formatCount } from "./telemetry";
 import type { AdminUsageDetailResponse } from "./types";
 
 function MetaRow({ label, value, mono = true }: { label: string; value: ReactNode; mono?: boolean }) {
@@ -115,15 +117,18 @@ export function RequestDetailDrawer({
               <MetaRow label={ta("protocolLabel")} value={record.protocol || "--"} />
               <MetaRow label={ta("endpointLabel")} value={record.endpoint || "--"} />
               <MetaRow label={ta("detailStream")} value={record.is_stream ? ta("yesLabel") : ta("noLabel")} mono={false} />
-              <MetaRow label={ta("logsTokens")} value={`${record.input_tokens.toLocaleString()} / ${record.output_tokens.toLocaleString()}`} />
-              <MetaRow label={ta("detailCachedInput")} value={`${record.cached_input_tokens.toLocaleString()} / ${record.cache_write_tokens.toLocaleString()}`} />
-              <MetaRow label={ta("detailReasoningTokens")} value={record.reasoning_tokens.toLocaleString()} />
+              <MetaRow label={ta("logsTokens")} value={`${formatCount(record.input_tokens)} / ${formatCount(record.output_tokens)}`} />
+              <MetaRow label={ta("detailCacheRead")} value={formatCount(record.cached_input_tokens)} />
+              <MetaRow label={ta("detailCacheWrite")} value={formatCount(record.cache_write_tokens)} />
+              <MetaRow label={ta("detailReasoningTokens")} value={formatCount(record.reasoning_tokens)} />
               <MetaRow label={ta("logsCharge")} value={formatMicroAmount(record.charge_micro, currency)} />
               <MetaRow label={ta("detailFundingSource")} value={record.funding_source || "--"} mono={false} />
               <MetaRow label={ta("detailWalletDebit")} value={formatMicroAmount(record.wallet_debit_micro, currency)} />
               <MetaRow label={ta("debtLabel")} value={formatMicroAmount(record.debt_micro, currency)} />
               <MetaRow label={ta("detailAllowance")} value={formatMicroAmount(record.allowance_micro, currency)} />
-              <MetaRow label={ta("detailTtftDuration")} value={`${record.ttft_ms}ms / ${record.duration_ms}ms`} />
+              <MetaRow label={ta("detailTtft")} value={formatLogDuration(record.ttft_ms)} />
+              <MetaRow label={ta("detailDuration")} value={formatLogDuration(record.duration_ms)} />
+              <MetaRow label={ta("detailOutputSpeed")} value={formatLogOutputTps(record)} />
               <MetaRow label={ta("detailHttpStatus")} value={record.status_code} />
               <MetaRow label={ta("logsErrorCode")} value={record.error_code || "--"} />
               <MetaRow label={ta("detailSettledCostProfit")} value={`${formatMicroAmount(record.settled_cost_micro, currency)} / ${formatMicroAmount(record.profit_micro, currency)}`} />

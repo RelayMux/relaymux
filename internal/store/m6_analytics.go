@@ -48,12 +48,14 @@ func (s *Store) analyticsWhere(q domain.ModelAnalyticsQuery) (string, []any) {
 		args = append(args, uid)
 	}
 	if !q.Since.IsZero() {
-		conds = append(conds, "u.created_at >= ?")
-		args = append(args, s.nowParam(q.Since.UTC()))
+		cond, cargs := s.usageTimeCond("u.created_at", q.Since, false)
+		conds = append(conds, cond)
+		args = append(args, cargs...)
 	}
 	if !q.Until.IsZero() {
-		conds = append(conds, "u.created_at < ?")
-		args = append(args, s.nowParam(q.Until.UTC()))
+		cond, cargs := s.usageTimeCond("u.created_at", q.Until, true)
+		conds = append(conds, cond)
+		args = append(args, cargs...)
 	}
 	if len(conds) == 0 {
 		return "", args
@@ -137,10 +139,10 @@ func normalizeAnalyticsQuery(q domain.ModelAnalyticsQuery) domain.ModelAnalytics
 	return q
 }
 
-func (s *Store) analyticsDaily(ctx context.Context, q domain.ModelAnalyticsQuery, where string, args []any) ([]domain.ModelTelemetryDaily, error) {
+func (s *Store) analyticsDaily(ctx context.Context, qr sqlQueryer, q domain.ModelAnalyticsQuery, where string, args []any) ([]domain.ModelTelemetryDaily, error) {
 	start, end := q.StartDay, q.EndDay
 	dayExpr := s.analyticsDayExpr()
-	rows, err := s.db.QueryContext(ctx, s.rebind(`
+	rows, err := qr.QueryContext(ctx, s.rebind(`
 		SELECT `+dayExpr+` AS day, `+analyticsAggColumns+`
 		FROM usage_records u`+where+`
 		GROUP BY 1
@@ -183,9 +185,9 @@ func (s *Store) analyticsDaily(ctx context.Context, q domain.ModelAnalyticsQuery
 	return out, nil
 }
 
-func (s *Store) analyticsTopModels(ctx context.Context, q domain.ModelAnalyticsQuery, where string, args []any) ([]domain.ModelTelemetryTopModel, error) {
+func (s *Store) analyticsTopModels(ctx context.Context, qr sqlQueryer, q domain.ModelAnalyticsQuery, where string, args []any) ([]domain.ModelTelemetryTopModel, error) {
 	limit := analyticsLimit(q.TopLimit)
-	rows, err := s.db.QueryContext(ctx, s.rebind(`
+	rows, err := qr.QueryContext(ctx, s.rebind(`
 		SELECT u.model_id, `+analyticsAggColumns+`
 		FROM usage_records u`+where+`
 		GROUP BY u.model_id
@@ -217,9 +219,9 @@ func (s *Store) analyticsTopModels(ctx context.Context, q domain.ModelAnalyticsQ
 	return out, rows.Err()
 }
 
-func (s *Store) analyticsTopUsers(ctx context.Context, q domain.ModelAnalyticsQuery, where string, args []any) ([]domain.ModelTelemetryTopUser, error) {
+func (s *Store) analyticsTopUsers(ctx context.Context, qr sqlQueryer, q domain.ModelAnalyticsQuery, where string, args []any) ([]domain.ModelTelemetryTopUser, error) {
 	limit := analyticsLimit(q.TopLimit)
-	rows, err := s.db.QueryContext(ctx, s.rebind(`
+	rows, err := qr.QueryContext(ctx, s.rebind(`
 		SELECT u.user_id, COALESCE(usr.email, ''), COUNT(*),
 		       COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.cached_input_tokens), 0),
 		       COALESCE(SUM(u.cache_write_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
@@ -254,46 +256,6 @@ func (s *Store) analyticsTopUsers(ctx context.Context, q domain.ModelAnalyticsQu
 		})
 	}
 	return out, rows.Err()
-}
-
-// ModelTelemetry aggregates admin technical telemetry from grouped SQL rows; no raw usage records are loaded.
-func (s *Store) ModelTelemetry(ctx context.Context, q domain.ModelAnalyticsQuery) (domain.ModelTelemetry, error) {
-	q = normalizeAnalyticsQuery(q)
-	where, args := s.analyticsWhere(q)
-	var total analyticsAgg
-	if err := scanAnalyticsAgg(s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT `+analyticsAggColumns+`
-		FROM usage_records u`+where), args...), &total); err != nil {
-		return domain.ModelTelemetry{}, err
-	}
-	daily, err := s.analyticsDaily(ctx, q, where, args)
-	if err != nil {
-		return domain.ModelTelemetry{}, err
-	}
-	topModels, err := s.analyticsTopModels(ctx, q, where, args)
-	if err != nil {
-		return domain.ModelTelemetry{}, err
-	}
-	topUsers, err := s.analyticsTopUsers(ctx, q, where, args)
-	if err != nil {
-		return domain.ModelTelemetry{}, err
-	}
-	return domain.ModelTelemetry{
-		TotalRequests:    total.requests,
-		SuccessRateBPS:   analyticsRatioBPS(total.success, total.requests),
-		TotalTokens:      total.tokens(),
-		CacheReadTokens:  total.cacheRead,
-		CacheWriteTokens: total.cacheWrite,
-		CacheHitBPS:      analyticsBPSTotal(total.cacheRead, total.inputTokens, total.cacheRead, total.cacheWrite),
-		AvgRPM:           analyticsRate(total.requests, 60, q.WindowSeconds),
-		AvgTPM:           analyticsRate(total.tokens(), 60, q.WindowSeconds),
-		AvgLatencyMs:     analyticsAvg(total.durationMs, total.requests),
-		AvgTTFTMs:        analyticsAvg(total.ttftMs, total.ttftSamples),
-		AvgTPS:           analyticsRate(total.tokens(), 1000, total.durationMs),
-		Daily:            daily,
-		TopModels:        topModels,
-		TopUsers:         topUsers,
-	}, nil
 }
 
 // PortalModelAnalytics returns owner-scoped per-model shares and signed cache savings

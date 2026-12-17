@@ -230,6 +230,7 @@ func (s *Server) handlePortalCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{"key": rec, "secret": secret})
 }
 

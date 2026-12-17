@@ -18,6 +18,13 @@ func TestM6KeyStatusPortalPauseEditResumeAuthAndRevoked(t *testing.T) {
 	if got := m6APIDataUsageStatus(t, srv, rawKey); got != http.StatusOK {
 		t.Fatalf("active key data-plane auth status=%d, want 200", got)
 	}
+	minted := m6APICall(t, srv, http.MethodPost, "/api/v1/portal/keys", `{"name":"m6-minted","allowed_models":["*"]}`, ownerTok, ownerCSRF, http.StatusCreated)
+	if got := minted.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("portal key creation Cache-Control = %q, want no-store", got)
+	}
+	if !strings.Contains(minted.Body.String(), `"secret":"sk-rm-`) {
+		t.Fatalf("portal key creation response missing secret: %s", minted.Body.String())
+	}
 
 	// CSRF is mandatory on the mutation.
 	m6APICall(t, srv, http.MethodPut, "/api/v1/portal/keys/"+key.ID+"/status", `{"status":"disabled"}`, ownerTok, "", http.StatusForbidden)

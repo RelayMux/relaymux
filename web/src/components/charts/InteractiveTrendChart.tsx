@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { formatCompactNumber, TONE_BG, type TrendMode, type TrendSeries } from "./chart-tones";
@@ -10,6 +17,7 @@ export type { TrendMode, TrendSeries } from "./chart-tones";
 export interface InteractiveTrendChartProps {
   series: TrendSeries[];
   labels: string[];
+  tooltipLabels?: string[];
   formatValue?: (v: number) => string;
   defaultMode?: TrendMode;
   allowModeSwitch?: boolean;
@@ -17,16 +25,21 @@ export interface InteractiveTrendChartProps {
   emptyMessage?: string;
   modeLabels?: { line: string; bar: string; stacked: string };
   className?: string;
+  onSelectIndex?: (index: number) => void;
+  onActiveIndexChange?: (index: number | null) => void;
+  selectLabel?: string;
+  selectButtonTestId?: string;
 }
 
-function safeValue(item: TrendSeries, idx: number): number {
-  const raw = item.values[idx] ?? 0;
-  return Number.isFinite(raw) ? raw : 0;
+function safeValue(item: TrendSeries, idx: number): number | null {
+  const raw = item.values[idx];
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
 }
 
 export function InteractiveTrendChart({
   series,
   labels,
+  tooltipLabels,
   formatValue,
   defaultMode = "line",
   allowModeSwitch = true,
@@ -34,6 +47,10 @@ export function InteractiveTrendChart({
   emptyMessage,
   modeLabels,
   className,
+  onSelectIndex,
+  onActiveIndexChange,
+  selectLabel,
+  selectButtonTestId,
 }: InteractiveTrendChartProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<TrendMode>(defaultMode);
@@ -41,6 +58,11 @@ export function InteractiveTrendChart({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [width, setWidth] = useState(360);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const count = labels.length;
+  const hasData = count > 0 && series.length > 0;
+  const currentIndex =
+    hoverIndex !== null && hoverIndex >= 0 && hoverIndex < count ? hoverIndex : null;
 
   useEffect(() => {
     const element = containerRef.current;
@@ -59,8 +81,10 @@ export function InteractiveTrendChart({
     return () => observer.disconnect();
   }, []);
 
-  const count = labels.length;
-  const hasData = count > 0 && series.length > 0;
+  useEffect(() => {
+    onActiveIndexChange?.(currentIndex);
+  }, [currentIndex, onActiveIndexChange]);
+
   const visibleSeries = series.filter((item) => !hiddenKeys[item.key]);
   const formatter = formatValue ?? formatCompactNumber;
   const domain = computeTrendDomain(mode, visibleSeries, count);
@@ -114,7 +138,6 @@ export function InteractiveTrendChart({
           ? paddingLeft + plotWidth
           : xFor(idx);
 
-  const currentIndex = hoverIndex !== null && hoverIndex >= 0 && hoverIndex < count ? hoverIndex : null;
   const tooltipBound = Math.min(220, Math.max(120, width - 16));
   const tooltipLeft =
     currentIndex !== null
@@ -140,6 +163,7 @@ export function InteractiveTrendChart({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
     const navKeys = ["ArrowRight", "ArrowLeft", "Home", "End"];
     if (navKeys.includes(event.key)) {
       event.preventDefault();
@@ -152,7 +176,24 @@ export function InteractiveTrendChart({
       });
     } else if (event.key === "Escape") {
       setHoverIndex(null);
+    } else if (
+      (event.key === "Enter" || event.key === " " || event.key === "Spacebar") &&
+      onSelectIndex &&
+      currentIndex !== null
+    ) {
+      event.preventDefault();
+      onSelectIndex(currentIndex);
     }
+  }
+
+  function handleFocus(event: FocusEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return;
+    setHoverIndex((prev) => prev ?? count - 1);
+  }
+
+  function handleBlur(event: FocusEvent<HTMLDivElement>) {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setHoverIndex(null);
   }
 
   function renderTooltip(idx: number) {
@@ -162,25 +203,30 @@ export function InteractiveTrendChart({
         className="pointer-events-none absolute z-10 rounded-panel border border-hairline bg-panel px-3 py-2 text-[12px] shadow-panel tabular-mono"
         style={{ left: tooltipLeft, top: 6, width: "max-content", maxWidth: tooltipBound }}
       >
-        <div className="mb-1 truncate font-medium text-secondary">{labels[idx]}</div>
+        <div className="mb-1 whitespace-normal break-words font-medium text-secondary">
+          {tooltipLabels?.[idx] ?? labels[idx]}
+        </div>
         {visibleSeries.length === 0 ? (
           <div className="text-tertiary">--</div>
         ) : (
           <div className="space-y-0.5">
-            {visibleSeries.map((item) => (
-              <div key={item.key} className="flex items-center justify-between gap-3">
-                <span className="inline-flex min-w-0 items-center gap-1.5 text-secondary">
-                  <span
-                    aria-hidden="true"
-                    className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_BG[item.tone ?? "accent"])}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                <span className="shrink-0 font-medium text-primary">
-                  {formatter(safeValue(item, idx))}
-                </span>
-              </div>
-            ))}
+            {visibleSeries.map((item) => {
+              const value = safeValue(item, idx);
+              return (
+                <div key={item.key} className="flex items-center justify-between gap-3">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-secondary">
+                    <span
+                      aria-hidden="true"
+                      className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_BG[item.tone ?? "accent"])}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className="shrink-0 font-medium text-primary">
+                    {value === null ? "--" : formatter(value)}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -255,8 +301,11 @@ export function InteractiveTrendChart({
         role="group"
         aria-label={t("charts.trendAria")}
         onKeyDown={handleKeyDown}
-        onFocus={() => setHoverIndex((prev) => prev ?? count - 1)}
-        onBlur={() => setHoverIndex(null)}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") setHoverIndex(null);
+        }}
         className="relative mt-3 w-full rounded-control outline-none focus-visible:outline-1 focus-visible:outline-accent"
       >
         <svg
@@ -268,9 +317,6 @@ export function InteractiveTrendChart({
           className="block w-full select-none"
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
-          onPointerLeave={(event) => {
-            if (event.pointerType !== "touch") setHoverIndex(null);
-          }}
         >
           {ticks.map((tick) => {
             const y = yFor(tick.value);
@@ -333,6 +379,18 @@ export function InteractiveTrendChart({
           ) : null}
         </svg>
         {currentIndex !== null ? renderTooltip(currentIndex) : null}
+        {currentIndex !== null && onSelectIndex && selectLabel ? (
+          <div className="mt-2 flex justify-end">
+            <button
+              type="button"
+              data-testid={selectButtonTestId}
+              onClick={() => onSelectIndex(currentIndex)}
+              className="inline-flex h-8 items-center justify-center rounded-control border border-hairline bg-elevated px-2.5 text-[12px] font-medium text-primary transition-colors hover:border-strong cursor-pointer"
+            >
+              {selectLabel}
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

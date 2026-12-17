@@ -446,6 +446,7 @@ func TestM6WhiteLabelFirewallPublicAndPortalEndpoints(t *testing.T) {
 		{"portal key status disable", userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/keys/" + portalKey.ID + "/status", map[string]any{"status": "disabled"}, 200},
 		{"portal key status enable", userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/keys/" + portalKey.ID + "/status", map[string]any{"status": "active"}, 200},
 		{"portal usage", userTok, "", "GET", "/api/v1/portal/usage?days=30", nil, 200},
+		{"portal usage trend", userTok, "", "GET", "/api/v1/portal/usage/trend?days=1", nil, 200},
 		{"portal tasks", userTok, "", "GET", "/api/v1/portal/tasks", nil, 200},
 		{"portal tasks task_id", userTok, "", "GET", "/api/v1/portal/tasks?task_id=" + wlTaskID + "&status=completed", nil, 200},
 		{"portal tasks date", userTok, "", "GET", "/api/v1/portal/tasks?from=2000-01-01&to=2099-12-31", nil, 200},
@@ -480,6 +481,12 @@ func TestM6WhiteLabelFirewallPublicAndPortalEndpoints(t *testing.T) {
 			wlM6AssertPublicMetrics(t, raw, decoded, modelID)
 		case "portal analytics models":
 			wlM6AssertPortalAnalytics(t, raw, decoded, modelID)
+		case "portal usage trend":
+			var tr domain.UsageTrend
+			if err := json.Unmarshal([]byte(raw), &tr); err != nil || tr.Bucket != domain.UsageTrendBucketHour ||
+				tr.Summary.Requests != 1 || len(tr.Buckets) < 24 || len(tr.Buckets) > 25 || tr.From == "" || tr.Until == "" {
+				t.Fatalf("%s trend payload mismatch: %s err=%v", ep.name, raw, err)
+			}
 		case "public console config":
 			for _, needle := range []string{wlFAQQuestion, wlFAQAnswer, wlGatewayName, wlGatewayURL} {
 				if !strings.Contains(raw, needle) {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -10,9 +11,15 @@ import (
 const defaultAnalyticsDays = 7
 
 func parseModelAnalyticsQuery(r *http.Request, userID string) (domain.ModelAnalyticsQuery, string) {
+	raw := r.URL.Query()
 	days, since, until, fromRaw, toRaw, errMsg := parseUsageDateRange(r, defaultAnalyticsDays)
 	if errMsg != "" {
 		return domain.ModelAnalyticsQuery{}, errMsg
+	}
+	untilRaw := strings.TrimSpace(raw.Get("until"))
+	bucket := strings.ToLower(strings.TrimSpace(raw.Get("bucket")))
+	if bucket != "" && bucket != domain.UsageTrendBucketHour && bucket != domain.UsageTrendBucketDay {
+		return domain.ModelAnalyticsQuery{}, "bucket must be hour or day"
 	}
 	now := time.Now().UTC()
 	today := now.Truncate(24 * time.Hour)
@@ -20,8 +27,22 @@ func parseModelAnalyticsQuery(r *http.Request, userID string) (domain.ModelAnaly
 		UserID:   userID,
 		Days:     days,
 		TopLimit: domain.ModelAnalyticsTopLimit,
+		Bucket:   bucket,
 	}
-	if fromRaw == "" && toRaw == "" {
+	hasBounds := fromRaw != "" || toRaw != "" || untilRaw != ""
+	if !hasBounds {
+		if bucket != "" && !raw.Has("days") {
+			// Opt-in trend default: rolling 24h window ending now.
+			q.Since = now.Add(-24 * time.Hour)
+			q.Until = now
+			q.StartDay = q.Since.UTC().Truncate(24 * time.Hour)
+			q.EndDay = q.Until.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour)
+			if q.EndDay.Before(q.StartDay) {
+				q.EndDay = q.StartDay
+			}
+			q.WindowSeconds = 86400
+			return q, ""
+		}
 		start := today.AddDate(0, 0, -(days - 1))
 		q.Since = start
 		q.Until = today.AddDate(0, 0, 1)
@@ -29,6 +50,9 @@ func parseModelAnalyticsQuery(r *http.Request, userID string) (domain.ModelAnaly
 		q.EndDay = today
 		q.WindowSeconds = int64(days) * 86400
 		return q, ""
+	}
+	if bucket != "" && until.IsZero() {
+		until = now
 	}
 	q.Since = since
 	q.Until = until
@@ -38,8 +62,8 @@ func parseModelAnalyticsQuery(r *http.Request, userID string) (domain.ModelAnaly
 		q.EndDay = today
 	}
 	if fromRaw == "" {
-		// to-only: make the missing lower bound `days` UTC days ending on `to`,
-		// keeping date-only inclusive and RFC3339 upper-bound semantics intact.
+		// to/until-only: make the missing lower bound `days` UTC days ending on
+		// the upper bound date, keeping date-only and upper-bound semantics intact.
 		start := q.EndDay.AddDate(0, 0, -(days - 1))
 		q.StartDay = start
 		q.Since = start

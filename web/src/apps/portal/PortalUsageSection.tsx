@@ -1,43 +1,60 @@
-import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { UsageTrendCharts } from "@/components/charts/UsageTrendCharts";
 import {
   Button,
   DataTable,
-  Input,
   MetricStrip,
   Pagination,
   Panel,
   SkeletonBar,
-  StatusDot,
-  type ColumnDef,
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { usePortalUsageText } from "@/i18n/portal-usage";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import {
+  rollingUsageWindow,
+  usageWindowQuery,
+  type UsageBucket,
+  type UsageTrend,
+  type UsageWindow,
+} from "@/lib/usage-trend";
+import { buildPortalUsageColumns } from "./PortalUsageColumns";
 import { PortalUsageDrawer } from "./PortalUsageDrawer";
-import { fundingLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
+import { PortalUsageFilters } from "./PortalUsageFilters";
+import {
+  buildPortalUsageLogsParams,
+  csvTimestampSuffix,
+  dateOnlyBucket,
+  dateOnlyWindowBounds,
+  exportPortalUsageCsv,
+  formatUtcRange,
+  isDefaultPortalUsageWindow,
+  usageWindowPresetDays,
+  type PortalUsageBucketRange,
+} from "./PortalUsageUtils";
+import { TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalApiKey, PortalUsageResponse, PortalUsageRow } from "./types";
 
-const CSV_COLUMNS = [
-  "request_id",
-  "created_at",
-  "model_id",
-  "protocol",
-  "endpoint",
-  "is_stream",
-  "input_tokens",
-  "output_tokens",
-  "cached_input_tokens",
-  "charge_micro",
-  "funding_source",
-  "wallet_debit_micro",
-  "allowance_micro",
-  "debt_micro",
-  "ttft_ms",
-  "duration_ms",
-  "status_code",
-  "error_code",
-];
+function defaultWindow(): UsageWindow {
+  return rollingUsageWindow(1, "hour");
+}
+
+function trendQueryKey(
+  usageWindow: UsageWindow,
+  modelFilter: string,
+  apiKeyId: string,
+  status: string,
+): string {
+  return [
+    usageWindow.from,
+    usageWindow.until,
+    usageWindow.bucket,
+    modelFilter,
+    apiKeyId,
+    status,
+  ].join("|");
+}
 
 export function PortalUsageSection({
   currency,
@@ -47,88 +64,202 @@ export function PortalUsageSection({
   keys: PortalApiKey[];
 }) {
   const { t } = useI18n();
+  const tu = usePortalUsageText();
   const tx = useSurfaceText();
-  const [days, setDays] = useState(30);
+  const [usageWindow, setUsageWindow] = useState<UsageWindow>(defaultWindow);
+  const [windowDirty, setWindowDirty] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [model, setModel] = useState("");
   const [apiKeyId, setApiKeyId] = useState("");
   const [status, setStatus] = useState("all");
+  const [selectedBucket, setSelectedBucket] = useState<PortalUsageBucketRange | null>(null);
   const [limit, setLimit] = useState(50);
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<PortalUsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
+  const [trend, setTrend] = useState<UsageTrend | null>(null);
+  const [trendLoading, setTrendLoading] = useState(true);
+  const [trendError, setTrendError] = useState("");
+  const [trendLoadedKey, setTrendLoadedKey] = useState("");
   const [selected, setSelected] = useState<PortalUsageRow | null>(null);
-  const requestSeq = useRef(0);
+  const logsSeq = useRef(0);
+  const trendSeq = useRef(0);
+
+  const modelFilter = model.trim();
+  const windowError =
+    dateFrom && dateTo && dateFrom > dateTo ? t("portal.usageInvalidDateRange") : "";
+  const activeTrendKey = trendQueryKey(usageWindow, modelFilter, apiKeyId, status);
+  const trendCurrent =
+    !trendLoading &&
+    !windowError &&
+    !trendError &&
+    trend !== null &&
+    trendLoadedKey === activeTrendKey;
+  const trendPending =
+    trendLoading ||
+    (trend !== null && !trendCurrent && !trendError && !windowError);
+  const displayError = windowError || errorMsg || trendError;
   const hasActiveFilters =
-    days !== 30 ||
+    windowDirty ||
     dateFrom !== "" ||
     dateTo !== "" ||
-    model.trim() !== "" ||
+    modelFilter !== "" ||
     apiKeyId !== "" ||
-    status !== "all";
+    status !== "all" ||
+    selectedBucket !== null;
 
-  const load = useCallback(async () => {
-    if (dateFrom && dateTo && dateFrom > dateTo) {
-      requestSeq.current += 1;
+  const loadLogs = useCallback(async () => {
+    if (windowError) {
+      logsSeq.current += 1;
       setLoading(false);
-      setErrorMsg(t("portal.usageInvalidDateRange"));
+      setErrorMsg("");
       return;
     }
-    const seq = ++requestSeq.current;
+    const seq = ++logsSeq.current;
     setLoading(true);
     setErrorMsg("");
     try {
-      const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-      if (dateFrom || dateTo) {
-        if (dateFrom) params.set("from", dateFrom);
-        if (dateTo) params.set("to", dateTo);
-      } else {
-        params.set("days", String(days));
-      }
-      if (model.trim()) params.set("model", model.trim());
-      if (apiKeyId) params.set("api_key_id", apiKeyId);
-      if (status !== "all") params.set("status", status);
-      const res = await apiRequest<PortalUsageResponse>(`/api/v1/portal/usage?${params.toString()}`);
-      if (seq !== requestSeq.current) return;
+      const params = buildPortalUsageLogsParams({
+        window: usageWindow,
+        bucketRange: selectedBucket,
+        dateFrom,
+        dateTo,
+        model: modelFilter,
+        apiKeyId,
+        status,
+        limit,
+        offset,
+      });
+      const res = await apiRequest<PortalUsageResponse>(
+        `/api/v1/portal/usage?${params.toString()}`,
+      );
+      if (seq !== logsSeq.current) return;
       setData(res);
     } catch (err) {
-      if (seq !== requestSeq.current) return;
+      if (seq !== logsSeq.current) return;
       setErrorMsg(err instanceof ApiError ? err.message : t("portal.loadingFailed"));
     } finally {
-      if (seq === requestSeq.current) setLoading(false);
+      if (seq === logsSeq.current) setLoading(false);
     }
-  }, [apiKeyId, dateFrom, dateTo, days, limit, model, offset, status, t]);
+  }, [
+    apiKeyId,
+    dateFrom,
+    dateTo,
+    limit,
+    modelFilter,
+    offset,
+    selectedBucket,
+    status,
+    t,
+    usageWindow,
+    windowError,
+  ]);
+
+  const loadTrend = useCallback(async () => {
+    if (windowError) {
+      trendSeq.current += 1;
+      setTrendLoading(false);
+      setTrendError("");
+      return;
+    }
+    const seq = ++trendSeq.current;
+    setTrendLoading(true);
+    setTrendError("");
+    const requestKey = trendQueryKey(usageWindow, modelFilter, apiKeyId, status);
+    try {
+      const params = usageWindowQuery(usageWindow);
+      if (modelFilter) params.set("model", modelFilter);
+      if (apiKeyId) params.set("api_key_id", apiKeyId);
+      if (status !== "all") params.set("status", status);
+      const res = await apiRequest<UsageTrend>(
+        `/api/v1/portal/usage/trend?${params.toString()}`,
+      );
+      if (seq !== trendSeq.current) return;
+      setTrend(res);
+      setTrendLoadedKey(requestKey);
+    } catch (err) {
+      if (seq !== trendSeq.current) return;
+      setTrendError(
+        err instanceof ApiError ? err.message : tu("portalUsage.trendLoadFailed"),
+      );
+      setTrendLoadedKey("");
+    } finally {
+      if (seq === trendSeq.current) setTrendLoading(false);
+    }
+  }, [apiKeyId, modelFilter, status, tu, usageWindow, windowError]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadLogs();
+  }, [loadLogs]);
+
+  useEffect(() => {
+    void loadTrend();
+  }, [loadTrend]);
+
+  function applyWindow(next: UsageWindow) {
+    const keepDates =
+      (dateFrom !== "" || dateTo !== "") &&
+      next.from === usageWindow.from &&
+      next.until === usageWindow.until &&
+      next.bucket !== usageWindow.bucket;
+    if (!keepDates) {
+      setDateFrom("");
+      setDateTo("");
+    }
+    setUsageWindow(next);
+    setSelectedBucket(null);
+    setOffset(0);
+    setWindowDirty(keepDates || !isDefaultPortalUsageWindow(next));
+  }
+
+  function applyDateOnly(nextFrom: string, nextTo: string) {
+    setDateFrom(nextFrom);
+    setDateTo(nextTo);
+    setSelectedBucket(null);
+    setOffset(0);
+    if (!nextFrom && !nextTo) {
+      setUsageWindow(defaultWindow());
+      setWindowDirty(false);
+      return;
+    }
+    setWindowDirty(true);
+    if (nextFrom && nextTo && nextFrom > nextTo) return;
+    const bounds = dateOnlyWindowBounds(nextFrom, nextTo);
+    if (!bounds) return;
+    setUsageWindow({ ...bounds, bucket: dateOnlyBucket(bounds) });
+  }
 
   function applyFilter<T>(setter: (value: T) => void, value: T) {
     setter(value);
     setOffset(0);
   }
 
-  function applyDays(d: number) {
-    setDateFrom("");
-    setDateTo("");
-    applyFilter(setDays, d);
+  function handleSelectBucket(bucket: UsageBucket) {
+    if (!trendCurrent || !trend) return;
+    const loadedBucket = trend.buckets.find(
+      (item) => item.start === bucket.start && item.end === bucket.end,
+    );
+    if (!loadedBucket) return;
+    setSelectedBucket({ start: loadedBucket.start, end: loadedBucket.end });
+    setOffset(0);
   }
 
-  function clearDates() {
-    setDateFrom("");
-    setDateTo("");
+  function clearBucket() {
+    setSelectedBucket(null);
     setOffset(0);
   }
 
   function resetFilters() {
-    setDays(30);
+    setUsageWindow(defaultWindow());
+    setWindowDirty(false);
     setDateFrom("");
     setDateTo("");
     setModel("");
     setApiKeyId("");
     setStatus("all");
+    setSelectedBucket(null);
     setOffset(0);
     setSelected(null);
   }
@@ -139,202 +270,141 @@ export function PortalUsageSection({
     setSelected(null);
   }
 
-  function exportCsv() {
-    const rows = data?.data ?? [];
-    const escapeCell = (value: unknown) => {
-      const text = String(value ?? "");
-      return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-    };
-    const lines = [
-      CSV_COLUMNS.join(","),
-      ...rows.map((row) =>
-        CSV_COLUMNS.map((col) => escapeCell(row[col as keyof PortalUsageRow])).join(","),
-      ),
-    ];
-    const blobUrl = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = blobUrl;
-    anchor.download =
-      dateFrom || dateTo
-        ? `portal-usage-${dateFrom || "start"}-to-${dateTo || "today"}.csv`
-        : `portal-usage-${days}d.csv`;
-    anchor.click();
-    URL.revokeObjectURL(blobUrl);
+  function refreshAll() {
+    const presetDays = usageWindowPresetDays(usageWindow);
+    const canRecalcRolling =
+      presetDays !== null &&
+      dateFrom === "" &&
+      dateTo === "" &&
+      selectedBucket === null;
+    if (canRecalcRolling) {
+      const next = rollingUsageWindow(presetDays, usageWindow.bucket);
+      if (next.from !== usageWindow.from || next.until !== usageWindow.until) {
+        setUsageWindow(next);
+        setWindowDirty(!isDefaultPortalUsageWindow(next));
+        setOffset(0);
+        return;
+      }
+    }
+    void loadLogs();
+    void loadTrend();
   }
 
+  function exportCsv() {
+    const filename = selectedBucket
+      ? `portal-usage-${csvTimestampSuffix(selectedBucket.start)}-to-${csvTimestampSuffix(selectedBucket.end)}.csv`
+      : dateFrom || dateTo
+        ? `portal-usage-${dateFrom || "start"}-to-${dateTo || "today"}.csv`
+        : `portal-usage-${usageWindow.from.slice(0, 10)}-to-${usageWindow.until.slice(0, 10)}-${usageWindow.bucket}.csv`;
+    exportPortalUsageCsv(data?.data ?? [], filename);
+  }
+
+  const columns = buildPortalUsageColumns({ t, tu, tx, currency });
   const summary = data?.summary;
-  const columns: ColumnDef<PortalUsageRow>[] = [
-    {
-      key: "time",
-      header: t("portal.usageTime"),
-      sortable: true,
-      sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
-      cell: (r) => (
-        <span className="whitespace-nowrap text-secondary">
-          {r.created_at ? new Date(r.created_at).toLocaleString() : "--"}
-        </span>
-      ),
-    },
-    {
-      key: "model",
-      header: t("portal.usageModel"),
-      sortable: true,
-      sortValue: (r) => r.model_id,
-      cell: (r) => (
-        <div className="flex flex-col items-start gap-0.5">
-          <span className="font-medium text-primary tabular-mono">{r.model_id}</span>
-          <span className="text-[12px] text-tertiary">
-            {fundingLabel(r.funding_source || "wallet", tx)}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "protocol",
-      header: t("portal.usageProtocol"),
-      sortable: true,
-      sortValue: (r) => r.protocol || "",
-      cell: (r) => <span className="text-[12px] text-secondary tabular-mono">{r.protocol || "--"}</span>,
-    },
-    {
-      key: "tokens",
-      header: t("portal.usageTokens"),
-      sortable: true,
-      sortValue: (r) => (r.input_tokens ?? 0) + (r.output_tokens ?? 0),
-      mono: true,
-      align: "right",
-      cell: (r) => `${r.input_tokens.toLocaleString()} / ${r.output_tokens.toLocaleString()}`,
-    },
-    {
-      key: "cached",
-      header: t("portal.usageCached"),
-      sortable: true,
-      sortValue: (r) => r.cached_input_tokens ?? 0,
-      mono: true,
-      align: "right",
-      cell: (r) => (r.cached_input_tokens ?? 0).toLocaleString(),
-    },
-    {
-      key: "latency",
-      header: t("portal.usageLatency"),
-      sortable: true,
-      sortValue: (r) => r.duration_ms ?? 0,
-      mono: true,
-      align: "right",
-      cell: (r) => `${r.ttft_ms ?? 0}ms / ${r.duration_ms ?? 0}ms`,
-    },
-    {
-      key: "charge",
-      header: t("portal.usageCharge"),
-      sortable: true,
-      sortValue: (r) => r.charge_micro,
-      mono: true,
-      align: "right",
-      cell: (r) => formatMicroAmount(r.charge_micro, currency, 4),
-    },
-    {
-      key: "status",
-      header: t("portal.usageStatusCode"),
-      sortable: true,
-      sortValue: (r) => r.status_code,
-      align: "right",
-      cell: (r) => {
-        const failed = Boolean(r.error_code) || r.status_code >= 400;
-        return (
-          <span className="inline-flex items-center gap-1.5">
-            <StatusDot tone={failed ? "danger" : "healthy"} />
-            <span className={`tabular-mono ${failed ? "text-danger" : "text-healthy"}`}>
-              {r.status_code}
-            </span>
-            {r.error_code ? (
-              <span className="text-[12px] text-danger">{r.error_code}</span>
-            ) : null}
-          </span>
-        );
-      },
-    },
-  ];
 
   return (
-    <div data-testid="portal-usage-section" className="space-y-6">
+    <div
+      data-testid="portal-usage-section"
+      aria-busy={loading || trendLoading}
+      className="space-y-6"
+    >
       <header className="min-w-0">
-        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.usageLedger")}</h1>
+        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">
+          {t("portal.usageLedger")}
+        </h1>
       </header>
 
-      {errorMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
-          {errorMsg}
+      {displayError ? (
+        <div
+          role="alert"
+          className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger"
+        >
+          {displayError}
         </div>
       ) : null}
 
       <MetricStrip
         items={[
           { label: t("portal.usageRequests"), value: (summary?.requests ?? 0).toLocaleString() },
-          { label: t("portal.usageErrorsMetric"), value: (summary?.errors ?? 0).toLocaleString(), tone: (summary?.errors ?? 0) > 0 ? "warning" : "default" },
-          { label: t("portal.usageTokens"), value: `${(summary?.input_tokens ?? 0).toLocaleString()} / ${(summary?.output_tokens ?? 0).toLocaleString()}` },
-          { label: t("portal.usageCharge"), value: formatMicroAmount(summary?.charge_micro ?? 0, currency), tone: "accent" },
+          {
+            label: t("portal.usageErrorsMetric"),
+            value: (summary?.errors ?? 0).toLocaleString(),
+            tone: (summary?.errors ?? 0) > 0 ? "warning" : "default",
+          },
+          {
+            label: t("portal.usageTokens"),
+            value: `${(summary?.input_tokens ?? 0).toLocaleString()} / ${(summary?.output_tokens ?? 0).toLocaleString()}`,
+          },
+          {
+            label: t("portal.usageCharge"),
+            value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
+            tone: "accent",
+          },
         ]}
       />
 
-      <Panel className="p-5">
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          <div className="col-span-2 flex flex-col gap-1.5 md:col-span-1">
-            <span className="text-[12px] font-medium text-secondary">{t("portal.usageDays")}</span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[7, 30, 90].map((d) => (
-                <Button key={d} variant={!dateFrom && !dateTo && days === d ? "primary" : "secondary"} onClick={() => applyDays(d)}>
-                  {d}d
-                </Button>
-              ))}
-              {dateFrom || dateTo ? (
-                <Button variant="ghost" onClick={clearDates}>
-                  {t("portal.usageDateClear")}
-                </Button>
-              ) : null}
+      <PortalUsageFilters
+        usageWindow={usageWindow}
+        onWindowChange={applyWindow}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onDateOnlyChange={applyDateOnly}
+        model={model}
+        onModelChange={(value) => applyFilter(setModel, value)}
+        status={status}
+        onStatusChange={(value) => applyFilter(setStatus, value)}
+        apiKeyId={apiKeyId}
+        onApiKeyChange={(value) => applyFilter(setApiKeyId, value)}
+        keys={keys}
+        loading={loading || trendLoading}
+        onRefresh={refreshAll}
+        onExport={exportCsv}
+      />
+
+      {trendPending ? (
+        <Panel className="space-y-3 p-5">
+          <SkeletonBar className="h-5 w-40" />
+          <SkeletonBar className="h-56 w-full" />
+        </Panel>
+      ) : trendCurrent && trend ? (
+        <Panel className="space-y-4 p-5">
+          <div>
+            <h2 className="text-[16px] font-semibold text-primary">{tu("portalUsage.trendTitle")}</h2>
+            <p className="mt-1 text-[14px] leading-5 text-secondary">
+              {tu("portalUsage.trendSubtitle")}
+            </p>
+          </div>
+          <UsageTrendCharts
+            trend={trend}
+            onSelectBucket={trendCurrent ? handleSelectBucket : undefined}
+            currency={currency}
+          />
+        </Panel>
+      ) : null}
+
+      {selectedBucket ? (
+        <div
+          data-testid="portal-usage-bucket-range"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-hairline bg-panel px-3.5 py-2.5 shadow-panel"
+        >
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-accent">
+              {tu("portalUsage.bucketActive")}
+            </div>
+            <div className="mt-0.5 text-[12px] text-secondary tabular-mono">
+              {formatUtcRange(selectedBucket.start, selectedBucket.end)}
             </div>
           </div>
-          <div className="col-span-2 flex min-w-0 flex-col gap-1.5 md:col-span-1">
-            <label htmlFor="portal-usage-status" className="text-[12px] font-medium text-secondary">{t("portal.usageStatus")}</label>
-            <select
-              id="portal-usage-status"
-              value={status}
-              onChange={(e) => applyFilter(setStatus, e.target.value)}
-              className="h-9 w-full min-w-0 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              <option value="all">{t("portal.usageAll")}</option>
-              <option value="ok">{t("portal.usageOk")}</option>
-              <option value="error">{t("portal.usageErrors")}</option>
-            </select>
-          </div>
-          <div className="col-span-2 flex min-w-0 flex-col gap-1.5 md:col-span-1">
-            <label htmlFor="portal-usage-key" className="text-[12px] font-medium text-secondary">{t("portal.usageApiKey")}</label>
-            <select
-              id="portal-usage-key"
-              value={apiKeyId}
-              onChange={(e) => applyFilter(setApiKeyId, e.target.value)}
-              className="h-9 w-full min-w-0 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              <option value="">{t("common.all")}</option>
-              {keys.map((key) => (
-                <option key={key.id} value={key.id}>{key.name} ({key.key_prefix})</option>
-              ))}
-            </select>
-          </div>
-          <Input id="portal-usage-model" label={t("portal.usageModel")} value={model} onChange={(e) => applyFilter(setModel, e.target.value)} placeholder={t("portal.usageModelPlaceholder")} className="tabular-mono" containerClassName="col-span-2 min-w-0 md:col-span-1" />
-          <Input id="portal-usage-date-from" type="date" label={t("portal.usageDateFrom")} data-testid="portal-usage-date-from" value={dateFrom} onChange={(e) => applyFilter(setDateFrom, e.target.value)} className="tabular-mono" containerClassName="col-span-2 min-w-0 md:col-span-1" />
-          <Input id="portal-usage-date-to" type="date" label={t("portal.usageDateTo")} data-testid="portal-usage-date-to" value={dateTo} onChange={(e) => applyFilter(setDateTo, e.target.value)} className="tabular-mono" containerClassName="col-span-2 min-w-0 md:col-span-1" />
-          <div className="col-span-2 flex flex-wrap items-end gap-2 md:col-span-2">
-            <Button variant="secondary" onClick={() => void load()}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>{t("portal.refresh")}</span>
-            </Button>
-            <Button variant="secondary" onClick={exportCsv} data-testid="portal-usage-export">
-              <Download className="h-3.5 w-3.5" />
-              <span>{t("portal.usageExportCsv")}</span>
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="portal-usage-bucket-clear"
+            onClick={clearBucket}
+          >
+            {tu("portalUsage.bucketClear")}
+          </Button>
         </div>
-      </Panel>
+      ) : null}
 
       <Panel className="p-5">
         {loading && !data ? (

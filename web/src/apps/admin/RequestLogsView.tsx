@@ -1,30 +1,34 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Badge,
   Button,
   DataTable,
-  Input,
   MetricStrip,
-  Pagination,
   Panel,
   PanelHeader,
+  Pagination,
   SkeletonBar,
-  type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { formatUsageDuration } from "@/lib/usage-trend";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { useStableAdminText } from "./adminStableText";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
+import { RequestLogsFilters } from "./RequestLogsFilters";
+import { buildRequestLogColumns } from "./requestLogColumns";
+import {
+  hasRangeSelection,
+  initialLogsRange,
+  logsTimeQuery,
+  type LogsRangeState,
+} from "./requestLogsTime";
 import type { LogsDrilldown } from "./telemetry";
-import type { AdminUsageItem, AdminUsageResponse } from "./types";
+import type { AdminUsageResponse } from "./types";
 
 export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = {}) {
   const ta = useStableAdminText();
   const requestSeq = useRef(0);
-  const [days, setDays] = useState(preset?.days ?? 7);
-  const [dateFrom, setDateFrom] = useState(preset?.from ?? "");
-  const [dateTo, setDateTo] = useState(preset?.to ?? "");
+  const [range, setRange] = useState<LogsRangeState>(() => initialLogsRange(preset));
   const [userId, setUserId] = useState(preset?.userId ?? "");
   const [modelId, setModelId] = useState(preset?.modelId ?? "");
   const [providerId, setProviderId] = useState("");
@@ -46,7 +50,8 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
 
   const load = useCallback(async () => {
     const reqId = ++requestSeq.current;
-    if (dateFrom && dateTo && dateFrom > dateTo) {
+    const { query: timeQuery, invalid } = logsTimeQuery(range);
+    if (invalid) {
       setLoading(false);
       setErrMsg(ta("logsInvalidDateRange"));
       return;
@@ -58,12 +63,10 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
         limit: String(limit),
         offset: String(offset),
       });
-      if (dateFrom || dateTo) {
-        if (dateFrom) params.set("from", dateFrom);
-        if (dateTo) params.set("to", dateTo);
-      } else {
-        params.set("days", String(days));
-      }
+      if (timeQuery.from) params.set("from", timeQuery.from);
+      if (timeQuery.to) params.set("to", timeQuery.to);
+      if (timeQuery.until) params.set("until", timeQuery.until);
+      if (timeQuery.days) params.set("days", timeQuery.days);
       if (userId.trim()) params.set("user_id", userId.trim());
       if (modelId.trim()) params.set("model_id", modelId.trim());
       if (providerId.trim()) params.set("provider_id", providerId.trim());
@@ -78,7 +81,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
     } finally {
       if (reqId === requestSeq.current) setLoading(false);
     }
-  }, [days, dateFrom, dateTo, userId, modelId, providerId, status, errorCode, offset, limit, ta]);
+  }, [range, userId, modelId, providerId, status, errorCode, offset, limit, ta]);
 
   useEffect(() => {
     void load();
@@ -89,22 +92,41 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
     setOffset(0);
   }
 
-  function applyDays(d: number) {
-    setDateFrom("");
-    setDateTo("");
-    applyFilter(setDays, d);
+  function updateRange(patch: Partial<LogsRangeState>) {
+    setRange((prev) => {
+      const next = { ...prev, ...patch };
+      if (
+        "dateFrom" in patch ||
+        "dateTo" in patch ||
+        "timeFrom" in patch ||
+        "timeTo" in patch
+      ) {
+        delete next.exactFrom;
+        delete next.exactUntil;
+      }
+      return next;
+    });
+    setOffset(0);
   }
 
-  function clearDateRange() {
-    setDateFrom("");
-    setDateTo("");
+  function applyDays(d: number) {
+    setRange({ days: d, dateFrom: "", dateTo: "", timeFrom: "", timeTo: "" });
+    setOffset(0);
+  }
+
+  function clearRange() {
+    setRange((prev) => ({
+      days: prev.days,
+      dateFrom: "",
+      dateTo: "",
+      timeFrom: "",
+      timeTo: "",
+    }));
     setOffset(0);
   }
 
   function resetFilters() {
-    setDays(7);
-    setDateFrom("");
-    setDateTo("");
+    setRange({ days: 7, dateFrom: "", dateTo: "", timeFrom: "", timeTo: "" });
     setUserId("");
     setModelId("");
     setProviderId("");
@@ -115,96 +137,18 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
 
   const summary = data?.summary;
   const hasActiveFilters =
-    days !== 7 ||
-    dateFrom !== "" ||
-    dateTo !== "" ||
+    range.days !== 7 ||
+    hasRangeSelection(range) ||
     status !== "all" ||
     userId.trim() !== "" ||
     modelId.trim() !== "" ||
     providerId.trim() !== "" ||
     errorCode.trim() !== "";
-
-  const columns: ColumnDef<AdminUsageItem>[] = [
-    {
-      key: "time",
-      header: ta("logsColTime"),
-      sortable: true,
-      sortValue: (r) => new Date(r.created_at).getTime(),
-      cell: (r) => new Date(r.created_at).toLocaleString(),
-    },
-    {
-      key: "request",
-      header: ta("logsColRequestId"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.request_id,
-      cell: (r) => <span className="font-medium text-primary">{r.request_id.slice(0, 14)}</span>,
-    },
-    {
-      key: "model",
-      header: ta("logsColModel"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.model_id,
-      cell: (r) => r.model_id,
-    },
-    {
-      key: "user",
-      header: ta("logsColUser"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.user_id,
-      cell: (r) => <span className="text-secondary">{r.user_id.slice(0, 10)}</span>,
-    },
-    {
-      key: "provider",
-      header: ta("logsColProvider"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.provider_id || "",
-      cell: (r) => <span className="text-secondary">{r.provider_id || "--"}</span>,
-    },
-    {
-      key: "status",
-      header: ta("logsColStatus"),
-      align: "right",
-      sortable: true,
-      sortValue: (r) => r.status_code,
-      cell: (r) => (
-        <Badge tone={r.status_code >= 200 && r.status_code < 400 && !r.error_code ? "healthy" : "danger"}>
-          {r.status_code}
-          {r.error_code ? ` · ${r.error_code}` : ""}
-        </Badge>
-      ),
-    },
-    {
-      key: "tokens",
-      header: ta("logsColTokens"),
-      mono: true,
-      align: "right",
-      sortable: true,
-      sortValue: (r) => r.input_tokens + r.output_tokens,
-      cell: (r) => `${r.input_tokens.toLocaleString()} / ${r.output_tokens.toLocaleString()}`,
-    },
-    {
-      key: "charge",
-      header: `${ta("logsColCharge")} (${currency || ta("logsBase")})`,
-      mono: true,
-      align: "right",
-      sortable: true,
-      sortValue: (r) => r.charge_micro,
-      cell: (r) => formatMicroAmount(r.charge_micro, currency),
-    },
-    {
-      key: "duration",
-      header: ta("logsColDuration"),
-      mono: true,
-      align: "right",
-      sortable: true,
-      sortValue: (r) => r.duration_ms,
-      cell: (r) => `${r.duration_ms}ms`,
-    },
-  ];
+  const columns = buildRequestLogColumns({ ta, currency });
+  const avgDuration =
+    summary?.avg_duration_ms && Number(summary.avg_duration_ms) > 0
+      ? formatUsageDuration(Number(summary.avg_duration_ms))
+      : "--";
 
   return (
     <div data-testid="admin-request-logs" className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
@@ -219,7 +163,10 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       />
 
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
+        <div
+          role="alert"
+          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+        >
           {errMsg}
         </div>
       ) : null}
@@ -236,99 +183,40 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
             label: ta("logsTokens"),
             value: `${(summary?.input_tokens ?? 0).toLocaleString()} / ${(summary?.output_tokens ?? 0).toLocaleString()}`,
           },
-          { label: ta("logsCharge"), value: formatMicroAmount(summary?.charge_micro ?? 0, currency), tone: "accent" },
           {
-            label: ta("logsAvgDuration"),
-            value: `${Number(summary?.avg_duration_ms ?? 0).toFixed(1)} ms`,
+            label: ta("logsCharge"),
+            value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
+            tone: "accent",
+          },
+          {
+            label: ta("logsAvgTotalDuration"),
+            value: avgDuration,
           },
         ]}
       />
 
-      <Panel className="p-5">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-secondary">{ta("logsDays")}</span>
-            <div className="flex flex-wrap items-center gap-1">
-              {[1, 7, 30, 90].map((d) => (
-                <Button
-                  key={d}
-                  size="sm"
-                  variant={!dateFrom && !dateTo && days === d ? "primary" : "secondary"}
-                  onClick={() => applyDays(d)}
-                >
-                  {ta("dayShort").replace("{d}", String(d))}
-                </Button>
-              ))}
-              {dateFrom || dateTo ? (
-                <Button size="sm" variant="ghost" onClick={clearDateRange}>
-                  {ta("logsDateClear")}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="logs-status-filter" className="text-[12px] font-medium text-secondary">
-              {ta("logsStatus")}
-            </label>
-            <select
-              id="logs-status-filter"
-              value={status}
-              onChange={(e) => applyFilter(setStatus, e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-            >
-              <option value="all">{ta("logsAll")}</option>
-              <option value="ok">{ta("logsOk")}</option>
-              <option value="error">{ta("logsError")}</option>
-            </select>
-          </div>
-          <Input
-            id="logs-date-from"
-            type="date"
-            label={ta("logsDateFrom")}
-            data-testid="logs-date-from"
-            value={dateFrom}
-            onChange={(e) => applyFilter(setDateFrom, e.target.value)}
-          />
-          <Input
-            id="logs-date-to"
-            type="date"
-            label={ta("logsDateTo")}
-            data-testid="logs-date-to"
-            value={dateTo}
-            onChange={(e) => applyFilter(setDateTo, e.target.value)}
-          />
-          <Input
-            label={ta("logsUserId")}
-            value={userId}
-            onChange={(e) => applyFilter(setUserId, e.target.value)}
-            placeholder={ta("logsUserIdPlaceholder")}
-            className="tabular-mono"
-          />
-          <Input
-            label={ta("logsModelId")}
-            value={modelId}
-            onChange={(e) => applyFilter(setModelId, e.target.value)}
-            placeholder={ta("logsModelIdPlaceholder")}
-            className="tabular-mono"
-          />
-          <Input
-            label={ta("logsProviderId")}
-            value={providerId}
-            onChange={(e) => applyFilter(setProviderId, e.target.value)}
-            placeholder={ta("logsProviderIdPlaceholder")}
-            className="tabular-mono"
-          />
-          <Input
-            label={ta("logsErrorCode")}
-            value={errorCode}
-            onChange={(e) => applyFilter(setErrorCode, e.target.value)}
-            placeholder={ta("logsErrorCodePlaceholder")}
-            className="tabular-mono"
-          />
-        </div>
-      </Panel>
+      <RequestLogsFilters
+        ta={ta}
+        range={range}
+        onDays={applyDays}
+        onDateFrom={(value) => updateRange({ dateFrom: value })}
+        onDateTo={(value) => updateRange({ dateTo: value })}
+        onTimeFrom={(value) => updateRange({ timeFrom: value })}
+        onTimeTo={(value) => updateRange({ timeTo: value })}
+        onClearRange={clearRange}
+        status={status}
+        onStatusChange={(value) => applyFilter(setStatus, value)}
+        userId={userId}
+        onUserIdChange={(value) => applyFilter(setUserId, value)}
+        modelId={modelId}
+        onModelIdChange={(value) => applyFilter(setModelId, value)}
+        providerId={providerId}
+        onProviderIdChange={(value) => applyFilter(setProviderId, value)}
+        errorCode={errorCode}
+        onErrorCodeChange={(value) => applyFilter(setErrorCode, value)}
+      />
 
-      <Panel>
+      <Panel aria-busy={loading}>
         <PanelHeader
           title={ta("logsTableTitle")}
           action={

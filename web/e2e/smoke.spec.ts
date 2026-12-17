@@ -37,6 +37,23 @@ async function assertNoHorizontalOverflow(page: Page) {
   ).toBeLessThanOrEqual(metrics.clientWidth);
 }
 
+async function readMintedKeyValue(page: Page): Promise<string> {
+  return page.getByTestId("portal-minted-key-value").evaluate((el) => {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      return el.value.trim();
+    }
+    return (el.textContent ?? "").trim();
+  });
+}
+
+async function readClipboardText(page: Page): Promise<string> {
+  const text = await page.evaluate(async () => {
+    if (!navigator.clipboard?.readText) return "";
+    return navigator.clipboard.readText();
+  });
+  return text.replace(/\r\n/g, "\n");
+}
+
 function rawHttpGet(urlStr: string, hostHeader: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlStr);
@@ -365,9 +382,10 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(mcpText).not.toContain("CPA-Claude-Pool");
   });
 
-  test("Light mode live surface verification (/docs, /portal, /admin)", async ({ page, baseURL }) => {
+  test("Light mode live surface verification (/docs, /portal, /admin)", async ({ page, context, baseURL }) => {
     test.setTimeout(180_000);
     await seedLiveBackend(baseURL!);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL! });
     const errors = attachErrorCollector(page);
 
     // 1. Live Docs catalog fetched from /api/v1/public/models & /api/v1/public/plans.
@@ -660,7 +678,31 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     }
     await page.locator("#portal-key-name").fill("e2e-live-key");
     await page.getByTestId("portal-create-key-btn").click();
+    const mintedDialog = page.getByRole("dialog");
+    await expect(mintedDialog).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("minted-key-secret")).toBeVisible();
+    const mintedValue = page.getByTestId("portal-minted-key-value");
+    await expect(mintedValue).toBeVisible();
+    const mintedSecret = await readMintedKeyValue(page);
+    expect(mintedSecret.length).toBeGreaterThan(12);
+    expect(mintedSecret.startsWith("sk-rm-")).toBe(true);
+    // The one-time key dialog is modal: underlying page controls stay inert until Done.
+    await expect(page.getByRole("button", { name: "Create API Key", exact: true })).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+
+    // M6 follow-up: copy reports success and writes to the real clipboard only after it resolves.
+    const copyMintedButton = page.getByTestId("portal-copy-key");
+    await expect(copyMintedButton).toContainText("Copy API key");
+    await expect(mintedDialog.getByRole("status")).not.toContainText(/copied/i);
+    await copyMintedButton.click();
+    await expect(copyMintedButton).toContainText("Copied");
+    await expect(mintedDialog.getByRole("status")).toContainText("API key copied to clipboard.");
+    await expect.poll(async () => (await readClipboardText(page)) === mintedSecret).toBe(true);
+    // Never print the secret; only assert clipboard/value equivalence in memory.
+    await page.getByTestId("portal-minted-key-done").click();
+    await expect(mintedDialog).toBeHidden({ timeout: 10_000 });
+    await expect(page.getByTestId("portal-minted-key-value")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create API Key", exact: true })).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // M5-1: edit minted key via PUT /portal/keys/{id}.
@@ -721,6 +763,9 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
 
     // M5: Custom date-range filter on Portal Usage Logs (from/to without days).
     const today = new Date().toISOString().slice(0, 10);
+    const portalUsageCalendarToggle = page.getByTestId("portal-usage-calendar-toggle");
+    await expect(portalUsageCalendarToggle).toBeVisible();
+    await portalUsageCalendarToggle.click();
     await expect(page.getByTestId("portal-usage-date-from")).toBeVisible();
     await expect(page.getByTestId("portal-usage-date-to")).toBeVisible();
     await page.getByTestId("portal-usage-date-from").fill(today);

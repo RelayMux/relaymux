@@ -77,4 +77,11 @@ export const surfaceZh: Record<SurfaceKey, string> = {
   "surface.modelShareCacheWrite": "缓存写入",
   "surface.modelShareEstSavings": "预计节省",
   "surface.modelShareSavingsHint": "缓存预计节省按当前零售价格计算并保留正负号；负值表示缓存使用成本高于普通输入。",
+  "surface.mintedKeyTitle": "新 API 密钥",
+  "surface.mintedKeyDescription": "请立即复制此密钥。它仅显示一次，之后无法再次获取。",
+  "surface.mintedKeyValueLabel": "API 密钥",
+  "surface.copyApiKey": "复制 API 密钥",
+  "surface.apiKeyCopied": "API 密钥已复制到剪贴板。",
+  "surface.apiKeyCopyFailed": "无法自动复制。请在上方手动选中密钥并复制。",
+  "surface.mintedKeyDone": "完成",
 };

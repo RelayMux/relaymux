@@ -14,9 +14,9 @@ export interface TrendMarksProps {
   xFor: (idx: number) => number;
 }
 
-function safeValue(item: TrendSeries, idx: number): number {
-  const raw = item.values[idx] ?? 0;
-  return Number.isFinite(raw) ? raw : 0;
+function safeValue(item: TrendSeries, idx: number): number | null {
+  const raw = item.values[idx];
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
 }
 
 export function TrendMarks({
@@ -42,32 +42,50 @@ export function TrendMarks({
       <>
         {series.map((item) => {
           const tone = item.tone ?? "accent";
-          const points = labels
-            .map((_, idx) => `${xFor(idx)},${yFor(safeValue(item, idx))}`)
-            .join(" ");
+          const segments: Array<Array<{ idx: number; value: number }>> = [];
+          let current: Array<{ idx: number; value: number }> = [];
+          for (let idx = 0; idx < labels.length; idx += 1) {
+            const value = safeValue(item, idx);
+            if (value === null) {
+              if (current.length > 0) segments.push(current);
+              current = [];
+            } else {
+              current.push({ idx, value });
+            }
+          }
+          if (current.length > 0) segments.push(current);
+          const currentValue = currentIndex !== null ? safeValue(item, currentIndex) : null;
           return (
             <g key={item.key}>
-              {labels.length > 1 ? (
-                <polyline
-                  points={points}
-                  fill="none"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  className={TONE_STROKE[tone]}
-                />
-              ) : (
-                <circle
-                  cx={xFor(0)}
-                  cy={yFor(safeValue(item, 0))}
-                  r="3.5"
-                  className={TONE_FILL[tone]}
-                />
-              )}
-              {currentIndex !== null && labels.length > 1 ? (
+              {segments.map((segment) => {
+                if (segment.length > 1) {
+                  return (
+                    <polyline
+                      key={`seg-${segment[0].idx}`}
+                      points={segment.map((point) => `${xFor(point.idx)},${yFor(point.value)}`).join(" ")}
+                      fill="none"
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      className={TONE_STROKE[tone]}
+                    />
+                  );
+                }
+                const point = segment[0];
+                return (
+                  <circle
+                    key={`pt-${point.idx}`}
+                    cx={xFor(point.idx)}
+                    cy={yFor(point.value)}
+                    r="3.5"
+                    className={TONE_FILL[tone]}
+                  />
+                );
+              })}
+              {currentIndex !== null && labels.length > 1 && currentValue !== null ? (
                 <circle
                   cx={xFor(currentIndex)}
-                  cy={yFor(safeValue(item, currentIndex))}
+                  cy={yFor(currentValue)}
                   r="3.5"
                   className={TONE_FILL[tone]}
                 />
@@ -88,7 +106,9 @@ export function TrendMarks({
           const groupX = plotLeft + idx * slotX + (slotX - groupWidth) / 2;
           const barWidth = groupWidth / series.length;
           return series.map((item, seriesIdx) => {
-            const yEnd = yFor(safeValue(item, idx));
+            const value = safeValue(item, idx);
+            if (value === null) return null;
+            const yEnd = yFor(value);
             const height = Math.abs(yEnd - zeroY);
             if (height <= 0) return null;
             return (
@@ -118,6 +138,7 @@ export function TrendMarks({
         let negativeAccum = 0;
         return series.map((item) => {
           const value = safeValue(item, idx);
+          if (value === null) return null;
           let yStart: number;
           let yEnd: number;
           if (value >= 0) {

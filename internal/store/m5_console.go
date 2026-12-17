@@ -75,12 +75,14 @@ func (s *Store) ListAdminUsage(ctx context.Context, f domain.UsageFilter) ([]dom
 	conds := make([]string, 0, 6)
 	args := make([]any, 0, 6)
 	if !f.Since.IsZero() {
-		conds = append(conds, "u.created_at >= ?")
-		args = append(args, s.nowParam(f.Since.UTC()))
+		cond, cargs := s.usageTimeCond("u.created_at", f.Since, false)
+		conds = append(conds, cond)
+		args = append(args, cargs...)
 	}
 	if !f.Until.IsZero() {
-		conds = append(conds, "u.created_at < ?")
-		args = append(args, s.nowParam(f.Until.UTC()))
+		cond, cargs := s.usageTimeCond("u.created_at", f.Until, true)
+		conds = append(conds, cond)
+		args = append(args, cargs...)
 	}
 	if v := strings.TrimSpace(f.UserID); v != "" {
 		conds = append(conds, "u.user_id = ?")
