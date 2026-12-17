@@ -47,7 +47,7 @@ export function PortalRegisterView({
       <header className="border-b border-hairline bg-panel">
         <div className="mx-auto flex h-12 max-w-[1320px] items-center justify-between px-4 md:px-6">
           <button type="button" onClick={() => onNavigate("/docs")} className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-primary cursor-pointer">
-            <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[11px] font-semibold text-accent tabular-mono">
+            <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono">
               {brand.brandName.slice(0, 2).toUpperCase()}
             </span>
             <span>{brand.brandName}</span>
@@ -66,18 +66,18 @@ export function PortalRegisterView({
       <main className="flex flex-1 items-center justify-center p-4">
         <Panel className="w-full max-w-[400px] p-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-control border border-hairline bg-elevated text-accent">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-hairline bg-elevated text-accent">
               <Lock className="h-4 w-4" />
             </div>
-            <div>
-              <h1 className="text-[16px] font-semibold text-primary">{t("auth.registerTitle")}</h1>
-              <p className="text-[12px] text-secondary">{t("auth.registerSubtitle")}</p>
+            <div className="min-w-0">
+              <h1 className="text-[24px] font-semibold leading-tight text-primary">{t("auth.registerTitle")}</h1>
+              <p className="mt-1 text-[14px] text-secondary">{t("auth.registerSubtitle")}</p>
             </div>
           </div>
 
           {!registrationEnabled ? (
-            <div className="mt-5 space-y-3.5">
-              <div role="alert" data-testid="portal-register-disabled" className="rounded-control border border-warning-border bg-warning-bg px-3 py-2.5 text-[12px] text-warning">
+            <div className="mt-5 space-y-4">
+              <div role="alert" data-testid="portal-register-disabled" className="rounded-control border border-warning-border bg-warning-bg px-3.5 py-2.5 text-[14px] text-warning">
                 {t("auth.registrationDisabled")}
               </div>
               <Button type="button" variant="primary" className="w-full" onClick={onBackToSignIn} data-testid="portal-register-back">
@@ -85,12 +85,12 @@ export function PortalRegisterView({
               </Button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">
+            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
               <Input id="register-email" label={t("auth.email")} type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" />
               <Input id="register-password" label={t("auth.password")} type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("auth.passwordHint")} />
               <Input id="register-confirm-password" label={t("auth.confirmPassword")} type="password" required minLength={8} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder={t("auth.confirmPassword")} />
               {errorMsg ? (
-                <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger">
+                <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
                   {errorMsg}
                 </div>
               ) : null}
@@ -100,7 +100,7 @@ export function PortalRegisterView({
             </form>
           )}
 
-          <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3 text-[12px]">
+          <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3 text-[14px]">
             <button type="button" onClick={() => onNavigate("/docs")} className="text-secondary hover:text-primary cursor-pointer">
               {t("common.docs")}
             </button>

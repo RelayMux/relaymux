@@ -2,7 +2,9 @@ import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, CodeBlock, Drawer, Panel, SkeletonBar } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
+import { statusLabel } from "./portal-labels";
 import type { PortalTaskView } from "./types";
 
 function statusTone(status: string): "healthy" | "danger" | "neutral" | "warning" | "accent" {
@@ -36,11 +38,19 @@ function prettyResult(raw: unknown): string {
   }
 }
 
-function MetaRow({ label, value }: { label: string; value: string }) {
+function MetaRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-1.5 text-[12px] last:border-b-0">
+    <div className="flex items-baseline justify-between gap-3 border-b border-hairline py-2 text-[14px] last:border-b-0">
       <span className="shrink-0 text-secondary">{label}</span>
-      <span className="min-w-0 truncate text-right text-primary tabular-mono">{value || "--"}</span>
+      <span
+        className={
+          mono
+            ? "min-w-0 truncate text-right text-primary tabular-mono"
+            : "min-w-0 break-words text-right text-primary"
+        }
+      >
+        {value || "--"}
+      </span>
     </div>
   );
 }
@@ -59,6 +69,7 @@ export function PortalTaskDrawer({
   onCancelTask: (id: string) => void;
 }) {
   const { t } = useI18n();
+  const tx = useSurfaceText();
   const [detail, setDetail] = useState<PortalTaskView | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -118,42 +129,43 @@ export function PortalTaskDrawer({
         </div>
       ) : null}
       {errorMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger">
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
           {errorMsg === "error" ? t("portal.loadingFailed") : errorMsg}
         </div>
       ) : null}
       {detail ? (
-        <div className="space-y-4">
-          <Panel className="p-3">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-primary">{t("portal.taskDetailTitle")}</span>
-              <Badge tone={statusTone(detail.status)}>{detail.status}</Badge>
+        <div className="space-y-5">
+          <Panel className="p-5">
+            <div className="mb-2 flex justify-end">
+              <Badge tone={statusTone(detail.status)} className="text-[12px]">
+                {statusLabel(detail.status, tx)}
+              </Badge>
             </div>
-            <MetaRow label={t("portal.taskId")} value={detail.id} />
-            <MetaRow label={t("portal.taskModel")} value={detail.model} />
-            <MetaRow label={t("portal.taskModality")} value={detail.modality} />
+            <MetaRow label={t("portal.taskId")} value={detail.id} mono />
+            <MetaRow label={t("portal.taskModel")} value={detail.model} mono />
+            <MetaRow label={t("portal.taskModality")} value={detail.modality} mono />
             <MetaRow label={t("portal.taskCreated")} value={new Date(detail.created_at).toLocaleString()} />
             <MetaRow label={t("portal.taskUpdated")} value={new Date(detail.updated_at).toLocaleString()} />
             <MetaRow label={t("portal.taskCompleted")} value={detail.completed_at ? new Date(detail.completed_at).toLocaleString() : "--"} />
-            <MetaRow label={t("portal.taskError")} value={detail.error_code || "--"} />
+            <MetaRow label={t("portal.taskError")} value={detail.error_code || "--"} mono />
             <MetaRow label={t("portal.taskErrorMessage")} value={detail.error_message || "--"} />
           </Panel>
 
           <div>
-            <h3 className="mb-1.5 text-[12px] font-medium text-primary">{t("portal.taskResult")}</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-primary">{t("portal.taskResult")}</h3>
             {resultText ? (
               <CodeBlock code={resultText} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
             ) : (
-              <div className="rounded-control border border-hairline bg-canvas px-3 py-2.5 text-[12px] text-tertiary">
+              <div className="rounded-control border border-hairline bg-canvas px-3.5 py-3 text-[14px] text-tertiary">
                 {t("portal.taskResultEmpty")}
               </div>
             )}
           </div>
 
           <div>
-            <h3 className="mb-2 text-[12px] font-medium text-primary">{t("portal.mediaGallery")}</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-primary">{t("portal.mediaGallery")}</h3>
             {media.length === 0 ? (
-              <div className="rounded-control border border-hairline bg-canvas px-3 py-2.5 text-[12px] text-tertiary">
+              <div className="rounded-control border border-hairline bg-canvas px-3.5 py-3 text-[14px] text-tertiary">
                 {t("portal.mediaEmpty")}
               </div>
             ) : (
@@ -161,7 +173,7 @@ export function PortalTaskDrawer({
                 {media.map((item) => {
                   const contentType = item.content_type.toLowerCase();
                   return (
-                    <div key={item.id} className="space-y-2 rounded-control border border-hairline bg-canvas p-3">
+                    <div key={item.id} className="space-y-2 rounded-control border border-hairline bg-canvas p-4">
                       {contentType.startsWith("image/") ? (
                         <img
                           src={item.url}
@@ -174,18 +186,19 @@ export function PortalTaskDrawer({
                       ) : contentType.startsWith("audio/") ? (
                         <audio controls src={item.url} className="w-full" />
                       ) : null}
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-secondary">
-                        <span className="truncate tabular-mono">
-                          {item.content_type} · {formatSize(item.size_bytes)}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
+                        <span className="truncate">
+                          <span className="tabular-mono">{item.content_type}</span> ·{" "}
+                          <span className="tabular-mono">{formatSize(item.size_bytes)}</span>
                         </span>
-                        <Button size="sm" variant="secondary" asChild>
+                        <Button variant="secondary" asChild>
                           <a href={item.url} target="_blank" rel="noreferrer" download>
-                            <Download className="h-3 w-3" />
+                            <Download className="h-3.5 w-3.5" />
                             <span>{t("portal.mediaDownload")}</span>
                           </a>
                         </Button>
                       </div>
-                      <div className="text-[11px] text-tertiary tabular-mono">
+                      <div className="text-[12px] text-tertiary">
                         {t("portal.mediaExpires")}: {item.expires_at ? new Date(item.expires_at).toLocaleString() : "--"}
                       </div>
                     </div>

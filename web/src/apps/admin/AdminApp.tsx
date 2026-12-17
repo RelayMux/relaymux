@@ -24,7 +24,7 @@ import { buildSurfacePath, resolveNestedTab, resolveSubSection } from "@/lib/rou
 import { BillingOpsView } from "./BillingOpsView";
 import { DashboardView } from "./DashboardView";
 import { GuardrailsView } from "./GuardrailsView";
-import { adminText, type AdminMessageKey } from "./i18n";
+import { useStableAdminText } from "./adminStableText";
 import { MarginAnalyticsView } from "./MarginAnalyticsView";
 import { ModelsRoutesView } from "./ModelsRoutesView";
 import { OpsAuditView } from "./OpsAuditView";
@@ -58,8 +58,8 @@ export default function AdminApp({
   pathname: string;
   onNavigate: (path: string) => void;
 }) {
-  const { locale, t } = useI18n();
-  const ta = (key: AdminMessageKey) => adminText(locale, key);
+  const { t } = useI18n();
+  const ta = useStableAdminText();
   const section = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "dashboard");
   const settingsTab = resolveNestedTab(pathname, "/admin/settings", SETTINGS_TABS, "brand");
   const [session, setSession] = useState<SessionState | null>(null);
@@ -203,7 +203,7 @@ export default function AdminApp({
       navItems={navItems}
       activeNavId={section}
       onSelectNav={navigateSection}
-      searchPlaceholder="Search models, routes, providers..."
+      searchPlaceholder={ta("searchPlaceholder")}
       onNavigateSurface={onNavigate}
       commandItems={commandItems}
       topRightSlot={
@@ -229,8 +229,8 @@ export default function AdminApp({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
-              <div className="truncate text-[11px] text-tertiary">Administrator</div>
+              <div className="truncate text-[12px] text-primary">{session.user.email}</div>
+              <div className="truncate text-[12px] text-tertiary">{ta("adminRole")}</div>
             </div>
             <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
               <LogOut className="h-3.5 w-3.5" />

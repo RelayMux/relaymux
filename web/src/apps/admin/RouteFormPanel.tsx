@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { Button, Input, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import type { AdminProvider, AdminRouteWithProvider } from "./types";
 
 const DEFAULT_COST_SPEC =
@@ -21,6 +22,7 @@ export function RouteFormPanel({
   onSaved: () => Promise<void>;
   onClose: () => void;
 }) {
+  const ta = useAdminText();
   const [providerId, setProviderId] = useState(editing?.provider_id ?? providers[0]?.id ?? "");
   const [upstreamModel, setUpstreamModel] = useState(editing?.upstream_model ?? "");
   const [priority, setPriority] = useState(String(editing?.priority ?? 10));
@@ -54,7 +56,7 @@ export function RouteFormPanel({
           ? [fixedPrice]
           : [monthlyFee];
     if (rawValues.some((v) => v.trim() === "" || !Number.isFinite(Number(v)) || Number(v) < 0)) {
-      setErrMsg("Enter non-negative numeric values for the structured cost builder.");
+      setErrMsg(ta("routeBuilderInvalid"));
       return;
     }
     let spec: Record<string, unknown>;
@@ -77,7 +79,7 @@ export function RouteFormPanel({
       };
     }
     setCostSpec(JSON.stringify(spec));
-    setBuilderMsg("Applied structured procurement spec to JSON. Raw JSON remains editable below.");
+    setBuilderMsg(ta("routeBuilderApplied"));
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -120,16 +122,18 @@ export function RouteFormPanel({
       }
       await onSaved();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? `${err.code}: ${err.message}` : "Failed to save route");
+      setErrMsg(err instanceof ApiError ? `${err.code}: ${err.message}` : ta("routeSaveFailed"));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Panel className="p-4">
-      <h2 className="text-[14px] font-medium text-primary">
-        {editing ? `Edit Route ${editing.id} (Rev ${editing.cost_revision})` : `Attach Provider Route to ${modelId}`}
+    <Panel className="p-5">
+      <h2 className="text-[16px] font-semibold text-primary">
+        {editing
+          ? ta("routeEditTitle").replace("{id}", editing.id).replace("{rev}", String(editing.cost_revision))
+          : ta("routeAttachTitle").replace("{model}", modelId)}
       </h2>
       {errMsg ? (
         <div role="alert" className="mt-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
@@ -139,11 +143,11 @@ export function RouteFormPanel({
       <form onSubmit={handleSubmit} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
         {!editing ? (
           <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">Provider</label>
+            <label className="text-[12px] font-medium text-secondary">{ta("providerLabel")}</label>
             <select
               value={providerId}
               onChange={(e) => setProviderId(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
               required
             >
               {providers.map((p) => (
@@ -152,49 +156,49 @@ export function RouteFormPanel({
             </select>
           </div>
         ) : null}
-        <Input label="Upstream Model" value={upstreamModel} onChange={(e) => setUpstreamModel(e.target.value)} placeholder="claude-sonnet-4-6" required className="tabular-mono" />
-        <Input label="Zone" value={zone} onChange={(e) => setZone(e.target.value)} placeholder="global / cn" />
-        <Input label="Priority" type="number" value={priority} onChange={(e) => setPriority(e.target.value)} className="tabular-mono" />
-        <Input label="Weight" type="number" value={weight} onChange={(e) => setWeight(e.target.value)} className="tabular-mono" />
-        <Input label="Plugin ID (Multimodal)" value={pluginId} onChange={(e) => setPluginId(e.target.value)} placeholder="fal-video / openai-images" className="tabular-mono" />
-        <Input label="Plugin Config JSON" value={pluginConfig} onChange={(e) => setPluginConfig(e.target.value)} placeholder="{}" className="tabular-mono" containerClassName="md:col-span-2" />
-        <div className="flex flex-wrap items-center gap-4 pt-5 text-[12px] text-secondary">
+        <Input label={ta("colUpstreamModel")} value={upstreamModel} onChange={(e) => setUpstreamModel(e.target.value)} placeholder="claude-sonnet-4-6" required className="tabular-mono" />
+        <Input label={ta("colZone")} value={zone} onChange={(e) => setZone(e.target.value)} placeholder="global / cn" />
+        <Input label={ta("colPriority")} type="number" value={priority} onChange={(e) => setPriority(e.target.value)} className="tabular-mono" />
+        <Input label={ta("colWeight")} type="number" value={weight} onChange={(e) => setWeight(e.target.value)} className="tabular-mono" />
+        <Input label={ta("pluginIdMultimodal")} value={pluginId} onChange={(e) => setPluginId(e.target.value)} placeholder="fal-video / openai-images" className="tabular-mono" />
+        <Input label={ta("pluginConfigLabel")} value={pluginConfig} onChange={(e) => setPluginConfig(e.target.value)} placeholder="{}" className="tabular-mono" containerClassName="md:col-span-2" />
+        <div className="flex flex-wrap items-center gap-4 pt-5 text-[14px] text-secondary">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)} />
             <span>allow_lossy_failover</span>
           </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>Enabled</span>
+            <span>{ta("enabledLabel")}</span>
           </label>
         </div>
 
-        <div className="rounded-control border border-hairline bg-canvas p-3 md:col-span-3">
+        <div className="rounded-control border border-hairline bg-canvas p-4 md:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12px] font-medium text-primary">Procurement Cost Spec Builder</span>
-            <span className="text-[11px] text-tertiary">Structured helper · raw JSON stays editable below</span>
+            <span className="text-[14px] font-medium text-primary">{ta("routeBuilderTitle")}</span>
+            <span className="text-[12px] text-tertiary">{ta("routeBuilderHint")}</span>
           </div>
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-5">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="cost-builder-mode" className="text-[12px] font-medium text-secondary">Mode</label>
+              <label htmlFor="cost-builder-mode" className="text-[12px] font-medium text-secondary">{ta("routeBuilderMode")}</label>
               <select
                 id="cost-builder-mode"
                 value={builderMode}
                 onChange={(e) => setBuilderMode(e.target.value as CostBuilderMode)}
-                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
               >
-                <option value="token">Token Metered</option>
-                <option value="fixed">Fixed Per-Call</option>
-                <option value="monthly">Monthly Contract</option>
+                <option value="token">{ta("routeModeToken")}</option>
+                <option value="fixed">{ta("routeModeFixed")}</option>
+                <option value="monthly">{ta("routeModeMonthly")}</option>
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="cost-builder-currency" className="text-[12px] font-medium text-secondary">Currency</label>
+              <label htmlFor="cost-builder-currency" className="text-[12px] font-medium text-secondary">{ta("currencyLabel")}</label>
               <select
                 id="cost-builder-currency"
                 value={builderCurrency}
                 onChange={(e) => setBuilderCurrency(e.target.value as "CNY" | "USD")}
-                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
               >
                 <option value="CNY">CNY</option>
                 <option value="USD">USD</option>
@@ -202,37 +206,37 @@ export function RouteFormPanel({
             </div>
             {builderMode === "token" ? (
               <>
-                <Input label={`Input / 1M (${builderCurrency})`} value={inputPrice} onChange={(e) => setInputPrice(e.target.value)} className="tabular-mono" />
-                <Input label={`Output / 1M (${builderCurrency})`} value={outputPrice} onChange={(e) => setOutputPrice(e.target.value)} className="tabular-mono" />
+                <Input label={ta("inputPriceLabel").replace("{cur}", builderCurrency)} value={inputPrice} onChange={(e) => setInputPrice(e.target.value)} className="tabular-mono" />
+                <Input label={ta("outputPriceLabel").replace("{cur}", builderCurrency)} value={outputPrice} onChange={(e) => setOutputPrice(e.target.value)} className="tabular-mono" />
               </>
             ) : builderMode === "fixed" ? (
-              <Input label={`Fixed Price / Call (${builderCurrency})`} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} className="tabular-mono" />
+              <Input label={ta("routeFixedPerCall").replace("{cur}", builderCurrency)} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} className="tabular-mono" />
             ) : (
-              <Input label={`Monthly Fee (${builderCurrency})`} value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className="tabular-mono" />
+              <Input label={`${ta("analyticsMonthlyFee")} (${builderCurrency})`} value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className="tabular-mono" />
             )}
             <div className="flex items-end">
               <Button type="button" size="sm" variant="secondary" data-testid="apply-cost-builder-btn" onClick={applyBuilder}>
-                Apply to JSON
+                {ta("routeBuilderApply")}
               </Button>
             </div>
           </div>
-          {builderMsg ? <div className="mt-2 text-[11px] text-healthy">{builderMsg}</div> : null}
+          {builderMsg ? <div className="mt-2 text-[12px] text-healthy">{builderMsg}</div> : null}
         </div>
 
         <div className="md:col-span-3 flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">Procurement cost_spec_json (raw JSON)</label>
+          <label className="text-[12px] font-medium text-secondary">{ta("routeCostSpecLabel")}</label>
           <textarea
             rows={3}
             value={costSpec}
             onChange={(e) => setCostSpec(e.target.value)}
-            className="rounded-control border border-hairline bg-panel p-2 text-[12px] text-primary tabular-mono"
+            className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary tabular-mono"
             required
           />
         </div>
         <div className="md:col-span-3 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{ta("cancel")}</Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Publishing..." : editing ? "Update Route" : "Publish Route"}
+            {busy ? ta("routePublishing") : editing ? ta("routeUpdateBtn") : ta("routePublishBtn")}
           </Button>
         </div>
       </form>

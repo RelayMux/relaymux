@@ -140,7 +140,7 @@ export function PortalPlaygroundChat({
             value={effectiveModel}
             onChange={(e) => setSelectedModel(e.target.value)}
             disabled={models.length === 0}
-            className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary disabled:opacity-50"
+            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary disabled:opacity-50"
           >
             {models.length === 0 ? (
               <option value="">{t("portal.playgroundNoModels")}</option>
@@ -173,17 +173,17 @@ export function PortalPlaygroundChat({
       </div>
 
       {errorMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger">
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
           {errorMsg}
         </div>
       ) : null}
 
       {userPrompt || reply ? (
-        <Panel surface="canvas" className="space-y-2 p-3" data-testid="playground-chat-output">
+        <Panel surface="canvas" className="space-y-3 p-5" data-testid="playground-chat-output">
           {userPrompt ? (
-            <div className="text-[12px] text-secondary">{userPrompt}</div>
+            <div className="text-[14px] text-secondary">{userPrompt}</div>
           ) : null}
-          <div className="whitespace-pre-wrap text-[13px] text-primary tabular-mono">
+          <div className="whitespace-pre-wrap text-[14px] text-primary">
             {reply || (streaming ? t("portal.playgroundStreaming") : "")}
           </div>
         </Panel>

@@ -236,19 +236,18 @@ export default function PortalApp({
           {session.user.role === "admin" ? (
             <Button
               variant="secondary"
-              size="sm"
               className="w-full justify-between"
               data-testid="portal-admin-shortcut"
               onClick={() => onNavigate("/admin")}
             >
               <span>{t("portal.adminConsole")}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-4 w-4" />
             </Button>
           ) : null}
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
-              <div className="truncate text-[11px] text-tertiary">
+              <div className="truncate text-[12px] text-tertiary">
                 {activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
               </div>
             </div>
@@ -259,7 +258,7 @@ export default function PortalApp({
         </div>
       }
     >
-      <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+      <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
         {!moduleEnabled ? (
           <EmptyState title={t("portal.moduleDisabledTitle")} description={t("portal.moduleDisabledDesc")} />
         ) : section === "overview" ? (

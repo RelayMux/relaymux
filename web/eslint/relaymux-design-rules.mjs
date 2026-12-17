@@ -1,5 +1,5 @@
 const HEX_COLOR_RE = /(?:^|[\s"'`(\[,:])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
-const FUNC_COLOR_RE = /\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\s*\(/i;
+const FUNC_COLOR_RE = /(?<![A-Za-z0-9])(?:rgba?|hsla?|oklch|oklab|lab|lch)\s*\(/i;
 const TW_ARBITRARY_COLOR_RE = /\b(?:bg|text|border|ring|fill|stroke|outline)-\[(?:#|rgba?|hsla?|oklch)/i;
 const TW_RAW_COLOR_RE =
   /(?:^|\s)(?:(?:hover|focus|focus-visible|active|disabled|group-hover|data-\[[^\]]+\]):)*(?:bg|text|border|ring|fill|stroke|outline)-(?:black|white|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?(?:\/\d{1,3})?)(?=\s|$)/;
@@ -8,6 +8,7 @@ const GRADIENT_RE =
   /(?:^|\s)(?:(?:hover|focus|active):)*(?:bg-gradient-|bg-linear-|bg-radial-|bg-conic-)|\b(?:linear|radial|conic)-gradient\s*\(/i;
 const HEAVY_SHADOW_RE =
   /(?:^|\s)(?:(?:hover|focus|active):)*(?:shadow-(?:md|lg|xl|2xl)|drop-shadow(?:-|\b))/;
+const SUB_MIN_TEXT_RE = /\btext-\[(\d+(?:\.\d+)?)(px|rem|em)\]/g;
 const BANNED_FONT_RE = /(?:^|\s)font-serif(?=\s|$)|\bInter\b/;
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 
@@ -134,6 +135,20 @@ const noBannedVisuals = {
           node,
           message: "Inter and serif fonts are forbidden by docs/DESIGN.md. Use Geist and JetBrains Mono.",
         });
+      }
+      SUB_MIN_TEXT_RE.lastIndex = 0;
+      let sizeMatch;
+      while ((sizeMatch = SUB_MIN_TEXT_RE.exec(str)) !== null) {
+        const size = Number(sizeMatch[1]);
+        const px = sizeMatch[2] === "px" ? size : size * 16;
+        if (px < 12) {
+          context.report({
+            node,
+            message:
+              "Text smaller than 12px is forbidden by docs/DESIGN.md. Minimum label size is 12px; use text-[12px] or larger.",
+          });
+          break;
+        }
       }
     }
 

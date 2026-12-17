@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { Button, Input, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
 import type { AdminModel } from "./types";
 
@@ -68,17 +69,20 @@ export function ModelFormPanel({
       });
       await onSaved(id);
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? `${err.code}: ${err.message}` : "Failed to save model");
+      setErrMsg(err instanceof ApiError ? `${err.code}: ${err.message}` : ta("modelSaveFailed"));
     } finally {
       setBusy(false);
     }
   }
 
+  const cur = currency || ta("currencyBase");
+  const editTitle = initial
+    ? ta("modelEditTitle").replace("{id}", initial.id).replace("{rev}", String(initial.retail_revision))
+    : ta("modelCreateTitle");
+
   return (
-    <Panel className="p-4">
-      <h2 className="text-[14px] font-medium text-primary">
-        {initial ? `Edit Model · ${initial.id} (Rev ${initial.retail_revision})` : "Create Model"}
-      </h2>
+    <Panel className="p-5">
+      <h2 className="text-[16px] font-semibold text-primary">{editTitle}</h2>
       {errMsg ? (
         <div role="alert" className="mt-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
           {errMsg}
@@ -86,7 +90,7 @@ export function ModelFormPanel({
       ) : null}
       <form onSubmit={handleSubmit} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
         <Input
-          label="Model ID"
+          label={ta("modelIdLabel")}
           value={mId}
           onChange={(e) => setMId(e.target.value)}
           disabled={Boolean(initial)}
@@ -95,68 +99,68 @@ export function ModelFormPanel({
           className="tabular-mono"
         />
         <Input
-          label="Display Name"
+          label={ta("displayNameLabel")}
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
           placeholder="GPT-5.2"
         />
         <div className="flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">Modality</label>
-          <select value={modality} onChange={(e) => setModality(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-            <option value="llm">LLM</option>
-            <option value="image">Image</option>
-            <option value="video">Video</option>
-            <option value="audio">Audio</option>
-            <option value="embedding">Embedding</option>
+          <label className="text-[12px] font-medium text-secondary">{ta("modalityLabel")}</label>
+          <select value={modality} onChange={(e) => setModality(e.target.value)} className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary">
+            <option value="llm">{ta("modalityLlm")}</option>
+            <option value="image">{ta("modalityImageLabel")}</option>
+            <option value="video">{ta("modalityVideoLabel")}</option>
+            <option value="audio">{ta("modalityAudioLabel")}</option>
+            <option value="embedding">{ta("modalityEmbeddingLabel")}</option>
           </select>
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">Access Mode</label>
-          <select value={accessMode} onChange={(e) => setAccessMode(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-            <option value="public">public</option>
-            <option value="whitelist_only">whitelist_only (ignores *)</option>
+          <label className="text-[12px] font-medium text-secondary">{ta("modelsMetricAccessMode")}</label>
+          <select value={accessMode} onChange={(e) => setAccessMode(e.target.value)} className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary">
+            <option value="public">{adminEnumLabel(ta, "public")}</option>
+            <option value="whitelist_only">{ta("accessModeWhitelist")}</option>
           </select>
         </div>
         <div className="flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">Routing Strategy</label>
-          <select value={strategy} onChange={(e) => setStrategy(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-            <option value="failover">failover</option>
-            <option value="weighted">weighted</option>
+          <label className="text-[12px] font-medium text-secondary">{ta("routingStrategyLabel")}</label>
+          <select value={strategy} onChange={(e) => setStrategy(e.target.value)} className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary">
+            <option value="failover">{adminEnumLabel(ta, "failover")}</option>
+            <option value="weighted">{adminEnumLabel(ta, "weighted")}</option>
           </select>
         </div>
         <div className="flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">Billing Mode</label>
-          <select value={billing} onChange={(e) => setBilling(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-            <option value="per_token">per_token</option>
-            <option value="per_call">per_call</option>
-            <option value="items">items (tiered/spec JSON)</option>
+          <label className="text-[12px] font-medium text-secondary">{ta("modelsMetricBillingMode")}</label>
+          <select value={billing} onChange={(e) => setBilling(e.target.value)} className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary">
+            <option value="per_token">{adminEnumLabel(ta, "per_token")}</option>
+            <option value="per_call">{adminEnumLabel(ta, "per_call")}</option>
+            <option value="items">{ta("billingModeItems")}</option>
           </select>
         </div>
 
         {billing === "per_call" ? (
-          <Input label={`Fixed Price (${currency || "Base"})`} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} className="tabular-mono" />
+          <Input label={ta("fixedPriceLabel").replace("{cur}", cur)} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} className="tabular-mono" />
         ) : billing === "items" ? (
           <div className="md:col-span-3 flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">Retail Book JSON (v1 items/specs)</label>
+            <label className="text-[12px] font-medium text-secondary">{ta("retailBookJsonLabel")}</label>
             <textarea
               rows={3}
               value={retailSpec}
               onChange={(e) => setRetailSpec(e.target.value)}
-              className="rounded-control border border-hairline bg-panel p-2 text-[12px] text-primary tabular-mono"
+              className="rounded-control border border-hairline bg-panel p-2.5 text-[14px] text-primary tabular-mono"
             />
           </div>
         ) : (
           <>
-            <Input label={`Input / 1M (${currency || "Base"})`} value={inPrice} onChange={(e) => setInPrice(e.target.value)} className="tabular-mono" />
-            <Input label={`Output / 1M (${currency || "Base"})`} value={outPrice} onChange={(e) => setOutPrice(e.target.value)} className="tabular-mono" />
-            <Input label={`Cache Read / 1M (${currency || "Base"})`} value={cacheRead} onChange={(e) => setCacheRead(e.target.value)} className="tabular-mono" />
-            <Input label={`Cache Write / 1M (${currency || "Base"})`} value={cacheWrite} onChange={(e) => setCacheWrite(e.target.value)} className="tabular-mono" />
+            <Input label={ta("inputPriceLabel").replace("{cur}", cur)} value={inPrice} onChange={(e) => setInPrice(e.target.value)} className="tabular-mono" />
+            <Input label={ta("outputPriceLabel").replace("{cur}", cur)} value={outPrice} onChange={(e) => setOutPrice(e.target.value)} className="tabular-mono" />
+            <Input label={ta("cacheReadPriceLabel").replace("{cur}", cur)} value={cacheRead} onChange={(e) => setCacheRead(e.target.value)} className="tabular-mono" />
+            <Input label={ta("cacheWritePriceLabel").replace("{cur}", cur)} value={cacheWrite} onChange={(e) => setCacheWrite(e.target.value)} className="tabular-mono" />
           </>
         )}
 
         <Input
-          label={`${ta("minHold")} (${currency || "Base"})`}
+          label={`${ta("minHold")} (${cur})`}
           value={minHold}
           onChange={(e) => setMinHold(e.target.value)}
           className="tabular-mono"
@@ -169,25 +173,25 @@ export function ModelFormPanel({
           className="tabular-mono"
         />
 
-        <div className="md:col-span-3 flex flex-wrap items-center gap-5 text-[12px] text-secondary">
+        <div className="md:col-span-3 flex flex-wrap items-center gap-6 text-[14px] text-secondary">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={sticky} onChange={(e) => setSticky(e.target.checked)} />
-            <span>Sticky cache affinity</span>
+            <span>{ta("stickyCacheAffinity")}</span>
           </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
-            <span>Visible in storefront</span>
+            <span>{ta("visibleInStorefront")}</span>
           </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>Enabled</span>
+            <span>{ta("enabledLabel")}</span>
           </label>
         </div>
 
         <div className="md:col-span-3 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{ta("cancel")}</Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "Saving..." : "Save Model"}
+            {busy ? ta("saving") : ta("saveModelBtn")}
           </Button>
         </div>
       </form>

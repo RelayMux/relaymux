@@ -1,6 +1,7 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/jetbrains-mono";
 @import "./tokens.css";
+@import "./motion.css";
 @import "tailwindcss";
 
 @theme inline {
@@ -25,14 +26,17 @@
 
   --color-healthy: var(--signal-healthy);
   --color-healthy-bg: var(--signal-healthy-bg);
+  --color-healthy-subtle: var(--signal-healthy-subtle);
   --color-healthy-border: var(--signal-healthy-border);
 
   --color-warning: var(--signal-warning);
   --color-warning-bg: var(--signal-warning-bg);
+  --color-warning-subtle: var(--signal-warning-subtle);
   --color-warning-border: var(--signal-warning-border);
 
   --color-danger: var(--signal-danger);
   --color-danger-bg: var(--signal-danger-bg);
+  --color-danger-subtle: var(--signal-danger-subtle);
   --color-danger-border: var(--signal-danger-border);
 
   --font-sans: var(--brand-font-sans);
@@ -42,11 +46,24 @@
   --radius-panel: var(--brand-radius-panel);
 }
 
+@utility shadow-panel {
+  box-shadow: var(--shadow-panel);
+}
+
+html[lang="zh-CN"] [class*="tracking-[-"] {
+  letter-spacing: 0;
+}
+
 @layer base {
   *,
   *::before,
   *::after {
     border-color: var(--border-hairline);
+  }
+
+  html {
+    font-size: 16px;
+    line-height: 1.5;
   }
 
   html,
@@ -56,11 +73,15 @@
     background-color: var(--surface-canvas);
     color: var(--text-primary);
     font-family: var(--brand-font-sans);
-    font-size: 14px;
-    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: clip;
+  }
+
+  body,
+  #root {
+    font-size: 14px;
+    line-height: 1.5;
   }
 
   code,

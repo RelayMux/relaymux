@@ -1,5 +1,5 @@
 import { Database } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -11,14 +11,15 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { AdminPageHeader } from "./AdminPageHeader";
+import { adminEnumLabel } from "./adminEnums";
 import { AuditDetailDrawer } from "./AuditDetailDrawer";
-import { useAdminText } from "./i18n";
+import { useStableAdminText } from "./adminStableText";
 import type { AdminBackupRun, AdminSettingsPayload, AuditLogEntry, AuditLogResponse } from "./types";
 
-const AUDIT_PAGE_LIMIT = 50;
-
 export function OpsAuditView() {
-  const ta = useAdminText();
+  const ta = useStableAdminText();
+  const auditSeq = useRef(0);
   const [settings, setSettings] = useState<AdminSettingsPayload | null>(null);
   const [backups, setBackups] = useState<AdminBackupRun[]>([]);
   const [mediaEnabled, setMediaEnabled] = useState(false);
@@ -50,6 +51,7 @@ export function OpsAuditView() {
   const [actionFilter, setActionFilter] = useState("");
   const [actorFilter, setActorFilter] = useState("");
   const [auditOffset, setAuditOffset] = useState(0);
+  const [auditLimit, setAuditLimit] = useState(50);
   const [auditLoading, setAuditLoading] = useState(true);
   const [selectedAudit, setSelectedAudit] = useState<AuditLogEntry | null>(null);
 
@@ -81,20 +83,23 @@ export function OpsAuditView() {
   }, []);
 
   const loadAudits = useCallback(async () => {
+    const reqId = ++auditSeq.current;
     setAuditLoading(true);
     try {
-      const qs = new URLSearchParams({ limit: String(AUDIT_PAGE_LIMIT), offset: String(auditOffset) });
+      const qs = new URLSearchParams({ limit: String(auditLimit), offset: String(auditOffset) });
       if (actionFilter.trim()) qs.set("action", actionFilter.trim());
       if (actorFilter.trim()) qs.set("actor", actorFilter.trim());
       const res = await apiRequest<AuditLogResponse>(`/api/v1/admin/audit-logs?${qs.toString()}`);
+      if (reqId !== auditSeq.current) return;
       setAudits(res.data ?? []);
       setAuditTotal(res.total ?? (res.data ?? []).length);
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to load audit logs");
+      if (reqId !== auditSeq.current) return;
+      setErrMsg(err instanceof ApiError ? err.message : ta("auditLoadFailed"));
     } finally {
-      setAuditLoading(false);
+      if (reqId === auditSeq.current) setAuditLoading(false);
     }
-  }, [auditOffset, actionFilter, actorFilter]);
+  }, [auditOffset, auditLimit, actionFilter, actorFilter, ta]);
 
   useEffect(() => {
     void load();
@@ -144,7 +149,7 @@ export function OpsAuditView() {
       setMsg(ta("s3Saved"));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to save S3 configuration");
+      setErrMsg(err instanceof ApiError ? err.message : ta("s3SaveFailed"));
     } finally {
       setBusy(false);
     }
@@ -156,89 +161,134 @@ export function OpsAuditView() {
     setMsg("");
     try {
       await apiRequest("/api/v1/admin/ops/backups/run", { method: "POST", body: {} });
-      setMsg("Manual S3 snapshot completed and checksum verified.");
+      setMsg(ta("backupRunDoneMsg"));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Manual backup failed");
+      setErrMsg(err instanceof ApiError ? err.message : ta("backupRunFailed"));
     } finally {
       setBusy(false);
     }
   }
 
+  function resetAuditFilters() {
+    setActionFilter("");
+    setActorFilter("");
+    setAuditOffset(0);
+  }
+
+  const hasActiveFilters = actionFilter.trim() !== "" || actorFilter.trim() !== "";
+
   const backupCols: ColumnDef<AdminBackupRun>[] = [
-    { key: "id", header: "Run ID", mono: true, cell: (r) => r.id },
-    { key: "trigger", header: "Trigger", cell: (r) => <Badge tone="neutral">{r.trigger}</Badge> },
+    { key: "id", header: ta("backupRunIdCol"), mono: true, cell: (r) => r.id },
+    { key: "trigger", header: ta("backupTriggerCol"), cell: (r) => <Badge tone="neutral">{adminEnumLabel(ta, r.trigger)}</Badge> },
     {
       key: "status",
-      header: "Status",
+      header: ta("statusCol"),
       cell: (r) => (
         <Badge tone={r.status === "completed" ? "healthy" : r.status === "failed" ? "danger" : "accent"}>
-          {r.status}
+          {adminEnumLabel(ta, r.status)}
         </Badge>
       ),
     },
-    { key: "size", header: "Size", mono: true, align: "right", cell: (r) => `${(r.size_bytes / 1024).toFixed(1)} KiB` },
-    { key: "sha", header: "SHA-256", mono: true, cell: (r) => (r.sha256 ? r.sha256.slice(0, 12) : "—") },
-    { key: "time", header: "Created", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+    { key: "size", header: ta("sizeCol"), mono: true, align: "right", cell: (r) => `${(r.size_bytes / 1024).toFixed(1)} KiB` },
+    { key: "sha", header: ta("backupShaCol"), mono: true, cell: (r) => (r.sha256 ? r.sha256.slice(0, 12) : "—") },
+    { key: "time", header: ta("createdLabel"), align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
   ];
 
   const auditCols: ColumnDef<AuditLogEntry>[] = [
-    { key: "action", header: "Action", mono: true, cell: (r) => <Badge tone="accent">{r.action}</Badge> },
-    { key: "target", header: "Target", mono: true, cell: (r) => r.target },
-    { key: "actor", header: "Actor", mono: true, cell: (r) => r.actor_user_id },
-    { key: "ip", header: "IP", mono: true, cell: (r) => r.ip || "--" },
-    { key: "time", header: "Time", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+    {
+      key: "action",
+      header: ta("actionCol"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.action,
+      cell: (r) => <Badge tone="accent">{r.action}</Badge>,
+    },
+    {
+      key: "target",
+      header: ta("targetCol"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.target,
+      cell: (r) => r.target,
+    },
+    {
+      key: "actor",
+      header: ta("actorCol"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.actor_user_id,
+      cell: (r) => r.actor_user_id,
+    },
+    {
+      key: "ip",
+      header: ta("ipCol"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.ip || "",
+      cell: (r) => r.ip || "--",
+    },
+    {
+      key: "time",
+      header: ta("timeLabel"),
+      align: "right",
+      sortable: true,
+      sortValue: (r) => new Date(r.created_at).getTime(),
+      cell: (r) => new Date(r.created_at).toLocaleString(),
+    },
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader section="ops" />
+
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div>
+        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div>
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div>
       ) : null}
 
       <Panel className="p-5">
-        <h2 className="text-[14px] font-medium text-primary">S3/R2 Media &amp; Backup Custody</h2>
-        <form onSubmit={handleSaveS3} className="mt-4 space-y-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-[12px] font-medium text-primary">
+        <h2 className="text-[16px] font-semibold text-primary">{ta("opsS3Title")}</h2>
+        <form onSubmit={handleSaveS3} className="mt-4 space-y-6">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
                 <input type="checkbox" checked={mediaEnabled} onChange={(e) => setMediaEnabled(e.target.checked)} />
-                <span>White-Label Media S3/R2 Custody</span>
+                <span>{ta("opsMediaS3Label")}</span>
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <Input label="Endpoint" value={mediaEndpoint} onChange={(e) => setMediaEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="tabular-mono" containerClassName="col-span-2" />
-                <Input label="Bucket" value={mediaBucket} onChange={(e) => setMediaBucket(e.target.value)} className="tabular-mono" />
-                <Input label="Region" value={mediaRegion} onChange={(e) => setMediaRegion(e.target.value)} className="tabular-mono" />
+              <div className="grid grid-cols-2 gap-2.5">
+                <Input label={ta("endpointLabel")} value={mediaEndpoint} onChange={(e) => setMediaEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="tabular-mono" containerClassName="col-span-2" />
+                <Input label={ta("bucketLabel")} value={mediaBucket} onChange={(e) => setMediaBucket(e.target.value)} className="tabular-mono" />
+                <Input label={ta("regionLabel")} value={mediaRegion} onChange={(e) => setMediaRegion(e.target.value)} className="tabular-mono" />
                 <Input label={ta("objectPrefix")} value={mediaPrefix} onChange={(e) => setMediaPrefix(e.target.value)} className="tabular-mono" />
-                <Input label="Access Key ID" value={mediaAccessKey} onChange={(e) => setMediaAccessKey(e.target.value)} className="tabular-mono" />
-                <Input label={settings?.media_s3?.has_secret ? "Secret (saved)" : "Secret Key"} type="password" value={mediaSecret} onChange={(e) => setMediaSecret(e.target.value)} containerClassName="col-span-2" />
+                <Input label={ta("accessKeyIdLabel")} value={mediaAccessKey} onChange={(e) => setMediaAccessKey(e.target.value)} className="tabular-mono" />
+                <Input label={settings?.media_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={mediaSecret} onChange={(e) => setMediaSecret(e.target.value)} containerClassName="col-span-2" />
                 <Input label={ta("signedUrlTtl")} type="number" min="0" value={mediaSignedTtl} onChange={(e) => setMediaSignedTtl(e.target.value)} className="tabular-mono" />
                 <Input label={ta("retentionDays")} type="number" min="0" value={mediaRetentionDays} onChange={(e) => setMediaRetentionDays(e.target.value)} className="tabular-mono" />
                 <Input label={ta("maxStageBytes")} type="number" min="0" value={mediaMaxStageBytes} onChange={(e) => setMediaMaxStageBytes(e.target.value)} className="tabular-mono" />
-                <label className="col-span-2 flex items-center gap-2 text-[12px] text-secondary">
+                <label className="col-span-2 flex items-center gap-2 text-[14px] text-secondary">
                   <input type="checkbox" checked={mediaForcePathStyle} onChange={(e) => setMediaForcePathStyle(e.target.checked)} />
                   <span>{ta("forcePathStyle")}</span>
                 </label>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-[12px] font-medium text-primary">
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
                 <input type="checkbox" checked={bkpEnabled} onChange={(e) => setBkpEnabled(e.target.checked)} />
-                <span>Automated S3/R2 Database Backups</span>
+                <span>{ta("opsBackupS3Label")}</span>
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <Input label="Endpoint" value={bkpEndpoint} onChange={(e) => setBkpEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="tabular-mono" containerClassName="col-span-2" />
-                <Input label="Bucket" value={bkpBucket} onChange={(e) => setBkpBucket(e.target.value)} className="tabular-mono" />
-                <Input label="Region" value={bkpRegion} onChange={(e) => setBkpRegion(e.target.value)} className="tabular-mono" />
+              <div className="grid grid-cols-2 gap-2.5">
+                <Input label={ta("endpointLabel")} value={bkpEndpoint} onChange={(e) => setBkpEndpoint(e.target.value)} placeholder="https://<acct>.r2.cloudflarestorage.com" className="tabular-mono" containerClassName="col-span-2" />
+                <Input label={ta("bucketLabel")} value={bkpBucket} onChange={(e) => setBkpBucket(e.target.value)} className="tabular-mono" />
+                <Input label={ta("regionLabel")} value={bkpRegion} onChange={(e) => setBkpRegion(e.target.value)} className="tabular-mono" />
                 <Input label={ta("objectPrefix")} value={bkpPrefix} onChange={(e) => setBkpPrefix(e.target.value)} className="tabular-mono" />
-                <Input label="Schedule (hours, 0=manual)" type="number" min="0" value={bkpScheduleHours} onChange={(e) => setBkpScheduleHours(e.target.value)} className="tabular-mono" />
-                <Input label="Access Key ID" value={bkpAccessKey} onChange={(e) => setBkpAccessKey(e.target.value)} className="tabular-mono" />
-                <Input label={settings?.backup_s3?.has_secret ? "Secret (saved)" : "Secret Key"} type="password" value={bkpSecret} onChange={(e) => setBkpSecret(e.target.value)} containerClassName="col-span-2" />
-                <label className="col-span-2 flex items-center gap-2 text-[12px] text-secondary">
+                <Input label={ta("opsBackupScheduleLabel")} type="number" min="0" value={bkpScheduleHours} onChange={(e) => setBkpScheduleHours(e.target.value)} className="tabular-mono" />
+                <Input label={ta("accessKeyIdLabel")} value={bkpAccessKey} onChange={(e) => setBkpAccessKey(e.target.value)} className="tabular-mono" />
+                <Input label={settings?.backup_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={bkpSecret} onChange={(e) => setBkpSecret(e.target.value)} containerClassName="col-span-2" />
+                <label className="col-span-2 flex items-center gap-2 text-[14px] text-secondary">
                   <input type="checkbox" checked={bkpForcePathStyle} onChange={(e) => setBkpForcePathStyle(e.target.checked)} />
                   <span>{ta("forcePathStyle")}</span>
                 </label>
@@ -255,59 +305,67 @@ export function OpsAuditView() {
 
       <Panel>
         <PanelHeader
-          title="S3 Backup Runs (SHA-256 Verified)"
+          title={ta("opsBackupRunsTitle")}
           action={
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleRunBackup()}>
               <Database className="h-3.5 w-3.5" />
-              <span>Run Backup Now</span>
+              <span>{ta("opsBackupRunBtn")}</span>
             </Button>
           }
         />
-        <div className="overflow-x-auto p-3">
-          <DataTable columns={backupCols} rows={backups} rowKey={(r) => r.id} emptyMessage="No S3 backup snapshots yet." className="border-0" />
+        <div className="p-4 md:p-5">
+          <DataTable columns={backupCols} rows={backups} rowKey={(r) => r.id} emptyMessage={ta("opsBackupEmpty")} framed={false} />
         </div>
       </Panel>
 
       <Panel>
         <PanelHeader
-          title="Admin Audit Logs (admin_audit_logs)"
-          action={<span className="text-[12px] text-tertiary tabular-mono">{auditTotal.toLocaleString()} entries · click a row for detail</span>}
+          title={ta("opsAuditTitle")}
+          action={<span className="text-[12px] text-tertiary">{ta("opsAuditCountHint").replace("{count}", auditTotal.toLocaleString())}</span>}
         />
-        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 md:grid-cols-3 md:p-5">
           <Input
-            label="Action Filter"
+            label={ta("opsActionFilterLabel")}
             value={actionFilter}
             onChange={(e) => { setActionFilter(e.target.value); setAuditOffset(0); }}
             placeholder="settings.update"
             className="tabular-mono"
           />
           <Input
-            label="Actor Filter"
+            label={ta("opsActorFilterLabel")}
             value={actorFilter}
             onChange={(e) => { setActorFilter(e.target.value); setAuditOffset(0); }}
-            placeholder="actor user id"
+            placeholder={ta("opsActorPlaceholder")}
             className="tabular-mono"
           />
-          <div className="flex items-end text-[12px] text-tertiary">
-            {auditLoading ? "Loading audit entries..." : "Filter by action prefix or actor ID."}
+          <div className="flex items-end text-[14px] text-tertiary">
+            {auditLoading ? ta("opsAuditLoading") : ta("opsAuditFilterHint")}
           </div>
         </div>
-        <div className="overflow-x-auto p-3">
-          <DataTable
-            columns={auditCols}
-            rows={audits}
-            rowKey={(r) => r.id}
-            selectedKey={selectedAudit?.id}
-            onRowSelect={(row) => setSelectedAudit(row)}
-            emptyMessage="No audit entries match the selected filters."
-            className="border-0"
-          />
-        </div>
+        <DataTable
+          columns={auditCols}
+          rows={audits}
+          rowKey={(r) => r.id}
+          selectedKey={selectedAudit?.id}
+          onRowSelect={(row) => setSelectedAudit(row)}
+          emptyMessage={ta("opsAuditEmpty")}
+          enableColumnToggle
+          pageSize={auditLimit}
+          pageSizeOptions={[20, 50, 100]}
+          onPageSizeChange={(size) => {
+            setAuditLimit(size);
+            setAuditOffset(0);
+          }}
+          onResetFilters={resetAuditFilters}
+          hasActiveFilters={hasActiveFilters}
+          toolbarRight={<span className="text-[12px] text-tertiary">{ta("tableSortScopeHint")}</span>}
+          framed={false}
+        />
         <Pagination
-          page={Math.floor(auditOffset / AUDIT_PAGE_LIMIT) + 1}
-          pageSize={AUDIT_PAGE_LIMIT}
+          page={Math.floor(auditOffset / auditLimit) + 1}
+          pageSize={auditLimit}
           total={auditTotal}
-          onPageChange={(p) => setAuditOffset((p - 1) * AUDIT_PAGE_LIMIT)}
+          onPageChange={(p) => setAuditOffset((p - 1) * auditLimit)}
         />
       </Panel>
 

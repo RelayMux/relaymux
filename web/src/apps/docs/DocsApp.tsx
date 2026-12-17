@@ -45,7 +45,7 @@ export default function DocsApp({
         if (!active) return;
         const cur = mRes.base_currency || pRes.currency || "";
         setCurrency(cur);
-        const rows = (mRes.data ?? []).map((model) => toCatalogRow(model, cur));
+        const rows = (mRes.data ?? []).map((model) => toCatalogRow(model));
         setModels(rows);
         setPlans(pRes.data ?? []);
         if (rows.length > 0) {
@@ -101,13 +101,13 @@ export default function DocsApp({
               }}
               className="flex shrink-0 items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-primary"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[11px] font-semibold text-accent tabular-mono">
+              <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono">
                 {brand.brandName.slice(0, 2).toUpperCase()}
               </span>
               <span className="truncate">{brand.brandName}</span>
             </a>
 
-            <nav className="hidden items-center gap-5 text-[13px] md:flex" aria-label="Documentation sections">
+            <nav className="hidden items-center gap-5 text-[14px] md:flex" aria-label={t("docs.sectionsAria")}>
               {navItems.map((item) => (
                 <button
                   key={item.id}
@@ -157,6 +157,7 @@ export default function DocsApp({
               variant="ghost"
               onClick={toggleLocale}
               aria-label={t("common.toggleLanguage")}
+              data-testid="locale-toggle"
               className="tabular-mono"
             >
               {locale === "en" ? "EN" : "ZH"}
@@ -177,27 +178,27 @@ export default function DocsApp({
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1400px] space-y-5 px-4 py-6 md:px-6">
-        <Panel className="flex flex-col justify-between gap-4 p-5 md:flex-row md:items-end">
-          <div>
-            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-primary">
+      <main className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 md:px-6">
+        <Panel className="flex flex-col justify-between gap-4 p-5 md:flex-row md:items-end md:p-6">
+          <div className="min-w-0">
+            <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">
               {t("docs.title")}
             </h1>
             <p className="mt-1.5 max-w-2xl text-[14px] text-secondary">{brand.description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-tertiary">
+            <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-tertiary">
               {t("docs.baseUrl")}
             </span>
-            <div className="inline-flex max-w-full items-center gap-2 rounded-control border border-hairline bg-elevated px-2.5 py-1.5">
+            <div className="inline-flex max-w-full items-center gap-1 rounded-control border border-hairline bg-elevated py-1 pl-3 pr-1">
               <code className="truncate text-[12px] text-primary tabular-mono">
                 {brand.apiBaseUrl}
               </code>
               <button
                 type="button"
                 onClick={() => copyText("baseUrl", brand.apiBaseUrl)}
-                aria-label="Copy Base URL"
-                className="shrink-0 text-secondary hover:text-primary cursor-pointer"
+                aria-label={t("docs.copyBaseUrl")}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-secondary transition-colors hover:bg-panel hover:text-primary cursor-pointer"
               >
                 {copiedKey === "baseUrl" ? (
                   <Check className="h-3.5 w-3.5 text-healthy" />

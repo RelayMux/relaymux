@@ -1,9 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, Button, Input, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import type { AdminBrandConfig } from "./types";
 
 export function BrandSettingsPanel() {
+  const ta = useAdminText();
   const [brands, setBrands] = useState<AdminBrandConfig[]>([]);
   const [brandHost, setBrandHost] = useState("default");
   const [brandName, setBrandName] = useState("RelayMux");
@@ -67,10 +69,10 @@ export function BrandSettingsPanel() {
           commercialLicense,
         },
       });
-      setMsg(`Brand "${host}" saved.`);
+      setMsg(ta("brandSavedMsg").replace("{host}", host));
       await loadBrands(host);
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to save brand");
+      setErrMsg(err instanceof ApiError ? err.message : ta("brandSaveFailed"));
     }
   }
 
@@ -79,16 +81,16 @@ export function BrandSettingsPanel() {
   return (
     <div className="space-y-4">
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div>
+        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div>
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <Panel className="p-5">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <Panel className="p-5 md:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[14px] font-medium text-primary">Multi-Host White-Label Brand (SSR)</h2>
+            <h2 className="text-[16px] font-semibold text-primary">{ta("brandTitle")}</h2>
             <div className="flex flex-wrap gap-1">
               {brands.map((b) => (
                 <Button
@@ -102,68 +104,68 @@ export function BrandSettingsPanel() {
               ))}
             </div>
           </div>
-          <form onSubmit={handleSaveBrand} className="mt-3 grid grid-cols-2 gap-3">
-            <Input label="Host" value={brandHost} onChange={(e) => setBrandHost(e.target.value)} placeholder="default or api.brand.com" className="tabular-mono" />
-            <Input label="Brand Name" value={brandName} onChange={(e) => setBrandName(e.target.value)} required />
-            <Input label="Subtitle" value={brandSubtitle} onChange={(e) => setBrandSubtitle(e.target.value)} containerClassName="col-span-2" />
-            <Input label="Description" value={brandDesc} onChange={(e) => setBrandDesc(e.target.value)} containerClassName="col-span-2" />
-            <Input label="Accent Dark Token" value={accentDark} onChange={(e) => setAccentDark(e.target.value)} placeholder="Hex dark accent" className="tabular-mono" />
-            <Input label="Accent Light Token" value={accentLight} onChange={(e) => setAccentLight(e.target.value)} placeholder="Hex light accent" className="tabular-mono" />
+          <form onSubmit={handleSaveBrand} className="mt-4 grid grid-cols-2 gap-3">
+            <Input label={ta("brandHostLabel")} value={brandHost} onChange={(e) => setBrandHost(e.target.value)} placeholder={ta("brandHostPlaceholder")} className="tabular-mono" />
+            <Input label={ta("brandNameLabel")} value={brandName} onChange={(e) => setBrandName(e.target.value)} required />
+            <Input label={ta("brandSubtitleLabel")} value={brandSubtitle} onChange={(e) => setBrandSubtitle(e.target.value)} containerClassName="col-span-2" />
+            <Input label={ta("brandDescLabel")} value={brandDesc} onChange={(e) => setBrandDesc(e.target.value)} containerClassName="col-span-2" />
+            <Input label={ta("brandAccentDarkLabel")} value={accentDark} onChange={(e) => setAccentDark(e.target.value)} placeholder={ta("brandAccentDarkPlaceholder")} className="tabular-mono" />
+            <Input label={ta("brandAccentLightLabel")} value={accentLight} onChange={(e) => setAccentLight(e.target.value)} placeholder={ta("brandAccentLightPlaceholder")} className="tabular-mono" />
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="brand-default-theme" className="text-[12px] font-medium text-secondary">Default Theme</label>
+              <label htmlFor="brand-default-theme" className="text-[12px] font-medium text-secondary">{ta("brandDefaultThemeLabel")}</label>
               <select
                 id="brand-default-theme"
                 value={defaultTheme}
                 onChange={(e) => setDefaultTheme(e.target.value as "dark" | "light")}
-                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
               >
-                <option value="dark">dark</option>
-                <option value="light">light</option>
+                <option value="dark">{ta("brandThemeDark")}</option>
+                <option value="light">{ta("brandThemeLight")}</option>
               </select>
             </div>
-            <Input label="API Base URL" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="https://api.brand.com/v1" className="tabular-mono" />
-            <Input label="Favicon URL" value={faviconUrl} onChange={(e) => setFaviconUrl(e.target.value)} placeholder="https://brand.com/favicon.svg" className="tabular-mono" containerClassName="col-span-2" />
+            <Input label={ta("brandApiBaseUrlLabel")} value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="https://api.brand.com/v1" className="tabular-mono" />
+            <Input label={ta("brandFaviconUrlLabel")} value={faviconUrl} onChange={(e) => setFaviconUrl(e.target.value)} placeholder="https://brand.com/favicon.svg" className="tabular-mono" containerClassName="col-span-2" />
             <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-[12px] text-secondary">
+              <label className="flex items-center gap-2 text-[14px] text-secondary">
                 <input type="checkbox" checked={commercialLicense} onChange={(e) => setCommercialLicense(e.target.checked)} />
-                <span>Commercial license (hide AGPL attribution)</span>
+                <span>{ta("brandCommercialLabel")}</span>
               </label>
-              <Button type="submit" variant="secondary">Save Brand</Button>
+              <Button type="submit" variant="secondary">{ta("saveBrandBtn")}</Button>
             </div>
           </form>
         </Panel>
 
-        <Panel className="p-5" data-testid="brand-preview">
-          <h2 className="text-[14px] font-medium text-primary">Live Brand Preview</h2>
-          <p className="mt-0.5 text-[12px] text-secondary">Simulated surface using the current form values.</p>
-          <div className="mt-4 rounded-panel border border-hairline bg-canvas p-4">
+        <Panel className="p-5 md:p-6" data-testid="brand-preview">
+          <h2 className="text-[16px] font-semibold text-primary">{ta("brandPreviewTitle")}</h2>
+          <p className="mt-1 text-[14px] leading-5 text-secondary">{ta("brandPreviewSubtitle")}</p>
+          <div className="mt-4 rounded-panel border border-hairline bg-canvas p-5">
             <div className="flex items-center justify-between gap-2 border-b border-hairline pb-3">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono">
                   {(brandName.trim() || "RM").slice(0, 2).toUpperCase()}
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate text-[13px] font-semibold tracking-[-0.01em] text-primary">
-                    {brandName.trim() || "Brand Name"}
+                  <div className="truncate text-[14px] font-semibold text-primary">
+                    {brandName.trim() || ta("brandNameLabel")}
                   </div>
-                  <div className="truncate text-[11px] text-tertiary">
-                    {brandSubtitle.trim() || "Subtitle preview"}
+                  <div className="truncate text-[12px] text-tertiary">
+                    {brandSubtitle.trim() || ta("brandSubtitlePreview")}
                   </div>
                 </div>
               </div>
-              <Badge tone="accent">{defaultTheme}</Badge>
+              <Badge tone="accent">{defaultTheme === "dark" ? ta("brandThemeDark") : ta("brandThemeLight")}</Badge>
             </div>
-            <p className="mt-3 text-[12px] text-secondary">
-              {brandDesc.trim() || "Brand description preview for the console and documentation surfaces."}
+            <p className="mt-3 text-[14px] leading-5 text-secondary">
+              {brandDesc.trim() || ta("brandDescPreview")}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <span
-                className="inline-flex h-7 items-center rounded-control border border-transparent bg-accent px-2.5 text-[12px] font-medium text-on-accent"
+                className="inline-flex h-8 items-center rounded-control border border-transparent bg-accent px-2.5 text-[12px] font-medium text-on-accent"
                 style={{ backgroundColor: previewAccent || undefined }}
               >
-                Primary Action
+                {ta("brandPrimaryAction")}
               </span>
-              <span className="truncate text-[11px] text-tertiary tabular-mono">
+              <span className="truncate text-[12px] text-tertiary tabular-mono">
                 {apiBaseUrl.trim() || "https://api.example.com/v1"}
               </span>
             </div>
@@ -172,12 +174,12 @@ export function BrandSettingsPanel() {
                 className="h-4 w-4 rounded-control border border-hairline bg-accent"
                 style={{ backgroundColor: accentDark.trim() || undefined }}
               />
-              <span className="text-[11px] text-secondary">Dark Accent</span>
+              <span className="text-[12px] text-secondary">{ta("brandDarkAccent")}</span>
               <span
                 className="ml-2 h-4 w-4 rounded-control border border-hairline bg-accent"
                 style={{ backgroundColor: accentLight.trim() || undefined }}
               />
-              <span className="text-[11px] text-secondary">Light Accent</span>
+              <span className="text-[12px] text-secondary">{ta("brandLightAccent")}</span>
             </div>
           </div>
         </Panel>

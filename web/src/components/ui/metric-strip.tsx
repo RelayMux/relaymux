@@ -19,16 +19,21 @@ const VALUE_TONE = {
 export function MetricStrip({
   items,
   compact = false,
+  framed = true,
   className,
 }: {
   items: MetricItem[];
   compact?: boolean;
+  framed?: boolean;
   className?: string;
 }) {
   return (
     <div
       className={cn(
-        "grid grid-cols-2 divide-y divide-hairline overflow-hidden rounded-panel border border-hairline bg-panel sm:grid-cols-4 md:flex md:divide-x md:divide-y-0",
+        "grid grid-cols-2 overflow-hidden sm:grid-cols-4 md:flex",
+        framed
+          ? "divide-y divide-hairline rounded-panel border border-hairline bg-panel shadow-panel md:divide-x md:divide-y-0"
+          : undefined,
         className,
       )}
     >
@@ -37,23 +42,23 @@ export function MetricStrip({
           key={item.label}
           className={cn(
             "min-w-0 flex-1",
-            compact ? "px-3.5 py-2.5" : "px-4 py-3.5",
+            compact ? "px-4 py-3" : "px-5 py-4",
           )}
         >
-          <div className="truncate text-[11px] font-medium text-secondary">
+          <div className="truncate text-[12px] font-medium text-secondary">
             {item.label}
           </div>
           <div
             className={cn(
               "mt-1 truncate tabular-mono font-medium",
-              compact ? "text-[13px]" : "text-[20px] tracking-[-0.02em]",
+              compact ? "text-[14px]" : "text-[20px] tracking-[-0.02em]",
               VALUE_TONE[item.tone ?? "default"],
             )}
           >
             {item.value}
           </div>
           {item.meta ? (
-            <div className="mt-0.5 truncate tabular-mono text-[11px] text-tertiary">
+            <div className="mt-0.5 truncate text-[12px] text-tertiary">
               {item.meta}
             </div>
           ) : null}

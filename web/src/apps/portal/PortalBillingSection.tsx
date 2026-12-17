@@ -10,8 +10,10 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
+import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalOrder, PortalPlan } from "./types";
 
 const TOPUP_PRESETS = [10, 50, 100, 500];
@@ -28,6 +30,7 @@ export function PortalBillingSection({
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const tx = useSurfaceText();
   const [code, setCode] = useState("");
   const [topupAmount, setTopupAmount] = useState("50");
   const [statusMsg, setStatusMsg] = useState("");
@@ -92,13 +95,20 @@ export function PortalBillingSection({
       key: "id",
       header: t("portal.orderId"),
       mono: true,
+      sortable: true,
+      sortValue: (r) => r.id,
       cell: (r) => <span className="font-medium text-primary">{r.id}</span>,
     },
     {
       key: "kind",
       header: t("portal.orderType"),
+      sortable: true,
+      sortValue: (r) =>
+        r.kind === "plan"
+          ? `${t("portal.orderPlan")} (${r.plan_id ?? ""})`
+          : t("portal.orderTopup"),
       cell: (r) => (
-        <Badge>
+        <Badge className="text-[12px]">
           {r.kind === "plan"
             ? `${t("portal.orderPlan")} (${r.plan_id ?? ""})`
             : t("portal.orderTopup")}
@@ -109,16 +119,23 @@ export function PortalBillingSection({
       key: "amount",
       header: t("portal.orderAmount"),
       mono: true,
+      sortable: true,
+      sortValue: (r) => r.amount_micro,
       align: "right",
       cell: (r) => formatMicroAmount(r.amount_micro, r.currency),
     },
     {
       key: "status",
       header: t("portal.orderStatus"),
+      sortable: true,
+      sortValue: (r) => statusLabel(r.status, tx),
       align: "right",
       cell: (r) => (
-        <Badge tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "danger"}>
-          {r.status}
+        <Badge
+          tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "danger"}
+          className="text-[12px]"
+        >
+          {statusLabel(r.status, tx)}
         </Badge>
       ),
     },
@@ -126,16 +143,17 @@ export function PortalBillingSection({
       key: "action",
       header: t("portal.orderCheckout"),
       align: "right",
+      hideable: false,
       cell: (r) =>
         r.checkout_url && r.status === "pending" ? (
           <a
             href={r.checkout_url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline"
+            className="inline-flex items-center gap-1 text-[14px] text-accent hover:underline"
           >
             <span>{t("portal.checkoutLink")}</span>
-            <ExternalLink className="h-3 w-3" />
+            <ExternalLink className="h-3.5 w-3.5" />
           </a>
         ) : (
           <span className="text-[12px] text-tertiary">--</span>
@@ -144,11 +162,15 @@ export function PortalBillingSection({
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      <header className="min-w-0">
+        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.billingRedeem")}</h1>
+      </header>
+
       {statusMsg ? (
         <div
           data-testid="portal-billing-status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-healthy-border bg-healthy-bg px-3 py-2 text-[12px] text-healthy"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-healthy-border bg-healthy-bg px-3.5 py-2.5 text-[14px] text-healthy"
         >
           <span>{statusMsg}</span>
           {checkoutUrl ? (
@@ -159,7 +181,7 @@ export function PortalBillingSection({
               className="inline-flex items-center gap-1 font-medium hover:underline"
             >
               <span>{t("portal.checkoutLink")}</span>
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink className="h-3.5 w-3.5" />
             </a>
           ) : null}
         </div>
@@ -167,7 +189,7 @@ export function PortalBillingSection({
       {errorMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger"
+          className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger"
         >
           {errorMsg}
         </div>
@@ -177,9 +199,9 @@ export function PortalBillingSection({
         <Panel className="p-5">
           <div className="flex items-center gap-2">
             <Ticket className="h-4 w-4 text-accent" />
-            <h2 className="text-[14px] font-medium text-primary">{t("portal.redeemTitle")}</h2>
+            <h2 className="text-[16px] font-semibold text-primary">{t("portal.redeemTitle")}</h2>
           </div>
-          <p className="mt-1 text-[12px] text-secondary">{t("portal.redeemDesc")}</p>
+          <p className="mt-1 text-[14px] text-secondary">{t("portal.redeemDesc")}</p>
           <form onSubmit={handleRedeem} className="mt-4 flex flex-wrap items-end gap-2.5">
             <Input
               id="portal-redeem-input"
@@ -200,10 +222,10 @@ export function PortalBillingSection({
         <Panel className="p-5">
           <div className="flex items-center gap-2">
             <CreditCard className="h-4 w-4 text-accent" />
-            <h2 className="text-[14px] font-medium text-primary">{t("portal.topupTitle")}</h2>
+            <h2 className="text-[16px] font-semibold text-primary">{t("portal.topupTitle")}</h2>
           </div>
-          <p className="mt-1 text-[12px] text-secondary">
-            {t("portal.topupDesc")} ({currency || "Credits"})
+          <p className="mt-1 text-[14px] text-secondary">
+            {t("portal.topupDesc")} ({currency || t("portal.credits")})
           </p>
           <form
             onSubmit={(e) => {
@@ -219,7 +241,6 @@ export function PortalBillingSection({
               {TOPUP_PRESETS.map((amount) => (
                 <Button
                   key={amount}
-                  size="sm"
                   variant={topupAmount === String(amount) ? "primary" : "secondary"}
                   aria-pressed={topupAmount === String(amount)}
                   onClick={() => setTopupAmount(String(amount))}
@@ -232,7 +253,7 @@ export function PortalBillingSection({
             <div className="flex flex-wrap items-end gap-2.5">
               <Input
                 id="portal-topup-input"
-                label={`${t("portal.topupCustomAmount")} (${currency || "Credits"})`}
+                label={`${t("portal.topupCustomAmount")} (${currency || t("portal.credits")})`}
                 type="number"
                 min="1"
                 step="0.01"
@@ -254,38 +275,45 @@ export function PortalBillingSection({
 
       {plans.length > 0 ? (
         <Panel>
-          <PanelHeader title={t("portal.plansAvailable")} />
-          <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+          <PanelHeader
+            title={<h2 className="text-[16px] font-semibold text-primary">{t("portal.plansAvailable")}</h2>}
+          />
+          <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-3">
             {plans.map((p) => (
               <div
                 key={`${p.id}-${p.revision}`}
-                className="flex flex-col justify-between gap-3 rounded-control border border-hairline bg-canvas p-4"
+                className="flex flex-col justify-between gap-4 rounded-control border border-hairline bg-canvas p-5"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-primary">{p.name}</span>
-                    <Badge tone="accent" className="tabular-mono">
-                      {p.duration_days}d
+                    <span className="text-[14px] font-medium text-primary">{p.name}</span>
+                    <Badge tone="accent" className="text-[12px]">
+                      {tx("surface.planDays").replace("{days}", String(p.duration_days))}
                     </Badge>
                   </div>
                   <div className="mt-1.5 text-[18px] font-semibold text-primary tabular-mono">
                     {formatMicroAmount(p.price_micro, currency)}
                   </div>
-                  <div className="mt-2 space-y-0.5 text-[12px] text-secondary tabular-mono">
+                  <div className="mt-2 space-y-1 text-[14px] text-secondary">
                     {p.quota_5h_micro ? (
                       <div>
-                        {t("docs.planWindow5h")}: {formatMicroAmount(p.quota_5h_micro, currency)}
+                        {t("docs.planWindow5h")}:{" "}
+                        <span className="tabular-mono text-primary">
+                          {formatMicroAmount(p.quota_5h_micro, currency)}
+                        </span>
                       </div>
                     ) : null}
                     {p.quota_7d_micro ? (
                       <div>
-                        {t("docs.planWindow7d")}: {formatMicroAmount(p.quota_7d_micro, currency)}
+                        {t("docs.planWindow7d")}:{" "}
+                        <span className="tabular-mono text-primary">
+                          {formatMicroAmount(p.quota_7d_micro, currency)}
+                        </span>
                       </div>
                     ) : null}
                   </div>
                 </div>
                 <Button
-                  size="sm"
                   variant="secondary"
                   disabled={busy}
                   onClick={() => void createOrder({ kind: "plan", plan_id: p.id })}
@@ -299,14 +327,18 @@ export function PortalBillingSection({
       ) : null}
 
       <Panel>
-        <PanelHeader title={t("portal.ordersTitle")} />
-        <div className="p-3">
+        <PanelHeader
+          title={<h2 className="text-[16px] font-semibold text-primary">{t("portal.ordersTitle")}</h2>}
+        />
+        <div className="p-5">
           <DataTable
             columns={orderColumns}
             rows={orders}
             rowKey={(r) => r.id}
             emptyMessage={t("portal.ordersEmpty")}
-            className="border-0"
+            framed={false}
+            enableColumnToggle
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
           />
         </div>
       </Panel>

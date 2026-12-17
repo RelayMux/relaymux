@@ -2,6 +2,7 @@ import { KeyRound, Shield } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Badge, Button, Input, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { AdminPageHeader } from "./AdminPageHeader";
 import { AnnouncementsPanel } from "./AnnouncementsPanel";
 import { BrandSettingsPanel } from "./BrandSettingsPanel";
 import { CommerceSettingsPanel } from "./CommerceSettingsPanel";
@@ -38,7 +39,7 @@ export function SettingsTabsView({
       setTotpSecret(res.secret);
       setTotpUri(res.otpauth_uri);
     } catch (err) {
-      setSecErr(err instanceof ApiError ? err.message : "TOTP setup failed");
+      setSecErr(err instanceof ApiError ? err.message : ta("totpSetupFailed"));
     }
   }
 
@@ -54,10 +55,10 @@ export function SettingsTabsView({
       setTotpCode("");
       setTotpSecret("");
       setTotpUri("");
-      setSecMsg(enable ? "Admin TOTP 2FA enabled." : "Admin TOTP 2FA disabled.");
+      setSecMsg(enable ? ta("totpEnabledMsg") : ta("totpDisabledMsg"));
       await onTotpChanged();
     } catch (err) {
-      setSecErr(err instanceof ApiError ? err.message : "TOTP verification failed");
+      setSecErr(err instanceof ApiError ? err.message : ta("totpVerifyFailed"));
     } finally {
       setBusy(false);
     }
@@ -82,16 +83,17 @@ export function SettingsTabsView({
       );
       setCurrentPassword("");
       setNewPassword("");
-      setSecMsg(`${ta("adminPasswordChanged")} (revoked_sessions: ${res.revoked_sessions ?? 0})`);
+      setSecMsg(`${ta("adminPasswordChanged")} (${ta("revokedSessionsLabel")}: ${res.revoked_sessions ?? 0})`);
     } catch (err) {
-      setSecErr(err instanceof ApiError ? err.message : "Failed to change admin password");
+      setSecErr(err instanceof ApiError ? err.message : ta("adminPasswordChangeFailed"));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader section="settings" />
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>
           <TabsTrigger value="brand">{ta("tabBrand")}</TabsTrigger>
@@ -112,42 +114,42 @@ export function SettingsTabsView({
         <TabsContent value="security">
           <div className="space-y-4">
             {secMsg ? (
-              <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">
+              <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
                 {secMsg}
               </div>
             ) : null}
             {secErr ? (
-              <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
+              <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
                 {secErr}
               </div>
             ) : null}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <Panel className="p-5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Shield className="h-4 w-4 text-accent" />
-                    <h2 className="text-[14px] font-medium text-primary">Admin TOTP 2FA</h2>
+                    <h2 className="text-[16px] font-semibold text-primary">{ta("totpTitle")}</h2>
                   </div>
                   <Badge tone={totpEnabled ? "healthy" : "neutral"}>
-                    {totpEnabled ? "Enabled" : "Disabled"}
+                    {totpEnabled ? ta("enabledLabel") : ta("disabledLabel")}
                   </Badge>
                 </div>
-                <div className="mt-3 space-y-3 text-[12px] text-secondary">
+                <div className="mt-3 space-y-3 text-[14px] text-secondary">
                   {!totpEnabled && !totpSecret ? (
                     <Button size="sm" variant="secondary" onClick={() => void handleSetupTotp()}>
-                      Generate Authenticator Secret
+                      {ta("totpGenerateBtn")}
                     </Button>
                   ) : null}
                   {totpSecret ? (
                     <div className="space-y-2 rounded-control border border-hairline bg-canvas p-3 tabular-mono">
-                      <div className="break-all text-primary">Secret: {totpSecret}</div>
-                      <div className="break-all text-[11px] text-tertiary">{totpUri}</div>
+                      <div className="break-all text-primary">{ta("totpSecretPrefix")} {totpSecret}</div>
+                      <div className="break-all text-[12px] text-tertiary">{totpUri}</div>
                     </div>
                   ) : null}
                   {totpSecret || totpEnabled ? (
                     <div className="flex flex-wrap items-end gap-2">
                       <Input
-                        label="6-Digit Verification Code"
+                        label={ta("totpCodeLabel")}
                         value={totpCode}
                         onChange={(e) => setTotpCode(e.target.value)}
                         maxLength={6}
@@ -160,7 +162,7 @@ export function SettingsTabsView({
                         disabled={busy}
                         onClick={() => void handleToggleTotp(!totpEnabled)}
                       >
-                        {totpEnabled ? "Disable 2FA" : "Enable 2FA"}
+                        {totpEnabled ? ta("totpDisableBtn") : ta("totpEnableBtn")}
                       </Button>
                     </div>
                   ) : null}
@@ -170,21 +172,21 @@ export function SettingsTabsView({
               <Panel className="p-5">
                 <div className="flex items-center gap-2">
                   <KeyRound className="h-4 w-4 text-accent" />
-                  <h2 className="text-[14px] font-medium text-primary">{ta("adminPasswordTitle")}</h2>
+                  <h2 className="text-[16px] font-semibold text-primary">{ta("adminPasswordTitle")}</h2>
                 </div>
-                <p className="mt-1 text-[12px] text-secondary">
-                  Updating the admin password revokes other active sessions.
+                <p className="mt-1 text-[14px] leading-5 text-secondary">
+                  {ta("adminPasswordDesc")}
                 </p>
                 <form onSubmit={handleChangePassword} className="mt-3 space-y-3">
                   <Input
-                    label="Current Password"
+                    label={ta("currentPasswordLabel")}
                     type="password"
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
                     required
                   />
                   <Input
-                    label="New Password (min 8 chars)"
+                    label={ta("newPasswordLabel")}
                     type="password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
@@ -193,7 +195,7 @@ export function SettingsTabsView({
                   />
                   <div className="flex justify-end">
                     <Button type="submit" variant="primary" disabled={busy}>
-                      Update Admin Password
+                      {ta("updateAdminPasswordBtn")}
                     </Button>
                   </div>
                 </form>

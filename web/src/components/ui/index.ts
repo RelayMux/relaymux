@@ -1,3 +1,4 @@
+export { Accordion, type AccordionItem } from "./accordion";
 export { Badge, StatusDot, type BadgeProps, type SignalTone } from "./badge";
 export { Button, type ButtonProps } from "./button";
 export { CodeBlock } from "./code-block";
@@ -5,7 +6,7 @@ export {
   CommandPalette,
   type CommandPaletteItem,
 } from "./command-palette";
-export { DataTable, type ColumnDef } from "./data-table";
+export { DataTable, type ColumnDef, type DataTableSort } from "./data-table";
 export { Dialog, DialogClose, DialogDescription, DialogTitle, DialogTrigger, DrawerContent } from "./dialog";
 export { Drawer } from "./drawer";
 export { FilterBar, type FilterOption } from "./filter-bar";
@@ -16,5 +17,11 @@ export { Pagination } from "./pagination";
 export { Panel, PanelHeader, type PanelProps } from "./panel";
 export { SplitInspector } from "./split-inspector";
 export { EmptyState, SkeletonBar } from "./states";
+export {
+  TableToolbar,
+  type TableToolbarLabels,
+  type TableToolbarProps,
+} from "./table-toolbar";
+export { type TableColumnToggleOption } from "./table-columns-menu";
 export { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs";
 export { ToastProvider, useToast, type ToastInput, type ToastTone } from "./toast";

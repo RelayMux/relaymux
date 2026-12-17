@@ -24,7 +24,7 @@ export function Input({
           {label}
         </label>
       ) : null}
-      <div className="relative flex h-8 items-center rounded-control border border-hairline bg-panel px-2.5 transition-colors focus-within:border-accent">
+      <div className="relative flex h-9 items-center rounded-control border border-hairline bg-panel px-2.5 transition-colors focus-within:border-accent">
         {leadingIcon ? (
           <span className="mr-2 flex shrink-0 items-center text-tertiary">
             {leadingIcon}
@@ -33,7 +33,7 @@ export function Input({
         <input
           id={id}
           className={cn(
-            "h-full w-full min-w-0 bg-transparent text-[13px] text-primary placeholder:text-tertiary focus:outline-none",
+            "h-full w-full min-w-0 bg-transparent text-[14px] text-primary placeholder:text-tertiary focus:outline-none",
             className,
           )}
           {...props}

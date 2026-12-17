@@ -14,6 +14,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { AdminPageHeader } from "./AdminPageHeader";
+import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
 import { TiersKeysPanel } from "./TiersKeysPanel";
 import { UserDetailDrawer } from "./UserDetailDrawer";
@@ -68,65 +70,65 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       setNewEmail("");
       setNewPass("");
       setNewBal("0");
-      setMsg("Account created.");
+      setMsg(ta("userCreatedMsg"));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to create user");
+      setErrMsg(err instanceof ApiError ? err.message : ta("userCreateFailed"));
     }
   }
 
   const userCols: ColumnDef<AdminUser>[] = [
     {
       key: "email",
-      header: "Email",
-      mono: true,
+      header: ta("emailLabel"),
       cell: (r) => <span className="font-medium text-primary">{r.email}</span>,
     },
     {
       key: "role",
-      header: "Role",
-      cell: (r) => <Badge tone={r.role === "admin" ? "accent" : "neutral"}>{r.role}</Badge>,
+      header: ta("roleLabel"),
+      cell: (r) => <Badge tone={r.role === "admin" ? "accent" : "neutral"}>{adminEnumLabel(ta, r.role)}</Badge>,
     },
     {
       key: "status",
-      header: "Status",
+      header: ta("statusCol"),
       cell: (r) => (
-        <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{r.status}</Badge>
+        <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge>
       ),
     },
     {
       key: "bal",
-      header: "Balance",
+      header: ta("balanceLabel"),
       mono: true,
       align: "right",
       cell: (r) => formatMicroAmount(r.balance_micro, currency),
     },
     {
       key: "held",
-      header: "Held",
+      header: ta("heldLabel"),
       mono: true,
       align: "right",
       cell: (r) => formatMicroAmount(r.held_micro, currency),
     },
     {
       key: "totp",
-      header: "2FA",
+      header: ta("twoFactorLabel"),
       align: "right",
       cell: (r) => (
-        <Badge tone={r.totp_enabled ? "healthy" : "neutral"}>{r.totp_enabled ? "On" : "Off"}</Badge>
+        <Badge tone={r.totp_enabled ? "healthy" : "neutral"}>{r.totp_enabled ? ta("stateOn") : ta("stateOff")}</Badge>
       ),
     },
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader section="users" />
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">
+        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
           {errMsg}
         </div>
       ) : null}
@@ -134,18 +136,18 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       <Tabs defaultValue="users">
         <TabsList>
           <TabsTrigger value="users">{ta("usersTabUsers")}</TabsTrigger>
-          <TabsTrigger value="tiers">Access Tiers &amp; Keys</TabsTrigger>
+          <TabsTrigger value="tiers">{ta("usersTabTiers")}</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="users" className="space-y-5">
+        <TabsContent value="users" className="space-y-6">
           <Panel className="p-5">
             <div className="flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-accent" />
-              <h2 className="text-[14px] font-medium text-primary">Create Account</h2>
+              <h2 className="text-[16px] font-semibold text-primary">{ta("createAccountTitle")}</h2>
             </div>
             <form onSubmit={handleCreateUser} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
               <Input
-                label="Email"
+                label={ta("emailLabel")}
                 type="email"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
@@ -153,27 +155,27 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
                 required
               />
               <Input
-                label="Password"
+                label={ta("passwordLabel")}
                 type="password"
                 value={newPass}
                 onChange={(e) => setNewPass(e.target.value)}
-                placeholder="Min 8 chars"
+                placeholder={ta("passwordMinPlaceholder")}
                 required
               />
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="new-user-role" className="text-[12px] font-medium text-secondary">Role</label>
+                <label htmlFor="new-user-role" className="text-[12px] font-medium text-secondary">{ta("roleLabel")}</label>
                 <select
                   id="new-user-role"
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as "user" | "admin")}
-                  className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+                  className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
                 >
-                  <option value="user">user</option>
-                  <option value="admin">admin</option>
+                  <option value="user">{adminEnumLabel(ta, "user")}</option>
+                  <option value="admin">{adminEnumLabel(ta, "admin")}</option>
                 </select>
               </div>
               <Input
-                label={`Initial Balance (${currency || "Base"})`}
+                label={ta("initialBalanceLabel").replace("{cur}", currency || ta("currencyBase"))}
                 type="number"
                 step="0.01"
                 min="0"
@@ -182,27 +184,27 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
                 className="tabular-mono"
               />
               <div className="flex justify-end md:col-span-4">
-                <Button type="submit" variant="primary" size="sm">Create Account</Button>
+                <Button type="submit" variant="primary" size="sm">{ta("createAccountTitle")}</Button>
               </div>
             </form>
           </Panel>
 
           <Panel>
             <PanelHeader
-              title="Users · Click a user to inspect tier, ledger, keys, and usage"
+              title={ta("usersPanelTitle")}
               action={
-                <span className="text-[12px] text-tertiary tabular-mono">{users.length} accounts</span>
+                <span className="text-[12px] text-tertiary">{ta("accountsCount").replace("{count}", String(users.length))}</span>
               }
             />
-            <div className="p-3">
+            <div className="overflow-x-auto p-4 md:p-5">
               <DataTable
                 columns={userCols}
                 rows={users}
                 rowKey={(r) => r.id}
                 selectedKey={selectedUserId ?? undefined}
                 onRowSelect={(row) => setSelectedUserId(row.id)}
-                emptyMessage="No user accounts yet."
-                className="border-0"
+                emptyMessage={ta("usersEmpty")}
+                framed={false}
               />
             </div>
           </Panel>

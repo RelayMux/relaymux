@@ -12,26 +12,26 @@
    ========================================================================== */
 :root {
   /* Dark calibrated neutral ramp (never pure black #000000) */
-  --rm-raw-obsidian: #0b0c0e;
-  --rm-raw-graphite: #111317;
-  --rm-raw-charcoal: #171a20;
-  --rm-raw-charcoal-hover: #1d2129;
+  --rm-raw-obsidian: #111318;
+  --rm-raw-graphite: #181b22;
+  --rm-raw-charcoal: #20242e;
+  --rm-raw-charcoal-hover: #262b37;
   --rm-raw-code-dark: #0e1014;
-  --rm-raw-hairline-dark: #242830;
+  --rm-raw-hairline-dark: #272c36;
   --rm-raw-border-strong-dark: #333946;
-  --rm-raw-cloud-ink: #f2f4f8;
+  --rm-raw-cloud-ink: #edf0f5;
   --rm-raw-steel-mist: #9aa3b2;
   --rm-raw-muted-pewter: #626b7a;
 
   /* Light calibrated daylight mirror ramp */
-  --rm-raw-alabaster: #f7f8fa;
+  --rm-raw-alabaster: #f3f5f8;
   --rm-raw-pure-paper: #ffffff;
   --rm-raw-soft-fog: #eff1f5;
   --rm-raw-soft-fog-hover: #e7ebf1;
   --rm-raw-code-light: #f4f6f9;
-  --rm-raw-mist-hairline: #e2e6ed;
+  --rm-raw-mist-hairline: #e4e7ee;
   --rm-raw-mist-strong: #cdd4e0;
-  --rm-raw-deep-slate: #111318;
+  --rm-raw-deep-slate: #181b22;
   --rm-raw-cool-graphite: #586170;
   --rm-raw-cool-muted: #768091;
 
@@ -48,13 +48,15 @@
   --rm-raw-rust-light: #ba3f3f;
 
   /* Typography & geometry primitives */
-  --rm-raw-font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --rm-raw-font-sans: "Geist Variable", "Geist", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --rm-raw-font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --rm-raw-radius-control: 6px;
-  --rm-raw-radius-panel: 8px;
+  --rm-raw-radius-control: 8px;
+  --rm-raw-radius-panel: 12px;
   --rm-raw-sidebar-width: 220px;
+  --rm-raw-sidebar-collapsed-width: 60px;
   --rm-raw-topbar-height: 48px;
-  --rm-raw-row-height: 36px;
+  --rm-raw-control-height: 36px;
+  --rm-raw-row-height: 48px;
 }
 
 /* ==========================================================================
@@ -80,15 +82,20 @@
 
   --signal-healthy: var(--rm-raw-sage);
   --signal-healthy-bg: color-mix(in srgb, var(--rm-raw-sage) 12%, transparent);
+  --signal-healthy-subtle: var(--signal-healthy-bg);
   --signal-healthy-border: color-mix(in srgb, var(--rm-raw-sage) 34%, transparent);
 
   --signal-warning: var(--rm-raw-amber);
   --signal-warning-bg: color-mix(in srgb, var(--rm-raw-amber) 14%, transparent);
+  --signal-warning-subtle: var(--signal-warning-bg);
   --signal-warning-border: color-mix(in srgb, var(--rm-raw-amber) 36%, transparent);
 
   --signal-danger: var(--rm-raw-rust);
   --signal-danger-bg: color-mix(in srgb, var(--rm-raw-rust) 15%, transparent);
+  --signal-danger-subtle: var(--signal-danger-bg);
   --signal-danger-border: color-mix(in srgb, var(--rm-raw-rust) 38%, transparent);
+
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.18);
 
   /* Layer 3 Default (Dark) — overridable by Go SSR <style id="brand-tokens"> */
   --brand-accent: var(--rm-raw-ice-steel);
@@ -116,15 +123,20 @@
 
   --signal-healthy: var(--rm-raw-sage-light);
   --signal-healthy-bg: color-mix(in srgb, var(--rm-raw-sage-light) 10%, transparent);
+  --signal-healthy-subtle: var(--signal-healthy-bg);
   --signal-healthy-border: color-mix(in srgb, var(--rm-raw-sage-light) 28%, transparent);
 
   --signal-warning: var(--rm-raw-amber-light);
   --signal-warning-bg: color-mix(in srgb, var(--rm-raw-amber-light) 11%, transparent);
+  --signal-warning-subtle: var(--signal-warning-bg);
   --signal-warning-border: color-mix(in srgb, var(--rm-raw-amber-light) 30%, transparent);
 
   --signal-danger: var(--rm-raw-rust-light);
   --signal-danger-bg: color-mix(in srgb, var(--rm-raw-rust-light) 10%, transparent);
+  --signal-danger-subtle: var(--signal-danger-bg);
   --signal-danger-border: color-mix(in srgb, var(--rm-raw-rust-light) 30%, transparent);
+
+  --shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.04);
 
   /* Layer 3 Default (Light) — overridable by Go SSR <style id="brand-tokens"> */
   --brand-accent: var(--rm-raw-steel-cobalt);

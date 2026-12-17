@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Badge, DataTable, Panel, PanelHeader, SkeletonBar, type ColumnDef } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalSubscriptionHistoryItem } from "./types";
 
 function subStatusTone(status: string): "healthy" | "warning" | "danger" | "neutral" {
@@ -19,6 +21,7 @@ export function PortalSubscriptionHistory({
   refreshKey: number;
 }) {
   const { t } = useI18n();
+  const tx = useSurfaceText();
   const [items, setItems] = useState<PortalSubscriptionHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
@@ -46,11 +49,14 @@ export function PortalSubscriptionHistory({
     {
       key: "plan",
       header: t("portal.billingSubPlan"),
+      sortable: true,
+      sortValue: (r) => r.plan_name || r.plan_id,
       cell: (r) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-medium text-primary">{r.plan_name || r.plan_id}</span>
-          <span className="text-[11px] text-tertiary tabular-mono">
-            {r.duration_days}d · {formatMicroAmount(r.price_micro, currency)}
+          <span className="text-[12px] text-tertiary">
+            {tx("surface.planDays").replace("{days}", String(r.duration_days))} ·{" "}
+            <span className="tabular-mono">{formatMicroAmount(r.price_micro, currency)}</span>
           </span>
         </div>
       ),
@@ -58,12 +64,20 @@ export function PortalSubscriptionHistory({
     {
       key: "status",
       header: t("portal.billingSubStatus"),
-      cell: (r) => <Badge tone={subStatusTone(r.status)}>{r.status}</Badge>,
+      sortable: true,
+      sortValue: (r) => statusLabel(r.status, tx),
+      cell: (r) => (
+        <Badge tone={subStatusTone(r.status)} className="text-[12px]">
+          {statusLabel(r.status, tx)}
+        </Badge>
+      ),
     },
     {
       key: "quota",
       header: t("portal.billingSubQuota"),
       mono: true,
+      sortable: true,
+      sortValue: (r) => r.quota_5h_micro ?? -1,
       align: "right",
       cell: (r) =>
         `${r.quota_5h_micro ? formatMicroAmount(r.quota_5h_micro, currency) : "--"} / ${
@@ -73,9 +87,10 @@ export function PortalSubscriptionHistory({
     {
       key: "starts",
       header: t("portal.billingSubStarts"),
-      mono: true,
+      sortable: true,
+      sortValue: (r) => new Date(r.starts_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-[12px] text-secondary">
+        <span className="whitespace-nowrap text-secondary">
           {new Date(r.starts_at).toLocaleDateString()}
         </span>
       ),
@@ -83,9 +98,10 @@ export function PortalSubscriptionHistory({
     {
       key: "expires",
       header: t("portal.billingSubExpires"),
-      mono: true,
+      sortable: true,
+      sortValue: (r) => new Date(r.expires_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-[12px] text-secondary">
+        <span className="whitespace-nowrap text-secondary">
           {new Date(r.expires_at).toLocaleDateString()}
         </span>
       ),
@@ -93,9 +109,11 @@ export function PortalSubscriptionHistory({
     {
       key: "wallet",
       header: t("portal.billingSubWallet"),
+      sortable: true,
+      sortValue: (r) => (r.wallet_opt_in ? t("portal.billingSubEnabled") : t("portal.billingSubDisabled")),
       align: "right",
       cell: (r) => (
-        <Badge tone={r.wallet_opt_in ? "accent" : "neutral"}>
+        <Badge tone={r.wallet_opt_in ? "accent" : "neutral"} className="text-[12px]">
           {r.wallet_opt_in ? t("portal.billingSubEnabled") : t("portal.billingSubDisabled")}
         </Badge>
       ),
@@ -105,16 +123,16 @@ export function PortalSubscriptionHistory({
   return (
     <Panel>
       <PanelHeader
-        title={t("portal.billingSubsTitle")}
+        title={<h2 className="text-[16px] font-semibold text-primary">{t("portal.billingSubsTitle")}</h2>}
         action={
-          <span className="text-[12px] text-tertiary tabular-mono">
-            {items.length.toLocaleString()} {t("portal.records")}
+          <span className="text-[12px] text-tertiary">
+            <span className="tabular-mono">{items.length.toLocaleString()}</span> {t("portal.records")}
           </span>
         }
       />
-      <div className="p-3">
+      <div className="p-5">
         {errorMsg ? (
-          <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger">
+          <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
             {errorMsg === "load_failed" ? t("portal.loadingFailed") : errorMsg}
           </div>
         ) : null}
@@ -126,7 +144,9 @@ export function PortalSubscriptionHistory({
             rows={items}
             rowKey={(r) => r.id}
             emptyMessage={t("portal.billingSubsEmpty")}
-            className="border-0"
+            framed={false}
+            enableColumnToggle
+            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
           />
         )}
       </div>

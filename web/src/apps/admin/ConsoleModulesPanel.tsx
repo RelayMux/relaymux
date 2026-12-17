@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText } from "./i18n";
 import type { AdminSettingsPayload } from "./types";
 
 const PORTAL_MODULES = [
-  { key: "overview", label: "Overview" },
-  { key: "models", label: "Models & Pricing" },
-  { key: "keys", label: "API Keys" },
-  { key: "usage", label: "Usage Logs" },
-  { key: "tasks", label: "Async Tasks & Media" },
-  { key: "billing", label: "Billing & Subscriptions" },
-  { key: "playground", label: "Playground" },
+  { key: "overview", labelKey: "moduleOverview" },
+  { key: "models", labelKey: "moduleModels" },
+  { key: "keys", labelKey: "moduleKeys" },
+  { key: "usage", labelKey: "moduleUsage" },
+  { key: "tasks", labelKey: "moduleTasks" },
+  { key: "billing", labelKey: "moduleBilling" },
+  { key: "playground", labelKey: "modulePlayground" },
 ] as const;
 
 export function ConsoleModulesPanel() {
+  const ta = useAdminText();
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
   const [modules, setModules] = useState<Record<string, boolean>>({});
   const [msg, setMsg] = useState("");
@@ -47,55 +49,55 @@ export function ConsoleModulesPanel() {
           },
         },
       });
-      setMsg("Console registration and portal module visibility saved.");
+      setMsg(ta("consoleConfigSavedMsg"));
       await loadConfig();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to save console configuration");
+      setErrMsg(err instanceof ApiError ? err.message : ta("consoleConfigSaveFailed"));
     }
   }
 
   return (
-    <Panel className="h-fit p-5">
-      <h2 className="text-[14px] font-medium text-primary">Console Registration &amp; Portal Modules</h2>
-      <p className="mt-1 text-[12px] text-secondary">
-        Admin veto authority over customer-visible portal modules.
+    <Panel className="h-fit p-5 md:p-6">
+      <h2 className="text-[16px] font-semibold text-primary">{ta("consoleModulesTitle")}</h2>
+      <p className="mt-1 text-[14px] leading-5 text-secondary">
+        {ta("consoleModulesDesc")}
       </p>
       {msg ? (
-        <div className="mt-3 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[12px] text-healthy">
+        <div className="mt-3 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[14px] text-healthy">
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="mt-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mt-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger">
           {errMsg}
         </div>
       ) : null}
-      <div className="mt-4 space-y-2.5">
-        <label className="flex items-center gap-2 text-[12px] font-medium text-primary">
+      <div className="mt-4 space-y-3">
+        <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
           <input
             type="checkbox"
             checked={registrationEnabled}
             onChange={(e) => setRegistrationEnabled(e.target.checked)}
           />
-          <span>Self-service registration enabled (default off)</span>
+          <span>{ta("registrationEnabledLabel")}</span>
         </label>
-        <div className="border-t border-hairline pt-3 text-[12px] font-medium text-secondary">
-          Portal Modules
+        <div className="border-t border-hairline pt-3 text-[14px] font-semibold text-secondary">
+          {ta("portalModulesLabel")}
         </div>
         {PORTAL_MODULES.map((mod) => (
-          <label key={mod.key} className="flex items-center gap-2 text-[12px] text-secondary">
+          <label key={mod.key} className="flex items-center gap-2 text-[14px] text-secondary">
             <input
               type="checkbox"
               checked={Boolean(modules[mod.key])}
               onChange={(e) => setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))}
             />
-            <span>{mod.label}</span>
-            <span className="ml-auto text-[11px] text-tertiary tabular-mono">{mod.key}</span>
+            <span>{ta(mod.labelKey)}</span>
+            <span className="ml-auto text-[12px] text-tertiary tabular-mono">{mod.key}</span>
           </label>
         ))}
         <div className="flex justify-end border-t border-hairline pt-3">
           <Button type="button" variant="primary" onClick={() => void handleSaveConfig()}>
-            Save Console Configuration
+            {ta("saveConsoleConfigBtn")}
           </Button>
         </div>
       </div>

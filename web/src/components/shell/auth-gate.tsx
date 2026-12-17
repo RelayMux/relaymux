@@ -68,7 +68,7 @@ export function AuthGate({
             onClick={() => onNavigate("/docs")}
             className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-primary cursor-pointer"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[11px] font-semibold text-accent tabular-mono">
+            <span className="flex h-6 w-6 items-center justify-center rounded-control border border-accent-border bg-accent-subtle text-[12px] font-semibold text-accent tabular-mono">
               {brand.brandName.slice(0, 2).toUpperCase()}
             </span>
             <span>{brand.brandName}</span>
@@ -102,9 +102,9 @@ export function AuthGate({
             <div className="flex h-8 w-8 items-center justify-center rounded-control border border-hairline bg-elevated text-accent">
               <Lock className="h-4 w-4" />
             </div>
-            <div>
-              <h1 className="text-[16px] font-semibold text-primary">{title}</h1>
-              <p className="text-[12px] text-secondary">{subtitle}</p>
+            <div className="min-w-0">
+              <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{title}</h1>
+              <p className="mt-1 text-[14px] text-secondary">{subtitle}</p>
             </div>
           </div>
 
@@ -158,6 +158,7 @@ export function AuthGate({
               type="submit"
               variant="primary"
               className="w-full"
+              loading={submitting}
               disabled={submitting}
               data-testid="auth-submit"
             >

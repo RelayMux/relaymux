@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
-import { CodeBlock, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
+import { Button, CodeBlock, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import type { BrandConfig } from "@/lib/brand";
 
@@ -29,29 +29,32 @@ export function PortalQuickConnectPanel({
   }
 
   return (
-    <Panel className="p-5">
+    <Panel className="min-w-0 p-5">
       <Tabs defaultValue="openai">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[14px] font-medium text-primary">{t("portal.quickConnect")}</h2>
+          <h2 className="text-[16px] font-semibold text-primary">{t("portal.quickConnect")}</h2>
           <TabsList>
             <TabsTrigger value="openai">OpenAI SDK</TabsTrigger>
             <TabsTrigger value="claude">Claude Code</TabsTrigger>
             <TabsTrigger value="curl">cURL</TabsTrigger>
           </TabsList>
         </div>
-        <div className="mt-3 flex items-center justify-between gap-2 rounded-control border border-hairline bg-code px-3 py-2 text-[12px]">
-          <div className="min-w-0 truncate tabular-mono">
-            <span className="mr-2 text-[11px] uppercase tracking-[0.06em] text-tertiary">BASE URL</span>
-            <span className="text-accent">{brand.apiBaseUrl}</span>
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-control border border-hairline bg-code py-1 pl-3 pr-1 text-[14px]">
+          <div className="min-w-0 truncate">
+            <span className="mr-2 text-[12px] uppercase tracking-[0.06em] text-tertiary">
+              {t("docs.baseUrl")}
+            </span>
+            <span className="tabular-mono text-accent">{brand.apiBaseUrl}</span>
           </div>
-          <button
-            type="button"
-            onClick={copyBaseUrl}
-            aria-label="Copy workspace base URL"
-            className="shrink-0 text-secondary hover:text-primary cursor-pointer"
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={() => void copyBaseUrl()}
+            aria-label={t("docs.copyBaseUrl")}
+            className="shrink-0"
           >
             {copiedBase ? <Check className="h-3.5 w-3.5 text-healthy" /> : <Copy className="h-3.5 w-3.5" />}
-          </button>
+          </Button>
         </div>
         <TabsContent value="openai">
           <CodeBlock code={openAiSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />

@@ -94,7 +94,7 @@ export function PortalPlaygroundImage({
             value={effectiveModel}
             onChange={(e) => setSelectedModel(e.target.value)}
             disabled={models.length === 0}
-            className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary disabled:opacity-50"
+            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary disabled:opacity-50"
           >
             {models.length === 0 ? (
               <option value="">{t("portal.playgroundNoModels")}</option>
@@ -132,25 +132,25 @@ export function PortalPlaygroundImage({
       </div>
 
       {errorMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger">
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
           {errorMsg}
         </div>
       ) : null}
 
       {results.length > 0 ? (
-        <div data-testid="playground-image-results" className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div data-testid="playground-image-results" className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {results.map((item, idx) => {
             const src = item.url || (item.b64_json ? `data:image/png;base64,${item.b64_json}` : "");
             if (!src) return null;
             return (
-              <Panel key={`${src.slice(0, 24)}-${idx}`} className="space-y-2 p-3">
+              <Panel key={`${src.slice(0, 24)}-${idx}`} className="space-y-3 p-5">
                 <img
                   src={src}
-                  alt={`Generated output ${idx + 1}`}
+                  alt={`${t("portal.generatedOutput")} ${idx + 1}`}
                   className="w-full rounded-control border border-hairline bg-canvas object-contain"
                 />
                 {item.url ? (
-                  <a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[11px] text-accent hover:underline tabular-mono">
+                  <a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[12px] text-accent hover:underline tabular-mono">
                     {item.url}
                   </a>
                 ) : null}

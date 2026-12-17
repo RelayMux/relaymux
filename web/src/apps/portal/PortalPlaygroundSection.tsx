@@ -44,9 +44,13 @@ export function PortalPlaygroundSection() {
   const imageModels = models.filter((model) => modalityOf(model.modality) === "image");
 
   return (
-    <div data-testid="portal-playground" className="space-y-4">
-      <Panel className="p-4">
-        <div className="flex max-w-2xl flex-col gap-2">
+    <div data-testid="portal-playground" className="space-y-6">
+      <header className="min-w-0">
+        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.playground")}</h1>
+      </header>
+
+      <Panel className="p-5">
+        <div className="flex max-w-2xl flex-col gap-3">
           <Input
             id="portal-playground-key"
             label={t("portal.playgroundKey")}
@@ -62,7 +66,7 @@ export function PortalPlaygroundSection() {
           />
           <div
             data-testid="playground-memory-note"
-            className="text-[12px] text-secondary"
+            className="text-[14px] text-secondary"
           >
             {t("portal.playgroundMemoryNote")}
           </div>
@@ -70,7 +74,7 @@ export function PortalPlaygroundSection() {
       </Panel>
 
       <Panel>
-        <Tabs defaultValue="chat" className="p-4">
+        <Tabs defaultValue="chat" className="p-5">
           <TabsList>
             <TabsTrigger value="chat">{t("portal.playgroundChatTab")}</TabsTrigger>
             <TabsTrigger value="image">{t("portal.playgroundImageTab")}</TabsTrigger>

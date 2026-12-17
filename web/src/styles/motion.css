@@ -1,0 +1,114 @@
+/*
+ * RelayMux Motion Constitution
+ * Restrained micro-motion (150-220ms, calm ease-out) for overlays, disclosure,
+ * toasts, view transitions, and loading feedback. All motion degrades cleanly
+ * under prefers-reduced-motion.
+ */
+
+:root {
+  --rm-motion-fast: 150ms;
+  --rm-motion-base: 180ms;
+  --rm-motion-slow: 220ms;
+  --rm-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes rm-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rm-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes rm-slide-right-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes rm-slide-right-out { from { transform: translateX(0); } to { transform: translateX(100%); } }
+@keyframes rm-slide-left-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes rm-slide-left-out { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@keyframes rm-modal-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+@keyframes rm-modal-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.98); } }
+@keyframes rm-toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes rm-toast-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(8px); } }
+@keyframes rm-view-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes rm-spin { to { transform: rotate(360deg); } }
+
+.rm-overlay {
+  transition: opacity 160ms var(--rm-ease-out);
+}
+.rm-overlay[data-state="open"] {
+  opacity: 1;
+  animation: rm-fade-in 160ms var(--rm-ease-out);
+}
+.rm-overlay[data-state="closed"] {
+  opacity: 0;
+  animation: rm-fade-out 160ms var(--rm-ease-out);
+}
+
+.rm-drawer-right {
+  transition: transform 200ms var(--rm-ease-out);
+}
+.rm-drawer-right[data-state="open"] {
+  animation: rm-slide-right-in 200ms var(--rm-ease-out);
+}
+.rm-drawer-right[data-state="closed"] {
+  animation: rm-slide-right-out 200ms var(--rm-ease-out);
+}
+
+.rm-drawer-left {
+  transition: transform 200ms var(--rm-ease-out);
+}
+.rm-drawer-left[data-state="open"] {
+  animation: rm-slide-left-in 200ms var(--rm-ease-out);
+}
+.rm-drawer-left[data-state="closed"] {
+  animation: rm-slide-left-out 200ms var(--rm-ease-out);
+}
+
+.rm-modal,
+.rm-palette {
+  transition: opacity 180ms var(--rm-ease-out), transform 180ms var(--rm-ease-out);
+}
+.rm-modal[data-state="open"],
+.rm-palette[data-state="open"] {
+  animation: rm-modal-in 180ms var(--rm-ease-out);
+}
+.rm-modal[data-state="closed"],
+.rm-palette[data-state="closed"] {
+  animation: rm-modal-out 180ms var(--rm-ease-out);
+}
+
+.rm-toast-enter {
+  animation: rm-toast-in 180ms var(--rm-ease-out);
+}
+
+.rm-toast-exit {
+  animation: rm-toast-out 180ms var(--rm-ease-out) forwards;
+}
+
+.rm-view-enter {
+  animation: rm-view-in 150ms var(--rm-ease-out);
+}
+
+.rm-accordion-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms var(--rm-ease-out);
+}
+.rm-accordion-body[data-state="open"] {
+  grid-template-rows: 1fr;
+}
+.rm-accordion-body[data-state="closed"] {
+  grid-template-rows: 0fr;
+}
+.rm-accordion-body > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rm-spin {
+  animation: rm-spin 700ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

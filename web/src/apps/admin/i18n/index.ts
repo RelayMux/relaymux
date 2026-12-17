@@ -1,9 +1,17 @@
 import { useCallback } from "react";
 import { useI18n, type Locale } from "@/i18n";
-import { adminEn, type AdminMessageKey } from "./en";
-import { adminZhCN } from "./zh-CN";
+import { adminEnCore, type AdminCoreKey } from "./en-core";
+import { adminEnOps, type AdminOpsKey } from "./en-ops";
+import { adminZhCore } from "./zh-core";
+import { adminZhOps } from "./zh-ops";
 
-export { adminEn, adminZhCN, type AdminMessageKey };
+export const adminEn = { ...adminEnCore, ...adminEnOps } as const;
+export const adminZhCN: Record<AdminCoreKey | AdminOpsKey, string> = {
+  ...adminZhCore,
+  ...adminZhOps,
+};
+
+export type AdminMessageKey = keyof typeof adminEn;
 
 export function adminText(locale: Locale, key: AdminMessageKey): string {
   return locale === "zh-CN" ? adminZhCN[key] : adminEn[key];

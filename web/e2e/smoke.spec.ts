@@ -322,7 +322,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await expect(page.locator("style#brand-tokens")).toHaveCount(1);
     const canvasBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(canvasBg).toBe("rgb(247, 248, 250)");
+    expect(canvasBg).toBe("rgb(243, 245, 248)");
     await expect(page.getByText("Developer Documentation & Model Catalog")).toBeVisible();
     await expect(page.getByTestId("agpl-attribution")).toBeVisible();
     await expect(page.getByText("claude-sonnet-4-6").first()).toBeVisible();
@@ -330,6 +330,128 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByText("kling-v2-master").first()).toBeVisible();
     await expect(page.getByRole("tab", { name: "Embedding" })).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // M6-1: Actual rendered dimensions (root 16px, 14px body, 36px controls, >=48px rows, 20/24px padding).
+    const catalog = page.locator("#catalog-table");
+    await catalog.getByRole("tab", { name: "All", exact: true }).click();
+    await expect(catalog.locator("tbody tr")).toHaveCount(2);
+    const rootFontSize = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+    expect(rootFontSize).toBe("16px");
+    const bodyFontSize = await page.evaluate(() => getComputedStyle(document.body).fontSize);
+    expect(bodyFontSize).toBe("14px");
+    const openConsoleBox = await page.getByRole("button", { name: "Open Console" }).boundingBox();
+    expect(Math.round(openConsoleBox!.height)).toBe(36);
+    const themeToggleBox = await page.getByTestId("theme-toggle").boundingBox();
+    expect(Math.round(themeToggleBox!.height)).toBe(36);
+    expect(Math.round(themeToggleBox!.width)).toBe(36);
+    const docsMainPaddingTop = await page.locator("main").evaluate((el) => getComputedStyle(el).paddingTop);
+    expect(docsMainPaddingTop).toBe("24px");
+    const docsPanelPaddingTop = await catalog
+      .locator(":scope > div")
+      .first()
+      .evaluate((el) => getComputedStyle(el).paddingTop);
+    expect(docsPanelPaddingTop).toBe("20px");
+    const firstRowBox = await catalog.locator("tbody tr").first().boundingBox();
+    expect(firstRowBox!.height).toBeGreaterThanOrEqual(48);
+    const headerFontSize = await catalog
+      .locator("thead th")
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize);
+    expect(headerFontSize).toBe("12px");
+    const cellFontSize = await catalog
+      .locator("tbody td")
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize);
+    expect(cellFontSize).toBe("14px");
+
+    // M6-1: Real Docs DataTable column visibility, sort, reset filters, and page-size controls.
+    const columnsToggle = catalog.getByTestId("table-columns-toggle");
+    await expect(columnsToggle).toBeVisible();
+    await columnsToggle.click();
+    const columnsMenu = page.getByRole("menu", { name: "Columns" });
+    await expect(columnsMenu).toBeVisible();
+    const capItem = columnsMenu.getByRole("menuitemcheckbox", { name: "Capabilities", exact: true });
+    await expect(capItem).toHaveAttribute("aria-checked", "true");
+    await capItem.click();
+    await expect(capItem).toHaveAttribute("aria-checked", "false");
+    await expect(catalog.locator("thead th", { hasText: "Capabilities" })).toHaveCount(0);
+    await capItem.click();
+    await expect(capItem).toHaveAttribute("aria-checked", "true");
+    await expect(catalog.locator("thead th", { hasText: "Capabilities" })).toBeVisible();
+    for (const name of ["Endpoint", "Modality", /^Price/, "Capabilities"]) {
+      await columnsMenu.getByRole("menuitemcheckbox", { name }).click();
+    }
+    const modelIdItem = columnsMenu.getByRole("menuitemcheckbox", { name: "Model ID", exact: true });
+    await expect(modelIdItem).toBeDisabled();
+    for (const name of ["Endpoint", "Modality", /^Price/, "Capabilities"]) {
+      await columnsMenu.getByRole("menuitemcheckbox", { name }).click();
+    }
+    await expect(modelIdItem).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(columnsMenu).toBeHidden();
+    await expect(columnsToggle).toBeFocused();
+    await columnsToggle.click();
+    await expect(columnsMenu).toBeVisible();
+    await page.locator("main h1").click();
+    await expect(columnsMenu).toBeHidden();
+
+    const filterInput = catalog.getByPlaceholder("Filter models...");
+    await filterInput.fill("kling");
+    await expect(catalog.locator("tbody tr")).toHaveCount(1);
+    await expect(catalog.locator("tbody tr").first()).toContainText("kling-v2-master");
+    const resetFilters = catalog.getByTestId("table-reset-filters");
+    await expect(resetFilters).toBeEnabled();
+    await resetFilters.click();
+    await expect(filterInput).toHaveValue("");
+    await expect(catalog.locator("tbody tr")).toHaveCount(2);
+
+    const modelIdHeader = catalog.locator("thead th").filter({ hasText: "Model ID" });
+    const modelIdSort = modelIdHeader.getByRole("button");
+    await expect(modelIdHeader).toHaveAttribute("aria-sort", "none");
+    await modelIdSort.click();
+    await expect(modelIdHeader).toHaveAttribute("aria-sort", "ascending");
+    await modelIdSort.click();
+    await expect(modelIdHeader).toHaveAttribute("aria-sort", "descending");
+    await expect(catalog.locator("tbody tr").first()).toContainText("kling-v2-master");
+    await modelIdSort.click();
+    await expect(modelIdHeader).toHaveAttribute("aria-sort", "none");
+
+    const pageSizeSelect = catalog.getByTestId("table-page-size");
+    await expect(pageSizeSelect).toHaveValue("20");
+    await pageSizeSelect.selectOption("50");
+    await expect(pageSizeSelect).toHaveValue("50");
+    await expect(catalog.locator("tbody tr")).toHaveCount(2);
+    await expect(catalog.getByTestId("pagination-prev")).toBeDisabled();
+    await expect(catalog.getByTestId("pagination-next")).toBeDisabled();
+    await pageSizeSelect.selectOption("20");
+
+    // M6-1: Locale toggles <html lang>, persists in localStorage across reload, and toggles back.
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    const heading = page.locator("main h1");
+    const enLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
+    expect(parseFloat(enLetterSpacing)).toBeLessThan(0);
+    await page.getByTestId("locale-toggle").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    const cjkFontStack = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+    expect(cjkFontStack).toContain("PingFang SC");
+    expect(cjkFontStack).toContain("Noto Sans SC");
+    const zhLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
+    expect(zhLetterSpacing === "normal" || parseFloat(zhLetterSpacing) === 0).toBe(true);
+    expect(await heading.innerText()).toMatch(/[\u4e00-\u9fff]/);
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_locale")))
+      .toBe("zh-CN");
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_locale")))
+      .toBe("zh-CN");
+    await page.getByTestId("locale-toggle").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_locale")))
+      .toBe("en");
+    await expect(page.getByText("Developer Documentation & Model Catalog")).toBeVisible();
 
     // M5-3: Multi-protocol Quickstart & MCP discovery.
     await page.goto("/docs/quickstart?theme=light", { waitUntil: "networkidle" });
@@ -361,6 +483,101 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // M6-1: Portal InteractiveTrendChart legend toggles, mode switch, tooltip, and reduced motion.
+    const spendChart = page.getByTestId("portal-spend-chart");
+    await expect(spendChart).toBeVisible();
+    const llmLegend = spendChart.getByRole("button", { name: "LLM Spend", exact: true });
+    const multimodalLegend = spendChart.getByRole("button", { name: "Multimodal Spend", exact: true });
+    await expect(llmLegend).toHaveAttribute("aria-pressed", "true");
+    await expect(multimodalLegend).toHaveAttribute("aria-pressed", "true");
+    await multimodalLegend.click();
+    await expect(multimodalLegend).toHaveAttribute("aria-pressed", "false");
+    await multimodalLegend.click();
+    await expect(multimodalLegend).toHaveAttribute("aria-pressed", "true");
+    const lineMode = spendChart.getByRole("button", { name: "Line", exact: true });
+    const barMode = spendChart.getByRole("button", { name: "Bar", exact: true });
+    const stackedMode = spendChart.getByRole("button", { name: "Stacked", exact: true });
+    await expect(stackedMode).toHaveAttribute("aria-pressed", "true");
+    await lineMode.click();
+    await expect(lineMode).toHaveAttribute("aria-pressed", "true");
+    await barMode.click();
+    await expect(barMode).toHaveAttribute("aria-pressed", "true");
+    await stackedMode.click();
+    await expect(stackedMode).toHaveAttribute("aria-pressed", "true");
+    const chartGroup = spendChart.getByRole("group", { name: "Interactive trend chart" });
+    await chartGroup.focus();
+    const tooltip = spendChart.getByRole("status");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("LLM Spend");
+    await expect(tooltip).toContainText("Multimodal Spend");
+    await chartGroup.press("Escape");
+    await expect(tooltip).toBeHidden();
+
+    const viewEnter = page.locator("main .rm-view-enter").first();
+    const normalViewAnimation = await viewEnter.evaluate((el) => getComputedStyle(el).animationDuration);
+    expect(parseFloat(normalViewAnimation)).toBeGreaterThan(0.05);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reducedViewAnimation = await viewEnter.evaluate((el) => getComputedStyle(el).animationDuration);
+    expect(parseFloat(reducedViewAnimation)).toBeLessThan(0.001);
+    const reducedSidebarTransition = await page
+      .getByTestId("desktop-sidebar")
+      .evaluate((el) => getComputedStyle(el).transitionDuration);
+    expect(parseFloat(reducedSidebarTransition)).toBeLessThan(0.001);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // M6-1: Desktop sidebar collapses 220px <-> 60px and persists across reload.
+    const desktopSidebar = page.getByTestId("desktop-sidebar");
+    if (await desktopSidebar.isVisible()) {
+      const collapseToggle = page.getByTestId("sidebar-collapse-toggle");
+      await expect(collapseToggle).toBeVisible();
+      await expect
+        .poll(() => desktopSidebar.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+        .toBe(220);
+      await collapseToggle.click();
+      await expect
+        .poll(() => desktopSidebar.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+        .toBe(60);
+      await expect
+        .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_sidebar_collapsed")))
+        .toBe("1");
+      await expect(page.getByTestId("shell-attribution")).toBeVisible();
+      await expect(page.getByTestId("shell-attribution")).toContainText("Powered by RelayMux");
+      const accountToggle = page.getByTestId("sidebar-account-menu-toggle");
+      await expect(accountToggle).toBeVisible();
+      await accountToggle.click();
+      const accountMenu = page.getByTestId("sidebar-account-menu");
+      await expect(accountMenu).toBeVisible();
+      await expect(accountMenu).toContainText(BUYER_EMAIL);
+      await expect(accountMenu.getByRole("button", { name: "Sign out" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toBeHidden();
+      await expect(accountToggle).toBeFocused();
+      await page.setViewportSize({ width: 1440, height: 420 });
+      const compactAccountBox = await page.getByTestId("sidebar-account-menu-toggle").boundingBox();
+      expect(compactAccountBox!.y + compactAccountBox!.height).toBeLessThanOrEqual(420);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.reload({ waitUntil: "networkidle" });
+      await expect(page.getByTestId("desktop-sidebar")).toBeVisible();
+      await expect
+        .poll(() =>
+          page.getByTestId("desktop-sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width)),
+        )
+        .toBe(60);
+      await expect
+        .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_sidebar_collapsed")))
+        .toBe("1");
+      await page.getByTestId("sidebar-collapse-toggle").click();
+      await expect
+        .poll(() =>
+          page.getByTestId("desktop-sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width)),
+        )
+        .toBe(220);
+      await expect
+        .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_sidebar_collapsed")))
+        .toBe("0");
+      await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
+    }
+
     const mobileTrigger = page.getByTestId("mobile-menu-trigger");
     if (await mobileTrigger.isVisible()) {
       await mobileTrigger.click();
@@ -369,6 +586,9 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(healthRow).toBeVisible();
     await expect(healthRow).toContainText("System Operational");
     await page.getByRole("button", { name: "API Keys", exact: true }).click();
+    if (await mobileTrigger.isVisible()) {
+      await expect(page.getByRole("dialog")).toBeHidden();
+    }
     await page.locator("#portal-key-name").fill("e2e-live-key");
     await page.getByTestId("portal-create-key-btn").click();
     await expect(page.getByTestId("minted-key-secret")).toBeVisible();
@@ -385,6 +605,9 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
         await mobileTrigger.click();
       }
       await page.getByRole("button", { name: label, exact: true }).click();
+      if (await mobileTrigger.isVisible()) {
+        await expect(page.getByRole("dialog")).toBeHidden();
+      }
       await assertNoHorizontalOverflow(page);
     }
 
@@ -473,7 +696,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.goto("/portal?theme=dark", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(darkBg).toBe("rgb(11, 12, 14)");
+    expect(darkBg).toBe("rgb(17, 19, 24)");
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await expect(page.getByTestId("portal-announcements")).toContainText(ANNOUNCEMENT_TITLE);
@@ -524,6 +747,9 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
         await mobileTrigger.click();
       }
       await page.getByRole("button", { name: label }).click();
+      if (await mobileTrigger.isVisible()) {
+        await expect(page.getByRole("dialog")).toBeHidden();
+      }
       await assertNoHorizontalOverflow(page);
     }
 
@@ -566,7 +792,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Margin Analytics");
-    await expect(page.getByText("Provider Settlement")).toBeVisible();
+    await expect(page.getByText("Provider Settlement", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("CPA-Claude-Pool").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
@@ -592,7 +818,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("logs-date-from")).toHaveValue("");
 
     await openAdminSection("Plugins & Tasks");
-    await expect(page.getByText("Goja Multimodal Plugin Bundles")).toBeVisible();
+    await expect(page.getByText("Goja Multimodal Plugin Bundles", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("fal-video").first()).toBeVisible();
     await page.getByTestId("test-plugin-fal-video").click();
     await expect(page.getByTestId("plugin-test-report")).toBeVisible();
@@ -600,11 +826,11 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Guardrails");
-    await expect(page.getByText("Content Guardrails RE2 Ruleset")).toBeVisible();
+    await expect(page.getByText("Content Guardrails RE2 Ruleset", { exact: true }).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Ops & Audit");
-    await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)")).toBeVisible();
+    await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)", { exact: true }).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Settings");

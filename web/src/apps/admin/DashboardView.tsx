@@ -12,6 +12,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { AdminPageHeader } from "./AdminPageHeader";
+import { adminEnumLabel } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
 import type {
   AdminDashboardResponse,
@@ -37,7 +39,7 @@ function WindowPanel({
     <Panel>
       <PanelHeader title={title} />
       <MetricStrip
-        className="rounded-none border-0"
+        framed={false}
         items={[
           { label: ta("dashRevenue"), value: formatMicroAmount(w.revenue_micro, currency), tone: "accent" },
           { label: ta("dashUpstreamCost"), value: formatMicroAmount(w.cost_micro, currency) },
@@ -75,11 +77,11 @@ export function DashboardView({
       const res = await apiRequest<AdminDashboardResponse>("/api/v1/admin/dashboard");
       setData(res);
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to load dashboard metrics");
+      setErrMsg(err instanceof ApiError ? err.message : ta("dashLoadFailed"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [ta]);
 
   useEffect(() => {
     void load();
@@ -88,20 +90,18 @@ export function DashboardView({
   const circuitCols: ColumnDef<AdminOpenCircuit>[] = [
     {
       key: "provider",
-      header: "Provider",
+      header: ta("providerLabel"),
       cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span>,
     },
     {
       key: "until",
-      header: "Circuit Open Until",
-      mono: true,
+      header: ta("dashCircuitUntil"),
       cell: (r) => new Date(r.circuit_open_until).toLocaleString(),
     },
     {
       key: "error",
-      header: "Last Error",
-      mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.last_error || "--"}</span>,
+      header: ta("dashLastError"),
+      cell: (r) => <span className="text-secondary">{r.last_error || "--"}</span>,
     },
   ];
 
@@ -109,11 +109,12 @@ export function DashboardView({
   const healthy = Boolean(data && data.health.status === "ok");
   const openCircuits = data?.open_circuits ?? []; const recentAlerts = data?.recent_alerts ?? [];
   return (
-    <div data-testid="admin-dashboard" className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+    <div data-testid="admin-dashboard" className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader section="dashboard" />
       {errMsg ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
         >
           <span>{errMsg}</span>
           <Button size="sm" variant="secondary" onClick={() => void load()}>
@@ -132,29 +133,30 @@ export function DashboardView({
 
       {data ? (
         <>
-          <Panel className="p-4">
+          <Panel className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Activity className="h-4 w-4 text-accent" />
-                <h2 className="text-[14px] font-medium text-primary">{ta("dashHealth")}</h2>
+                <h2 className="text-[16px] font-semibold text-primary">{ta("dashHealth")}</h2>
                 <StatusDot
                   tone={healthy ? "healthy" : "danger"}
-                  label={`${data.health.database} · ${data.health.status}`}
+                  label={`${data.health.database} · ${adminEnumLabel(ta, data.health.status)}`}
                   className="text-secondary"
                 />
               </div>
-              <Button size="sm" variant="secondary" onClick={() => void load()}>
+              <Button variant="secondary" onClick={() => void load()}>
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>{ta("refresh")}</span>
               </Button>
             </div>
             <MetricStrip
               compact
-              className="mt-3"
+              framed={false}
+              className="mt-4"
               items={[
                 {
                   label: ta("dashDatabase"),
-                  value: `${data.health.database} · ${data.health.status}`,
+                  value: `${data.health.database} · ${adminEnumLabel(ta, data.health.status)}`,
                   tone: healthy ? "healthy" : "danger",
                 },
                 {
@@ -166,7 +168,7 @@ export function DashboardView({
                   label: ta("dashGuardBlocks24h"),
                   value: String(data.margin_guard_blocks_24h),
                   tone: data.margin_guard_blocks_24h > 0 ? "warning" : "default",
-                  meta: `Alerts: ${data.margin_alerts_count}`,
+                  meta: `${ta("dashAlertsLabel")}: ${data.margin_alerts_count}`,
                 },
                 { label: ta("dashActiveTasks"), value: String(data.active_async_tasks) },
                 {
@@ -177,20 +179,20 @@ export function DashboardView({
             />
           </Panel>
 
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
             <WindowPanel title={ta("dashLast24h")} w={data.last_24h} currency={currency} ta={ta} />
             <WindowPanel title={ta("dashLast7d")} w={data.last_7d} currency={currency} ta={ta} />
           </div>
 
           <Panel>
             <PanelHeader title={ta("dashOpenCircuits")} />
-            <div className="overflow-x-auto p-3">
+            <div className="overflow-x-auto p-4 md:p-5">
               <DataTable
                 columns={circuitCols}
                 rows={openCircuits}
                 rowKey={(r) => r.provider_id}
                 emptyMessage={ta("dashOpenCircuitsEmpty")}
-                className="border-0"
+                framed={false}
               />
             </div>
           </Panel>
@@ -214,20 +216,20 @@ export function DashboardView({
             />
             <div className="divide-y divide-hairline">
               {recentAlerts.length === 0 ? (
-                <div className="p-4 text-[12px] text-tertiary">{ta("dashNoAlerts")}</div>
+                <div className="p-5 text-[14px] text-tertiary">{ta("dashNoAlerts")}</div>
               ) : (
                 recentAlerts.slice(0, 10).map((a) => (
                   <div
                     key={a.route_id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[12px]"
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-[14px]"
                   >
                     <div className="min-w-0">
                       <div className="truncate font-medium text-primary tabular-mono">{a.model_id}</div>
-                      <div className="truncate text-[11px] text-tertiary">
+                      <div className="truncate text-[12px] text-tertiary">
                         {a.provider_name} · {a.route_id}
                       </div>
                     </div>
-                    <Badge tone={a.status === "margin_inversion" ? "danger" : "warning"}>{a.status}</Badge>
+                    <Badge tone={a.status === "margin_inversion" ? "danger" : "warning"}>{adminEnumLabel(ta, a.status)}</Badge>
                   </div>
                 ))
               )}

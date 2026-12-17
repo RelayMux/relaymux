@@ -11,6 +11,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { apiRequest, formatMicroAmount } from "@/lib/api";
+import { AdminPageHeader } from "./AdminPageHeader";
+import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
 import { MarginTrendChart } from "./MarginTrendChart";
 import type { MarginAnalyticsResponse, MarginRouteAlert } from "./types";
@@ -32,7 +34,7 @@ function SplitPanel({
 }) {
   return (
     <Panel className="p-5">
-      <h2 className="text-[14px] font-medium text-primary">{title}</h2>
+      <h2 className="text-[16px] font-semibold text-primary">{title}</h2>
       <div className="mt-3 space-y-3">
         {rows.map((row) => (
           <div key={row.label}>
@@ -110,7 +112,8 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
 
   if (loading && !data) {
     return (
-      <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+      <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+        <AdminPageHeader section="analytics" />
         <Panel className="space-y-3 p-5">
           <SkeletonBar className="h-6 w-1/3" />
           <SkeletonBar className="h-32 w-full" />
@@ -137,18 +140,19 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     data?.monthly_contract_cost_micro ?? 0,
   );
 
+  const cur = currency || ta("currencyBase");
   const settlementColumns: ColumnDef<MarginAnalyticsResponse["providers"][number]>[] = [
-    { key: "provider", header: "Provider", cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span> },
-    { key: "costMode", header: "Cost Mode", cell: (r) => <span className="text-secondary">{r.cost_mode}</span> },
-    { key: "requests", header: "Requests", mono: true, align: "right", cell: (r) => r.requests.toLocaleString() },
-    { key: "revenue", header: `Revenue (${currency || "Base"})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.revenue_micro, currency) },
-    { key: "metered", header: "Metered Cost", mono: true, align: "right", cell: (r) => formatMicroAmount(r.metered_cost_micro, currency) },
-    { key: "monthly", header: "Monthly Fee", mono: true, align: "right", cell: (r) => formatMicroAmount(r.monthly_fee_micro, currency) },
-    { key: "cost", header: `Upstream Cost (${currency || "Base"})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.total_cost_micro, currency) },
-    { key: "unknown", header: "Unknown", mono: true, align: "right", cell: (r) => String(r.unknown_cost_count) },
+    { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span> },
+    { key: "costMode", header: ta("analyticsColCostMode"), cell: (r) => <span className="text-secondary">{adminEnumLabel(ta, r.cost_mode)}</span> },
+    { key: "requests", header: ta("logsRequests"), mono: true, align: "right", cell: (r) => r.requests.toLocaleString() },
+    { key: "revenue", header: `${ta("revenueLabel")} (${cur})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.revenue_micro, currency) },
+    { key: "metered", header: ta("analyticsMetered"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.metered_cost_micro, currency) },
+    { key: "monthly", header: ta("analyticsMonthlyFee"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.monthly_fee_micro, currency) },
+    { key: "cost", header: `${ta("analyticsUpstreamCost")} (${cur})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.total_cost_micro, currency) },
+    { key: "unknown", header: ta("analyticsColUnknown"), mono: true, align: "right", cell: (r) => String(r.unknown_cost_count) },
     {
       key: "margin",
-      header: "Gross Margin",
+      header: ta("analyticsColGrossMargin"),
       mono: true,
       align: "right",
       cell: (r) => (
@@ -159,23 +163,22 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     },
     {
       key: "roi",
-      header: "30d Sub ROI",
-      mono: true,
+      header: ta("analyticsColSubRoi"),
       align: "right",
       cell: (r) => (
         <span className="text-secondary">
-          {r.roi_bps !== undefined ? `${(r.roi_bps / 10000).toFixed(2)}x ROI` : "--"}
+          {r.roi_bps !== undefined ? ta("analyticsRoiValue").replace("{value}", (r.roi_bps / 10000).toFixed(2)) : "--"}
         </span>
       ),
     },
     {
       key: "status",
-      header: "Status",
+      header: ta("statusCol"),
       align: "right",
       cell: (r) => (
         <StatusDot
           tone={r.status === "healthy" ? "healthy" : "warning"}
-          label={r.status === "healthy" ? "Healthy" : "Watch"}
+          label={r.status === "healthy" ? ta("analyticsHealthy") : ta("analyticsWatch")}
           className="text-secondary"
         />
       ),
@@ -183,29 +186,30 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
   ];
 
   const alertColumns: ColumnDef<MarginRouteAlert>[] = [
-    { key: "model", header: "Model", mono: true, cell: (r) => <span className="font-medium text-primary">{r.model_id}</span> },
-    { key: "route", header: "Route ID", mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.route_id}</span> },
-    { key: "provider", header: "Provider", cell: (r) => r.provider_name },
-    { key: "status", header: "Status", align: "right", cell: (r) => <Badge tone={r.status === "margin_inversion" ? "danger" : "warning"}>{r.status}</Badge> },
+    { key: "model", header: ta("modelLabel"), mono: true, cell: (r) => <span className="font-medium text-primary">{r.model_id}</span> },
+    { key: "route", header: ta("routeIdLabel"), mono: true, cell: (r) => <span className="text-secondary">{r.route_id}</span> },
+    { key: "provider", header: ta("providerLabel"), cell: (r) => r.provider_name },
+    { key: "status", header: ta("statusCol"), align: "right", cell: (r) => <Badge tone={r.status === "margin_inversion" ? "danger" : "warning"}>{adminEnumLabel(ta, r.status)}</Badge> },
     {
       key: "lossy",
-      header: "Lossy Override",
+      header: ta("lossyOverride"),
       align: "right",
-      cell: (r) => <Badge tone={r.allow_lossy_failover ? "accent" : "neutral"}>{r.allow_lossy_failover ? "Allowed" : "Blocked"}</Badge>,
+      cell: (r) => <Badge tone={r.allow_lossy_failover ? "accent" : "neutral"}>{r.allow_lossy_failover ? ta("analyticsAllowed") : ta("analyticsBlocked")}</Badge>,
     },
   ];
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
+    <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader section="analytics" />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[12px] text-secondary">
-          Base Currency: <span className="font-medium text-primary tabular-mono">{currency || "Unconfigured"}</span>
-          {" · "}Floor: <span className="tabular-mono">{((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%</span>
+        <span className="text-[14px] text-secondary">
+          {ta("analyticsBaseCurrency")} <span className="font-medium text-primary tabular-mono">{currency || ta("analyticsUnconfigured")}</span>
+          {" · "}{ta("analyticsFloor")} <span className="tabular-mono">{((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%</span>
         </span>
         <div className="flex items-center gap-1.5">
           {[7, 30, 90].map((d) => (
             <Button key={d} size="sm" variant={days === d ? "primary" : "secondary"} onClick={() => setDays(d)}>
-              {d}d
+              {ta("dayShort").replace("{d}", String(d))}
             </Button>
           ))}
         </div>
@@ -213,32 +217,32 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
 
       <MetricStrip
         items={[
-          { label: "Gross Revenue", value: formatMicroAmount(data?.gross_revenue_micro ?? 0, currency) },
-          { label: "Upstream Cost", value: formatMicroAmount(data?.upstream_cost_micro ?? 0, currency) },
-          { label: "Net Gross Profit", value: formatMicroAmount(data?.net_profit_micro ?? 0, currency), tone: "accent" },
-          { label: "Blended Margin", value: `${((data?.blended_margin_bps ?? 0) / 100).toFixed(1)}%`, tone: "healthy" },
-          { label: "Margin Guard Blocks", value: String(data?.margin_guard_blocks ?? 0), tone: "warning" },
+          { label: ta("analyticsGrossRevenue"), value: formatMicroAmount(data?.gross_revenue_micro ?? 0, currency) },
+          { label: ta("analyticsUpstreamCost"), value: formatMicroAmount(data?.upstream_cost_micro ?? 0, currency) },
+          { label: ta("analyticsNetProfit"), value: formatMicroAmount(data?.net_profit_micro ?? 0, currency), tone: "accent" },
+          { label: ta("analyticsBlendedMargin"), value: `${((data?.blended_margin_bps ?? 0) / 100).toFixed(1)}%`, tone: "healthy" },
+          { label: ta("analyticsGuardBlocks"), value: String(data?.margin_guard_blocks ?? 0), tone: "warning" },
         ]}
       />
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
         <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
       </div>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <MarginTrendChart daily={daily} currency={currency} days={days} hint={ta("analyticsSelectHint")} />
 
-        <Panel className="flex flex-col justify-between gap-5 p-5">
+        <Panel className="flex flex-col justify-between gap-6 p-5">
           <div>
-            <h2 className="text-[14px] font-medium text-primary">Procurement Cost Mix</h2>
+            <h2 className="text-[16px] font-semibold text-primary">{ta("analyticsCostMixTitle")}</h2>
             <div className="mt-4 space-y-3">
               {(data?.cost_mix ?? []).length === 0 ? (
-                <div className="text-[12px] text-tertiary">No settled procurement cost recorded yet.</div>
+                <div className="text-[14px] text-tertiary">{ta("analyticsCostMixEmpty")}</div>
               ) : (
                 (data?.cost_mix ?? []).map((item) => (
                   <div key={item.label}>
-                    <div className="flex items-center justify-between text-[12px]">
+                    <div className="flex items-center justify-between text-[14px]">
                       <span className="text-secondary">{item.label}</span>
                       <span className="text-primary tabular-mono">{item.pct}%</span>
                     </div>
@@ -250,16 +254,16 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
               )}
             </div>
           </div>
-          <div className="border-t border-hairline pt-4 text-[12px] text-secondary">
+          <div className="border-t border-hairline pt-4 text-[14px] text-secondary">
             <div className="flex items-center justify-between">
-              <span>Unknown Cost Attempts</span>
+              <span>{ta("analyticsUnknownCostAttempts")}</span>
               <span className="font-medium text-primary tabular-mono">
                 {data?.unknown_cost_attempts ?? 0}
               </span>
             </div>
             <div className="mt-1.5 flex items-center justify-between">
-              <span>Margin Guard Alerts</span>
-              <span className="font-medium text-primary tabular-mono">{alerts.length} routes</span>
+              <span>{ta("analyticsMarginAlerts")}</span>
+              <span className="font-medium text-primary">{ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}</span>
             </div>
           </div>
         </Panel>
@@ -269,36 +273,36 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
         <PanelHeader
           title={ta("analyticsAlerts")}
           action={
-            <span className="text-[12px] text-tertiary tabular-mono">{alerts.length} routes</span>
+            <span className="text-[12px] text-tertiary">{ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}</span>
           }
         />
-        <div className="overflow-x-auto p-3">
+        <div className="overflow-x-auto p-4 md:p-5">
           <DataTable
             columns={alertColumns}
             rows={alerts}
             rowKey={(r) => r.route_id}
             emptyMessage={ta("dashNoAlerts")}
-            className="border-0"
+            framed={false}
           />
         </div>
       </Panel>
 
       <Panel>
         <PanelHeader
-          title="Provider Settlement"
+          title={ta("analyticsProviderSettlement")}
           action={
-            <span className="text-[12px] text-tertiary tabular-mono">
-              {providers.length} active settlement channels
+            <span className="text-[12px] text-tertiary">
+              {ta("analyticsSettlementChannels").replace("{count}", String(providers.length))}
             </span>
           }
         />
-        <div className="overflow-x-auto p-3">
+        <div className="overflow-x-auto p-4 md:p-5">
           <DataTable
             columns={settlementColumns}
             rows={providers}
             rowKey={(r) => r.provider_id}
-            emptyMessage="No provider settlement activity recorded in this window."
-            className="border-0"
+            emptyMessage={ta("analyticsSettlementEmpty")}
+            framed={false}
           />
         </div>
       </Panel>

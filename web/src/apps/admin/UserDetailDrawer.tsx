@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, Button, Drawer, Input, MetricStrip, Panel, SkeletonBar } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { adminEnumLabel } from "./adminEnums";
+import { useStableAdminText } from "./adminStableText";
 import { UserDetailActivityLists } from "./UserDetailActivityLists";
 import { UserTierSection } from "./UserTierSection";
 import type { AdminAccessTier, AdminUserDetailResponse } from "./types";
@@ -20,13 +22,14 @@ export function UserDetailDrawer({
   onClose: () => void;
   onChanged: () => Promise<void>;
 }) {
+  const ta = useStableAdminText();
   const [detail, setDetail] = useState<AdminUserDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [delta, setDelta] = useState("10");
-  const [note, setNote] = useState("admin console adjustment");
+  const [note, setNote] = useState(ta("detailDefaultNote"));
 
   const loadDetail = useCallback(async () => {
     if (!userId) {
@@ -42,11 +45,11 @@ export function UserDetailDrawer({
       );
       setDetail(res);
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to load user detail");
+      setErrMsg(err instanceof ApiError ? err.message : ta("userDetailLoadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+  }, [userId, ta]);
 
   useEffect(() => {
     setMsg("");
@@ -70,10 +73,10 @@ export function UserDetailDrawer({
         method: "PUT",
         body: { status: next },
       });
-      setMsg(next === "disabled" ? "User disabled and sessions revoked." : "User enabled.");
+      setMsg(next === "disabled" ? ta("userDisabledMsg") : ta("userEnabledMsg"));
       await refreshAfterMutation();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to update user status");
+      setErrMsg(err instanceof ApiError ? err.message : ta("userStatusUpdateFailed"));
     } finally {
       setBusy(false);
     }
@@ -83,7 +86,7 @@ export function UserDetailDrawer({
     e.preventDefault();
     if (!userId) return;
     if (delta.trim() === "" || !Number.isFinite(Number(delta))) {
-      setErrMsg("Enter a numeric balance delta.");
+      setErrMsg(ta("balanceDeltaInvalid"));
       return;
     }
     setErrMsg("");
@@ -92,12 +95,12 @@ export function UserDetailDrawer({
     try {
       await apiRequest(`/api/v1/admin/users/${encodeURIComponent(userId)}/adjust`, {
         method: "POST",
-        body: { delta_micro: Math.round(Number(delta) * 1_000_000), note: note.trim() || "admin adjustment" },
+        body: { delta_micro: Math.round(Number(delta) * 1_000_000), note: note.trim() || ta("detailDefaultNote") },
       });
-      setMsg("User balance adjusted.");
+      setMsg(ta("balanceAdjustedMsg"));
       await refreshAfterMutation();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to adjust balance");
+      setErrMsg(err instanceof ApiError ? err.message : ta("balanceAdjustFailed"));
     } finally {
       setBusy(false);
     }
@@ -114,8 +117,8 @@ export function UserDetailDrawer({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={detail ? detail.user.email : "User Detail"}
-      subtitle={detail ? `${detail.user.role} · ${detail.user.id}` : undefined}
+      title={detail ? detail.user.email : ta("userDetailTitle")}
+      subtitle={detail ? `${adminEnumLabel(ta, detail.user.role)} · ${detail.user.id}` : undefined}
     >
       {loading && !detail ? <SkeletonBar className="h-48 w-full" /> : null}
       {msg ? (
@@ -131,28 +134,28 @@ export function UserDetailDrawer({
 
       {detail ? (
         <div className="mt-3 space-y-4">
-          <Panel className="flex flex-wrap items-center justify-between gap-2 p-3">
+          <Panel className="flex flex-wrap items-center justify-between gap-2 p-5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-medium text-primary">Account Status</span>
+              <span className="text-[14px] font-medium text-primary">{ta("accountStatusLabel")}</span>
               <Badge tone={detail.user.status === "active" ? "healthy" : "neutral"}>
-                {detail.user.status}
+                {adminEnumLabel(ta, detail.user.status)}
               </Badge>
               {isSelf ? (
-                <span className="text-[11px] text-tertiary">Current session cannot be disabled.</span>
+                <span className="text-[12px] text-tertiary">{ta("currentSessionLocked")}</span>
               ) : null}
             </div>
             <Button size="sm" variant="secondary" disabled={busy || isSelf} onClick={() => void handleToggleStatus()}>
-              {detail.user.status === "active" ? "Disable User" : "Enable User"}
+              {detail.user.status === "active" ? ta("disableUserBtn") : ta("enableUserBtn")}
             </Button>
           </Panel>
 
           <MetricStrip
             compact
             items={[
-              { label: "Balance", value: formatMicroAmount(detail.balance.balance_micro, currency), tone: "accent" },
-              { label: "Held", value: formatMicroAmount(detail.balance.held_micro, currency) },
+              { label: ta("balanceLabel"), value: formatMicroAmount(detail.balance.balance_micro, currency), tone: "accent" },
+              { label: ta("heldLabel"), value: formatMicroAmount(detail.balance.held_micro, currency) },
               {
-                label: "Debt",
+                label: ta("debtLabel"),
                 value: formatMicroAmount(detail.balance.debt_micro, currency),
                 tone: detail.balance.debt_micro > 0 ? "danger" : "default",
               },
@@ -166,23 +169,23 @@ export function UserDetailDrawer({
             onChanged={refreshAfterMutation}
           />
 
-          <Panel className="p-3">
-            <h3 className="mb-2 text-[12px] font-medium text-primary">Balance Adjustment</h3>
+          <Panel className="p-5">
+            <h3 className="mb-2 text-[14px] font-semibold text-primary">{ta("balanceAdjustmentTitle")}</h3>
             <form onSubmit={handleAdjust} className="flex flex-wrap items-end gap-2">
               <Input
-                label={`Delta (${currency || "Base"})`}
+                label={ta("deltaLabel").replace("{cur}", currency || ta("currencyBase"))}
                 value={delta}
                 onChange={(e) => setDelta(e.target.value)}
                 className="w-24 tabular-mono"
               />
               <Input
-                label="Note"
+                label={ta("noteLabel")}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 containerClassName="min-w-[160px] flex-1"
               />
               <Button type="submit" size="sm" variant="secondary" disabled={busy}>
-                Adjust Balance
+                {ta("adjustBalanceBtn")}
               </Button>
             </form>
           </Panel>

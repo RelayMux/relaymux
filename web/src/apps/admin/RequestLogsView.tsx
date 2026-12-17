@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -13,14 +13,14 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
-import { useAdminText } from "./i18n";
+import { AdminPageHeader } from "./AdminPageHeader";
+import { useStableAdminText } from "./adminStableText";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import type { AdminUsageItem, AdminUsageResponse } from "./types";
 
-const PAGE_LIMIT = 50;
-
 export function RequestLogsView() {
-  const ta = useAdminText();
+  const ta = useStableAdminText();
+  const requestSeq = useRef(0);
   const [days, setDays] = useState(7);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -30,6 +30,7 @@ export function RequestLogsView() {
   const [status, setStatus] = useState("all");
   const [errorCode, setErrorCode] = useState("");
   const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState(50);
   const [currency, setCurrency] = useState("");
   const [data, setData] = useState<AdminUsageResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,7 @@ export function RequestLogsView() {
   }, []);
 
   const load = useCallback(async () => {
+    const reqId = ++requestSeq.current;
     if (dateFrom && dateTo && dateFrom > dateTo) {
       setLoading(false);
       setErrMsg(ta("logsInvalidDateRange"));
@@ -52,7 +54,7 @@ export function RequestLogsView() {
     setErrMsg("");
     try {
       const params = new URLSearchParams({
-        limit: String(PAGE_LIMIT),
+        limit: String(limit),
         offset: String(offset),
       });
       if (dateFrom || dateTo) {
@@ -67,13 +69,15 @@ export function RequestLogsView() {
       if (status !== "all") params.set("status", status);
       if (errorCode.trim()) params.set("error_code", errorCode.trim());
       const res = await apiRequest<AdminUsageResponse>(`/api/v1/admin/usage?${params.toString()}`);
+      if (reqId !== requestSeq.current) return;
       setData(res);
     } catch (err) {
+      if (reqId !== requestSeq.current) return;
       setErrMsg(err instanceof ApiError ? err.message : ta("logsLoadFailed"));
     } finally {
-      setLoading(false);
+      if (reqId === requestSeq.current) setLoading(false);
     }
-  }, [days, dateFrom, dateTo, userId, modelId, providerId, status, errorCode, offset, ta]);
+  }, [days, dateFrom, dateTo, userId, modelId, providerId, status, errorCode, offset, limit, ta]);
 
   useEffect(() => {
     void load();
@@ -96,37 +100,75 @@ export function RequestLogsView() {
     setOffset(0);
   }
 
+  function resetFilters() {
+    setDays(7);
+    setDateFrom("");
+    setDateTo("");
+    setUserId("");
+    setModelId("");
+    setProviderId("");
+    setStatus("all");
+    setErrorCode("");
+    setOffset(0);
+  }
+
   const summary = data?.summary;
+  const hasActiveFilters =
+    days !== 7 ||
+    dateFrom !== "" ||
+    dateTo !== "" ||
+    status !== "all" ||
+    userId.trim() !== "" ||
+    modelId.trim() !== "" ||
+    providerId.trim() !== "" ||
+    errorCode.trim() !== "";
+
   const columns: ColumnDef<AdminUsageItem>[] = [
     {
       key: "time",
       header: ta("logsColTime"),
-      mono: true,
+      sortable: true,
+      sortValue: (r) => new Date(r.created_at).getTime(),
       cell: (r) => new Date(r.created_at).toLocaleString(),
     },
     {
       key: "request",
       header: ta("logsColRequestId"),
       mono: true,
+      sortable: true,
+      sortValue: (r) => r.request_id,
       cell: (r) => <span className="font-medium text-primary">{r.request_id.slice(0, 14)}</span>,
     },
-    { key: "model", header: ta("logsColModel"), mono: true, cell: (r) => r.model_id },
+    {
+      key: "model",
+      header: ta("logsColModel"),
+      mono: true,
+      sortable: true,
+      sortValue: (r) => r.model_id,
+      cell: (r) => r.model_id,
+    },
     {
       key: "user",
       header: ta("logsColUser"),
       mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.user_id.slice(0, 10)}</span>,
+      sortable: true,
+      sortValue: (r) => r.user_id,
+      cell: (r) => <span className="text-secondary">{r.user_id.slice(0, 10)}</span>,
     },
     {
       key: "provider",
       header: ta("logsColProvider"),
       mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.provider_id || "--"}</span>,
+      sortable: true,
+      sortValue: (r) => r.provider_id || "",
+      cell: (r) => <span className="text-secondary">{r.provider_id || "--"}</span>,
     },
     {
       key: "status",
       header: ta("logsColStatus"),
       align: "right",
+      sortable: true,
+      sortValue: (r) => r.status_code,
       cell: (r) => (
         <Badge tone={r.status_code >= 200 && r.status_code < 400 && !r.error_code ? "healthy" : "danger"}>
           {r.status_code}
@@ -139,6 +181,8 @@ export function RequestLogsView() {
       header: ta("logsColTokens"),
       mono: true,
       align: "right",
+      sortable: true,
+      sortValue: (r) => r.input_tokens + r.output_tokens,
       cell: (r) => `${r.input_tokens.toLocaleString()} / ${r.output_tokens.toLocaleString()}`,
     },
     {
@@ -146,6 +190,8 @@ export function RequestLogsView() {
       header: `${ta("logsColCharge")} (${currency || ta("logsBase")})`,
       mono: true,
       align: "right",
+      sortable: true,
+      sortValue: (r) => r.charge_micro,
       cell: (r) => formatMicroAmount(r.charge_micro, currency),
     },
     {
@@ -153,27 +199,26 @@ export function RequestLogsView() {
       header: ta("logsColDuration"),
       mono: true,
       align: "right",
+      sortable: true,
+      sortValue: (r) => r.duration_ms,
       cell: (r) => `${r.duration_ms}ms`,
     },
   ];
 
   return (
-    <div data-testid="admin-request-logs" className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-primary">
-            {ta("requestLogs")}
-          </h1>
-          <p className="mt-0.5 text-[12px] text-secondary">{ta("logsSubtitle")}</p>
-        </div>
-        <Button size="sm" variant="secondary" onClick={() => void load()}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>{ta("refresh")}</span>
-        </Button>
-      </div>
+    <div data-testid="admin-request-logs" className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
+      <AdminPageHeader
+        section="logs"
+        actions={
+          <Button variant="secondary" onClick={() => void load()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{ta("refresh")}</span>
+          </Button>
+        }
+      />
 
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
           {errMsg}
         </div>
       ) : null}
@@ -198,7 +243,7 @@ export function RequestLogsView() {
         ]}
       />
 
-      <Panel className="p-4">
+      <Panel className="p-5">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-secondary">{ta("logsDays")}</span>
@@ -210,7 +255,7 @@ export function RequestLogsView() {
                   variant={!dateFrom && !dateTo && days === d ? "primary" : "secondary"}
                   onClick={() => applyDays(d)}
                 >
-                  {d}d
+                  {ta("dayShort").replace("{d}", String(d))}
                 </Button>
               ))}
               {dateFrom || dateTo ? (
@@ -228,7 +273,7 @@ export function RequestLogsView() {
               id="logs-status-filter"
               value={status}
               onChange={(e) => applyFilter(setStatus, e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
             >
               <option value="all">{ta("logsAll")}</option>
               <option value="ok">{ta("logsOk")}</option>
@@ -242,7 +287,6 @@ export function RequestLogsView() {
             data-testid="logs-date-from"
             value={dateFrom}
             onChange={(e) => applyFilter(setDateFrom, e.target.value)}
-            className="tabular-mono"
           />
           <Input
             id="logs-date-to"
@@ -251,7 +295,6 @@ export function RequestLogsView() {
             data-testid="logs-date-to"
             value={dateTo}
             onChange={(e) => applyFilter(setDateTo, e.target.value)}
-            className="tabular-mono"
           />
           <Input
             label={ta("logsUserId")}
@@ -286,33 +329,43 @@ export function RequestLogsView() {
 
       <Panel>
         <PanelHeader
-          title={ta("requestLogs")}
+          title={ta("logsTableTitle")}
           action={
-            <span className="text-[12px] text-tertiary tabular-mono">
-              {(data?.total ?? 0).toLocaleString()} {ta("logsRecordsHint")}
+            <span className="text-[12px] text-tertiary">
+              <span className="tabular-mono">{(data?.total ?? 0).toLocaleString()}</span> {ta("logsRecordsHint")}
             </span>
           }
         />
-        <div className="p-3">
-          {loading && !data ? (
+        {loading && !data ? (
+          <div className="p-5">
             <SkeletonBar className="h-40 w-full" />
-          ) : (
-            <DataTable
-              columns={columns}
-              rows={data?.data ?? []}
-              rowKey={(r) => r.request_id}
-              selectedKey={selectedId ?? undefined}
-              onRowSelect={(row) => setSelectedId(row.request_id)}
-              emptyMessage={ta("logsEmpty")}
-              className="border-0"
-            />
-          )}
-        </div>
+          </div>
+        ) : (
+          <DataTable
+            columns={columns}
+            rows={data?.data ?? []}
+            rowKey={(r) => r.request_id}
+            selectedKey={selectedId ?? undefined}
+            onRowSelect={(row) => setSelectedId(row.request_id)}
+            emptyMessage={ta("logsEmpty")}
+            enableColumnToggle
+            pageSize={limit}
+            pageSizeOptions={[20, 50, 100]}
+            onPageSizeChange={(size) => {
+              setLimit(size);
+              setOffset(0);
+            }}
+            onResetFilters={resetFilters}
+            hasActiveFilters={hasActiveFilters}
+            toolbarRight={<span className="text-[12px] text-tertiary">{ta("tableSortScopeHint")}</span>}
+            framed={false}
+          />
+        )}
         <Pagination
-          page={Math.floor(offset / PAGE_LIMIT) + 1}
-          pageSize={PAGE_LIMIT}
+          page={Math.floor(offset / limit) + 1}
+          pageSize={limit}
           total={data?.total ?? 0}
-          onPageChange={(p) => setOffset((p - 1) * PAGE_LIMIT)}
+          onPageChange={(p) => setOffset((p - 1) * limit)}
         />
       </Panel>
 

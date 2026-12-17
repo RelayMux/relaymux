@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Panel } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { useAdminText } from "./i18n";
 
 interface DailyPoint {
   date: string;
@@ -38,6 +39,7 @@ export function MarginTrendChart({
   days: number;
   hint: string;
 }) {
+  const ta = useAdminText();
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const maxDaily = Math.max(1, ...daily.map((d) => Math.max(d.revenue_micro, d.cost_micro)));
   const revPoints = polyline(daily.map((d) => d.revenue_micro), maxDaily);
@@ -51,28 +53,28 @@ export function MarginTrendChart({
     <Panel className="p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-[14px] font-medium text-primary">Revenue vs. Cost Trend</h2>
-          <p className="mt-0.5 text-[12px] text-secondary">
-            {days}-day daily gross revenue against upstream procurement cost
+          <h2 className="text-[16px] font-semibold text-primary">{ta("trendTitle")}</h2>
+          <p className="mt-1 text-[14px] leading-5 text-secondary">
+            {ta("trendSubtitle").replace("{days}", String(days))}
           </p>
         </div>
         <div className="flex items-center gap-4 text-[12px] text-secondary">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-0.5 w-3 bg-accent" />
-            Daily Revenue
+            {ta("trendDailyRevenue")}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-0.5 w-3 bg-tertiary" />
-            Upstream Cost
+            {ta("analyticsUpstreamCost")}
           </span>
         </div>
       </div>
 
-      <div className="mt-4 w-full overflow-hidden rounded-control border border-hairline bg-canvas p-3">
+      <div className="mt-4 w-full overflow-hidden rounded-control border border-hairline bg-canvas p-4">
         <svg
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           role="img"
-          aria-label="Revenue versus upstream cost trend"
+          aria-label={ta("trendAria")}
           className="h-44 w-full"
         >
           <line x1="0" y1="45" x2="600" y2="45" className="stroke-hairline" strokeWidth="1" />
@@ -91,7 +93,7 @@ export function MarginTrendChart({
                 r={isActive ? 5 : 3}
                 tabIndex={0}
                 role="button"
-                aria-label={`Inspect ${d.date}`}
+                aria-label={ta("trendInspect").replace("{date}", d.date)}
                 className={cn(
                   "cursor-pointer outline-none",
                   isActive ? "fill-accent stroke-accent" : "fill-panel stroke-accent",
@@ -110,7 +112,7 @@ export function MarginTrendChart({
             );
           })}
         </svg>
-        <div className="mt-1 flex justify-between text-[11px] text-tertiary tabular-mono">
+        <div className="mt-1 flex justify-between text-[12px] text-tertiary">
           <span>{firstDate}</span>
           <span>{midDate}</span>
           <span>{lastDate}</span>
@@ -119,14 +121,20 @@ export function MarginTrendChart({
 
       <div
         data-testid="margin-trend-readout"
-        className="mt-3 flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-control border border-hairline bg-panel px-3 py-2 text-[12px] tabular-mono"
+        className="mt-3 flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-control border border-hairline bg-panel px-3 py-2 text-[12px]"
       >
         {active ? (
           <>
             <span className="font-medium text-primary">{active.date}</span>
-            <span className="text-secondary">{active.requests.toLocaleString()} req</span>
-            <span className="text-accent">Rev {formatMicroAmount(active.revenue_micro, currency)}</span>
-            <span className="text-tertiary">Cost {formatMicroAmount(active.cost_micro, currency)}</span>
+            <span className="text-secondary">
+              {ta("trendReq").replace("{count}", active.requests.toLocaleString())}
+            </span>
+            <span className="text-accent">
+              {ta("trendRev")} <span className="tabular-mono">{formatMicroAmount(active.revenue_micro, currency)}</span>
+            </span>
+            <span className="text-tertiary">
+              {ta("trendCost")} <span className="tabular-mono">{formatMicroAmount(active.cost_micro, currency)}</span>
+            </span>
           </>
         ) : (
           <span className="text-tertiary">{hint}</span>

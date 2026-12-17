@@ -11,6 +11,7 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
 import type { AdminPlan, AdminRedeemBatch } from "./types";
 
@@ -68,10 +69,10 @@ export function BillingRedeemPanel({
       });
       setBExpires("");
       setMintedCsv(res.csv);
-      setMsg(`Generated ${res.codes.length} redemption code(s). Copy the CSV below now — plaintext is shown once.`);
+      setMsg(ta("redeemGeneratedMsg").replace("{count}", String(res.codes.length)));
       await loadBatches();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to create redeem batch");
+      setErrMsg(err instanceof ApiError ? err.message : ta("redeemCreateFailed"));
     }
   }
 
@@ -79,19 +80,19 @@ export function BillingRedeemPanel({
     setErrMsg("");
     try {
       await apiRequest(`/api/v1/admin/redeem-batches/${id}/revoke`, { method: "POST" });
-      setMsg(`Revoked unused codes in batch ${id}.`);
+      setMsg(ta("redeemRevokedMsg").replace("{id}", id));
       await loadBatches();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to revoke batch");
+      setErrMsg(err instanceof ApiError ? err.message : ta("redeemRevokeFailed"));
     }
   }
 
   const batchCols: ColumnDef<AdminRedeemBatch>[] = [
-    { key: "id", header: "Batch ID", mono: true, cell: (r) => r.id },
-    { key: "kind", header: "Kind", cell: (r) => <Badge>{r.kind}</Badge> },
+    { key: "id", header: ta("batchIdCol"), mono: true, cell: (r) => r.id },
+    { key: "kind", header: ta("kindLabel"), cell: (r) => <Badge>{adminEnumLabel(ta, r.kind)}</Badge> },
     {
       key: "value",
-      header: "Value / Plan",
+      header: ta("valuePlanCol"),
       mono: true,
       cell: (r) =>
         r.kind === "wallet" && r.amount_micro
@@ -100,15 +101,14 @@ export function BillingRedeemPanel({
     },
     {
       key: "counts",
-      header: "Used / Revoked / Total",
+      header: ta("usedRevokedTotalCol"),
       mono: true,
       align: "right",
       cell: (r) => `${r.redeemed_count} / ${r.revoked_count} / ${r.code_count}`,
     },
     {
       key: "expires",
-      header: "Code Expiry",
-      mono: true,
+      header: ta("codeExpiryCol"),
       cell: (r) => (r.code_expires_at ? new Date(r.code_expires_at).toLocaleString() : "--"),
     },
     {
@@ -116,7 +116,7 @@ export function BillingRedeemPanel({
       header: "",
       align: "right",
       cell: (r) => (
-        <Button size="sm" variant="ghost" onClick={() => void handleRevokeBatch(r.id)}>
+        <Button size="sm" variant="ghost" aria-label={ta("revokeBtn")} onClick={() => void handleRevokeBatch(r.id)}>
           <Ban className="h-3.5 w-3.5 text-danger" />
         </Button>
       ),
@@ -124,14 +124,14 @@ export function BillingRedeemPanel({
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">
+        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
           {errMsg}
         </div>
       ) : null}
@@ -139,33 +139,33 @@ export function BillingRedeemPanel({
       <Panel className="p-5">
         <div className="flex items-center gap-2">
           <Ticket className="h-4 w-4 text-accent" />
-          <h2 className="text-[14px] font-medium text-primary">Mint Redemption Code Batch</h2>
+          <h2 className="text-[16px] font-semibold text-primary">{ta("redeemMintTitle")}</h2>
         </div>
-        <form onSubmit={handleCreateBatch} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
+        <form onSubmit={handleCreateBatch} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="redeem-kind" className="text-[12px] font-medium text-secondary">Kind</label>
+            <label htmlFor="redeem-kind" className="text-[12px] font-medium text-secondary">{ta("kindLabel")}</label>
             <select
               id="redeem-kind"
               value={bKind}
               onChange={(e) => setBKind(e.target.value as "wallet" | "plan")}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
             >
-              <option value="wallet">Wallet Credits</option>
-              <option value="plan">Subscription Plan</option>
+              <option value="wallet">{ta("walletCreditsOption")}</option>
+              <option value="plan">{ta("subscriptionPlanOption")}</option>
             </select>
           </div>
-          <Input label="Code Count" type="number" min="1" max="1000" value={bCount} onChange={(e) => setBCount(e.target.value)} className="tabular-mono" required />
-          <Input label={ta("codeExpiresAt")} type="datetime-local" value={bExpires} onChange={(e) => setBExpires(e.target.value)} className="tabular-mono" containerClassName="md:col-span-2" />
+          <Input label={ta("codeCountLabel")} type="number" min="1" max="1000" value={bCount} onChange={(e) => setBCount(e.target.value)} className="tabular-mono" required />
+          <Input label={ta("codeExpiresAt")} type="datetime-local" value={bExpires} onChange={(e) => setBExpires(e.target.value)} containerClassName="md:col-span-2" />
           {bKind === "wallet" ? (
-            <Input label={`Amount (${currency || "Base"})`} value={bAmount} onChange={(e) => setBAmount(e.target.value)} className="tabular-mono" containerClassName="md:col-span-2" required />
+            <Input label={ta("amountWithCurLabel").replace("{cur}", currency || ta("currencyBase"))} value={bAmount} onChange={(e) => setBAmount(e.target.value)} className="tabular-mono" containerClassName="md:col-span-2" required />
           ) : (
             <div className="flex flex-col gap-1.5 md:col-span-2">
-              <label htmlFor="redeem-plan" className="text-[12px] font-medium text-secondary">Target Plan</label>
+              <label htmlFor="redeem-plan" className="text-[12px] font-medium text-secondary">{ta("targetPlanLabel")}</label>
               <select
                 id="redeem-plan"
                 value={bPlanId || plans[0]?.id || ""}
                 onChange={(e) => setBPlanId(e.target.value)}
-                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
               >
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} (v{p.revision})</option>
@@ -174,25 +174,25 @@ export function BillingRedeemPanel({
             </div>
           )}
           <div className="flex items-end md:col-span-4 md:justify-end">
-            <Button type="submit" variant="primary">Generate Codes</Button>
+            <Button type="submit" variant="primary">{ta("generateCodesBtn")}</Button>
           </div>
         </form>
         {mintedCsv ? (
           <div className="mt-3">
-            <CodeBlock code={mintedCsv} copyLabel="Copy CSV" copiedLabel="Copied" />
+            <CodeBlock code={mintedCsv} copyLabel={ta("copyCsvLabel")} copiedLabel={ta("copiedLabel")} />
           </div>
         ) : null}
       </Panel>
 
       <Panel>
-        <PanelHeader title="Redemption Batches" />
-        <div className="overflow-x-auto p-3">
+        <PanelHeader title={ta("redemptionBatchesTitle")} />
+        <div className="overflow-x-auto p-4 md:p-5">
           <DataTable
             columns={batchCols}
             rows={batches}
             rowKey={(r) => r.id}
-            emptyMessage="No redemption batches minted yet."
-            className="border-0"
+            emptyMessage={ta("redeemBatchesEmpty")}
+            framed={false}
           />
         </div>
       </Panel>

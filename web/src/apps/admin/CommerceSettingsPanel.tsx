@@ -2,9 +2,12 @@ import { RefreshCw } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Button, Input, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { adminEnumLabel } from "./adminEnums";
+import { useAdminText } from "./i18n";
 import type { AdminSettingsPayload } from "./types";
 
 export function CommerceSettingsPanel() {
+  const ta = useAdminText();
   const [data, setData] = useState<AdminSettingsPayload | null>(null);
   const [currency, setCurrency] = useState("CNY");
   const [floorBps, setFloorBps] = useState("0");
@@ -52,10 +55,10 @@ export function CommerceSettingsPanel() {
         },
       });
       setPmSecret("");
-      setMsg("Commerce and payment settings saved.");
+      setMsg(ta("commerceSavedMsg"));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to save settings");
+      setErrMsg(err instanceof ApiError ? err.message : ta("commerceSaveFailed"));
     }
   }
 
@@ -64,29 +67,29 @@ export function CommerceSettingsPanel() {
     setMsg("");
     try {
       await apiRequest("/api/v1/admin/fx/sync", { method: "POST" });
-      setMsg("USD/CNY FX quote refreshed.");
+      setMsg(ta("fxRefreshedMsg"));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "FX sync failed");
+      setErrMsg(err instanceof ApiError ? err.message : ta("fxSyncFailed"));
     }
   }
 
   return (
     <div className="space-y-4">
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div>
+        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div>
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div>
       ) : null}
 
       <Panel className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[14px] font-medium text-primary">Commerce, FX &amp; Paymux</h2>
+          <h2 className="text-[16px] font-semibold text-primary">{ta("commerceTitle")}</h2>
           <Button size="sm" variant="secondary" onClick={() => void handleSyncFx()}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>
-              Sync FX ({data?.fx_status ?? "missing"}
+              {ta("syncFxBtn")} ({adminEnumLabel(ta, data?.fx_status ?? "missing")}
               {data?.usd_cny ? ` · ${(data.usd_cny.rate_ppm / 1_000_000).toFixed(4)}` : ""})
             </span>
           </Button>
@@ -94,34 +97,34 @@ export function CommerceSettingsPanel() {
 
         <form onSubmit={handleSave} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="commerce-currency" className="text-[12px] font-medium text-secondary">Base Currency</label>
+            <label htmlFor="commerce-currency" className="text-[12px] font-medium text-secondary">{ta("baseCurrencyLabel")}</label>
             <select
               id="commerce-currency"
               value={currency}
               onChange={(e) => setCurrency(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
             >
               <option value="CNY">CNY</option>
               <option value="USD">USD</option>
             </select>
           </div>
-          <Input label="Margin Floor (bps)" type="number" min="0" max="10000" value={floorBps} onChange={(e) => setFloorBps(e.target.value)} className="tabular-mono" />
-          <label className="flex items-center gap-2 pt-5 text-[12px] text-secondary">
+          <Input label={ta("marginFloorLabel")} type="number" min="0" max="10000" value={floorBps} onChange={(e) => setFloorBps(e.target.value)} className="tabular-mono" />
+          <label className="flex items-center gap-2 pt-5 text-[14px] text-secondary">
             <input type="checkbox" checked={syncFx} onChange={(e) => setSyncFx(e.target.checked)} />
-            <span>Auto-poll bank FX every 6h</span>
+            <span>{ta("syncFxCheckboxLabel")}</span>
           </label>
-          <label className="flex items-center gap-2 text-[12px] text-secondary">
+          <label className="flex items-center gap-2 text-[14px] text-secondary">
             <input type="checkbox" checked={pmEnabled} onChange={(e) => setPmEnabled(e.target.checked)} />
-            <span>Enable external paymux checkouts</span>
+            <span>{ta("paymuxEnabledLabel")}</span>
           </label>
-          <Input label="Paymux Endpoint" value={pmEndpoint} onChange={(e) => setPmEndpoint(e.target.value)} placeholder="https://paymux.internal" className="tabular-mono" containerClassName="md:col-span-2" />
-          <Input label={data?.paymux?.has_secret ? "Webhook Secret (saved; blank keeps)" : "Webhook Secret"} type="password" value={pmSecret} onChange={(e) => setPmSecret(e.target.value)} placeholder="whsec_..." containerClassName="md:col-span-3" />
+          <Input label={ta("paymuxEndpointLabel")} value={pmEndpoint} onChange={(e) => setPmEndpoint(e.target.value)} placeholder="https://paymux.internal" className="tabular-mono" containerClassName="md:col-span-2" />
+          <Input label={data?.paymux?.has_secret ? `${ta("webhookSecretLabel")} (${ta("savedWord")}; ${ta("blankKeepsHint")})` : ta("webhookSecretLabel")} type="password" value={pmSecret} onChange={(e) => setPmSecret(e.target.value)} placeholder="whsec_..." containerClassName="md:col-span-3" />
           <div className="flex justify-end md:col-span-3">
-            <Button type="submit" variant="primary">Save Configuration</Button>
+            <Button type="submit" variant="primary">{ta("saveConfigBtn")}</Button>
           </div>
         </form>
-        <div className="mt-4 border-t border-hairline pt-3 text-[12px] text-secondary">
-          Guardrails moderation settings are managed in the Guardrails view.
+        <div className="mt-4 border-t border-hairline pt-3 text-[14px] leading-5 text-secondary">
+          {ta("settingsGuardrailsMoved")}
         </div>
       </Panel>
     </div>

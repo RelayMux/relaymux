@@ -1,7 +1,6 @@
-import { formatMicroAmount } from "@/lib/api";
-import { parseRetailSpec } from "@/lib/retail-spec";
+import type { SurfaceKey } from "@/i18n/en-surface";
 
-export { parseRetailSpec };
+export { parseRetailSpec } from "@/lib/retail-spec";
 
 export type Modality = "LLM" | "Image" | "Video" | "Audio" | "Embedding";
 
@@ -30,15 +29,24 @@ export interface PublicPlan {
   model_scope: string[];
 }
 
+export interface CatalogParam {
+  name: string;
+  type: string;
+  descKey: SurfaceKey;
+}
+
 export interface CatalogRow {
   id: string;
   displayName: string;
   modality: Modality;
   endpoint: string;
-  priceLabel: string;
-  priceDetails?: string[];
-  capabilities: string[];
-  params: Array<{ name: string; type: string; desc: string }>;
+  billingMode: string;
+  fixedMicro: number;
+  inputMicroPer1m: number;
+  outputMicroPer1m: number;
+  retailSpecJson: string;
+  capabilities: SurfaceKey[];
+  params: CatalogParam[];
 }
 
 function normalizeModality(raw: string): Modality {
@@ -71,79 +79,75 @@ function endpointForModality(mod: Modality): string {
   }
 }
 
-function paramsForModality(mod: Modality) {
+function paramsForModality(mod: Modality): CatalogParam[] {
   if (mod === "Embedding") {
     return [
-      { name: "model", type: "string", desc: "Embedding model identifier from catalog" },
-      { name: "input", type: "string | array", desc: "Text or token array to embed" },
+      { name: "model", type: "string", descKey: "surface.paramEmbeddingModel" },
+      { name: "input", type: "string | array", descKey: "surface.paramEmbeddingInput" },
     ];
   }
   if (mod === "Image") {
     return [
-      { name: "model", type: "string", desc: "Image model identifier from catalog" },
-      { name: "prompt", type: "string", desc: "Visual generation instructions" },
-      { name: "size", type: "string", desc: "Output resolution (e.g. 1024x1024)" },
+      { name: "model", type: "string", descKey: "surface.paramImageModel" },
+      { name: "prompt", type: "string", descKey: "surface.paramImagePrompt" },
+      { name: "size", type: "string", descKey: "surface.paramImageSize" },
     ];
   }
   if (mod === "Video") {
     return [
-      { name: "model", type: "string", desc: "Video generation model identifier" },
-      { name: "prompt", type: "string", desc: "Motion and scene description" },
-      { name: "duration_sec", type: "integer", desc: "Target clip duration in seconds" },
+      { name: "model", type: "string", descKey: "surface.paramVideoModel" },
+      { name: "prompt", type: "string", descKey: "surface.paramVideoPrompt" },
+      { name: "duration_sec", type: "integer", descKey: "surface.paramVideoDuration" },
     ];
   }
   if (mod === "Audio") {
     return [
-      { name: "model", type: "string", desc: "Audio model identifier from catalog" },
-      { name: "file", type: "binary", desc: "Audio file payload (mp3/wav/m4a)" },
-      { name: "response_format", type: "string", desc: "json, verbose_json, or srt" },
+      { name: "model", type: "string", descKey: "surface.paramAudioModel" },
+      { name: "file", type: "binary", descKey: "surface.paramAudioFile" },
+      { name: "response_format", type: "string", descKey: "surface.paramAudioFormat" },
     ];
   }
   return [
-    { name: "model", type: "string", desc: "Target model identifier from catalog" },
-    { name: "messages", type: "array", desc: "Ordered role/content conversation turns" },
-    { name: "stream", type: "boolean", desc: "Enable Server-Sent Events token streaming" },
-    { name: "max_tokens", type: "integer", desc: "Upper bound on generated output tokens" },
+    { name: "model", type: "string", descKey: "surface.paramLlmModel" },
+    { name: "messages", type: "array", descKey: "surface.paramLlmMessages" },
+    { name: "stream", type: "boolean", descKey: "surface.paramLlmStream" },
+    { name: "max_tokens", type: "integer", descKey: "surface.paramLlmMaxTokens" },
   ];
 }
 
-function formatModelPrice(m: PublicModel, currency: string, details: string[]): string {
-  if (m.billing_mode === "per_call") {
-    return `${formatMicroAmount(m.fixed_micro, currency)} / call`;
-  }
-  if (m.billing_mode === "items") {
-    return details.length > 0 ? details.join(" · ") : "Tiered / Itemized";
-  }
-  return `${formatMicroAmount(m.input_micro_per_1m, currency)} / ${formatMicroAmount(m.output_micro_per_1m, currency)} per 1M`;
-}
-
-export function toCatalogRow(m: PublicModel, currency: string): CatalogRow {
-  const mod = normalizeModality(m.modality);
-  const priceDetails = parseRetailSpec(m.retail_spec_json || "", currency);
-  const caps: string[] = [];
+function capabilitiesForModel(m: PublicModel, mod: Modality): SurfaceKey[] {
+  const caps: SurfaceKey[] = [];
   if (mod === "LLM") {
-    caps.push("Streaming", "Chat / Responses / Messages");
+    caps.push("surface.capStreaming", "surface.capChat");
     if (m.cache_read_micro_per_1m > 0 || m.cache_write_micro_per_1m > 0) {
-      caps.push("Prompt Cache");
+      caps.push("surface.capPromptCache");
     }
   } else if (mod === "Embedding") {
-    caps.push("Embeddings", "Vector Output");
+    caps.push("surface.capEmbeddings", "surface.capVectorOutput");
   } else if (mod === "Video") {
-    caps.push("Async", "Webhook");
+    caps.push("surface.capAsync", "surface.capWebhook");
   } else {
-    caps.push("Sync");
+    caps.push("surface.capSync");
   }
   if (m.access_mode === "whitelist_only") {
-    caps.push("Whitelist Tier");
+    caps.push("surface.capWhitelistTier");
   }
+  return caps;
+}
+
+export function toCatalogRow(m: PublicModel): CatalogRow {
+  const mod = normalizeModality(m.modality);
   return {
     id: m.id,
     displayName: m.display_name || m.id,
     modality: mod,
     endpoint: endpointForModality(mod),
-    priceLabel: formatModelPrice(m, currency, priceDetails),
-    priceDetails: priceDetails.length > 0 ? priceDetails : undefined,
-    capabilities: caps,
+    billingMode: m.billing_mode,
+    fixedMicro: m.fixed_micro,
+    inputMicroPer1m: m.input_micro_per_1m,
+    outputMicroPer1m: m.output_micro_per_1m,
+    retailSpecJson: m.retail_spec_json || "",
+    capabilities: capabilitiesForModel(m, mod),
     params: paramsForModality(mod),
   };
 }

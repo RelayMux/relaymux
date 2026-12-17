@@ -66,11 +66,20 @@ function extractTierPrices(rawTiers: unknown): number[] {
   return prices;
 }
 
+export interface RetailSpecBasisLabels {
+  perCall: string;
+  perUnit: string;
+}
+
 /**
  * Safely parses retail_spec_json into readable itemized pricing lines.
  * Accepts item/tier arrays or maps and never throws on malformed input.
  */
-export function parseRetailSpec(retailSpecJSON: string, currency: string): string[] {
+export function parseRetailSpec(
+  retailSpecJSON: string,
+  currency: string,
+  labels: RetailSpecBasisLabels,
+): string[] {
   if (!retailSpecJSON || !retailSpecJSON.trim()) return [];
   let root: unknown;
   try {
@@ -86,10 +95,10 @@ export function parseRetailSpec(retailSpecJSON: string, currency: string): strin
     const basis = asNumber(item.basis) ?? 1;
     const basisLabel =
       basis >= 1_000_000
-        ? `per ${basis / 1_000_000}M`
+        ? labels.perUnit.replace("{basis}", `${basis / 1_000_000}M`)
         : basis === 1
-          ? "per call"
-          : `per ${basis.toLocaleString("en-US")}`;
+          ? labels.perCall
+          : labels.perUnit.replace("{basis}", basis.toLocaleString("en-US"));
     const prices = extractTierPrices(item.tiers ?? item.price_micro ?? item.price);
     if (prices.length === 0) {
       const direct = asNumber(item.amount_micro) ?? asNumber(item.unit_micro);

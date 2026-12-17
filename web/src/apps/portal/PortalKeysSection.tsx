@@ -6,13 +6,14 @@ import {
   DataTable,
   Input,
   Panel,
-  PanelHeader,
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
+import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalApiKey } from "./types";
 
 export function PortalKeysSection({
@@ -25,6 +26,7 @@ export function PortalKeysSection({
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const tx = useSurfaceText();
   const [name, setName] = useState("");
   const [modelsRaw, setModelsRaw] = useState("*");
   const [budgetInput, setBudgetInput] = useState("");
@@ -58,7 +60,7 @@ export function PortalKeysSection({
       setRpmInput("");
       await onReload();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to create key");
+      setErrorMsg(err instanceof ApiError ? err.message : t("portal.keyCreateFailed"));
     } finally {
       setBusy(false);
     }
@@ -70,7 +72,7 @@ export function PortalKeysSection({
       await apiRequest<{ ok: boolean }>(`/api/v1/portal/keys/${id}`, { method: "DELETE" });
       await onReload();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to revoke key");
+      setErrorMsg(err instanceof ApiError ? err.message : t("portal.keyRevokeFailed"));
     }
   }
 
@@ -88,63 +90,80 @@ export function PortalKeysSection({
   const columns: ColumnDef<PortalApiKey>[] = [
     {
       key: "name",
-      header: "Name",
-      mono: true,
-      cell: (r) => <span className="font-medium text-primary">{r.name || "Untitled"}</span>,
+      header: t("portal.colName"),
+      sortable: true,
+      sortValue: (r) => r.name || t("portal.untitled"),
+      cell: (r) => <span className="font-medium text-primary">{r.name || t("portal.untitled")}</span>,
     },
     {
       key: "prefix",
-      header: "Key Prefix",
-      mono: true,
-      cell: (r) => <span className="text-secondary">{r.key_prefix}...</span>,
+      header: t("portal.colKeyPrefix"),
+      sortable: true,
+      sortValue: (r) => r.key_prefix,
+      cell: (r) => <span className="text-secondary tabular-mono">{r.key_prefix}...</span>,
     },
     {
       key: "scopes",
-      header: "Allowed Models",
-      mono: true,
-      cell: (r) => <span className="text-[12px] text-secondary">{r.allowed_models.join(", ")}</span>,
+      header: t("portal.keyModels"),
+      sortable: true,
+      sortValue: (r) => r.allowed_models.join(", "),
+      cell: (r) => <span className="text-[12px] text-secondary tabular-mono">{r.allowed_models.join(", ")}</span>,
     },
     {
       key: "budget",
-      header: "Spend / Cap",
-      mono: true,
-      align: "right",
-      cell: (r) =>
-        r.budget_micro !== null
-          ? `${formatMicroAmount(r.spent_micro, currency)} / ${formatMicroAmount(r.budget_micro, currency)}`
-          : `${formatMicroAmount(r.spent_micro, currency)} / Unlimited`,
-    },
-    {
-      key: "status",
-      header: "Status",
+      header: t("portal.colSpendCap"),
+      sortable: true,
+      sortValue: (r) => r.spent_micro,
       align: "right",
       cell: (r) => (
-        <Badge tone={r.status === "active" ? "healthy" : "neutral"}>
-          <StatusDot tone={r.status === "active" ? "healthy" : "neutral"} label={r.status} />
-        </Badge>
+        <span className="whitespace-nowrap">
+          <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
+          <span className="text-tertiary"> / </span>
+          {r.budget_micro !== null ? (
+            <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
+          ) : (
+            <span>{t("portal.unlimited")}</span>
+          )}
+        </span>
       ),
     },
     {
-      key: "actions",
-      header: "",
+      key: "status",
+      header: t("common.status"),
+      sortable: true,
+      sortValue: (r) => statusLabel(r.status, tx),
       align: "right",
+      cell: (r) => {
+        const tone = r.status === "active" ? "healthy" : "neutral";
+        return (
+          <Badge tone={tone} className="text-[12px]">
+            <StatusDot tone={tone} label={statusLabel(r.status, tx)} />
+          </Badge>
+        );
+      },
+    },
+    {
+      key: "actions",
+      header: tx("surface.colActions"),
+      align: "right",
+      hideable: false,
       cell: (r) =>
         r.status === "active" ? (
           <div className="flex items-center justify-end gap-1">
             <Button
-              size="sm"
+              size="icon"
               variant="ghost"
               onClick={() => setEditingKey(r)}
-              aria-label={`${t("common.edit")} ${r.name}`}
+              aria-label={`${t("common.edit")} ${r.name || t("portal.untitled")}`}
               data-testid="portal-edit-key-btn"
             >
               <Pencil className="h-3.5 w-3.5 text-secondary" />
             </Button>
             <Button
-              size="sm"
+              size="icon"
               variant="ghost"
-              onClick={() => handleRevoke(r.id)}
-              aria-label={`Revoke ${r.name}`}
+              onClick={() => void handleRevoke(r.id)}
+              aria-label={`${t("portal.revoke")} ${r.name || t("portal.untitled")}`}
             >
               <Trash2 className="h-3.5 w-3.5 text-danger" />
             </Button>
@@ -153,14 +172,23 @@ export function PortalKeysSection({
     },
   ];
 
+  const activeCount = keys.filter((k) => k.status === "active").length;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-primary">{t("portal.apiKeys")}</h1>
+        <Badge className="text-[12px]">
+          {activeCount} {t("portal.activeLabel")}
+        </Badge>
+      </header>
+
       <Panel className="p-5">
-        <h2 className="text-[14px] font-medium text-primary">Create Virtual API Key</h2>
-        <form onSubmit={handleCreate} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+        <h2 className="text-[16px] font-semibold text-primary">{t("portal.createKeyTitle")}</h2>
+        <form onSubmit={handleCreate} className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
           <Input
             id="portal-key-name"
-            label="Key Name"
+            label={t("portal.keyName")}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="prod-gateway"
@@ -168,38 +196,38 @@ export function PortalKeysSection({
           />
           <Input
             id="portal-key-models"
-            label="Allowed Models"
+            label={t("portal.keyModels")}
             value={modelsRaw}
             onChange={(e) => setModelsRaw(e.target.value)}
-            placeholder="* or model-a,model-b"
+            placeholder={t("portal.keyModelsPlaceholder")}
             className="tabular-mono"
           />
           <Input
             id="portal-key-budget"
-            label={`Spending Cap (${currency || "Credits"})`}
+            label={`${t("portal.keyBudgetCap")} (${currency || t("portal.credits")})`}
             type="number"
             step="0.01"
             min="0"
             value={budgetInput}
             onChange={(e) => setBudgetInput(e.target.value)}
-            placeholder="Optional cap"
+            placeholder={t("portal.optionalCap")}
             className="tabular-mono"
           />
           <Input
             id="portal-key-rpm"
-            label="RPM Cap"
+            label={t("portal.keyRpmCap")}
             type="number"
             min="1"
             value={rpmInput}
             onChange={(e) => setRpmInput(e.target.value)}
-            placeholder="Optional"
+            placeholder={t("common.optional")}
             className="tabular-mono"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-4">
-            {errorMsg ? <span className="text-[12px] text-danger">{errorMsg}</span> : <span />}
+            {errorMsg ? <span className="text-[14px] text-danger">{errorMsg}</span> : <span />}
             <Button type="submit" variant="primary" disabled={busy} data-testid="portal-create-key-btn">
-              <Plus className="h-3.5 w-3.5" />
-              <span>{busy ? "Creating..." : "Create API Key"}</span>
+              <Plus className="h-4 w-4" />
+              <span>{busy ? t("portal.creatingKey") : t("portal.createKeySubmit")}</span>
             </Button>
           </div>
         </form>
@@ -207,39 +235,28 @@ export function PortalKeysSection({
         {mintedSecret ? (
           <div
             data-testid="minted-key-secret"
-            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent-border bg-accent-subtle px-3 py-2.5 text-[12px]"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-accent-border bg-accent-subtle px-3.5 py-3 text-[14px]"
           >
             <div className="min-w-0">
-              <div className="font-medium text-primary">Copy your new secret key (shown once):</div>
+              <div className="font-medium text-primary">{t("portal.secretShownOnce")}</div>
               <code className="block truncate text-accent tabular-mono">{mintedSecret}</code>
             </div>
-            <Button size="sm" variant="secondary" onClick={copySecret}>
+            <Button variant="secondary" onClick={() => void copySecret()}>
               {copied ? <Check className="h-3.5 w-3.5 text-healthy" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copied ? "Copied" : "Copy"}</span>
+              <span>{copied ? t("common.copied") : t("common.copy")}</span>
             </Button>
           </div>
         ) : null}
       </Panel>
 
-      <Panel>
-        <PanelHeader
-          title={
-            <div className="flex items-center gap-2">
-              <span>API Keys</span>
-              <Badge>{keys.filter((k) => k.status === "active").length} Active</Badge>
-            </div>
-          }
-        />
-        <div className="p-3">
-          <DataTable
-            columns={columns}
-            rows={keys}
-            rowKey={(r) => r.id}
-            emptyMessage="No API keys created yet."
-            className="border-0"
-          />
-        </div>
-      </Panel>
+      <DataTable
+        columns={columns}
+        rows={keys}
+        rowKey={(r) => r.id}
+        emptyMessage={t("portal.noKeysYet")}
+        enableColumnToggle
+        pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+      />
 
       {editingKey ? (
         <PortalEditKeyModal

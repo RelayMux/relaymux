@@ -35,21 +35,23 @@ export function PortalAnnouncementsBanner() {
   }
 
   return (
-    <div data-testid="portal-announcements" className="space-y-2">
+    <div data-testid="portal-announcements" className="space-y-3">
       {items.map((item) => (
-        <Panel key={item.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+        <Panel key={item.id} className="flex flex-wrap items-start justify-between gap-3 p-5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              {item.pinned ? <Badge tone="accent">{t("portal.pinned")}</Badge> : null}
-              <Badge tone={levelTone(item.level)} title={levelLabel(item.level)}>
-                {item.level}
+              {item.pinned ? (
+                <Badge tone="accent" className="text-[12px]">{t("portal.pinned")}</Badge>
+              ) : null}
+              <Badge tone={levelTone(item.level)} className="text-[12px]">
+                {levelLabel(item.level)}
               </Badge>
-              <span className="text-[13px] font-medium text-primary">{item.title}</span>
+              <span className="text-[14px] font-medium text-primary">{item.title}</span>
             </div>
-            <p className="mt-1 whitespace-pre-wrap text-[12px] text-secondary">{item.body}</p>
+            <p className="mt-1.5 whitespace-pre-wrap text-[14px] text-secondary">{item.body}</p>
           </div>
           {item.created_at ? (
-            <span className="shrink-0 text-[11px] text-tertiary tabular-mono">
+            <span className="shrink-0 text-[12px] text-tertiary">
               {new Date(item.created_at).toLocaleDateString()}
             </span>
           ) : null}

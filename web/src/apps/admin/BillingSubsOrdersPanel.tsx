@@ -11,6 +11,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { adminEnumLabel } from "./adminEnums";
+import { useStableAdminText } from "./adminStableText";
 import type {
   AdminOrderRow,
   AdminSubscriptionRow,
@@ -33,7 +35,7 @@ function WindowMini({
   const pct = w.limit_micro > 0 ? Math.min(100, Math.round((used * 1000) / w.limit_micro) / 10) : 0;
   return (
     <div className="min-w-[140px]">
-      <div className="flex justify-between gap-2 text-[11px] text-secondary tabular-mono">
+      <div className="flex justify-between gap-2 text-[12px] text-secondary tabular-mono">
         <span>{label} {pct.toFixed(1)}%</span>
         <span className="text-tertiary">
           {formatMicroAmount(used, currency)} / {formatMicroAmount(w.limit_micro, currency)}
@@ -53,6 +55,7 @@ export function BillingSubsOrdersPanel({
   mode: "subscriptions" | "orders";
   currency: string;
 }) {
+  const ta = useStableAdminText();
   const [status, setStatus] = useState("all");
   const [userId, setUserId] = useState("");
   const [planId, setPlanId] = useState("");
@@ -94,11 +97,17 @@ export function BillingSubsOrdersPanel({
         setTotal(res.total ?? 0);
       }
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : `Failed to load ${mode}`);
+      setErrMsg(
+        err instanceof ApiError
+          ? err.message
+          : mode === "subscriptions"
+            ? ta("billingSubsLoadFailed")
+            : ta("billingOrdersLoadFailed"),
+      );
     } finally {
       setLoading(false);
     }
-  }, [mode, offset, status, userId, planId, kind]);
+  }, [mode, offset, status, userId, planId, kind, ta]);
 
   useEffect(() => {
     void load();
@@ -121,7 +130,7 @@ export function BillingSubsOrdersPanel({
       setMsg(doneMsg);
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : `Failed to ${suffix}`);
+      setErrMsg(err instanceof ApiError ? err.message : ta("billingActionFailed").replace("{action}", suffix));
     } finally {
       setBusy(false);
     }
@@ -131,19 +140,24 @@ export function BillingSubsOrdersPanel({
     if (!extendTarget) return;
     const days = Number(extendDays);
     if (!Number.isFinite(days) || days < 1) {
-      setErrMsg("Extend days must be at least 1.");
+      setErrMsg(ta("extendDaysInvalid"));
       return;
     }
-    await runAction(extendTarget.id, "extend", { extend_days: Math.trunc(days) }, `Subscription extended by ${Math.trunc(days)} day(s).`);
+    await runAction(
+      extendTarget.id,
+      "extend",
+      { extend_days: Math.trunc(days) },
+      ta("subscriptionExtendedMsg").replace("{days}", String(Math.trunc(days))),
+    );
     setExtendTarget(null);
   }
 
   const subCols: ColumnDef<AdminSubscriptionRow>[] = [
-    { key: "user", header: "User", mono: true, cell: (r) => <span className="text-[12px] text-primary">{r.user_email || r.user_id}</span> },
-    { key: "plan", header: "Plan", cell: (r) => <span className="font-medium text-primary">{r.plan_name || r.plan_id} <span className="text-tertiary tabular-mono">v{r.plan_revision}</span></span> },
-    { key: "status", header: "Status", cell: (r) => <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{r.status}</Badge> },
-    { key: "expires", header: "Expires", mono: true, cell: (r) => (r.expires_at ? new Date(r.expires_at).toLocaleDateString() : "--") },
-    { key: "windows", header: "5h / 7d Windows", cell: (r) => (
+    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-primary">{r.user_email || r.user_id}</span> },
+    { key: "plan", header: ta("planLabel"), cell: (r) => <span className="font-medium text-primary">{r.plan_name || r.plan_id} <span className="text-tertiary tabular-mono">v{r.plan_revision}</span></span> },
+    { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
+    { key: "expires", header: ta("expiresLabel"), cell: (r) => (r.expires_at ? new Date(r.expires_at).toLocaleDateString() : "--") },
+    { key: "windows", header: ta("windowsCol"), cell: (r) => (
       r.window_5h || r.window_7d ? (
         <div className="space-y-1.5">
           <WindowMini label="5h" w={r.window_5h} currency={currency} />
@@ -151,25 +165,25 @@ export function BillingSubsOrdersPanel({
         </div>
       ) : <span className="text-[12px] text-tertiary">--</span>
     ) },
-    { key: "actions", header: "Actions", align: "right", cell: (r) => (
+    { key: "actions", header: ta("actionsCol"), align: "right", cell: (r) => (
       <div className="flex justify-end gap-1">
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setExtendTarget(r); setExtendDays("30"); }}>Extend</Button>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void runAction(r.id, "reset-quota", {}, "Subscription quota windows reset.")}>Reset Quota</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction(r.id, "revoke", {}, "Subscription revoked.")}>Revoke</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setExtendTarget(r); setExtendDays("30"); }}>{ta("extendSubTitle")}</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void runAction(r.id, "reset-quota", {}, ta("quotaResetMsg"))}>{ta("resetQuotaBtn")}</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction(r.id, "revoke", {}, ta("subscriptionRevokedMsg"))}>{ta("revokeBtn")}</Button>
       </div>
     ) },
   ];
 
   const orderCols: ColumnDef<AdminOrderRow>[] = [
-    { key: "id", header: "Order ID", mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
-    { key: "user", header: "User", mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.user_email || r.user_id}</span> },
-    { key: "kind", header: "Kind", cell: (r) => <Badge tone={r.kind === "plan" ? "accent" : "neutral"}>{r.kind}</Badge> },
-    { key: "plan", header: "Plan", mono: true, cell: (r) => (r.plan_id ? `${r.plan_id}${r.plan_revision ? ` v${r.plan_revision}` : ""}` : "--") },
-    { key: "amount", header: "Amount", mono: true, align: "right", cell: (r) => formatMicroAmount(r.amount_micro, r.currency || currency) },
-    { key: "status", header: "Status", cell: (r) => <Badge tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "neutral"}>{r.status}</Badge> },
-    { key: "paymux", header: "Paymux Ref", mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.paymux_order_id || "--"}</span> },
-    { key: "created", header: "Created", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
-    { key: "paid", header: "Paid", mono: true, align: "right", cell: (r) => (r.paid_at ? new Date(r.paid_at).toLocaleString() : "--") },
+    { key: "id", header: ta("orderIdLabel"), mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
+    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-secondary">{r.user_email || r.user_id}</span> },
+    { key: "kind", header: ta("kindLabel"), cell: (r) => <Badge tone={r.kind === "plan" ? "accent" : "neutral"}>{adminEnumLabel(ta, r.kind)}</Badge> },
+    { key: "plan", header: ta("planLabel"), mono: true, cell: (r) => (r.plan_id ? `${r.plan_id}${r.plan_revision ? ` v${r.plan_revision}` : ""}` : "--") },
+    { key: "amount", header: ta("amountLabel"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.amount_micro, r.currency || currency) },
+    { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
+    { key: "paymux", header: ta("paymuxRefCol"), mono: true, cell: (r) => <span className="text-secondary">{r.paymux_order_id || "--"}</span> },
+    { key: "created", header: ta("createdLabel"), align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+    { key: "paid", header: ta("paidLabel"), align: "right", cell: (r) => (r.paid_at ? new Date(r.paid_at).toLocaleString() : "--") },
   ];
 
   const statusOptions =
@@ -184,46 +198,46 @@ export function BillingSubsOrdersPanel({
 
       <Panel data-testid={mode === "subscriptions" ? "billing-subs-panel" : "billing-orders-panel"}>
         <PanelHeader
-          title={mode === "subscriptions" ? "Subscriptions" : "Orders"}
-          action={<span className="text-[12px] text-tertiary tabular-mono">{total.toLocaleString()} records</span>}
+          title={mode === "subscriptions" ? ta("billingTabSubscriptions") : ta("billingTabOrders")}
+          action={<span className="text-[12px] text-tertiary">{ta("recordsCount").replace("{count}", total.toLocaleString())}</span>}
         />
-        <div className="grid grid-cols-2 gap-3 border-b border-hairline p-3 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 border-b border-hairline p-4 md:grid-cols-4 md:p-5">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor={`billing-${mode}-status`} className="text-[12px] font-medium text-secondary">Status</label>
+            <label htmlFor={`billing-${mode}-status`} className="text-[12px] font-medium text-secondary">{ta("statusCol")}</label>
             <select
               id={`billing-${mode}-status`}
               value={status}
               onChange={(e) => applyFilter(setStatus, e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
             >
-              <option value="all">All</option>
-              {statusOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+              <option value="all">{ta("logsAll")}</option>
+              {statusOptions.map((s) => <option key={s} value={s}>{adminEnumLabel(ta, s)}</option>)}
             </select>
           </div>
-          <Input label="User ID" value={userId} onChange={(e) => applyFilter(setUserId, e.target.value)} placeholder="user id" className="tabular-mono" />
+          <Input label={ta("logsUserId")} value={userId} onChange={(e) => applyFilter(setUserId, e.target.value)} placeholder={ta("logsUserIdPlaceholder")} className="tabular-mono" />
           {mode === "subscriptions" ? (
-            <Input label="Plan ID" value={planId} onChange={(e) => applyFilter(setPlanId, e.target.value)} placeholder="plan id" className="tabular-mono" />
+            <Input label={ta("planIdLabel")} value={planId} onChange={(e) => applyFilter(setPlanId, e.target.value)} placeholder={ta("planIdPlaceholder")} className="tabular-mono" />
           ) : (
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="billing-orders-kind" className="text-[12px] font-medium text-secondary">Kind</label>
+              <label htmlFor="billing-orders-kind" className="text-[12px] font-medium text-secondary">{ta("kindLabel")}</label>
               <select
                 id="billing-orders-kind"
                 value={kind}
                 onChange={(e) => applyFilter(setKind, e.target.value)}
-                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
               >
-                <option value="all">All</option>
-                <option value="plan">plan</option>
-                <option value="topup">topup</option>
+                <option value="all">{ta("logsAll")}</option>
+                <option value="plan">{ta("kindPlan")}</option>
+                <option value="topup">{ta("kindTopup")}</option>
               </select>
             </div>
           )}
         </div>
-        <div className="overflow-x-auto p-3">
+        <div className="overflow-x-auto p-4 md:p-5">
           {mode === "subscriptions" ? (
-            <DataTable columns={subCols} rows={subs} rowKey={(r) => r.id} emptyMessage={loading ? "Loading..." : "No subscriptions match the filters."} className="border-0" />
+            <DataTable columns={subCols} rows={subs} rowKey={(r) => r.id} emptyMessage={loading ? ta("loadingLabel") : ta("subsEmptyFilter")} framed={false} />
           ) : (
-            <DataTable columns={orderCols} rows={orders} rowKey={(r) => r.id} emptyMessage={loading ? "Loading..." : "No orders match the filters."} className="border-0" />
+            <DataTable columns={orderCols} rows={orders} rowKey={(r) => r.id} emptyMessage={loading ? ta("loadingLabel") : ta("ordersEmptyFilter")} framed={false} />
           )}
         </div>
         <Pagination page={Math.floor(offset / PAGE_LIMIT) + 1} pageSize={PAGE_LIMIT} total={total} onPageChange={(p) => setOffset((p - 1) * PAGE_LIMIT)} />
@@ -232,16 +246,16 @@ export function BillingSubsOrdersPanel({
       <Modal
         open={Boolean(extendTarget)}
         onOpenChange={(open) => { if (!open) setExtendTarget(null); }}
-        title="Extend Subscription"
+        title={ta("extendSubTitle")}
         description={extendTarget ? `${extendTarget.user_email} · ${extendTarget.plan_name}` : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setExtendTarget(null)}>Cancel</Button>
-            <Button variant="primary" disabled={busy} onClick={() => void handleExtend()}>Extend Subscription</Button>
+            <Button variant="ghost" onClick={() => setExtendTarget(null)}>{ta("cancel")}</Button>
+            <Button variant="primary" disabled={busy} onClick={() => void handleExtend()}>{ta("extendSubTitle")}</Button>
           </>
         }
       >
-        <Input label="Extend Days" type="number" min="1" value={extendDays} onChange={(e) => setExtendDays(e.target.value)} className="tabular-mono" />
+        <Input label={ta("extendDaysLabel")} type="number" min="1" value={extendDays} onChange={(e) => setExtendDays(e.target.value)} className="tabular-mono" />
       </Modal>
     </div>
   );

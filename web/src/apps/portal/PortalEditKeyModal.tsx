@@ -88,14 +88,13 @@ export function PortalEditKeyModal({
       description={t("portal.editKeySubtitle")}
       footer={
         <>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
           <Button
             type="submit"
             form="portal-edit-key-form"
             variant="primary"
-            size="sm"
             disabled={busy}
             data-testid="portal-save-key-btn"
           >
@@ -104,7 +103,7 @@ export function PortalEditKeyModal({
         </>
       }
     >
-      <form id="portal-edit-key-form" onSubmit={handleSubmit} className="space-y-3">
+      <form id="portal-edit-key-form" onSubmit={handleSubmit} className="space-y-4">
         <Input
           id="portal-edit-key-name"
           label={t("portal.keyName")}
@@ -117,10 +116,10 @@ export function PortalEditKeyModal({
           label={t("portal.keyModels")}
           value={models}
           onChange={(e) => setModels(e.target.value)}
-          placeholder="* or model-a,model-b"
+          placeholder={t("portal.keyModelsPlaceholder")}
           className="tabular-mono"
         />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Input
             id="portal-edit-key-rpm"
             label={t("portal.keyRpmCap")}
@@ -143,7 +142,7 @@ export function PortalEditKeyModal({
           />
           <Input
             id="portal-edit-key-budget"
-            label={`${t("portal.keyBudgetCap")} (${currency || "Credits"})`}
+            label={`${t("portal.keyBudgetCap")} (${currency || t("portal.credits")})`}
             type="number"
             step="0.01"
             min="0"
@@ -164,7 +163,7 @@ export function PortalEditKeyModal({
         {error ? (
           <div
             role="alert"
-            className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
+            className="rounded-control border border-danger-border bg-danger-subtle px-3.5 py-2.5 text-[14px] text-danger"
           >
             {error}
           </div>
