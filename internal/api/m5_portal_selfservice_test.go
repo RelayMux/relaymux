@@ -711,3 +711,95 @@ func TestM5PortalTasksMediaFreshSignedURLAndNoStorageKeyLeak(t *testing.T) {
 		t.Fatalf("cancelled task not persisted: %+v err=%v", persisted, err)
 	}
 }
+
+func TestM5PortalUsageDateRangeFilter(t *testing.T) {
+	ctx := t.Context()
+	srv, st := openM5PortalTestServer(t)
+	const pass = "Password123!"
+	customer, err := srv.AuthService().CreateUser(ctx, "m5-portal-date@example.test", pass, domain.RoleUser, 10_000_000)
+	if err != nil {
+		t.Fatalf("create customer: %v", err)
+	}
+	userTok, _ := m5PortalLogin(t, srv, customer.Email, pass)
+	apiKey, _, err := srv.AuthService().CreateAPIKey(ctx, customer.ID, "m5-portal-date-key", []string{"*"}, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	todayUTC := time.Now().UTC().Truncate(24 * time.Hour)
+	midAt := todayUTC.AddDate(0, 0, -4).Add(12*time.Hour + 123456789*time.Nanosecond)
+	seed := func(reqID string, at time.Time, input, charge int64) {
+		t.Helper()
+		if _, err := st.HoldBalance(ctx, store.HoldRequest{
+			RequestID: reqID, UserID: customer.ID, APIKeyID: apiKey.ID, ModelID: "portal-date-model",
+			HoldMicro: 1_000_000, ForceWallet: true,
+		}); err != nil {
+			t.Fatalf("hold %s: %v", reqID, err)
+		}
+		rec := domain.UsageRecord{
+			RequestID: reqID, UserID: customer.ID, APIKeyID: apiKey.ID, ModelID: "portal-date-model",
+			Protocol: domain.ProtocolOpenAIChat, Endpoint: "/v1/chat/completions",
+			InputTokens: input, OutputTokens: 4, ChargeMicro: charge, StatusCode: 200,
+			EstimatedFields: []string{}, CreatedAt: at,
+		}
+		if err := st.FinalizeUsage(ctx, rec, false); err != nil {
+			t.Fatalf("finalize %s: %v", reqID, err)
+		}
+	}
+	seed("req_m5_pdate_old", todayUTC.AddDate(0, 0, -10).Add(8*time.Hour), 11, 110_000)
+	seed("req_m5_pdate_mid", midAt, 22, 220_000)
+	seed("req_m5_pdate_today", todayUTC.Add(time.Hour+654321*time.Nanosecond), 33, 330_000)
+
+	type usageResp struct {
+		Days    int                       `json:"days"`
+		Total   int64                     `json:"total"`
+		From    string                    `json:"from"`
+		To      string                    `json:"to"`
+		Summary domain.PortalUsageSummary `json:"summary"`
+		Data    []portalUsageView         `json:"data"`
+	}
+	load := func(query string, want int) usageResp {
+		t.Helper()
+		rec := m5PortalRequest(t, srv, http.MethodGet, "/api/v1/portal/usage?"+query, "", userTok, "", "", nil, want)
+		if want != http.StatusOK {
+			return usageResp{}
+		}
+		var resp usageResp
+		m5Decode(t, rec.Body.String(), &resp)
+		var raw any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode usage raw: %v", err)
+		}
+		assertPortalFirewall(t, "GET /api/v1/portal/usage?"+query, raw)
+		return resp
+	}
+	midDay := midAt.Format(time.DateOnly)
+
+	single := load("from="+midDay+"&to="+midDay, http.StatusOK)
+	if single.Total != 1 || len(single.Data) != 1 || single.Data[0].RequestID != "req_m5_pdate_mid" ||
+		single.Summary.Requests != 1 || single.Summary.InputTokens != 22 || single.Summary.ChargeMicro != 220_000 ||
+		single.From != midDay || single.To != midDay {
+		t.Fatalf("portal from/to single-day filter mismatch: %+v", single)
+	}
+	upto := load("to="+midDay, http.StatusOK)
+	if upto.Total != 2 || len(upto.Data) != 2 || upto.Summary.Requests != 2 || upto.Summary.ChargeMicro != 330_000 {
+		t.Fatalf("portal to-only filter mismatch: %+v", upto)
+	}
+	for _, item := range upto.Data {
+		if item.RequestID == "req_m5_pdate_today" {
+			t.Fatalf("portal to-only filter included newer row: %+v", upto.Data)
+		}
+	}
+	sinceOnly := load("from="+midDay, http.StatusOK)
+	if sinceOnly.Total != 2 || len(sinceOnly.Data) != 2 || sinceOnly.Summary.ChargeMicro != 550_000 {
+		t.Fatalf("portal from-only filter mismatch: %+v", sinceOnly)
+	}
+	exact := load("from="+midAt.Format(time.RFC3339Nano)+"&to="+midAt.Format(time.RFC3339Nano), http.StatusOK)
+	if exact.Total != 1 || len(exact.Data) != 1 || exact.Data[0].RequestID != "req_m5_pdate_mid" {
+		t.Fatalf("portal RFC3339 exact filter mismatch: %+v", exact)
+	}
+	for _, query := range []string{"from=not-a-date", "to=not-a-date"} {
+		load(query, http.StatusBadRequest)
+	}
+	load("from=2026-12-17&to=2026-12-10", http.StatusBadRequest)
+	load("from=2026-12-10&to=2026-12-10&days=0", http.StatusBadRequest)
+}

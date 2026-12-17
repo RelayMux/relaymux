@@ -59,6 +59,10 @@ func (s *Store) ListPortalUsage(ctx context.Context, userID string, f domain.Por
 		conds = append(conds, "u.created_at >= ?")
 		args = append(args, s.nowParam(f.Since.UTC()))
 	}
+	if !f.Until.IsZero() {
+		conds = append(conds, "u.created_at < ?")
+		args = append(args, s.nowParam(f.Until.UTC()))
+	}
 	if v := strings.TrimSpace(f.ModelID); v != "" {
 		conds = append(conds, "u.model_id = ?")
 		args = append(args, v)

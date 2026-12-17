@@ -722,3 +722,88 @@ func TestM5DashboardUsageUserDetailOrdersAnnouncementsAudit(t *testing.T) {
 		t.Fatalf("dashboard recent_alerts missing margin_inversion alert: %+v", dash.RecentAlerts)
 	}
 }
+
+func TestM5AdminUsageDateRangeFilter(t *testing.T) {
+	ctx := t.Context()
+	srv, st, admin := m5NewAdminCaller(t)
+	user, err := srv.AuthService().CreateUser(ctx, "m5-date-admin@example.test", rand.Text()+"U1!", domain.RoleUser, 10_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiKey, _, err := srv.AuthService().CreateAPIKey(ctx, user.ID, "m5-date-admin-key", []string{"*"}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	todayUTC := time.Now().UTC().Truncate(24 * time.Hour)
+	midAt := todayUTC.AddDate(0, 0, -4).Add(12*time.Hour + 123456789*time.Nanosecond)
+	seed := func(reqID string, at time.Time, input, charge int64) {
+		t.Helper()
+		if _, err := st.HoldBalance(ctx, store.HoldRequest{
+			RequestID: reqID, UserID: user.ID, APIKeyID: apiKey.ID, ModelID: "m5-date-model",
+			HoldMicro: 1_000_000, ForceWallet: true,
+		}); err != nil {
+			t.Fatalf("hold %s: %v", reqID, err)
+		}
+		rec := domain.UsageRecord{
+			RequestID: reqID, UserID: user.ID, APIKeyID: apiKey.ID, ModelID: "m5-date-model",
+			Protocol: domain.ProtocolOpenAIChat, Endpoint: "/v1/chat/completions",
+			InputTokens: input, OutputTokens: 5, ChargeMicro: charge, StatusCode: 200,
+			EstimatedFields: []string{}, CreatedAt: at,
+		}
+		if err := st.FinalizeUsage(ctx, rec, false); err != nil {
+			t.Fatalf("finalize %s: %v", reqID, err)
+		}
+	}
+	seed("req_m5_date_old", todayUTC.AddDate(0, 0, -10).Add(8*time.Hour), 10, 100_000)
+	seed("req_m5_date_mid", midAt, 20, 200_000)
+	seed("req_m5_date_today", todayUTC.Add(time.Hour+654321*time.Nanosecond), 30, 300_000)
+
+	type usageResp struct {
+		Data    []domain.AdminUsageItem `json:"data"`
+		Summary domain.UsageSummary     `json:"summary"`
+		Total   int64                   `json:"total"`
+		Days    int                     `json:"days"`
+		From    string                  `json:"from"`
+		To      string                  `json:"to"`
+	}
+	load := func(query string, want int) usageResp {
+		t.Helper()
+		raw := admin.do(http.MethodGet, "/api/v1/admin/usage?"+query, "", want)
+		if want != http.StatusOK {
+			return usageResp{}
+		}
+		var resp usageResp
+		m5Decode(t, raw, &resp)
+		return resp
+	}
+	midDay := midAt.Format(time.DateOnly)
+
+	single := load("from="+midDay+"&to="+midDay, http.StatusOK)
+	if single.Total != 1 || len(single.Data) != 1 || single.Data[0].RequestID != "req_m5_date_mid" ||
+		single.Summary.Requests != 1 || single.Summary.InputTokens != 20 || single.Summary.ChargeMicro != 200_000 ||
+		single.From != midDay || single.To != midDay {
+		t.Fatalf("admin from/to single-day filter mismatch: %+v", single)
+	}
+	upto := load("to="+midDay, http.StatusOK)
+	if upto.Total != 2 || len(upto.Data) != 2 || upto.Summary.Requests != 2 || upto.Summary.ChargeMicro != 300_000 {
+		t.Fatalf("admin to-only filter mismatch: %+v", upto)
+	}
+	for _, item := range upto.Data {
+		if item.RequestID == "req_m5_date_today" {
+			t.Fatalf("admin to-only filter included newer row: %+v", upto.Data)
+		}
+	}
+	sinceOnly := load("from="+midDay, http.StatusOK)
+	if sinceOnly.Total != 2 || len(sinceOnly.Data) != 2 || sinceOnly.Summary.ChargeMicro != 500_000 {
+		t.Fatalf("admin from-only filter mismatch: %+v", sinceOnly)
+	}
+	exact := load("from="+midAt.Format(time.RFC3339Nano)+"&to="+midAt.Format(time.RFC3339Nano), http.StatusOK)
+	if exact.Total != 1 || len(exact.Data) != 1 || exact.Data[0].RequestID != "req_m5_date_mid" {
+		t.Fatalf("admin RFC3339 exact filter mismatch: %+v", exact)
+	}
+	for _, query := range []string{"from=not-a-date", "to=not-a-date"} {
+		load(query, http.StatusBadRequest)
+	}
+	load("from=2026-12-17&to=2026-12-10", http.StatusBadRequest)
+	load("from=2026-12-10&to=2026-12-10&days=0", http.StatusBadRequest)
+}

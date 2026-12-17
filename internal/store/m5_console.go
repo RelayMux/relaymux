@@ -78,6 +78,10 @@ func (s *Store) ListAdminUsage(ctx context.Context, f domain.UsageFilter) ([]dom
 		conds = append(conds, "u.created_at >= ?")
 		args = append(args, s.nowParam(f.Since.UTC()))
 	}
+	if !f.Until.IsZero() {
+		conds = append(conds, "u.created_at < ?")
+		args = append(args, s.nowParam(f.Until.UTC()))
+	}
 	if v := strings.TrimSpace(f.UserID); v != "" {
 		conds = append(conds, "u.user_id = ?")
 		args = append(args, v)

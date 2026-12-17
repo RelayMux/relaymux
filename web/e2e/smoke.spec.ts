@@ -412,6 +412,22 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("portal-usage-section")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // M5: Custom date-range filter on Portal Usage Logs (from/to without days).
+    const today = new Date().toISOString().slice(0, 10);
+    await expect(page.getByTestId("portal-usage-date-from")).toBeVisible();
+    await expect(page.getByTestId("portal-usage-date-to")).toBeVisible();
+    await page.getByTestId("portal-usage-date-from").fill(today);
+    const portalDateResponse = page.waitForResponse((res) => {
+      const url = new URL(res.url());
+      return url.pathname === "/api/v1/portal/usage" && url.searchParams.get("from") === today && url.searchParams.get("to") === today;
+    });
+    await page.getByTestId("portal-usage-date-to").fill(today);
+    await portalDateResponse;
+    await expect(page.getByTestId("portal-usage-section").getByRole("alert")).toBeHidden();
+    await assertNoHorizontalOverflow(page);
+    await page.getByTestId("portal-usage-section").getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByTestId("portal-usage-date-from")).toHaveValue("");
+
     // M5-3: Async Tasks & Media gallery, memory-only Playground, Account & Security.
     await openPortalSection("Async Tasks & Media");
     await expect(page.getByTestId("portal-tasks-section")).toBeVisible();
@@ -558,6 +574,22 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("admin-request-logs")).toBeVisible();
     await expect(page.locator("main").getByText("Request Logs").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // M5: Custom date-range filter on Admin Request Logs (from/to without days).
+    const today = new Date().toISOString().slice(0, 10);
+    await expect(page.getByTestId("logs-date-from")).toBeVisible();
+    await expect(page.getByTestId("logs-date-to")).toBeVisible();
+    await page.getByTestId("logs-date-from").fill(today);
+    const logsDateResponse = page.waitForResponse((res) => {
+      const url = new URL(res.url());
+      return url.pathname === "/api/v1/admin/usage" && url.searchParams.get("from") === today && url.searchParams.get("to") === today;
+    });
+    await page.getByTestId("logs-date-to").fill(today);
+    await logsDateResponse;
+    await expect(page.getByTestId("admin-request-logs").getByRole("alert")).toBeHidden();
+    await assertNoHorizontalOverflow(page);
+    await page.getByTestId("admin-request-logs").getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByTestId("logs-date-from")).toHaveValue("");
 
     await openAdminSection("Plugins & Tasks");
     await expect(page.getByText("Goja Multimodal Plugin Bundles")).toBeVisible();

@@ -48,6 +48,8 @@ export function PortalUsageSection({
 }) {
   const { t } = useI18n();
   const [days, setDays] = useState(30);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [model, setModel] = useState("");
   const [apiKeyId, setApiKeyId] = useState("");
   const [status, setStatus] = useState("all");
@@ -58,10 +60,21 @@ export function PortalUsageSection({
   const [selected, setSelected] = useState<PortalUsageRow | null>(null);
 
   const load = useCallback(async () => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setLoading(false);
+      setErrorMsg(t("portal.usageInvalidDateRange"));
+      return;
+    }
     setLoading(true);
     setErrorMsg("");
     try {
-      const params = new URLSearchParams({ days: String(days), limit: String(PAGE_LIMIT), offset: String(offset) });
+      const params = new URLSearchParams({ limit: String(PAGE_LIMIT), offset: String(offset) });
+      if (dateFrom || dateTo) {
+        if (dateFrom) params.set("from", dateFrom);
+        if (dateTo) params.set("to", dateTo);
+      } else {
+        params.set("days", String(days));
+      }
       if (model.trim()) params.set("model", model.trim());
       if (apiKeyId) params.set("api_key_id", apiKeyId);
       if (status !== "all") params.set("status", status);
@@ -72,7 +85,7 @@ export function PortalUsageSection({
     } finally {
       setLoading(false);
     }
-  }, [apiKeyId, days, model, offset, status, t]);
+  }, [apiKeyId, dateFrom, dateTo, days, model, offset, status, t]);
 
   useEffect(() => {
     void load();
@@ -80,6 +93,18 @@ export function PortalUsageSection({
 
   function applyFilter<T>(setter: (value: T) => void, value: T) {
     setter(value);
+    setOffset(0);
+  }
+
+  function applyDays(d: number) {
+    setDateFrom("");
+    setDateTo("");
+    applyFilter(setDays, d);
+  }
+
+  function clearDates() {
+    setDateFrom("");
+    setDateTo("");
     setOffset(0);
   }
 
@@ -98,7 +123,10 @@ export function PortalUsageSection({
     const blobUrl = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = blobUrl;
-    anchor.download = `portal-usage-${days}d.csv`;
+    anchor.download =
+      dateFrom || dateTo
+        ? `portal-usage-${dateFrom || "start"}-to-${dateTo || "today"}.csv`
+        : `portal-usage-${days}d.csv`;
     anchor.click();
     URL.revokeObjectURL(blobUrl);
   }
@@ -162,15 +190,20 @@ export function PortalUsageSection({
       />
 
       <Panel className="p-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-secondary">{t("portal.usageDays")}</span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {[7, 30, 90].map((d) => (
-                <Button key={d} size="sm" variant={days === d ? "primary" : "secondary"} onClick={() => applyFilter(setDays, d)}>
+                <Button key={d} size="sm" variant={!dateFrom && !dateTo && days === d ? "primary" : "secondary"} onClick={() => applyDays(d)}>
                   {d}d
                 </Button>
               ))}
+              {dateFrom || dateTo ? (
+                <Button size="sm" variant="ghost" onClick={clearDates}>
+                  {t("portal.usageDateClear")}
+                </Button>
+              ) : null}
             </div>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -191,7 +224,9 @@ export function PortalUsageSection({
             </select>
           </div>
           <Input id="portal-usage-model" label={t("portal.usageModel")} value={model} onChange={(e) => applyFilter(setModel, e.target.value)} placeholder={t("portal.usageModelPlaceholder")} className="tabular-mono" />
-          <div className="col-span-2 flex flex-wrap items-end gap-1.5 md:col-span-1">
+          <Input id="portal-usage-date-from" type="date" label={t("portal.usageDateFrom")} data-testid="portal-usage-date-from" value={dateFrom} onChange={(e) => applyFilter(setDateFrom, e.target.value)} className="tabular-mono" />
+          <Input id="portal-usage-date-to" type="date" label={t("portal.usageDateTo")} data-testid="portal-usage-date-to" value={dateTo} onChange={(e) => applyFilter(setDateTo, e.target.value)} className="tabular-mono" />
+          <div className="col-span-2 flex flex-wrap items-end gap-1.5 md:col-span-2">
             <Button size="sm" variant="secondary" onClick={() => void load()}>
               <RefreshCw className="h-3.5 w-3.5" />
               <span>{t("portal.refresh")}</span>

@@ -5,6 +5,7 @@ import "time"
 // PortalUsageFilter scopes customer self-service usage queries to a single user.
 type PortalUsageFilter struct {
 	Since    time.Time
+	Until    time.Time
 	ModelID  string
 	APIKeyID string
 	Status   string

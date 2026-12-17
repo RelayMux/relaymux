@@ -115,9 +115,9 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePortalUsage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	days, err := parseQueryInt(r, "days", 30)
-	if err != nil || days < 1 || days > 365 {
-		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "days must be between 1 and 365", "")
+	days, since, until, fromRaw, toRaw, errMsg := parseUsageDateRange(r, 30)
+	if errMsg != "" {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", errMsg, "")
 		return
 	}
 	limit, err := parseQueryInt(r, "limit", 50)
@@ -131,7 +131,8 @@ func (s *Server) handlePortalUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	records, summary, total, err := s.fullStore.ListPortalUsage(r.Context(), sessionUser(r.Context()).ID, domain.PortalUsageFilter{
-		Since:    time.Now().UTC().AddDate(0, 0, -days),
+		Since:    since,
+		Until:    until,
 		ModelID:  strings.TrimSpace(q.Get("model")),
 		APIKeyID: strings.TrimSpace(q.Get("api_key_id")),
 		Status:   strings.TrimSpace(q.Get("status")),
@@ -146,15 +147,22 @@ func (s *Server) handlePortalUsage(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range records {
 		views = append(views, portalUsageFromRecord(rec))
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"days":    days,
 		"total":   total,
 		"limit":   limit,
 		"offset":  offset,
 		"summary": summary,
 		"data":    views,
-	})
+	}
+	if fromRaw != "" {
+		resp["from"] = fromRaw
+	}
+	if toRaw != "" {
+		resp["to"] = toRaw
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func portalUsageFromRecord(rec domain.UsageRecord) portalUsageView {

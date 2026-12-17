@@ -42,6 +42,66 @@ func parseQueryInt(r *http.Request, key string, def int) (int, error) {
 	return n, nil
 }
 
+func parseUsageBound(raw string, upper bool) (time.Time, bool) {
+	if t, err := time.Parse(time.DateOnly, raw); err == nil {
+		t = t.UTC()
+		if upper {
+			return t.Add(24 * time.Hour), true
+		}
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		t = t.UTC()
+		if upper {
+			return t.Add(time.Nanosecond), true
+		}
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+// parseUsageDateRange resolves either a relative days window or a custom
+// inclusive from/to date range into a half-open [since, until) interval.
+func parseUsageDateRange(r *http.Request, defaultDays int) (days int, since, until time.Time, fromRaw, toRaw, errMsg string) {
+	q := r.URL.Query()
+	fromRaw = strings.TrimSpace(q.Get("from"))
+	toRaw = strings.TrimSpace(q.Get("to"))
+	days = defaultDays
+	daysExplicit := q.Has("days")
+	if daysExplicit {
+		parsed, err := parseQueryInt(r, "days", defaultDays)
+		if err != nil || parsed < 1 || parsed > 365 {
+			return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "days must be between 1 and 365"
+		}
+		days = parsed
+	}
+	now := time.Now().UTC()
+	if fromRaw == "" && toRaw == "" {
+		return days, now.AddDate(0, 0, -days), time.Time{}, fromRaw, toRaw, ""
+	}
+	if fromRaw != "" {
+		t, ok := parseUsageBound(fromRaw, false)
+		if !ok {
+			return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "from and to must use YYYY-MM-DD or RFC3339 format"
+		}
+		since = t
+	}
+	if toRaw != "" {
+		t, ok := parseUsageBound(toRaw, true)
+		if !ok {
+			return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "from and to must use YYYY-MM-DD or RFC3339 format"
+		}
+		until = t
+	}
+	if fromRaw == "" && daysExplicit {
+		since = now.AddDate(0, 0, -days)
+	}
+	if !since.IsZero() && !until.IsZero() && !until.After(since) {
+		return 0, time.Time{}, time.Time{}, fromRaw, toRaw, "from must be on or before to"
+	}
+	return days, since, until, fromRaw, toRaw, ""
+}
+
 func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -145,9 +205,9 @@ func (s *Server) collectMarginAlerts(ctx context.Context) ([]domain.MarginRouteA
 }
 
 func (s *Server) handleAdminListUsage(w http.ResponseWriter, r *http.Request) {
-	days, err := parseQueryInt(r, "days", 7)
-	if err != nil || days < 1 || days > 365 {
-		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "days must be between 1 and 365", "")
+	days, since, until, fromRaw, toRaw, errMsg := parseUsageDateRange(r, 7)
+	if errMsg != "" {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", errMsg, "")
 		return
 	}
 	limit, err := parseQueryInt(r, "limit", 50)
@@ -162,7 +222,8 @@ func (s *Server) handleAdminListUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := domain.UsageFilter{
-		Since:      time.Now().UTC().AddDate(0, 0, -days),
+		Since:      since,
+		Until:      until,
 		UserID:     strings.TrimSpace(q.Get("user_id")),
 		ModelID:    strings.TrimSpace(q.Get("model_id")),
 		ProviderID: strings.TrimSpace(q.Get("provider_id")),
@@ -176,9 +237,16 @@ func (s *Server) handleAdminListUsage(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"data": items, "summary": summary, "total": total, "limit": limit, "offset": offset, "days": days,
-	})
+	}
+	if fromRaw != "" {
+		resp["from"] = fromRaw
+	}
+	if toRaw != "" {
+		resp["to"] = toRaw
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleAdminUsageDetail(w http.ResponseWriter, r *http.Request) {

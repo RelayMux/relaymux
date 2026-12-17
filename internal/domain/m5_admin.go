@@ -40,6 +40,7 @@ func (a Announcement) Validate() error {
 
 type UsageFilter struct {
 	Since      time.Time
+	Until      time.Time
 	UserID     string
 	ModelID    string
 	ProviderID string

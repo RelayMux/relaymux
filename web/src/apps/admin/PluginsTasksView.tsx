@@ -10,6 +10,7 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminText, type AdminMessageKey } from "./i18n";
 import { TaskDetailDrawer } from "./TaskDetailDrawer";
 import type { AdminAsyncTask, AdminPluginBundle, PluginContractReport } from "./types";
 
@@ -40,7 +41,18 @@ function taskTone(status: string): "healthy" | "warning" | "danger" | "accent" |
   }
 }
 
+const TASK_STATUS_KEY: Record<string, AdminMessageKey> = {
+  queued: "taskStatusQueued",
+  submitting: "taskStatusSubmitting",
+  in_progress: "taskStatusInProgress",
+  completed: "taskStatusCompleted",
+  failed: "taskStatusFailed",
+  cancelled: "taskStatusCancelled",
+};
+
 export function PluginsTasksView() {
+  const ta = useAdminText();
+  const fmtId = (key: AdminMessageKey, id: string) => ta(key).replace("{id}", id);
   const [plugins, setPlugins] = useState<AdminPluginBundle[]>([]);
   const [tasks, setTasks] = useState<AdminAsyncTask[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
@@ -116,10 +128,10 @@ export function PluginsTasksView() {
         },
       });
       setShowEditor(false);
-      setMsg(`Plugin "${pluginId.trim()}" saved and validated in Goja sandbox.`);
+      setMsg(fmtId("pluginSavedMsg", pluginId.trim()));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to save plugin");
+      setErrMsg(err instanceof ApiError ? err.message : ta("pluginSaveFailed"));
     } finally {
       setBusy(false);
     }
@@ -135,7 +147,7 @@ export function PluginsTasksView() {
       });
       setTestReport({ id, report });
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Sandbox test failed");
+      setErrMsg(err instanceof ApiError ? err.message : ta("pluginTestFailed"));
     }
   }
 
@@ -144,10 +156,10 @@ export function PluginsTasksView() {
     setMsg("");
     try {
       await apiRequest(`/api/v1/admin/plugins/${encodeURIComponent(id)}`, { method: "DELETE" });
-      setMsg(`Plugin "${id}" removed.`);
+      setMsg(fmtId("pluginRemovedMsg", id));
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to delete plugin");
+      setErrMsg(err instanceof ApiError ? err.message : ta("pluginDeleteFailed"));
     }
   }
 
@@ -157,34 +169,34 @@ export function PluginsTasksView() {
     setCancellingId(id);
     try {
       await apiRequest(`/api/v1/admin/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-      setMsg(`Async task "${id}" cancelled and hold released.`);
+      setMsg(fmtId("taskCancelledMsg", id));
       setSelectedTask(null);
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to cancel task");
+      setErrMsg(err instanceof ApiError ? err.message : ta("taskCancelFailed"));
     } finally {
       setCancellingId(null);
     }
   }
 
   const pluginCols: ColumnDef<AdminPluginBundle>[] = [
-    { key: "id", header: "Plugin ID", mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
-    { key: "modality", header: "Modality", cell: (r) => <Badge tone="accent">{r.modality}</Badge> },
-    { key: "version", header: "Version", mono: true, cell: (r) => r.version },
-    { key: "sha256", header: "SHA-256", mono: true, cell: (r) => r.sha256.slice(0, 12) },
-    { key: "enabled", header: "State", cell: (r) => <Badge tone={r.enabled ? "healthy" : "neutral"}>{r.enabled ? "Enabled" : "Disabled"}</Badge> },
+    { key: "id", header: ta("pluginIdLabel"), mono: true, cell: (r) => <span className="font-medium text-primary">{r.id}</span> },
+    { key: "modality", header: ta("pluginModality"), cell: (r) => <Badge tone="accent">{r.modality}</Badge> },
+    { key: "version", header: ta("pluginColVersion"), mono: true, cell: (r) => r.version },
+    { key: "sha256", header: ta("pluginColSha"), mono: true, cell: (r) => r.sha256.slice(0, 12) },
+    { key: "enabled", header: ta("pluginColState"), cell: (r) => <Badge tone={r.enabled ? "healthy" : "neutral"}>{r.enabled ? ta("pluginEnabled") : ta("pluginDisabled")}</Badge> },
     {
       key: "actions",
-      header: "Actions",
+      header: ta("pluginColActions"),
       align: "right",
       cell: (r) => (
         <div className="flex justify-end gap-1.5">
           <Button size="sm" variant="secondary" data-testid={`test-plugin-${r.id}`} onClick={() => void handleTestPlugin(r.id)}>
             <Play className="h-3 w-3" />
-            <span>Test</span>
+            <span>{ta("pluginTest")}</span>
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>Edit</Button>
-          <Button size="sm" variant="ghost" onClick={() => void handleDeletePlugin(r.id)} aria-label={`Delete ${r.id}`}>
+          <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>{ta("edit")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void handleDeletePlugin(r.id)} aria-label={`${ta("pluginDelete")} ${r.id}`}>
             <Trash2 className="h-3.5 w-3.5 text-danger" />
           </Button>
         </div>
@@ -193,15 +205,22 @@ export function PluginsTasksView() {
   ];
 
   const taskCols: ColumnDef<AdminAsyncTask>[] = [
-    { key: "id", header: "Task ID", mono: true, cell: (r) => r.id },
-    { key: "model", header: "Model", mono: true, cell: (r) => r.model_id },
-    { key: "plugin", header: "Plugin", mono: true, cell: (r) => r.plugin_id },
-    { key: "status", header: "Status", cell: (r) => <Badge tone={taskTone(r.status)}>{r.status}</Badge> },
-    { key: "polls", header: "Polls", mono: true, align: "right", cell: (r) => String(r.poll_attempts) },
-    { key: "created", header: "Created", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+    { key: "id", header: ta("taskColId"), mono: true, cell: (r) => r.id },
+    { key: "model", header: ta("taskColModel"), mono: true, cell: (r) => r.model_id },
+    { key: "plugin", header: ta("taskColPlugin"), mono: true, cell: (r) => r.plugin_id },
+    {
+      key: "status",
+      header: ta("taskColStatus"),
+      cell: (r) => {
+        const key = TASK_STATUS_KEY[r.status];
+        return <Badge tone={taskTone(r.status)}>{key ? ta(key) : r.status}</Badge>;
+      },
+    },
+    { key: "polls", header: ta("taskColPolls"), mono: true, align: "right", cell: (r) => String(r.poll_attempts) },
+    { key: "created", header: ta("taskColCreated"), mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
     {
       key: "action",
-      header: "Action",
+      header: ta("taskColAction"),
       align: "right",
       cell: (r) =>
         r.status === "queued" || r.status === "submitting" || r.status === "in_progress" ? (
@@ -214,7 +233,7 @@ export function PluginsTasksView() {
             }}
           >
             <XCircle className="h-3.5 w-3.5 text-danger" />
-            <span>Cancel</span>
+            <span>{ta("cancel")}</span>
           </Button>
         ) : (
           <span className="text-[11px] text-tertiary tabular-mono">{r.error_code || "—"}</span>
@@ -232,51 +251,51 @@ export function PluginsTasksView() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Badge tone={testReport.report.passed ? "healthy" : "danger"}>
-                {testReport.report.passed ? "CONTRACT PASS" : "CONTRACT FAIL"}
+                {testReport.report.passed ? ta("contractPass") : ta("contractFail")}
               </Badge>
               <span className="text-[13px] font-medium text-primary tabular-mono">
-                {testReport.id} · staged={testReport.report.staged_assets}
+                {testReport.id} · {ta("pluginStaged")}={testReport.report.staged_assets}
               </span>
             </div>
-            <Button size="sm" variant="ghost" onClick={() => setTestReport(null)}>Dismiss</Button>
+            <Button size="sm" variant="ghost" onClick={() => setTestReport(null)}>{ta("pluginDismiss")}</Button>
           </div>
           <div className="mt-2 text-[12px] text-secondary tabular-mono">
-            Checks: {testReport.report.checks.join(" · ")}
-            {testReport.report.errors?.length ? ` | Errors: ${testReport.report.errors.join("; ")}` : ""}
+            {ta("pluginChecks")}: {testReport.report.checks.join(" · ")}
+            {testReport.report.errors?.length ? ` | ${ta("pluginErrors")}: ${testReport.report.errors.join("; ")}` : ""}
           </div>
         </Panel>
       ) : null}
 
       <Panel>
         <PanelHeader
-          title="Goja Multimodal Plugin Bundles"
+          title={ta("pluginsBundlesTitle")}
           action={
             <Button size="sm" variant="primary" onClick={openCreate}>
               <Plus className="h-3.5 w-3.5" />
-              <span>New Plugin</span>
+              <span>{ta("pluginNew")}</span>
             </Button>
           }
         />
         {showEditor ? (
           <form onSubmit={handleSavePlugin} className="space-y-3 border-b border-hairline p-4">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-              <Input label="Plugin ID" value={pluginId} onChange={(e) => setPluginId(e.target.value)} disabled={Boolean(editingId)} required className="tabular-mono" />
-              <Input label="Version (bump on code change)" value={version} onChange={(e) => setVersion(e.target.value)} required className="tabular-mono" />
+              <Input label={ta("pluginIdLabel")} value={pluginId} onChange={(e) => setPluginId(e.target.value)} disabled={Boolean(editingId)} required className="tabular-mono" />
+              <Input label={ta("pluginVersionLabel")} value={version} onChange={(e) => setVersion(e.target.value)} required className="tabular-mono" />
               <div className="flex flex-col gap-1.5">
-                <label className="text-[12px] font-medium text-secondary">Modality</label>
+                <label className="text-[12px] font-medium text-secondary">{ta("pluginModality")}</label>
                 <select value={modality} onChange={(e) => setModality(e.target.value)} className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary">
-                  <option value="image">image</option>
-                  <option value="video">video</option>
-                  <option value="audio">audio</option>
+                  <option value="image">{ta("modalityImage")}</option>
+                  <option value="video">{ta("modalityVideo")}</option>
+                  <option value="audio">{ta("modalityAudio")}</option>
                 </select>
               </div>
               <label className="flex items-center gap-2 pt-5 text-[12px] text-secondary">
                 <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-                <span>Enabled</span>
+                <span>{ta("pluginEnabled")}</span>
               </label>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-[12px] font-medium text-secondary">Goja Sandbox JS (5 pure hooks: manifest, submit, poll, cancel, normalizeUsage)</label>
+              <label className="text-[12px] font-medium text-secondary">{ta("pluginSourceLabel")}</label>
               <textarea
                 rows={8}
                 value={sourceJs}
@@ -286,19 +305,19 @@ export function PluginsTasksView() {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setShowEditor(false)}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={busy}>{busy ? "Validating..." : "Save Plugin"}</Button>
+              <Button type="button" variant="ghost" onClick={() => setShowEditor(false)}>{ta("cancel")}</Button>
+              <Button type="submit" variant="primary" disabled={busy}>{busy ? ta("pluginValidating") : ta("pluginSave")}</Button>
             </div>
           </form>
         ) : null}
         <div className="overflow-x-auto p-3">
-          <DataTable columns={pluginCols} rows={plugins} rowKey={(r) => r.id} emptyMessage="No plugin bundles registered." className="border-0" />
+          <DataTable columns={pluginCols} rows={plugins} rowKey={(r) => r.id} emptyMessage={ta("pluginsEmpty")} className="border-0" />
         </div>
       </Panel>
 
       <Panel>
         <PanelHeader
-          title="6-State Async Multimodal Tasks"
+          title={ta("tasksTitle")}
           action={
             <div className="flex items-center gap-2">
               <select
@@ -306,17 +325,14 @@ export function PluginsTasksView() {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="h-7 rounded-control border border-hairline bg-panel px-2 text-[12px] text-primary"
               >
-                <option value="">All States</option>
-                <option value="queued">queued</option>
-                <option value="submitting">submitting</option>
-                <option value="in_progress">in_progress</option>
-                <option value="completed">completed</option>
-                <option value="failed">failed</option>
-                <option value="cancelled">cancelled</option>
+                <option value="">{ta("tasksAllStates")}</option>
+                {Object.entries(TASK_STATUS_KEY).map(([value, key]) => (
+                  <option key={value} value={value}>{ta(key)}</option>
+                ))}
               </select>
               <Button size="sm" variant="secondary" onClick={() => void load()}>
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Refresh</span>
+                <span>{ta("refresh")}</span>
               </Button>
             </div>
           }
@@ -328,7 +344,7 @@ export function PluginsTasksView() {
             rowKey={(r) => r.id}
             selectedKey={selectedTask?.id}
             onRowSelect={(row) => setSelectedTask(row)}
-            emptyMessage="No async multimodal tasks recorded yet."
+            emptyMessage={ta("tasksEmpty")}
             className="border-0"
           />
         </div>
