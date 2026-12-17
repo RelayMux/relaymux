@@ -310,16 +310,31 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByText("claude-sonnet-4-6").first()).toBeVisible();
     await page.getByRole("tab", { name: "Video" }).click();
     await expect(page.getByText("kling-v2-master").first()).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Embedding" })).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // M5-1: Embedding modality tab + Quickstart MCP discovery strip.
-    await expect(page.getByRole("tab", { name: "Embedding" })).toBeVisible();
+    // M5-3: Multi-protocol Quickstart & MCP discovery.
     await page.goto("/docs/quickstart?theme=light", { waitUntil: "networkidle" });
     await expect(page.getByTestId("docs-mcp-discovery")).toBeVisible();
     await expect(page.getByText("POST /mcp").first()).toBeVisible();
+    await expect(page.getByRole("tab", { name: "OpenAI Chat" })).toBeVisible();
+    await page.getByRole("tab", { name: "Anthropic Messages" }).click();
+    await expect(page.locator("#request-inspector")).toContainText("/messages");
+    await expect(page.locator("#request-inspector")).toContainText("x-api-key");
+    await page.getByRole("tab", { name: "Google Gemini" }).click();
+    await expect(page.locator("#request-inspector")).toContainText("v1beta/models");
+    await expect(page.locator("#request-inspector")).toContainText("x-goog-api-key");
     await assertNoHorizontalOverflow(page);
 
-    // 2. Live Customer Portal login, subscription view, key creation & voucher redeem.
+    // M5-3: Public status strip, announcements, and plan comparison.
+    await page.goto("/docs/plans?theme=light", { waitUntil: "networkidle" });
+    await expect(page.getByTestId("docs-public-status")).toBeVisible();
+    await expect(page.getByTestId("docs-public-status")).toContainText("claude-sonnet-4-6");
+    await expect(page.getByTestId("docs-public-status")).toContainText("kling-v2-master");
+    await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // 2. Live Customer Portal login, 2-group navigation, modules & voucher redeem.
     await page.goto("/portal?theme=light", { waitUntil: "networkidle" });
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
     await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
@@ -333,7 +348,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     const healthRow = page.locator('[data-testid="shell-health-status"]:visible');
     await expect(healthRow).toBeVisible();
     await expect(healthRow).toContainText("System Operational");
-    await page.getByRole("button", { name: "API Keys" }).click();
+    await page.getByRole("button", { name: "API Keys", exact: true }).click();
     await page.locator("#portal-key-name").fill("e2e-live-key");
     await page.getByTestId("portal-create-key-btn").click();
     await expect(page.getByTestId("minted-key-secret")).toBeVisible();
@@ -345,28 +360,67 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("portal-save-key-btn").click();
     await expect(page.getByText("e2e-renamed-key").first()).toBeVisible();
 
-    // M5-1: Cmd+K command palette navigates to /portal/usage and survives reload.
+    async function openPortalSection(label: string) {
+      if (await mobileTrigger.isVisible()) {
+        await mobileTrigger.click();
+      }
+      await page.getByRole("button", { name: label, exact: true }).click();
+      await assertNoHorizontalOverflow(page);
+    }
+
+    // M5-3: Models & Pricing with tier visibility badges.
+    await openPortalSection("Models & Pricing");
+    await expect(page.getByTestId("portal-models-section")).toBeVisible();
+    await expect(page.getByTestId("portal-models-section")).toContainText("Access Tier");
+    await expect(page.getByTestId("portal-models-section").getByText("Available").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // M5-1/M5-3: Cmd+K navigates to Usage Logs and survives reload.
     await page.getByTestId("command-palette-trigger").click();
     await expect(page.getByTestId("command-palette")).toBeVisible();
     await page.getByTestId("command-palette-input").fill("usage");
     await page.getByTestId("command-palette-input").press("Enter");
     await expect(page.getByTestId("command-palette")).toBeHidden();
     expect(new URL(page.url()).pathname).toBe("/portal/usage");
-    await expect(page.locator("main").getByText("Usage Ledger").first()).toBeVisible();
+    await expect(page.locator("main").getByText("Usage Logs").first()).toBeVisible();
+    await expect(page.getByTestId("portal-usage-section")).toBeVisible();
+    await expect(page.getByTestId("portal-usage-section").getByText("Requests").first()).toBeVisible();
+    await expect(page.getByTestId("portal-usage-section").getByText("Input / Output Tokens").first()).toBeVisible();
     await page.reload({ waitUntil: "networkidle" });
     expect(new URL(page.url()).pathname).toBe("/portal/usage");
-    await expect(page.locator("main").getByText("Usage Ledger").first()).toBeVisible();
+    await expect(page.locator("main").getByText("Usage Logs").first()).toBeVisible();
+    await expect(page.getByTestId("portal-usage-section")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // M5-3: Async Tasks & Media gallery, memory-only Playground, Account & Security.
+    await openPortalSection("Async Tasks & Media");
+    await expect(page.getByTestId("portal-tasks-section")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openPortalSection("Playground");
+    await expect(page.getByTestId("portal-playground")).toBeVisible();
+    await expect(page.getByTestId("playground-memory-note")).toContainText("Memory-only key");
+    const probeKey = "sk-rm-e2e-memory-only";
+    await page.getByTestId("playground-api-key").fill(probeKey);
+    const storedState = await page.evaluate(
+      () => JSON.stringify(window.localStorage) + JSON.stringify(window.sessionStorage),
+    );
+    expect(storedState).not.toContain(probeKey);
+    await assertNoHorizontalOverflow(page);
+
+    await openPortalSection("Account & Security");
+    await expect(page.getByTestId("portal-account-section")).toBeVisible();
+    await expect(page.getByTestId("portal-account-section")).toContainText(BUYER_EMAIL);
     await assertNoHorizontalOverflow(page);
 
     if (seededRedeemCode) {
-      if (await mobileTrigger.isVisible()) {
-        await mobileTrigger.click();
-      }
-      await page.getByRole("button", { name: "Billing & Redeem" }).click();
+      await openPortalSection("Billing & Subscriptions");
+      await expect(page.locator("main").getByText("Subscription History").first()).toBeVisible();
       await page.locator("#portal-redeem-input").fill(seededRedeemCode);
       await page.getByTestId("portal-redeem-btn").click();
       await expect(page.getByTestId("portal-billing-status")).toBeVisible();
       seededRedeemCode = "";
+      await assertNoHorizontalOverflow(page);
     }
 
     expect(errors).toEqual([]);

@@ -36,17 +36,17 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("GET /api/v1/public/models", s.handlePublicModels)
 	s.mux.HandleFunc("GET /api/v1/public/plans", s.handlePublicPlans)
 
-	// Portal customer workspace endpoints (user session + CSRF on mutations).
-	s.mux.HandleFunc("GET /api/v1/portal/overview", s.requirePortal(s.handlePortalOverview))
-	s.mux.HandleFunc("GET /api/v1/portal/keys", s.requirePortal(s.handlePortalListKeys))
-	s.mux.HandleFunc("POST /api/v1/portal/keys", s.requirePortal(s.handlePortalCreateKey))
-	s.mux.HandleFunc("PUT /api/v1/portal/keys/{id}", s.requirePortal(s.handlePortalUpdateKey))
-	s.mux.HandleFunc("DELETE /api/v1/portal/keys/{id}", s.requirePortal(s.handlePortalDeleteKey))
-	s.mux.HandleFunc("GET /api/v1/portal/usage", s.requirePortal(s.handlePortalUsage))
-	s.mux.HandleFunc("PUT /api/v1/portal/subscription/wallet-opt-in", s.requirePortal(s.handlePortalWalletOptIn))
-	s.mux.HandleFunc("POST /api/v1/portal/redeem", s.requirePortal(s.handlePortalRedeem))
-	s.mux.HandleFunc("POST /api/v1/portal/orders", s.requirePortal(s.handlePortalCreateOrder))
-	s.mux.HandleFunc("GET /api/v1/portal/orders", s.requirePortal(s.handlePortalListOrders))
+	// Portal customer workspace endpoints (user session + CSRF + module flags).
+	s.mux.HandleFunc("GET /api/v1/portal/overview", s.requirePortalModule("overview", s.handlePortalOverview))
+	s.mux.HandleFunc("GET /api/v1/portal/keys", s.requirePortalModule("keys", s.handlePortalListKeys))
+	s.mux.HandleFunc("POST /api/v1/portal/keys", s.requirePortalModule("keys", s.handlePortalCreateKey))
+	s.mux.HandleFunc("PUT /api/v1/portal/keys/{id}", s.requirePortalModule("keys", s.handlePortalUpdateKey))
+	s.mux.HandleFunc("DELETE /api/v1/portal/keys/{id}", s.requirePortalModule("keys", s.handlePortalDeleteKey))
+	s.mux.HandleFunc("GET /api/v1/portal/usage", s.requirePortalModule("usage", s.handlePortalUsage))
+	s.mux.HandleFunc("PUT /api/v1/portal/subscription/wallet-opt-in", s.requirePortalModule("billing", s.handlePortalWalletOptIn))
+	s.mux.HandleFunc("POST /api/v1/portal/redeem", s.requirePortalModule("billing", s.handlePortalRedeem))
+	s.mux.HandleFunc("POST /api/v1/portal/orders", s.requirePortalModule("billing", s.handlePortalCreateOrder))
+	s.mux.HandleFunc("GET /api/v1/portal/orders", s.requirePortalModule("billing", s.handlePortalListOrders))
 	s.mux.HandleFunc("POST /api/v1/payments/paymux/webhook", s.handlePaymuxWebhook)
 }
 

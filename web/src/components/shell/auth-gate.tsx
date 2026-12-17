@@ -11,15 +11,19 @@ export function AuthGate({
   title,
   subtitle,
   requireAdmin = false,
+  registrationEnabled = false,
   onAuthenticated,
   onNavigate,
+  onOpenRegister,
 }: {
   brand: BrandConfig;
   title: string;
   subtitle: string;
   requireAdmin?: boolean;
+  registrationEnabled?: boolean;
   onAuthenticated: (session: SessionState) => void;
   onNavigate: (path: string) => void;
+  onOpenRegister?: () => void;
 }) {
   const { toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
@@ -159,6 +163,17 @@ export function AuthGate({
             >
               {submitting ? t("auth.signingIn") : t("auth.signIn")}
             </Button>
+            {!requireAdmin && registrationEnabled && onOpenRegister ? (
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                onClick={onOpenRegister}
+                data-testid="auth-open-register"
+              >
+                {t("auth.createAccount")}
+              </Button>
+            ) : null}
           </form>
 
           <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3 text-[12px]">

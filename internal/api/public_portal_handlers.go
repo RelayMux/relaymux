@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -281,51 +280,6 @@ func (s *Server) handlePortalDeleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handlePortalUsage(w http.ResponseWriter, r *http.Request) {
-	days := 30
-	if r.URL.Query().Has("days") {
-		n, err := strconv.Atoi(r.URL.Query().Get("days"))
-		if err != nil || n < 1 || n > 365 {
-			writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "days must be between 1 and 365", "")
-			return
-		}
-		days = n
-	}
-	since := time.Now().UTC().AddDate(0, 0, -days)
-	records, err := s.fullStore.ListUsageRecordsSince(r.Context(), sessionUser(r.Context()).ID, since, 200)
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	views := make([]portalUsageView, 0, len(records))
-	for _, rec := range records {
-		views = append(views, portalUsageView{
-			RequestID:         rec.RequestID,
-			APIKeyID:          rec.APIKeyID,
-			ModelID:           rec.ModelID,
-			Protocol:          rec.Protocol,
-			Endpoint:          rec.Endpoint,
-			IsStream:          rec.IsStream,
-			InputTokens:       rec.InputTokens,
-			OutputTokens:      rec.OutputTokens,
-			CachedInputTokens: rec.CachedInputTokens,
-			CacheWriteTokens:  rec.CacheWriteTokens,
-			ReasoningTokens:   rec.ReasoningTokens,
-			ChargeMicro:       rec.ChargeMicro,
-			FundingSource:     rec.FundingSource,
-			WalletDebitMicro:  rec.WalletDebitMicro,
-			DebtMicro:         rec.DebtMicro,
-			AllowanceMicro:    rec.AllowanceMicro,
-			TTFTMs:            rec.TTFTMs,
-			DurationMs:        rec.DurationMs,
-			StatusCode:        rec.StatusCode,
-			ErrorCode:         rec.ErrorCode,
-			CreatedAt:         rec.CreatedAt,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"days": days, "data": views})
 }
 
 func (s *Server) handleAdminListBrands(w http.ResponseWriter, r *http.Request) {

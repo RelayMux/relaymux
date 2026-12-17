@@ -3,7 +3,9 @@ import { Badge, Button, DataTable, Panel, PanelHeader, StatusDot, type ColumnDef
 import { useI18n } from "@/i18n";
 import { formatMicroAmount } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
+import { PortalAnnouncementsBanner } from "./PortalAnnouncementsBanner";
 import { PortalQuickConnectPanel } from "./PortalQuickConnectPanel";
+import { PortalSpendChart } from "./PortalSpendChart";
 import { PortalWindowBar } from "./PortalWindowBar";
 import type {
   PortalActiveSub,
@@ -35,8 +37,6 @@ export function PortalOverviewSection({
 }) {
   const { t } = useI18n();
   const sampleModel = models[0]?.id ?? "gpt-5.2";
-  const dailyBars = overview?.daily_usage ?? [];
-  const maxDayMicro = Math.max(1, ...dailyBars.map((d) => d.llm_micro + d.multimodal_micro));
 
   const keyPreviewColumns: ColumnDef<PortalApiKey>[] = [
     { key: "name", header: "Name", mono: true, cell: (r) => <span className="font-medium text-primary">{r.name}</span> },
@@ -65,6 +65,7 @@ export function PortalOverviewSection({
 
   return (
     <>
+      <PortalAnnouncementsBanner />
       <Panel className="grid grid-cols-1 divide-y divide-hairline overflow-hidden lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
         <div className="flex flex-col justify-between gap-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -174,37 +175,7 @@ export function PortalOverviewSection({
       </Panel>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <Panel className="flex flex-col justify-between p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-[14px] font-medium text-primary">{t("portal.consumptionTitle")}</h2>
-              <p className="mt-0.5 text-[12px] text-secondary">{t("portal.consumptionSubtitle")}</p>
-            </div>
-            <div className="text-right tabular-mono">
-              <div className="font-medium text-primary">
-                {formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency)}
-              </div>
-              <div className="text-[11px] text-tertiary">7d Total</div>
-            </div>
-          </div>
-
-          <div className="mt-6 grid h-48 grid-cols-7 items-end gap-3 pt-4">
-            {dailyBars.map((bar) => {
-              const llmPct = Math.round((bar.llm_micro / maxDayMicro) * 100);
-              const multiPct = Math.round((bar.multimodal_micro / maxDayMicro) * 100);
-              return (
-                <div key={bar.date} className="flex h-full flex-col items-center justify-end gap-2">
-                  <div className="flex h-full w-full max-w-9 flex-col justify-end overflow-hidden rounded-t-control border border-hairline bg-canvas">
-                    <div className="w-full bg-strong" style={{ height: `${multiPct}%` }} />
-                    <div className="w-full bg-accent" style={{ height: `${llmPct}%` }} />
-                  </div>
-                  <span className="text-[11px] text-tertiary tabular-mono">{bar.date.slice(5)}</span>
-                </div>
-              );
-            })}
-          </div>
-        </Panel>
-
+        <PortalSpendChart daily={overview?.daily_usage ?? []} currency={currency} />
         <PortalQuickConnectPanel brand={brand} sampleModel={sampleModel} />
       </div>
 

@@ -4,32 +4,37 @@ import {
   KeyRound,
   Layers,
   LayoutGrid,
+  ListChecks,
   LogOut,
+  Play,
   ReceiptText,
+  ShieldCheck,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AppShell, type NavItem } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
-import { Button, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
+import { Button, EmptyState, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { apiRequest, fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath, resolveSubSection } from "@/lib/router";
+import { PortalAccountSection } from "./PortalAccountSection";
 import { PortalBillingSection } from "./PortalBillingSection";
 import { PortalKeysSection } from "./PortalKeysSection";
 import { PortalModelsSection } from "./PortalModelsSection";
 import { PortalOverviewSection } from "./PortalOverviewSection";
+import { PortalPlaygroundSection } from "./PortalPlaygroundSection";
+import { PortalRegisterView } from "./PortalRegisterView";
+import { PortalTasksSection } from "./PortalTasksSection";
 import { PortalUsageSection } from "./PortalUsageSection";
-import type {
-  PortalApiKey,
-  PortalOrder,
-  PortalOverview,
-  PortalPlan,
-  PortalPublicModel,
-  PortalUsageRow,
-} from "./types";
+import {
+  DEFAULT_CONSOLE_CONFIG,
+  loadPortalWorkspace,
+} from "./portal-workspace";
+import type { ConsoleConfig, PortalApiKey, PortalOrder, PortalOverview, PortalPlan, PortalPublicModel } from "./types";
 
-const PORTAL_SECTIONS = ["overview", "keys", "pricing", "usage", "billing"] as const;
+const PORTAL_ROUTES = ["overview", "models", "pricing", "keys", "usage", "tasks", "playground", "billing", "account"] as const;
+type PortalSection = "overview" | "models" | "keys" | "usage" | "tasks" | "playground" | "billing" | "account";
 
 export default function PortalApp({
   brand,
@@ -41,60 +46,63 @@ export default function PortalApp({
   onNavigate: (path: string) => void;
 }) {
   const { t } = useI18n();
-  const section = resolveSubSection(pathname, "portal", PORTAL_SECTIONS, "overview");
+  const rawSection = resolveSubSection(pathname, "portal", PORTAL_ROUTES, "overview");
+  const section: PortalSection =
+    rawSection === "pricing" ? "models" : (rawSection as PortalSection);
+  const cleanPath = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
+  const registerRoute = cleanPath === "/portal/register";
+
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-
+  const [config, setConfig] = useState<ConsoleConfig>(DEFAULT_CONSOLE_CONFIG);
   const [overview, setOverview] = useState<PortalOverview | null>(null);
   const [keys, setKeys] = useState<PortalApiKey[]>([]);
-  const [usage, setUsage] = useState<PortalUsageRow[]>([]);
   const [orders, setOrders] = useState<PortalOrder[]>([]);
   const [plans, setPlans] = useState<PortalPlan[]>([]);
   const [models, setModels] = useState<PortalPublicModel[]>([]);
   const [optInBusy, setOptInBusy] = useState(false);
-
-  const loadWorkspace = useCallback(async () => {
-    const [ovRes, kRes, uRes, oRes, pRes, mRes] = await Promise.all([
-      apiRequest<PortalOverview>("/api/v1/portal/overview"),
-      apiRequest<{ data: PortalApiKey[] }>("/api/v1/portal/keys"),
-      apiRequest<{ data: PortalUsageRow[] }>("/api/v1/portal/usage?days=30"),
-      apiRequest<{ data: PortalOrder[] }>("/api/v1/portal/orders"),
-      apiRequest<{ data: PortalPlan[] }>("/api/v1/public/plans"),
-      apiRequest<{ data: PortalPublicModel[] }>("/api/v1/public/models"),
-    ]);
-    setOverview(ovRes);
-    setKeys(kRes.data ?? []);
-    setUsage(uRes.data ?? []);
-    setOrders(oRes.data ?? []);
-    setPlans(pRes.data ?? []);
-    setModels(mRes.data ?? []);
+  useEffect(() => {
+    let active = true;
+    apiRequest<Partial<ConsoleConfig>>("/api/v1/public/console-config")
+      .then((res) => {
+        if (!active || !res) return;
+        setConfig({
+          registration_enabled: Boolean(res.registration_enabled),
+          portal_modules: { ...DEFAULT_CONSOLE_CONFIG.portal_modules, ...(res.portal_modules ?? {}) },
+        });
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
     let active = true;
-    async function boot() {
-      try {
-        const s = await fetchSession();
-        if (active) setSession(s);
-      } finally {
-        if (active) setCheckingAuth(false);
-      }
-    }
-    void boot();
-    return () => {
-      active = false;
-    };
+    fetchSession()
+      .then((current) => { if (active) setSession(current); })
+      .catch(() => undefined)
+      .finally(() => { if (active) setCheckingAuth(false); });
+    return () => { active = false; };
   }, []);
 
+  const loadWorkspace = useCallback(async () => {
+    const data = await loadPortalWorkspace(config.portal_modules);
+    setOverview(data.overview);
+    setKeys(data.keys);
+    setOrders(data.orders);
+    setPlans(data.plans);
+    setModels(data.models);
+  }, [config.portal_modules]);
+
   useEffect(() => {
-    if (!session) return;
-    void loadWorkspace();
+    if (session) void loadWorkspace();
   }, [session, loadWorkspace]);
 
+  const reloadSession = useCallback(async () => {
+    setSession(await fetchSession());
+  }, []);
+
   const navigateSection = useCallback(
-    (id: string) => {
-      onNavigate(buildSurfacePath("portal", id, "overview"));
-    },
+    (id: string) => onNavigate(buildSurfacePath("portal", id, "overview")),
     [onNavigate],
   );
 
@@ -107,15 +115,26 @@ export default function PortalApp({
         body: { wallet_opt_in: !overview.active_subscription.subscription.wallet_opt_in },
       });
       await loadWorkspace();
+    } catch {
+      // Keep the current toggle state when the update fails.
     } finally {
       setOptInBusy(false);
     }
   }
 
   async function handleSignOut() {
-    await logoutSession();
-    setSession(null);
-    setOverview(null);
+    try {
+      await logoutSession();
+    } catch {
+      // Sign-out still clears local workspace state.
+    } finally {
+      setSession(null);
+      setOverview(null);
+      setKeys([]);
+      setOrders([]);
+      setPlans([]);
+      setModels([]);
+    }
   }
 
   if (checkingAuth) {
@@ -130,44 +149,66 @@ export default function PortalApp({
   }
 
   if (!session) {
+    if (registerRoute) {
+      return (
+        <PortalRegisterView
+          brand={brand}
+          registrationEnabled={config.registration_enabled}
+          onAuthenticated={(next) => { setSession(next); onNavigate("/portal"); }}
+          onBackToSignIn={() => onNavigate("/portal")}
+          onNavigate={onNavigate}
+        />
+      );
+    }
     return (
       <AuthGate
         brand={brand}
         title={t("portal.signInTitle")}
         subtitle={t("portal.signInSubtitle")}
-        onAuthenticated={(s) => setSession(s)}
+        registrationEnabled={config.registration_enabled}
+        onOpenRegister={() => onNavigate("/portal/register")}
+        onAuthenticated={(next) => setSession(next)}
         onNavigate={onNavigate}
       />
     );
   }
 
+  const mods = config.portal_modules;
   const currency = overview?.base_currency || "";
   const activeSub = overview?.active_subscription ?? null;
   const activeKeys = keys.filter((k) => k.status === "active");
-
-  const navItems: NavItem[] = [
-    { id: "overview", label: t("portal.overview"), icon: <LayoutGrid className="h-4 w-4" /> },
-    { id: "keys", label: t("portal.apiKeys"), icon: <KeyRound className="h-4 w-4" /> },
-    { id: "pricing", label: t("portal.modelsPricing"), icon: <Layers className="h-4 w-4" /> },
-    { id: "usage", label: t("portal.usageLedger"), icon: <ReceiptText className="h-4 w-4" /> },
-    { id: "billing", label: t("portal.billingRedeem"), icon: <CreditCard className="h-4 w-4" /> },
-  ];
-  const activeNav = navItems.find((n) => n.id === section) ?? navItems[0];
-
+  const moduleEnabled = section === "account" ? true : mods[section];
+  const workspaceGroup = t("portal.groupWorkspace");
+  const billingGroup = t("portal.groupBillingAccount");
+  const meta: Record<PortalSection, { label: string; icon: ReactNode }> = {
+    overview: { label: t("portal.overview"), icon: <LayoutGrid className="h-4 w-4" /> },
+    models: { label: t("portal.modelsPricing"), icon: <Layers className="h-4 w-4" /> },
+    keys: { label: t("portal.apiKeys"), icon: <KeyRound className="h-4 w-4" /> },
+    usage: { label: t("portal.usageLedger"), icon: <ReceiptText className="h-4 w-4" /> },
+    tasks: { label: t("portal.tasks"), icon: <ListChecks className="h-4 w-4" /> },
+    playground: { label: t("portal.playground"), icon: <Play className="h-4 w-4" /> },
+    billing: { label: t("portal.billingRedeem"), icon: <CreditCard className="h-4 w-4" /> },
+    account: { label: t("portal.account"), icon: <ShieldCheck className="h-4 w-4" /> },
+  };
+  const navItems: NavItem[] = [];
+  const addNav = (id: PortalSection, group: string) => navItems.push({ id, ...meta[id], group });
+  if (mods.overview) addNav("overview", workspaceGroup);
+  if (mods.models) addNav("models", workspaceGroup);
+  if (mods.keys) addNav("keys", workspaceGroup);
+  if (mods.usage) addNav("usage", workspaceGroup);
+  if (mods.tasks) addNav("tasks", workspaceGroup);
+  if (mods.playground) addNav("playground", workspaceGroup);
+  if (mods.billing) addNav("billing", billingGroup);
+  addNav("account", billingGroup);
+  const activeNav = navItems.find((n) => n.id === section) ?? { id: section, ...meta[section] };
   const commandItems: CommandPaletteItem[] = navItems.map((item) => ({
-    id: `portal-${item.id}`,
-    label: item.label,
-    group: t("common.navigateGroup"),
-    keywords: [item.id],
+    id: `portal-${item.id}`, label: item.label, group: t("common.navigateGroup"), keywords: [item.id],
     onSelect: () => navigateSection(item.id),
   }));
   if (session.user.role === "admin") {
     commandItems.push({
-      id: "portal-admin",
-      label: t("portal.adminConsole"),
-      group: t("common.navigateGroup"),
-      keywords: ["admin"],
-      onSelect: () => onNavigate("/admin"),
+      id: "portal-admin", label: t("portal.adminConsole"), group: t("common.navigateGroup"),
+      keywords: ["admin"], onSelect: () => onNavigate("/admin"),
     });
   }
 
@@ -184,9 +225,11 @@ export default function PortalApp({
       onNavigateSurface={onNavigate}
       commandItems={commandItems}
       topRightSlot={
-        <Button variant="primary" size="default" onClick={() => navigateSection("billing")}>
-          {t("portal.redeemTopUp")}
-        </Button>
+        mods.billing ? (
+          <Button variant="primary" size="default" onClick={() => navigateSection("billing")}>
+            {t("portal.redeemTopUp")}
+          </Button>
+        ) : undefined
       }
       sidebarFooter={
         <div className="space-y-2">
@@ -204,9 +247,7 @@ export default function PortalApp({
           ) : null}
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[12px] text-primary tabular-mono">
-                {session.user.email}
-              </div>
+              <div className="truncate text-[12px] text-primary tabular-mono">{session.user.email}</div>
               <div className="truncate text-[11px] text-tertiary">
                 {activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
               </div>
@@ -219,7 +260,9 @@ export default function PortalApp({
       }
     >
       <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
-        {section === "overview" ? (
+        {!moduleEnabled ? (
+          <EmptyState title={t("portal.moduleDisabledTitle")} description={t("portal.moduleDisabledDesc")} />
+        ) : section === "overview" ? (
           <PortalOverviewSection
             brand={brand}
             overview={overview}
@@ -231,19 +274,20 @@ export default function PortalApp({
             onToggleWalletOptIn={() => void toggleWalletOptIn()}
             onNavigateSection={(target) => navigateSection(target)}
           />
+        ) : section === "models" ? (
+          <PortalModelsSection />
         ) : section === "keys" ? (
           <PortalKeysSection keys={keys} currency={currency} onReload={loadWorkspace} />
-        ) : section === "pricing" ? (
-          <PortalModelsSection models={models} currency={currency} />
         ) : section === "usage" ? (
-          <PortalUsageSection usage={usage} currency={currency} />
+          <PortalUsageSection currency={currency} keys={keys} />
+        ) : section === "tasks" ? (
+          <PortalTasksSection />
+        ) : section === "playground" ? (
+          <PortalPlaygroundSection />
+        ) : section === "billing" ? (
+          <PortalBillingSection currency={currency} plans={plans} orders={orders} onReload={loadWorkspace} />
         ) : (
-          <PortalBillingSection
-            currency={currency}
-            plans={plans}
-            orders={orders}
-            onReload={loadWorkspace}
-          />
+          <PortalAccountSection session={session} onSessionRefresh={reloadSession} />
         )}
       </div>
     </AppShell>

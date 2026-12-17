@@ -1,4 +1,4 @@
-import { ExternalLink, Ticket } from "lucide-react";
+import { CreditCard, ExternalLink, Ticket } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import {
   Badge,
@@ -9,8 +9,12 @@ import {
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
+import { useI18n } from "@/i18n";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
 import type { PortalOrder, PortalPlan } from "./types";
+
+const TOPUP_PRESETS = [10, 50, 100, 500];
 
 export function PortalBillingSection({
   currency,
@@ -23,56 +27,61 @@ export function PortalBillingSection({
   orders: PortalOrder[];
   onReload: () => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [code, setCode] = useState("");
-  const [topupAmount, setTopupAmount] = useState("20");
+  const [topupAmount, setTopupAmount] = useState("50");
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [checkoutUrl, setCheckoutUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
   async function handleRedeem(e: FormEvent) {
     e.preventDefault();
     setErrorMsg("");
     setStatusMsg("");
+    setCheckoutUrl("");
     setBusy(true);
     try {
-      const res = await apiRequest<{
-        kind: string;
-        amount_micro?: number;
-        plan_id?: string;
-      }>("/api/v1/portal/redeem", {
-        method: "POST",
-        body: { code: code.trim() },
-      });
+      const res = await apiRequest<{ kind: string; amount_micro?: number; plan_id?: string }>(
+        "/api/v1/portal/redeem",
+        { method: "POST", body: { code: code.trim() } },
+      );
       setCode("");
       setStatusMsg(
-        res.kind === "wallet" && res.amount_micro
-          ? `Redeemed ${formatMicroAmount(res.amount_micro, currency)} into your wallet.`
-          : `Activated subscription plan ${res.plan_id ?? ""}.`,
+        res.kind === "wallet"
+          ? `${t("portal.redeemWalletPrefix")} ${formatMicroAmount(res.amount_micro ?? 0, currency)}`
+          : `${t("portal.redeemPlanPrefix")} ${res.plan_id ?? ""}`,
       );
+      setReloadTick((n) => n + 1);
       await onReload();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Unable to redeem code");
+      setErrorMsg(err instanceof ApiError ? err.message : t("portal.redeemFailed"));
     } finally {
       setBusy(false);
     }
   }
 
-  async function createOrder(payload: { kind: "topup" | "plan"; amount_micro?: number; plan_id?: string }) {
+  async function createOrder(payload: {
+    kind: "topup" | "plan";
+    amount_micro?: number;
+    plan_id?: string;
+  }) {
     setErrorMsg("");
     setStatusMsg("");
+    setCheckoutUrl("");
     setBusy(true);
     try {
       const ord = await apiRequest<PortalOrder>("/api/v1/portal/orders", {
         method: "POST",
-        body: {
-          ...payload,
-          return_url: window.location.href,
-        },
+        body: { ...payload, return_url: window.location.href },
       });
-      setStatusMsg(`Order ${ord.id} created.`);
+      setStatusMsg(`${t("portal.orderCreatedPrefix")} ${ord.id}`);
+      setCheckoutUrl(ord.checkout_url ?? "");
+      setReloadTick((n) => n + 1);
       await onReload();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Unable to create order");
+      setErrorMsg(err instanceof ApiError ? err.message : t("portal.orderCreateFailed"));
     } finally {
       setBusy(false);
     }
@@ -81,25 +90,31 @@ export function PortalBillingSection({
   const orderColumns: ColumnDef<PortalOrder>[] = [
     {
       key: "id",
-      header: "Order ID",
+      header: t("portal.orderId"),
       mono: true,
       cell: (r) => <span className="font-medium text-primary">{r.id}</span>,
     },
     {
       key: "kind",
-      header: "Type",
-      cell: (r) => <Badge>{r.kind === "plan" ? `Plan (${r.plan_id ?? ""})` : "Top-up"}</Badge>,
+      header: t("portal.orderType"),
+      cell: (r) => (
+        <Badge>
+          {r.kind === "plan"
+            ? `${t("portal.orderPlan")} (${r.plan_id ?? ""})`
+            : t("portal.orderTopup")}
+        </Badge>
+      ),
     },
     {
       key: "amount",
-      header: "Amount",
+      header: t("portal.orderAmount"),
       mono: true,
       align: "right",
       cell: (r) => formatMicroAmount(r.amount_micro, r.currency),
     },
     {
       key: "status",
-      header: "Status",
+      header: t("portal.orderStatus"),
       align: "right",
       cell: (r) => (
         <Badge tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "danger"}>
@@ -109,7 +124,7 @@ export function PortalBillingSection({
     },
     {
       key: "action",
-      header: "Checkout",
+      header: t("portal.orderCheckout"),
       align: "right",
       cell: (r) =>
         r.checkout_url && r.status === "pending" ? (
@@ -119,7 +134,7 @@ export function PortalBillingSection({
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline"
           >
-            <span>Open</span>
+            <span>{t("portal.checkoutLink")}</span>
             <ExternalLink className="h-3 w-3" />
           </a>
         ) : (
@@ -133,15 +148,26 @@ export function PortalBillingSection({
       {statusMsg ? (
         <div
           data-testid="portal-billing-status"
-          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-healthy-border bg-healthy-bg px-3 py-2 text-[12px] text-healthy"
         >
-          {statusMsg}
+          <span>{statusMsg}</span>
+          {checkoutUrl ? (
+            <a
+              href={checkoutUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium hover:underline"
+            >
+              <span>{t("portal.checkoutLink")}</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : null}
         </div>
       ) : null}
       {errorMsg ? (
         <div
           role="alert"
-          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger"
+          className="rounded-control border border-danger-border bg-danger-bg px-3 py-2 text-[12px] text-danger"
         >
           {errorMsg}
         </div>
@@ -151,15 +177,13 @@ export function PortalBillingSection({
         <Panel className="p-5">
           <div className="flex items-center gap-2">
             <Ticket className="h-4 w-4 text-accent" />
-            <h2 className="text-[14px] font-medium text-primary">Redeem Code</h2>
+            <h2 className="text-[14px] font-medium text-primary">{t("portal.redeemTitle")}</h2>
           </div>
-          <p className="mt-1 text-[12px] text-secondary">
-            Apply a wallet credit voucher or subscription activation code.
-          </p>
+          <p className="mt-1 text-[12px] text-secondary">{t("portal.redeemDesc")}</p>
           <form onSubmit={handleRedeem} className="mt-4 flex flex-wrap items-end gap-2.5">
             <Input
               id="portal-redeem-input"
-              label="Code"
+              label={t("portal.redeemCode")}
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="RMX-XXXX-XXXX-XXXX-XXXX"
@@ -168,48 +192,69 @@ export function PortalBillingSection({
               required
             />
             <Button type="submit" variant="primary" disabled={busy} data-testid="portal-redeem-btn">
-              Redeem
+              {t("portal.redeemButton")}
             </Button>
           </form>
         </Panel>
 
         <Panel className="p-5">
-          <h2 className="text-[14px] font-medium text-primary">Wallet Top-Up</h2>
+          <div className="flex items-center gap-2">
+            <CreditCard className="h-4 w-4 text-accent" />
+            <h2 className="text-[14px] font-medium text-primary">{t("portal.topupTitle")}</h2>
+          </div>
           <p className="mt-1 text-[12px] text-secondary">
-            Add pay-as-you-go credits via hosted checkout ({currency || "Credits"}).
+            {t("portal.topupDesc")} ({currency || "Credits"})
           </p>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               const micro = Math.round(Number(topupAmount) * 1_000_000);
-              if (micro > 0) {
+              if (Number.isFinite(micro) && micro > 0) {
                 void createOrder({ kind: "topup", amount_micro: micro });
               }
             }}
-            className="mt-4 flex flex-wrap items-end gap-2.5"
+            className="mt-4 space-y-3"
           >
-            <Input
-              id="portal-topup-input"
-              label={`Amount (${currency || "Credits"})`}
-              type="number"
-              min="1"
-              step="0.01"
-              value={topupAmount}
-              onChange={(e) => setTopupAmount(e.target.value)}
-              containerClassName="flex-1 min-w-[160px]"
-              className="tabular-mono"
-              required
-            />
-            <Button type="submit" variant="secondary" disabled={busy}>
-              Create Checkout
-            </Button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {TOPUP_PRESETS.map((amount) => (
+                <Button
+                  key={amount}
+                  size="sm"
+                  variant={topupAmount === String(amount) ? "primary" : "secondary"}
+                  aria-pressed={topupAmount === String(amount)}
+                  onClick={() => setTopupAmount(String(amount))}
+                  className="tabular-mono"
+                >
+                  {amount}
+                </Button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-end gap-2.5">
+              <Input
+                id="portal-topup-input"
+                label={`${t("portal.topupCustomAmount")} (${currency || "Credits"})`}
+                type="number"
+                min="1"
+                step="0.01"
+                value={topupAmount}
+                onChange={(e) => setTopupAmount(e.target.value)}
+                containerClassName="flex-1 min-w-[160px]"
+                className="tabular-mono"
+                required
+              />
+              <Button type="submit" variant="secondary" disabled={busy} data-testid="portal-topup-submit">
+                {t("portal.topupCheckout")}
+              </Button>
+            </div>
           </form>
         </Panel>
       </div>
 
+      <PortalSubscriptionHistory currency={currency} refreshKey={reloadTick} />
+
       {plans.length > 0 ? (
         <Panel>
-          <PanelHeader title="Available Subscription Plans" />
+          <PanelHeader title={t("portal.plansAvailable")} />
           <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
             {plans.map((p) => (
               <div
@@ -228,10 +273,14 @@ export function PortalBillingSection({
                   </div>
                   <div className="mt-2 space-y-0.5 text-[12px] text-secondary tabular-mono">
                     {p.quota_5h_micro ? (
-                      <div>5h Window: {formatMicroAmount(p.quota_5h_micro, currency)}</div>
+                      <div>
+                        {t("docs.planWindow5h")}: {formatMicroAmount(p.quota_5h_micro, currency)}
+                      </div>
                     ) : null}
                     {p.quota_7d_micro ? (
-                      <div>7d Window: {formatMicroAmount(p.quota_7d_micro, currency)}</div>
+                      <div>
+                        {t("docs.planWindow7d")}: {formatMicroAmount(p.quota_7d_micro, currency)}
+                      </div>
                     ) : null}
                   </div>
                 </div>
@@ -241,7 +290,7 @@ export function PortalBillingSection({
                   disabled={busy}
                   onClick={() => void createOrder({ kind: "plan", plan_id: p.id })}
                 >
-                  Purchase Plan
+                  {t("portal.purchasePlan")}
                 </Button>
               </div>
             ))}
@@ -250,13 +299,13 @@ export function PortalBillingSection({
       ) : null}
 
       <Panel>
-        <PanelHeader title="Order History" />
+        <PanelHeader title={t("portal.ordersTitle")} />
         <div className="p-3">
           <DataTable
             columns={orderColumns}
             rows={orders}
             rowKey={(r) => r.id}
-            emptyMessage="No checkout orders yet."
+            emptyMessage={t("portal.ordersEmpty")}
             className="border-0"
           />
         </div>

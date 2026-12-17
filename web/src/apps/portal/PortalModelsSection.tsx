@@ -1,25 +1,78 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
   DataTable,
+  FilterBar,
   Panel,
   PanelHeader,
+  SkeletonBar,
   type ColumnDef,
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { formatMicroAmount } from "@/lib/api";
+import { apiRequest, formatMicroAmount } from "@/lib/api";
 import { parseRetailSpec } from "@/lib/retail-spec";
-import type { PortalPublicModel } from "./types";
+import type { PortalModelItem } from "./types";
 
-export function PortalModelsSection({
-  models,
-  currency,
-}: {
-  models: PortalPublicModel[];
-  currency: string;
-}) {
+function normalizeModality(raw: string): string {
+  switch (raw.toLowerCase()) {
+    case "image":
+      return "Image";
+    case "video":
+      return "Video";
+    case "audio":
+      return "Audio";
+    case "embedding":
+      return "Embedding";
+    default:
+      return "LLM";
+  }
+}
+
+export function PortalModelsSection() {
   const { t } = useI18n();
+  const [items, setItems] = useState<PortalModelItem[]>([]);
+  const [tierName, setTierName] = useState("");
+  const [currency, setCurrency] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [modality, setModality] = useState("all");
+  const [query, setQuery] = useState("");
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiRequest<{
+        base_currency?: string;
+        tier_name?: string;
+        data?: PortalModelItem[];
+      }>("/api/v1/portal/models");
+      setCurrency(res.base_currency ?? "");
+      setTierName(res.tier_name ?? "");
+      setItems(res.data ?? []);
+    } catch {
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const columns: ColumnDef<PortalPublicModel>[] = [
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items.filter((m) => {
+      const mod = normalizeModality(m.modality);
+      const matchModality = modality === "all" || mod === modality;
+      const matchQuery =
+        !q ||
+        m.id.toLowerCase().includes(q) ||
+        (m.display_name || "").toLowerCase().includes(q) ||
+        mod.toLowerCase().includes(q);
+      return matchModality && matchQuery;
+    });
+  }, [items, modality, query]);
+
+  const columns: ColumnDef<PortalModelItem>[] = [
     {
       key: "id",
       header: "Model ID",
@@ -33,12 +86,21 @@ export function PortalModelsSection({
     },
     {
       key: "modality",
-      header: "Modality",
-      cell: (r) => <Badge>{r.modality.toUpperCase()}</Badge>,
+      header: t("portal.modality"),
+      cell: (r) => <Badge>{normalizeModality(r.modality).toUpperCase()}</Badge>,
+    },
+    {
+      key: "availability",
+      header: t("portal.availability"),
+      cell: (r) => (
+        <Badge tone={r.available ? "healthy" : "warning"}>
+          {r.available ? t("portal.available") : t("portal.restricted")}
+        </Badge>
+      ),
     },
     {
       key: "price",
-      header: `Price (${currency || "Credits"})`,
+      header: `${t("portal.price")} (${currency || "Credits"})`,
       mono: true,
       align: "right",
       cell: (r) => {
@@ -66,17 +128,49 @@ export function PortalModelsSection({
   ];
 
   return (
-    <Panel>
-      <PanelHeader title={t("portal.modelsPricing")} />
-      <div className="p-3">
-        <DataTable
-          columns={columns}
-          rows={models}
-          rowKey={(r) => r.id}
-          emptyMessage={t("portal.noModels")}
-          className="border-0"
+    <div data-testid="portal-models-section" className="space-y-4">
+      <Panel>
+        <PanelHeader
+          title={
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{t("portal.modelsPricing")}</span>
+              {tierName ? (
+                <Badge tone="accent">
+                  {t("portal.tierLabel")}: {tierName}
+                </Badge>
+              ) : null}
+            </div>
+          }
         />
-      </div>
-    </Panel>
+        <div className="space-y-3 p-3">
+          <FilterBar
+            query={query}
+            onQueryChange={setQuery}
+            placeholder={t("portal.searchModels")}
+            activeValue={modality}
+            onValueChange={setModality}
+            options={[
+              { value: "all", label: t("common.all") },
+              { value: "LLM", label: "LLM" },
+              { value: "Image", label: "Image" },
+              { value: "Video", label: "Video" },
+              { value: "Audio", label: "Audio" },
+              { value: "Embedding", label: "Embedding" },
+            ]}
+          />
+          {loading && items.length === 0 ? (
+            <SkeletonBar className="h-32 w-full" />
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={filtered}
+              rowKey={(r) => r.id}
+              emptyMessage={items.length === 0 ? t("portal.noModels") : t("portal.noMatchingModels")}
+              className="border-0"
+            />
+          )}
+        </div>
+      </Panel>
+    </div>
   );
 }

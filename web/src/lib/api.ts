@@ -117,6 +117,21 @@ export async function loginSession(
   return data;
 }
 
+export async function registerSession(
+  email: string,
+  password: string,
+): Promise<SessionState> {
+  const data = await apiRequest<SessionState>("/api/v1/auth/register", {
+    method: "POST",
+    body: {
+      email: email.trim(),
+      password,
+    },
+  });
+  setCsrfToken(data.csrf_token);
+  return data;
+}
+
 export async function logoutSession(): Promise<void> {
   try {
     await apiRequest<{ ok: boolean }>("/api/v1/auth/logout", { method: "POST" });

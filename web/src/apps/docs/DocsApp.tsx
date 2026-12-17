@@ -85,7 +85,7 @@ export default function DocsApp({
   const navItems = [
     { id: "catalog", label: t("docs.modelsNav") },
     { id: "quickstart", label: t("docs.quickstart") },
-    ...(plans.length > 0 ? [{ id: "plans", label: t("docs.plansTitle") }] : []),
+    { id: "plans", label: t("docs.plansTitle") },
   ];
 
   return (

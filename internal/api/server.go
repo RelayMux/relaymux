@@ -47,6 +47,8 @@ type serverOptions struct {
 	guardrailsHook guardrails.Hook
 	multimodalOpts []multimodal.Option
 	proxyProbeURL  string
+	registerMaxReq int
+	registerWindow time.Duration
 }
 
 // WithProxyProbeURLForTest overrides the fixed server-controlled proxy probe endpoint in tests only.
@@ -84,33 +86,47 @@ func WithGuardrailsHook(h guardrails.Hook) Option {
 	}
 }
 
+// WithRegisterRateLimitForTest overrides the per-IP self-registration limiter in tests only.
+func WithRegisterRateLimitForTest(maxReq int, window time.Duration) Option {
+	return func(o *serverOptions) {
+		if maxReq > 0 {
+			o.registerMaxReq = maxReq
+		}
+		if window > 0 {
+			o.registerWindow = window
+		}
+	}
+}
+
 // Server serves health probes, public brand metadata, AI discovery endpoints,
 // the embedded React SPA, the 4-protocol LLM data plane, and minimal M1 admin CRUD.
 type Server struct {
-	store         Store
-	fullStore     *store.Store
-	brand         *brand.Resolver
-	egress        *egress.Pool
-	auth          *auth.Service
-	ratelimit     *ratelimit.Enforcer
-	catalog       *catalog.Service
-	router        *router.Router
-	ledger        *ledger.Service
-	fx            *pricing.FXService
-	pricingsync   *pricingsync.Service
-	subscription  *subscription.Service
-	payment       *payment.Service
-	media         *media.Service
-	plugins       *pluginrt.Runtime
-	multimodal    *multimodal.Service
-	backup        *ops.BackupService
-	guardrails    *guardrails.Evaluator
-	webFS         fs.FS
-	indexHTML     []byte
-	version       string
-	proxyProbeURL string
-	logger        *slog.Logger
-	mux           *http.ServeMux
+	store             Store
+	fullStore         *store.Store
+	brand             *brand.Resolver
+	egress            *egress.Pool
+	auth              *auth.Service
+	ratelimit         *ratelimit.Enforcer
+	registerLimiter   *ratelimit.IPLimiter
+	authActionLimiter *ratelimit.IPLimiter
+	catalog           *catalog.Service
+	router            *router.Router
+	ledger            *ledger.Service
+	fx                *pricing.FXService
+	pricingsync       *pricingsync.Service
+	subscription      *subscription.Service
+	payment           *payment.Service
+	media             *media.Service
+	plugins           *pluginrt.Runtime
+	multimodal        *multimodal.Service
+	backup            *ops.BackupService
+	guardrails        *guardrails.Evaluator
+	webFS             fs.FS
+	indexHTML         []byte
+	version           string
+	proxyProbeURL     string
+	logger            *slog.Logger
+	mux               *http.ServeMux
 }
 
 // NewServer constructs the HTTP handler, wiring M1 subsystems automatically when backed by *store.Store.
@@ -126,7 +142,9 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 	}
 
 	so := serverOptions{
-		holdConfig: ledger.DefaultHoldConfig(),
+		holdConfig:     ledger.DefaultHoldConfig(),
+		registerMaxReq: 5,
+		registerWindow: 10 * time.Minute,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -142,14 +160,16 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 	}
 
 	s := &Server{
-		store:         st,
-		brand:         brand.NewResolver(st, logger),
-		webFS:         webFS,
-		indexHTML:     indexHTML,
-		version:       version,
-		proxyProbeURL: defaultProxyProbeURL,
-		logger:        logger,
-		mux:           http.NewServeMux(),
+		store:             st,
+		brand:             brand.NewResolver(st, logger),
+		webFS:             webFS,
+		indexHTML:         indexHTML,
+		version:           version,
+		proxyProbeURL:     defaultProxyProbeURL,
+		logger:            logger,
+		mux:               http.NewServeMux(),
+		registerLimiter:   ratelimit.NewIPLimiter(so.registerMaxReq, so.registerWindow),
+		authActionLimiter: ratelimit.NewIPLimiter(20, time.Minute),
 	}
 	if so.proxyProbeURL != "" {
 		s.proxyProbeURL = so.proxyProbeURL
@@ -224,6 +244,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /api/v1/auth/session", s.handleSessionStatus)
 
 		s.registerCommerceRoutes()
+		s.registerM5Routes()
 		// Minimal M1 Admin CRUD (session cookie + admin role + CSRF on mutations).
 		s.mux.HandleFunc("GET /api/v1/admin/proxies", s.requireAdmin(s.handleAdminListProxies))
 		s.mux.HandleFunc("POST /api/v1/admin/proxies", s.requireAdmin(s.handleAdminCreateProxy))

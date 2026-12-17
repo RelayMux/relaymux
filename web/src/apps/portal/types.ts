@@ -81,6 +81,8 @@ export interface PortalUsageRow {
   input_tokens: number;
   output_tokens: number;
   cached_input_tokens: number;
+  cache_write_tokens?: number;
+  reasoning_tokens?: number;
   charge_micro: number;
   funding_source: string;
   wallet_debit_micro: number;
@@ -91,6 +93,23 @@ export interface PortalUsageRow {
   status_code: number;
   error_code: string;
   created_at: string;
+}
+
+export interface PortalUsageSummary {
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  charge_micro: number;
+  errors: number;
+}
+
+export interface PortalUsageResponse {
+  days: number;
+  total: number;
+  limit: number;
+  offset: number;
+  summary: PortalUsageSummary;
+  data: PortalUsageRow[];
 }
 
 export interface PortalOrder {
@@ -114,4 +133,72 @@ export interface PortalPublicModel {
   output_micro_per_1m: number;
   fixed_micro: number;
   retail_spec_json?: string;
+}
+
+export interface PortalModelItem extends PortalPublicModel {
+  available: boolean;
+}
+
+export interface ConsoleConfig {
+  registration_enabled: boolean;
+  portal_modules: {
+    overview: boolean;
+    models: boolean;
+    keys: boolean;
+    usage: boolean;
+    tasks: boolean;
+    billing: boolean;
+    playground: boolean;
+  };
+}
+
+export interface PublicAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  level: "info" | "warning" | "critical";
+  pinned: boolean;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  created_at: string;
+}
+
+export interface PortalMediaItem {
+  id: string;
+  content_type: string;
+  size_bytes: number;
+  url: string;
+  expires_at: string;
+}
+
+export interface PortalTaskView {
+  id: string;
+  status: string;
+  model: string;
+  modality: string;
+  result?: Record<string, unknown> | string | null;
+  error_code?: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+  media: PortalMediaItem[];
+}
+
+export interface PortalSubscriptionHistoryItem {
+  id: string;
+  plan_id: string;
+  plan_revision: number;
+  plan_name: string;
+  price_micro: number;
+  duration_days: number;
+  quota_5h_micro?: number | null;
+  quota_7d_micro?: number | null;
+  model_scope: string[];
+  status: string;
+  starts_at: string;
+  expires_at: string;
+  wallet_opt_in: boolean;
+  window_5h?: PortalWindowUsage;
+  window_7d?: PortalWindowUsage;
 }

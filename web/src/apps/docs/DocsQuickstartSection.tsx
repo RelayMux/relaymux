@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Badge,
   CodeBlock,
@@ -11,13 +11,15 @@ import {
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import type { BrandConfig } from "@/lib/brand";
-import { buildSnippets, type CatalogRow } from "./catalog";
+import type { CatalogRow } from "./catalog";
+import { buildProtocolMatrix, PROTOCOL_TABS, type ProtocolId } from "./protocols";
 
 const DISCOVERY_PATHS = [
-  { path: "/llms.txt", label: "Markdown Spec", href: "/llms.txt" },
-  { path: "/openapi.json", label: "OpenAPI 3.1", href: "/openapi.json" },
-  { path: "/api/v1/public/models", label: "Live Retail Catalog", href: "/api/v1/public/models" },
+  { path: "GET /llms.txt", label: "Markdown Spec", href: "/llms.txt" },
+  { path: "GET /openapi.json", label: "OpenAPI 3.1", href: "/openapi.json" },
+  { path: "GET /api/v1/public/models", label: "Live Retail Catalog", href: "/api/v1/public/models" },
 ];
+const LANGUAGES = ["curl", "python", "typescript"] as const;
 
 export function DocsQuickstartSection({
   brand,
@@ -27,8 +29,9 @@ export function DocsQuickstartSection({
   activeModel: CatalogRow | null;
 }) {
   const { t } = useI18n();
-  const snippets = useMemo(
-    () => (activeModel ? buildSnippets(brand.apiBaseUrl, activeModel) : null),
+  const [protocol, setProtocol] = useState<ProtocolId>("openai-chat");
+  const matrix = useMemo(
+    () => (activeModel ? buildProtocolMatrix(brand.apiBaseUrl, activeModel) : null),
     [brand.apiBaseUrl, activeModel],
   );
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -51,36 +54,40 @@ export function DocsQuickstartSection({
           subtitle={t("docs.quickstartSubtitle")}
         />
 
-        {activeModel && snippets ? (
+        {activeModel && matrix ? (
           <div className="space-y-5 p-4">
-            <Tabs defaultValue="curl">
-              <TabsList>
-                <TabsTrigger value="curl">cURL</TabsTrigger>
-                <TabsTrigger value="python">Python</TabsTrigger>
-                <TabsTrigger value="typescript">TypeScript</TabsTrigger>
-              </TabsList>
-              <TabsContent value="curl">
-                <CodeBlock
-                  code={snippets.curl}
-                  copyLabel={t("common.copy")}
-                  copiedLabel={t("common.copied")}
-                />
-              </TabsContent>
-              <TabsContent value="python">
-                <CodeBlock
-                  code={snippets.python}
-                  copyLabel={t("common.copy")}
-                  copiedLabel={t("common.copied")}
-                />
-              </TabsContent>
-              <TabsContent value="typescript">
-                <CodeBlock
-                  code={snippets.typescript}
-                  copyLabel={t("common.copy")}
-                  copiedLabel={t("common.copied")}
-                />
-              </TabsContent>
-            </Tabs>
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-tertiary">
+                {t("docs.protocolLabel")}
+              </div>
+              <Tabs value={protocol} onValueChange={(value) => setProtocol(value as ProtocolId)}>
+                <TabsList className="mt-2 flex h-auto flex-wrap justify-start gap-1">
+                  {PROTOCOL_TABS.map((tab) => (
+                    <TabsTrigger key={tab.id} value={tab.id}>
+                      {t(tab.labelKey)}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                <TabsContent key={protocol} value={protocol}>
+                  <Tabs defaultValue="curl">
+                    <TabsList>
+                      <TabsTrigger value="curl">cURL</TabsTrigger>
+                      <TabsTrigger value="python">Python</TabsTrigger>
+                      <TabsTrigger value="typescript">TypeScript</TabsTrigger>
+                    </TabsList>
+                    {LANGUAGES.map((lang) => (
+                      <TabsContent key={lang} value={lang}>
+                        <CodeBlock
+                          code={matrix[protocol][lang]}
+                          copyLabel={t("common.copy")}
+                          copiedLabel={t("common.copied")}
+                        />
+                      </TabsContent>
+                    ))}
+                  </Tabs>
+                </TabsContent>
+              </Tabs>
+            </div>
 
             <div>
               <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-tertiary">
@@ -88,10 +95,7 @@ export function DocsQuickstartSection({
               </div>
               <div className="mt-2 divide-y divide-hairline border-t border-b border-hairline">
                 {activeModel.params.map((param) => (
-                  <div
-                    key={param.name}
-                    className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-[12px]"
-                  >
+                  <div key={param.name} className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-[12px]">
                     <div className="flex items-center gap-2 tabular-mono">
                       <span className="font-medium text-primary">{param.name}</span>
                       <span className="text-tertiary">{param.type}</span>
@@ -103,16 +107,21 @@ export function DocsQuickstartSection({
             </div>
 
             <div id="async-lifecycle">
-              <div className="text-[12px] font-medium text-secondary">
-                {t("docs.asyncLifecycle")}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] tabular-mono">
+              <div className="text-[12px] font-medium text-secondary">{t("docs.asyncLifecycle")}</div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] tabular-mono">
                 <Badge>queued</Badge>
                 <span className="text-tertiary">-&gt;</span>
-                <Badge>in_progress</Badge>
+                <Badge>submitting</Badge>
                 <span className="text-tertiary">-&gt;</span>
-                <Badge tone="accent">completed / failed</Badge>
+                <Badge tone="accent">in_progress</Badge>
+                <span className="text-tertiary">-&gt;</span>
+                <Badge tone="healthy">completed</Badge>
+                <span className="text-tertiary">|</span>
+                <Badge tone="danger">failed</Badge>
+                <span className="text-tertiary">|</span>
+                <Badge tone="neutral">cancelled</Badge>
               </div>
+              <p className="mt-1.5 text-[11px] text-secondary">{t("docs.lifecycleHint")}</p>
             </div>
           </div>
         ) : (
@@ -126,17 +135,12 @@ export function DocsQuickstartSection({
             <h2 className="text-[14px] font-medium text-primary">{t("docs.discoveryTitle")}</h2>
             <p className="mt-0.5 text-[12px] text-secondary">{t("docs.mcpSubtitle")}</p>
           </div>
-          <span className="text-[11px] text-tertiary tabular-mono">
-            {t("docs.discoveryBadge")}
-          </span>
+          <span className="text-[11px] text-tertiary tabular-mono">{t("docs.discoveryBadge")}</span>
         </div>
 
         <div className="mt-3 divide-y divide-hairline overflow-hidden rounded-control border border-hairline bg-canvas">
           {DISCOVERY_PATHS.map((item) => (
-            <div
-              key={item.path}
-              className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
-            >
+            <div key={item.path} className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
               <div className="min-w-0 truncate">
                 <span className="font-medium text-primary tabular-mono">{item.path}</span>
                 <span className="ml-2 text-tertiary">{item.label}</span>
@@ -148,7 +152,7 @@ export function DocsQuickstartSection({
                 className="shrink-0 text-tertiary hover:text-primary"
                 aria-label={`Open ${item.path}`}
               >
-                Open
+                {t("docs.open")}
               </a>
             </div>
           ))}
