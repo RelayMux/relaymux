@@ -1,6 +1,6 @@
 # M5 Hard Specification · Commercial Console UX, Full-Lifecycle Admin Ops & Self-Service Portal
 
-**Status:** Approved — implementing on branch work/m5-console. | **Prerequisite:** M4 (`a0a55fd` / `99ea531`).  
+**Status:** Completed on `work/m5-console` (`163edd3`) — awaiting human merge sign-off to `main`. | **Prerequisite:** M4 (`a0a55fd` / `99ea531`).
 **Target Modules:** `Mod 0` (`store`, `migrations`), `Mod 1` (`auth`, `ratelimit`, `egress`), `Mod 7` (`api`, `web/src/apps/{docs,portal,admin}`, `web/src/components/{ui,shell}`, `web/src/i18n`).  
 **Clean-Room Note:** Informed by functional IA comparison across live commercial gateways (`ai.cangyuansuanli.cn`), New API, and Sub2API; 100% original Go/React/TypeScript implementation preserving RelayMux's Model-First model, physical 3-surface split, and white-label firewall.
 
@@ -147,6 +147,8 @@
 
 All work lands on branch `work/m5-console`; no unattended merge to `main` without human sign-off. Every phase `M5-1` through `M5-4` keeps `web/e2e/smoke.spec.ts` updated and 100% green in the same commit.
 
+**M5 Commit Ledger:** `c2ac743` (M5-0 spec & roadmap alignment) → `4874264` (M5-1 atomic settings, 6 overwrite fixes, shared UI, sub-routing) → `eed705c` (M5-2 migration `0006`, 5-group Admin cockpit) → `d74a529` (M5-3 self-service Portal, IP limiter, signed media DTO, multi-protocol Docs) → `163edd3` (M5-4 white-label firewall, store hardening, full E2E closure).
+
 ### M5-0 · Branch Cut, Spec Approval & Roadmap Alignment (Completed on `work/m5-console`)
 - Branch cut from `99ea531`; spec approved with Phase 0 revisions; M5 row/station contract added to `docs/ROADMAP.md` and `docs/subsystems/README.md`.
 - **Gate:** Docs-only diff; roadmap/subsystem index references resolve.
@@ -177,28 +179,28 @@ All work lands on branch `work/m5-console`; no unattended merge to `main` withou
 ## 7. Acceptance Checklist (Pass/Fail Gates)
 
 - **Bug / Regression Gates**:
-  - [ ] Editing a provider without touching headers preserves stored `extra_headers` (Go store test + UI payload test).
-  - [ ] Saving Settings (`Brand`, `Commerce`, `Announcements`) preserves `guardrails.external_*` / `exempt_*`, `media_s3`, `backup_s3`, `paymux`, and `console_config` blocks; saving Guardrails preserves `media_s3`/`backup_s3` including `prefix`, `force_path_style`, `signed_url_ttl_sec`, `retention_days`, `max_stage_bytes`, and `schedule_hours` (never zeroed).
-  - [ ] Updating an access tier preserves/updates `max_async_tasks`, `is_default`, `sort_order`; user tier assignment round-trips RPM/concurrency/async overrides (`internal/store/auth.go` no longer zeroes omitted fields).
-  - [ ] Editing a subscription plan preserves `sort_order`; switching model billing modes preserves `min_hold_micro`, `sort_order`, and `retail_spec_json`.
-  - [ ] Atomic `PUT /api/v1/admin/settings`: flat legacy commerce payloads remain accepted; optional blocks `{commerce?, guardrails?, paymux?, media_s3?, backup_s3?, console_config?}` use pointer semantics (omitted block / nil sub-field preserves DB; secret nil preserves ciphertext; no masked placeholders echoed); `SaveSettingsAtomic` validates all blocks (incl. commerce `revision` CAS + currency-change lock) before any write, writes upserts + `admin_audit_logs` in one tx, and returns unified snapshot including `console_config`.
-  - [ ] `PUT /api/v1/portal/keys/{id}`, `PUT /api/v1/admin/guardrails/rules/{id}`, `ProbeResult`, `/mcp`, `embedding`, `retail_spec_json`, and extended usage/S3/redeem/margin fields are exercised by UI and tests.
+  - [x] Editing a provider without touching headers preserves stored `extra_headers` (Go store test + UI payload test).
+  - [x] Saving Settings (`Brand`, `Commerce`, `Announcements`) preserves `guardrails.external_*` / `exempt_*`, `media_s3`, `backup_s3`, `paymux`, and `console_config` blocks; saving Guardrails preserves `media_s3`/`backup_s3` including `prefix`, `force_path_style`, `signed_url_ttl_sec`, `retention_days`, `max_stage_bytes`, and `schedule_hours` (never zeroed).
+  - [x] Updating an access tier preserves/updates `max_async_tasks`, `is_default`, `sort_order`; user tier assignment round-trips RPM/concurrency/async overrides (`internal/store/auth.go` no longer zeroes omitted fields).
+  - [x] Editing a subscription plan preserves `sort_order`; switching model billing modes preserves `min_hold_micro`, `sort_order`, and `retail_spec_json`.
+  - [x] Atomic `PUT /api/v1/admin/settings`: flat legacy commerce payloads remain accepted; optional blocks `{commerce?, guardrails?, paymux?, media_s3?, backup_s3?, console_config?}` use pointer semantics (omitted block / nil sub-field preserves DB; secret nil preserves ciphertext; no masked placeholders echoed); `SaveSettingsAtomic` validates all blocks (incl. commerce `revision` CAS + currency-change lock) before any write, writes upserts + `admin_audit_logs` in one tx, and returns unified snapshot including `console_config`.
+  - [x] `PUT /api/v1/portal/keys/{id}`, `PUT /api/v1/admin/guardrails/rules/{id}`, `ProbeResult`, `/mcp`, `embedding`, `retail_spec_json`, and extended usage/S3/redeem/margin fields are exercised by UI and tests.
 - **Security / Financial Gates**:
-  - [ ] `POST /api/v1/admin/proxies/{id}/test` rejects user-supplied URLs and executes only the server-controlled `HEAD` probe against the fixed safe endpoint (`https://www.gstatic.com/generate_204`, test-injectable only) via `internal/egress.Pool.Do` (`EgressProxyRequired` + post-DNS SSRF `DialControl` + `5s` timeout) with full `egress.ScrubCredentials` redaction.
-  - [ ] `reset-quota` resets only `used_micro = 0` on the subscription's active anchored 5h/7d windows (`domain.AnchorWindow(sub.StartsAt, now, ...)`), treats 0 rows as idempotent success, never modifies `held_micro`, writes `admin_audit_logs` in the same tx; concurrent holds settle/release without corruption.
-  - [ ] Self-registration defaults off; disabled returns `403 registration_disabled`; enabled always creates `RoleUser` with `0` balance, enforces password `>= 8` without breaking existing `HashPassword` unit tests; registration/password/disable limiters are per-IP keyed strictly on `RemoteAddr` (never blindly trusting `X-Forwarded-For`).
-  - [ ] Admin cannot disable self; disabling a user atomically deletes sessions via `DeleteUserSessions` (`internal/store/m5_auth.go`) and blocks existing sessions + API keys.
-  - [ ] Password change verifies current password (`>= 8`) and revokes sibling sessions via `DeleteUserSessionsExcept`; user TOTP uses `internal/auth` RFC 6238 primitives.
-  - [ ] Playground keeps virtual key in React memory only (no `localStorage`/`sessionStorage`/cookie) and calls `/v1/*` directly.
+  - [x] `POST /api/v1/admin/proxies/{id}/test` rejects user-supplied URLs and executes only the server-controlled `HEAD` probe against the fixed safe endpoint (`https://www.gstatic.com/generate_204`, test-injectable only) via `internal/egress.Pool.Do` (`EgressProxyRequired` + post-DNS SSRF `DialControl` + `5s` timeout) with full `egress.ScrubCredentials` redaction.
+  - [x] `reset-quota` resets only `used_micro = 0` on the subscription's active anchored 5h/7d windows (`domain.AnchorWindow(sub.StartsAt, now, ...)`), treats 0 rows as idempotent success, never modifies `held_micro`, writes `admin_audit_logs` in the same tx; concurrent holds settle/release without corruption.
+  - [x] Self-registration defaults off; disabled returns `403 registration_disabled`; enabled always creates `RoleUser` with `0` balance, enforces password `>= 8` without breaking existing `HashPassword` unit tests; registration/password/disable limiters are per-IP keyed strictly on `RemoteAddr` (never blindly trusting `X-Forwarded-For`).
+  - [x] Admin cannot disable self; disabling a user atomically deletes sessions via `DeleteUserSessions` (`internal/store/m5_auth.go`) and blocks existing sessions + API keys.
+  - [x] Password change verifies current password (`>= 8`) and revokes sibling sessions via `DeleteUserSessionsExcept`; user TOTP uses `internal/auth` RFC 6238 primitives.
+  - [x] Playground keeps virtual key in React memory only (no `localStorage`/`sessionStorage`/cookie) and calls `/v1/*` directly.
 - **White-Label / Visual / i18n / Shell Gates**:
-  - [ ] `whitelabel_firewall_test.go` walks `POST /api/v1/portal/keys` and every `/api/v1/public/*` and `/api/v1/portal/*` response with zero forbidden keys/values; forbids `storage_key|webhook_url|webhook_secret`; portal tasks/media returns strict `PortalMediaItem{id, content_type, size_bytes, url, expires_at}` from owner-scoped `ListMediaAssetsByTask` with freshly minted signed URLs and never leaks raw `domain.AsyncTask`, `domain.MediaAsset`, `storage_key`, expired `result_json` URLs, or upstream URLs.
-  - [ ] `check:whitelabel` confirms 3 physically split chunks and zero forbidden terms outside admin/vendor chunks; Portal `/admin` shortcut does not import `@/apps/admin/*`.
-  - [ ] `check:i18n` (updated `web/scripts/check-i18n.mjs`) confirms 100% EN↔ZH parity across shared and split `web/src/apps/admin/i18n/{en,zh-CN,index}.ts` dictionaries; Admin keys strictly excluded from shared `web/src/i18n/`; no hardcoded user-facing strings in new/modified surfaces.
-  - [ ] ESLint visual rules pass: 3-layer tokens only, `Geist`/`JetBrains Mono` `tabular-nums`, flat `1px` hairlines, no raw colors/gradients/emojis/third-party primitives in `apps/**`.
-  - [ ] Every production file `<= 600 LOC` (target `<= 450 LOC`); `PortalApp.tsx` and `DocsApp.tsx` each `<= 300 LOC`; zero new top-level `internal/*` packages, backend additions in dedicated `m5_*` files.
-  - [ ] `web/src/components/shell/app-shell.tsx:82` renders live `/health` status indicator alongside `sidebarFooter` (not replaced by `??`); `web/e2e/smoke.spec.ts` updated and green in each phase `M5-1`→`M5-4`.
-  - [ ] Playwright Desktop Light/Dark `1440x900` + Mobile `390x844` smoke suites pass with zero console errors, zero horizontal overflow, and working bookmarkable sub-routes.
+  - [x] `whitelabel_firewall_test.go` walks `POST /api/v1/portal/keys` and every `/api/v1/public/*` and `/api/v1/portal/*` response with zero forbidden keys/values; forbids `storage_key|webhook_url|webhook_secret`; portal tasks/media returns strict `PortalMediaItem{id, content_type, size_bytes, url, expires_at}` from owner-scoped `ListMediaAssetsByTask` with freshly minted signed URLs and never leaks raw `domain.AsyncTask`, `domain.MediaAsset`, `storage_key`, expired `result_json` URLs, or upstream URLs.
+  - [x] `check:whitelabel` confirms 3 physically split chunks and zero forbidden terms outside admin/vendor chunks; Portal `/admin` shortcut does not import `@/apps/admin/*`.
+  - [x] `check:i18n` (updated `web/scripts/check-i18n.mjs`) confirms 100% EN↔ZH parity across shared and split `web/src/apps/admin/i18n/{en,zh-CN,index}.ts` dictionaries; Admin keys strictly excluded from shared `web/src/i18n/`; no hardcoded user-facing strings in new/modified surfaces.
+  - [x] ESLint visual rules pass: 3-layer tokens only, `Geist`/`JetBrains Mono` `tabular-nums`, flat `1px` hairlines, no raw colors/gradients/emojis/third-party primitives in `apps/**`.
+  - [x] Every production file `<= 600 LOC` (target `<= 450 LOC`); `PortalApp.tsx` and `DocsApp.tsx` each `<= 300 LOC`; zero new top-level `internal/*` packages, backend additions in dedicated `m5_*` files.
+  - [x] `web/src/components/shell/app-shell.tsx:82` renders live `/health` status indicator alongside `sidebarFooter` (not replaced by `??`); `web/e2e/smoke.spec.ts` updated and green in each phase `M5-1`→`M5-4`.
+  - [x] Playwright Desktop Light/Dark `1440x900` + Mobile `390x844` smoke suites pass with zero console errors, zero horizontal overflow, and working bookmarkable sub-routes.
 - **Verification Gates**:
-  - [ ] `gofmt -l .` clean; Linux + Windows `CGO_ENABLED=0 go vet ./...` clean; `go test -count=1 ./...` green including SQLite/PG migration parity.
-  - [ ] `pnpm run typecheck`, `lint`, `test:eslint-rules`, `check:loc`, `build`, `check:whitelabel`, `check:i18n`, `test:e2e` all green.
-  - [ ] `docs/ROADMAP.md` and `docs/subsystems/README.md` closed with commit references; no changes to `paymux`, `cmd/adapter-cli` runtime isolation, or permanent Non-Goals.
+  - [x] `gofmt -l .` clean; Linux + Windows `CGO_ENABLED=0 go vet ./...` clean; `go test -count=1 ./...` green including SQLite/PG migration parity.
+  - [x] `pnpm run typecheck`, `lint`, `test:eslint-rules`, `check:loc`, `build`, `check:whitelabel`, `check:i18n`, `test:e2e` all green.
+  - [x] `docs/ROADMAP.md` and `docs/subsystems/README.md` closed with commit references; no changes to `paymux`, `cmd/adapter-cli` runtime isolation, or permanent Non-Goals.
