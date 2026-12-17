@@ -42,13 +42,14 @@ type Store interface {
 type Option func(*serverOptions)
 
 type serverOptions struct {
-	egressOpts     egress.Options
-	holdConfig     ledger.HoldConfig
-	guardrailsHook guardrails.Hook
-	multimodalOpts []multimodal.Option
-	proxyProbeURL  string
-	registerMaxReq int
-	registerWindow time.Duration
+	egressOpts        egress.Options
+	holdConfig        ledger.HoldConfig
+	guardrailsHook    guardrails.Hook
+	multimodalOpts    []multimodal.Option
+	proxyProbeURL     string
+	registerMaxReq    int
+	registerWindow    time.Duration
+	probeBatchTimeout time.Duration
 }
 
 // WithProxyProbeURLForTest overrides the fixed server-controlled proxy probe endpoint in tests only.
@@ -69,6 +70,15 @@ func WithMultimodalOptions(opts ...multimodal.Option) Option {
 func WithEgressOptions(opts egress.Options) Option {
 	return func(o *serverOptions) {
 		o.egressOpts = opts
+	}
+}
+
+// WithProviderProbeTimeoutForTest shortens the batch probe timeout in tests only; it can never exceed 10s.
+func WithProviderProbeTimeoutForTest(d time.Duration) Option {
+	return func(o *serverOptions) {
+		if d > 0 && d <= probeBatchMaxTimeout {
+			o.probeBatchTimeout = d
+		}
 	}
 }
 
@@ -125,6 +135,8 @@ type Server struct {
 	indexHTML         []byte
 	version           string
 	proxyProbeURL     string
+	probeSem          chan struct{}
+	probeBatchTimeout time.Duration
 	logger            *slog.Logger
 	mux               *http.ServeMux
 }
@@ -142,9 +154,10 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 	}
 
 	so := serverOptions{
-		holdConfig:     ledger.DefaultHoldConfig(),
-		registerMaxReq: 5,
-		registerWindow: 10 * time.Minute,
+		holdConfig:        ledger.DefaultHoldConfig(),
+		registerMaxReq:    5,
+		registerWindow:    10 * time.Minute,
+		probeBatchTimeout: probeBatchMaxTimeout,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -166,6 +179,8 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		indexHTML:         indexHTML,
 		version:           version,
 		proxyProbeURL:     defaultProxyProbeURL,
+		probeSem:          make(chan struct{}, probeBatchMaxConcurrency),
+		probeBatchTimeout: so.probeBatchTimeout,
 		logger:            logger,
 		mux:               http.NewServeMux(),
 		registerLimiter:   ratelimit.NewIPLimiter(so.registerMaxReq, so.registerWindow),
@@ -256,6 +271,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("PUT /api/v1/admin/providers/{id}", s.requireAdmin(s.handleAdminUpdateProvider))
 		s.mux.HandleFunc("DELETE /api/v1/admin/providers/{id}", s.requireAdmin(s.handleAdminDeleteProvider))
 		s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/probe", s.requireAdmin(s.handleAdminProbeProvider))
+		s.mux.HandleFunc("POST /api/v1/admin/providers/probe-batch", s.requireAdmin(s.handleAdminProbeProvidersBatch))
 		s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/reset-circuit", s.requireAdmin(s.handleAdminResetProviderCircuit))
 
 		s.mux.HandleFunc("GET /api/v1/admin/models", s.requireAdmin(s.handleAdminListModels))

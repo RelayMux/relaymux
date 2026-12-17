@@ -317,4 +317,5 @@ func (s *Server) registerM5Routes() {
 	s.mux.HandleFunc("POST /api/v1/portal/auth/totp/setup", s.requirePortal(s.handlePortalTOTPSetup))
 	s.mux.HandleFunc("POST /api/v1/portal/auth/totp/enable", s.requirePortal(s.handlePortalTOTPEnable))
 	s.mux.HandleFunc("POST /api/v1/portal/auth/totp/disable", s.requirePortal(s.handlePortalTOTPDisable))
+	s.registerM6OpsRoutes()
 }

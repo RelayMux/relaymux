@@ -1,0 +1,277 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKey, error) {
+	if strings.TrimSpace(k.UserID) == "" || strings.TrimSpace(k.KeyHash) == "" || strings.TrimSpace(k.KeyPrefix) == "" {
+		return domain.APIKey{}, fmt.Errorf("%w: user_id, key_prefix, and key_hash are required", domain.ErrInvalidConfig)
+	}
+	if k.BudgetMicro != nil && *k.BudgetMicro < 0 {
+		return domain.APIKey{}, fmt.Errorf("%w: budget_micro cannot be negative", domain.ErrInvalidConfig)
+	}
+	if k.ID == "" {
+		k.ID = newID("key")
+	}
+	if k.Status == "" {
+		k.Status = domain.APIKeyStatusActive
+	}
+	now := time.Now().UTC()
+	allowedJSON := marshalStringSlice(k.AllowedModels, []string{"*"})
+	q := s.rebind(`
+		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+	`)
+	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, allowedJSON,
+		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
+		return domain.APIKey{}, classifyDBErr(err)
+	}
+	return s.GetAPIKeyByHash(ctx, k.KeyHash)
+}
+
+func (s *Store) GetAPIKeyByID(ctx context.Context, id string) (domain.APIKey, error) {
+	q := s.rebind(`
+		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
+		FROM api_keys WHERE id = ?
+	`)
+	return scanAPIKey(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+}
+
+func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (domain.APIKey, error) {
+	q := s.rebind(`
+		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
+		FROM api_keys WHERE key_hash = ?
+	`)
+	return scanAPIKey(s.db.QueryRowContext(ctx, q, keyHash))
+}
+
+func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if strings.TrimSpace(userID) != "" {
+		q := s.rebind(`SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`)
+		rows, err = s.db.QueryContext(ctx, q, strings.TrimSpace(userID))
+	} else {
+		rows, err = s.db.QueryContext(ctx, `SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at FROM api_keys ORDER BY created_at DESC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []domain.APIKey{}
+	for rows.Next() {
+		k, err := scanAPIKey(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// UpdateAPIKey keeps paused ("disabled") keys editable while revoked keys remain immutable.
+func (s *Store) UpdateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKey, error) {
+	if k.BudgetMicro != nil && *k.BudgetMicro < 0 {
+		return domain.APIKey{}, fmt.Errorf("%w: budget_micro cannot be negative", domain.ErrInvalidConfig)
+	}
+	now := time.Now().UTC()
+	q := s.rebind(`
+		UPDATE api_keys
+		SET name = ?, allowed_models_json = ?, rpm_limit = ?, max_concurrency = ?, budget_micro = ?, expires_at = ?, updated_at = ?
+		WHERE id = ? AND user_id = ? AND status IN ('active', 'disabled')
+	`)
+	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(k.Name), marshalStringSlice(k.AllowedModels, []string{"*"}),
+		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), strings.TrimSpace(k.ID), strings.TrimSpace(k.UserID))
+	if err != nil {
+		return domain.APIKey{}, classifyDBErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.APIKey{}, domain.ErrNotFound
+	}
+	return s.GetAPIKeyByID(ctx, k.ID)
+}
+
+func (s *Store) RevokeAPIKey(ctx context.Context, id string) error {
+	now := time.Now().UTC()
+	q := s.rebind(`UPDATE api_keys SET status = 'revoked', updated_at = ? WHERE id = ?`)
+	res, err := s.db.ExecContext(ctx, q, s.nowParam(now), strings.TrimSpace(id))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
+	now := time.Now().UTC()
+	q := s.rebind(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`)
+	_, _ = s.db.ExecContext(ctx, q, s.nowParam(now), id)
+}
+
+func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
+	var (
+		k           domain.APIKey
+		allowedJSON string
+		rpm, conc   sql.NullInt64
+		budget      sql.NullInt64
+		ea, lu      any
+		ca, ua      any
+	)
+	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &allowedJSON, &rpm, &conc, &budget, &k.HeldMicro, &k.SpentMicro, &k.Status, &ea, &lu, &ca, &ua)
+	if err == sql.ErrNoRows {
+		return domain.APIKey{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	k.AllowedModels = unmarshalStringSlice(allowedJSON, []string{"*"})
+	if rpm.Valid {
+		v := int(rpm.Int64)
+		k.RPMLimit = &v
+	}
+	if conc.Valid {
+		v := int(conc.Int64)
+		k.MaxConcurrency = &v
+	}
+	if budget.Valid {
+		v := budget.Int64
+		k.BudgetMicro = &v
+	}
+	k.ExpiresAt = parseNullableSQLTime(ea)
+	k.LastUsedAt = parseNullableSQLTime(lu)
+	k.CreatedAt = parseSQLTime(ca)
+	k.UpdatedAt = parseSQLTime(ua)
+	return k, nil
+}
+
+func normalizeAPIKeyTransitionStatus(raw string) (string, error) {
+	status := strings.ToLower(strings.TrimSpace(raw))
+	if status != domain.APIKeyStatusActive && status != domain.APIKeyStatusDisabled {
+		return "", fmt.Errorf("%w: status must be active or disabled", domain.ErrInvalidConfig)
+	}
+	return status, nil
+}
+
+func (s *Store) getAPIKeyForUpdateTx(ctx context.Context, tx *sql.Tx, id, ownerUserID string) (domain.APIKey, error) {
+	q := s.rebind(`
+		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
+		FROM api_keys WHERE id = ?`)
+	args := []any{strings.TrimSpace(id)}
+	if ownerUserID != "" {
+		q = s.rebind(`
+			SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
+			FROM api_keys WHERE id = ? AND user_id = ?`)
+		args = append(args, ownerUserID)
+	}
+	if s.driver == DriverPostgres {
+		q += ` FOR UPDATE`
+	}
+	return scanAPIKey(tx.QueryRowContext(ctx, q, args...))
+}
+
+// SetOwnedAPIKeyStatus atomically pauses or resumes a key only when owned by userID.
+// Revoked keys are terminal and return domain.ErrConflict.
+func (s *Store) SetOwnedAPIKeyStatus(ctx context.Context, userID, keyID, status string) (domain.APIKey, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return domain.APIKey{}, domain.ErrNotFound
+	}
+	return s.transitionAPIKeyStatus(ctx, domain.Actor{}, keyID, userID, status, false)
+}
+
+// AdminSetAPIKeyStatus atomically pauses or resumes any key and writes the audit row in the same transaction.
+// Revoked keys are terminal and return domain.ErrConflict.
+func (s *Store) AdminSetAPIKeyStatus(ctx context.Context, actor domain.Actor, keyID, status string) (domain.APIKey, error) {
+	return s.transitionAPIKeyStatus(ctx, actor, keyID, "", status, true)
+}
+
+func (s *Store) transitionAPIKeyStatus(ctx context.Context, actor domain.Actor, keyID, ownerUserID, rawStatus string, audited bool) (domain.APIKey, error) {
+	target, err := normalizeAPIKeyTransitionStatus(rawStatus)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	keyID = strings.TrimSpace(keyID)
+	ownerUserID = strings.TrimSpace(ownerUserID)
+	if keyID == "" {
+		return domain.APIKey{}, domain.ErrNotFound
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	current, err := s.getAPIKeyForUpdateTx(ctx, tx, keyID, ownerUserID)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	if current.Status == domain.APIKeyStatusRevoked {
+		return domain.APIKey{}, fmt.Errorf("%w: revoked API key status is terminal", domain.ErrConflict)
+	}
+	if current.Status != domain.APIKeyStatusActive && current.Status != domain.APIKeyStatusDisabled {
+		return domain.APIKey{}, fmt.Errorf("%w: API key status %q cannot change", domain.ErrConflict, current.Status)
+	}
+
+	now := time.Now().UTC()
+	var (
+		q    string
+		args []any
+	)
+	if ownerUserID != "" {
+		q = s.rebind(`
+			UPDATE api_keys SET status = ?, updated_at = ?
+			WHERE id = ? AND user_id = ? AND status IN ('active', 'disabled')
+		`)
+		args = []any{target, s.nowParam(now), keyID, ownerUserID}
+	} else {
+		q = s.rebind(`
+			UPDATE api_keys SET status = ?, updated_at = ?
+			WHERE id = ? AND status IN ('active', 'disabled')
+		`)
+		args = []any{target, s.nowParam(now), keyID}
+	}
+	res, err := tx.ExecContext(ctx, q, args...)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	if n == 0 {
+		latest, getErr := s.getAPIKeyForUpdateTx(ctx, tx, keyID, ownerUserID)
+		if getErr != nil {
+			return domain.APIKey{}, getErr
+		}
+		if latest.Status == domain.APIKeyStatusRevoked {
+			return domain.APIKey{}, fmt.Errorf("%w: revoked API key status is terminal", domain.ErrConflict)
+		}
+		return domain.APIKey{}, fmt.Errorf("%w: API key status changed concurrently", domain.ErrConflict)
+	}
+	if audited {
+		if err := s.audit(ctx, tx, actor, "api_key.status.update", current.ID, map[string]any{
+			"status":          target,
+			"previous_status": current.Status,
+		}); err != nil {
+			return domain.APIKey{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.APIKey{}, err
+	}
+	current.Status = target
+	current.UpdatedAt = now
+	return current, nil
+}

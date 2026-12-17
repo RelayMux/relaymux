@@ -30,10 +30,11 @@ type portalTaskView struct {
 	CreatedAt    time.Time              `json:"created_at"`
 	UpdatedAt    time.Time              `json:"updated_at"`
 	CompletedAt  *time.Time             `json:"completed_at,omitempty"`
+	DurationMs   int64                  `json:"duration_ms"`
 	Media        []portalMediaItem      `json:"media"`
 }
 
-var portalForbiddenKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret)`)
+var portalForbiddenKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|supplier)`)
 
 func (s *Server) handlePortalListTasks(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -43,10 +44,19 @@ func (s *Server) handlePortalListTasks(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "limit must be between 1 and 200", "")
 		return
 	}
-	tasks, err := s.fullStore.ListAsyncTasks(ctx, u.ID, strings.TrimSpace(r.URL.Query().Get("status")), limit)
+	filter, errMsg := parseAsyncTaskFilter(r, limit)
+	if errMsg != "" {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", errMsg, "")
+		return
+	}
+	filtered, err := s.fullStore.ListUserAsyncTasksFiltered(ctx, u.ID, filter, time.Now().UTC())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
+	}
+	tasks := make([]domain.AsyncTask, 0, len(filtered))
+	for _, item := range filtered {
+		tasks = append(tasks, item.AsyncTask)
 	}
 	views, err := s.buildPortalTaskViews(ctx, u.ID, tasks)
 	if err != nil {
@@ -139,6 +149,7 @@ func (s *Server) buildPortalTaskView(ctx context.Context, userID string, t domai
 		CreatedAt:    base.CreatedAt,
 		UpdatedAt:    base.UpdatedAt,
 		CompletedAt:  base.CompletedAt,
+		DurationMs:   domain.TaskDurationMs(t, time.Now().UTC()),
 		Media:        media,
 	}, nil
 }

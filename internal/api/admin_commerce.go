@@ -13,6 +13,7 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/simulate", s.requireAdmin(s.handlePricePreview))
 	s.mux.HandleFunc("GET /api/v1/admin/models/{id}/margin", s.requireAdmin(s.handlePricePreview))
 	s.mux.HandleFunc("GET /api/v1/admin/analytics/margin", s.requireAdmin(s.handleAdminMarginAnalytics))
+	s.mux.HandleFunc("GET /api/v1/admin/analytics/models", s.requireAdmin(s.handleAdminModelTelemetry))
 	s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/pricing-sync/preview", s.requireAdmin(s.handleAdminPricingSyncPreview))
 	s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/pricing-sync/apply", s.requireAdmin(s.handleAdminPricingSyncApply))
 	s.mux.HandleFunc("GET /api/v1/admin/plans", s.requireAdmin(s.handleAdminListPlans))
@@ -38,6 +39,7 @@ func (s *Server) registerCommerceRoutes() {
 
 	// Portal customer workspace endpoints (user session + CSRF + module flags).
 	s.mux.HandleFunc("GET /api/v1/portal/overview", s.requirePortalModule("overview", s.handlePortalOverview))
+	s.mux.HandleFunc("GET /api/v1/portal/analytics/models", s.requirePortalModule("overview", s.handlePortalModelAnalytics))
 	s.mux.HandleFunc("GET /api/v1/portal/keys", s.requirePortalModule("keys", s.handlePortalListKeys))
 	s.mux.HandleFunc("POST /api/v1/portal/keys", s.requirePortalModule("keys", s.handlePortalCreateKey))
 	s.mux.HandleFunc("PUT /api/v1/portal/keys/{id}", s.requirePortalModule("keys", s.handlePortalUpdateKey))

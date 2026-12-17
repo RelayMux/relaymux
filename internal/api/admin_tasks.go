@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (s *Server) handleAdminListTasks(w http.ResponseWriter, r *http.Request) {
@@ -13,9 +14,12 @@ func (s *Server) handleAdminListTasks(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
-	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	items, err := s.fullStore.ListAsyncTasks(r.Context(), userID, status, limit)
+	filter, errMsg := parseAsyncTaskFilter(r, limit)
+	if errMsg != "" {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", errMsg, "")
+		return
+	}
+	items, err := s.fullStore.ListAsyncTasksFiltered(r.Context(), filter, time.Now().UTC())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
