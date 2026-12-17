@@ -71,6 +71,8 @@ export interface RetailSpecBasisLabels {
   perUnit: string;
 }
 
+export type RetailSpecPriceFormatter = (micro: number, currency: string) => string;
+
 /**
  * Safely parses retail_spec_json into readable itemized pricing lines.
  * Accepts item/tier arrays or maps and never throws on malformed input.
@@ -79,6 +81,7 @@ export function parseRetailSpec(
   retailSpecJSON: string,
   currency: string,
   labels: RetailSpecBasisLabels,
+  formatPrice: RetailSpecPriceFormatter = formatMicroAmount,
 ): string[] {
   if (!retailSpecJSON || !retailSpecJSON.trim()) return [];
   let root: unknown;
@@ -103,10 +106,10 @@ export function parseRetailSpec(
     if (prices.length === 0) {
       const direct = asNumber(item.amount_micro) ?? asNumber(item.unit_micro);
       if (direct === null) continue;
-      lines.push(`${meter} ${formatMicroAmount(direct, currency)} ${basisLabel}`);
+      lines.push(`${meter} ${formatPrice(direct, currency)} ${basisLabel}`);
       continue;
     }
-    const formatted = prices.map((price) => formatMicroAmount(price, currency)).join(" / ");
+    const formatted = prices.map((price) => formatPrice(price, currency)).join(" / ");
     lines.push(`${meter} ${formatted} ${basisLabel}`);
   }
   return lines;

@@ -35,6 +35,7 @@ func (s *Server) registerCommerceRoutes() {
 
 	// Public white-label storefront endpoints (no auth).
 	s.mux.HandleFunc("GET /api/v1/public/models", s.handlePublicModels)
+	s.mux.HandleFunc("GET /api/v1/public/models/metrics", s.handlePublicModelMetrics)
 	s.mux.HandleFunc("GET /api/v1/public/plans", s.handlePublicPlans)
 
 	// Portal customer workspace endpoints (user session + CSRF + module flags).

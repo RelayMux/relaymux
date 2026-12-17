@@ -30,7 +30,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid login payload", "")
 		return
 	}
-	user, rawToken, sess, err := s.auth.LoginWithTOTP(r.Context(), req.Email, req.Password, req.TOTPCode, r.RemoteAddr, r.UserAgent())
+	user, rawToken, sess, err := s.auth.LoginWithTOTP(r.Context(), req.Email, req.Password, req.TOTPCode, clientRemoteIP(r), r.UserAgent())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -198,4 +198,9 @@ func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.Hand
 func sessionUser(ctx context.Context) domain.User {
 	u, _ := ctx.Value(ctxKeyUser).(domain.User)
 	return u
+}
+
+func sessionFromContext(ctx context.Context) domain.Session {
+	sess, _ := ctx.Value(ctxKeySession).(domain.Session)
+	return sess
 }

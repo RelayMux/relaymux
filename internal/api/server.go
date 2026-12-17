@@ -260,6 +260,7 @@ func (s *Server) registerRoutes() {
 
 		s.registerCommerceRoutes()
 		s.registerM5Routes()
+		s.registerM6SessionRoutes()
 		// Minimal M1 Admin CRUD (session cookie + admin role + CSRF on mutations).
 		s.mux.HandleFunc("GET /api/v1/admin/proxies", s.requireAdmin(s.handleAdminListProxies))
 		s.mux.HandleFunc("POST /api/v1/admin/proxies", s.requireAdmin(s.handleAdminCreateProxy))

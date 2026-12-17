@@ -49,6 +49,8 @@ func (s *Server) handlePublicConsoleConfig(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_enabled": cfg.RegistrationEnabled,
 		"portal_modules":       cfg.PortalModules,
+		"faq_items":            cfg.FAQList(),
+		"gateway_endpoints":    cfg.GatewayEndpointList(),
 	})
 }
 

@@ -106,6 +106,14 @@ func mergeConsolePatch(cur domain.ConsoleConfig, p *domain.ConsoleConfigPatch) d
 		copyPatch(&next.PortalModules.Billing, pm.Billing)
 		copyPatch(&next.PortalModules.Playground, pm.Playground)
 	}
+	if p.FAQItems != nil {
+		items := normalizeConsoleFAQItems(*p.FAQItems)
+		next.FAQItems = &items
+	}
+	if p.GatewayEndpoints != nil {
+		endpoints := normalizeConsoleGatewayEndpoints(*p.GatewayEndpoints)
+		next.GatewayEndpoints = &endpoints
+	}
 	return next
 }
 
@@ -119,6 +127,11 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		return snap, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if patch.ConsoleConfig != nil {
+		if err := s.lockConsoleConfigTx(ctx, tx); err != nil {
+			return snap, err
+		}
+	}
 
 	oldCommerce, err := loadCommerce(ctx, tx)
 	if err != nil {

@@ -1,5 +1,5 @@
-import { Image as ImageIcon } from "lucide-react";
-import { useState } from "react";
+import { Image as ImageIcon, Square } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input, Panel } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import type { PortalPublicModel } from "./types";
@@ -7,6 +7,19 @@ import type { PortalPublicModel } from "./types";
 interface ImageResult {
   url?: string;
   b64_json?: string;
+}
+
+async function readErrorDetail(res: Response): Promise<string> {
+  const raw = await res.text();
+  let detail = raw || `HTTP ${res.status}`;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string | { message?: string } };
+    if (typeof parsed.error === "string") detail = parsed.error;
+    else if (parsed.error?.message) detail = parsed.error.message;
+  } catch {
+    // Keep raw response text as the error detail.
+  }
+  return detail;
 }
 
 export function PortalPlaygroundImage({
@@ -23,13 +36,21 @@ export function PortalPlaygroundImage({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [results, setResults] = useState<ImageResult[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
 
   const effectiveModel =
     selectedModel && models.some((model) => model.id === selectedModel)
       ? selectedModel
       : models[0]?.id ?? "";
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   async function generate() {
+    if (busy) return;
     if (!apiKey.trim()) {
       setErrorMsg(t("portal.playgroundNeedKey"));
       return;
@@ -45,10 +66,13 @@ export function PortalPlaygroundImage({
     setBusy(true);
     setErrorMsg("");
     setResults([]);
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       const res = await fetch("/v1/images/generations", {
         method: "POST",
         credentials: "omit",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey.trim()}`,
@@ -60,24 +84,19 @@ export function PortalPlaygroundImage({
         }),
       });
       if (!res.ok) {
-        const raw = await res.text();
-        let detail = raw || `HTTP ${res.status}`;
-        try {
-          const parsed = JSON.parse(raw) as { error?: string | { message?: string } };
-          if (typeof parsed.error === "string") detail = parsed.error;
-          else if (parsed.error?.message) detail = parsed.error.message;
-        } catch {
-          // Keep raw response text as the error detail.
-        }
+        const detail = await readErrorDetail(res);
         setErrorMsg(`${t("portal.playgroundError")}: ${detail}`);
         return;
       }
       const data = (await res.json()) as { data?: ImageResult[] };
       setResults(data.data ?? []);
     } catch (err) {
-      setErrorMsg(`${t("portal.playgroundError")}: ${err instanceof Error ? err.message : ""}`);
+      if (!(err instanceof Error && err.name === "AbortError")) {
+        setErrorMsg(`${t("portal.playgroundError")}: ${err instanceof Error ? err.message : ""}`);
+      }
     } finally {
       setBusy(false);
+      if (abortRef.current === controller) abortRef.current = null;
     }
   }
 
@@ -93,7 +112,7 @@ export function PortalPlaygroundImage({
             data-testid="playground-image-model"
             value={effectiveModel}
             onChange={(e) => setSelectedModel(e.target.value)}
-            disabled={models.length === 0}
+            disabled={models.length === 0 || busy}
             className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary disabled:opacity-50"
           >
             {models.length === 0 ? (
@@ -112,7 +131,9 @@ export function PortalPlaygroundImage({
           label={t("portal.playgroundPrompt")}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          containerClassName="md:col-span-2"
+          disabled={busy}
+          autoComplete="off"
+          containerClassName={busy ? "opacity-60 md:col-span-2" : "md:col-span-2"}
         />
         <Input
           id="playground-image-size"
@@ -120,19 +141,38 @@ export function PortalPlaygroundImage({
           value={size}
           onChange={(e) => setSize(e.target.value)}
           placeholder="1024x1024"
+          disabled={busy}
           className="tabular-mono"
-          containerClassName="md:max-w-[160px]"
+          containerClassName={busy ? "md:max-w-[160px] opacity-60" : "md:max-w-[160px]"}
         />
-        <div className="flex items-end">
-          <Button variant="primary" disabled={busy} onClick={() => void generate()} data-testid="playground-generate">
-            <ImageIcon className="h-3.5 w-3.5" />
+        <div className="flex flex-wrap items-end gap-2">
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={busy}
+            onClick={() => void generate()}
+            data-testid="playground-generate"
+          >
+            {busy ? null : <ImageIcon className="h-3.5 w-3.5" />}
             <span>{busy ? t("portal.playgroundGenerating") : t("portal.playgroundGenerate")}</span>
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!busy}
+            onClick={() => abortRef.current?.abort()}
+            data-testid="playground-image-stop"
+          >
+            <Square className="h-3.5 w-3.5" />
+            <span>{t("portal.playgroundStop")}</span>
           </Button>
         </div>
       </div>
 
       {errorMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
+        <div
+          role="alert"
+          className="rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger"
+        >
           {errorMsg}
         </div>
       ) : null}

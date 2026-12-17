@@ -13,6 +13,10 @@ type PortalModulesConfig struct {
 type ConsoleConfig struct {
 	RegistrationEnabled bool                `json:"registration_enabled"`
 	PortalModules       PortalModulesConfig `json:"portal_modules"`
+	// Pointer fields keep ConsoleConfig comparable while distinguishing an
+	// omitted patch from an explicit empty list ([] clears stored entries).
+	FAQItems         *[]FAQItem         `json:"faq_items,omitempty"`
+	GatewayEndpoints *[]GatewayEndpoint `json:"gateway_endpoints,omitempty"`
 }
 
 func DefaultConsoleConfig() ConsoleConfig {
@@ -31,7 +35,10 @@ func DefaultConsoleConfig() ConsoleConfig {
 }
 
 func (c ConsoleConfig) Validate() error {
-	return nil
+	if err := c.validateFAQItems(); err != nil {
+		return err
+	}
+	return c.validateGatewayEndpoints()
 }
 
 // CommerceSettingsPatch merges onto stored commerce settings; nil fields keep stored values.
@@ -87,6 +94,8 @@ type PortalModulesPatch struct {
 type ConsoleConfigPatch struct {
 	RegistrationEnabled *bool               `json:"registration_enabled"`
 	PortalModules       *PortalModulesPatch `json:"portal_modules"`
+	FAQItems            *[]FAQItem          `json:"faq_items"`
+	GatewayEndpoints    *[]GatewayEndpoint  `json:"gateway_endpoints"`
 }
 
 type SettingsAtomicPatch struct {

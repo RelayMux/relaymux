@@ -1,5 +1,6 @@
 import { KeyRound, Shield } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { SessionDevices } from "@/components/shell/session-devices";
 import { Badge, Button, Input, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
@@ -28,6 +29,7 @@ export function SettingsTabsView({
   const [secMsg, setSecMsg] = useState("");
   const [secErr, setSecErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sessionsRefresh, setSessionsRefresh] = useState(0);
 
   async function handleSetupTotp() {
     setSecErr("");
@@ -84,6 +86,7 @@ export function SettingsTabsView({
       setCurrentPassword("");
       setNewPassword("");
       setSecMsg(`${ta("adminPasswordChanged")} (${ta("revokedSessionsLabel")}: ${res.revoked_sessions ?? 0})`);
+      setSessionsRefresh((count) => count + 1);
     } catch (err) {
       setSecErr(err instanceof ApiError ? err.message : ta("adminPasswordChangeFailed"));
     } finally {
@@ -201,6 +204,8 @@ export function SettingsTabsView({
                 </form>
               </Panel>
             </div>
+
+            <SessionDevices basePath="/api/v1/admin/auth/sessions" refreshKey={sessionsRefresh} />
           </div>
         </TabsContent>
       </Tabs>

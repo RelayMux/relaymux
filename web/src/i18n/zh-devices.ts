@@ -1,0 +1,26 @@
+import type { DevicesKey } from "./en-devices";
+
+export const devicesZh: Record<DevicesKey, string> = {
+  "devices.title": "活跃会话",
+  "devices.description": "当前登录此账号的设备。撤销会话会立即使该设备退出登录。",
+  "devices.loading": "正在加载活跃会话...",
+  "devices.loadFailed": "加载活跃会话失败。",
+  "devices.empty": "暂无活跃会话。",
+  "devices.listAria": "活跃会话列表",
+  "devices.current": "当前会话",
+  "devices.unknownDevice": "未知设备",
+  "devices.unknownIp": "未知 IP",
+  "devices.ipLabel": "IP",
+  "devices.signedInLabel": "登录时间",
+  "devices.expiresLabel": "过期时间",
+  "devices.refresh": "刷新",
+  "devices.refreshAria": "刷新活跃会话",
+  "devices.revoke": "撤销",
+  "devices.revokeAria": "撤销会话 {device}",
+  "devices.revokeOthers": "退出其他会话",
+  "devices.revokeOthersAria": "退出所有其他会话",
+  "devices.revokedMsg": "会话已撤销。",
+  "devices.revokeFailed": "撤销会话失败。",
+  "devices.revokedOthersMsg": "已退出 {count} 个其他会话。",
+  "devices.revokeOthersFailed": "退出其他会话失败。",
+};

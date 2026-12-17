@@ -2,15 +2,16 @@ import { Check, Contrast, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Panel } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { apiRequest } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { buildSurfacePath, resolveSubSection } from "@/lib/router";
 import { useTheme } from "@/lib/theme";
-import { toCatalogRow, type CatalogRow, type PublicModel, type PublicPlan } from "./catalog";
 import { DocsCatalogSection } from "./DocsCatalogSection";
+import { DocsFaqAccordion } from "./DocsFaqAccordion";
 import { DocsPlansSection } from "./DocsPlansSection";
 import { DocsQuickstartSection } from "./DocsQuickstartSection";
+import { useCopyFeedback } from "./m6-copy";
+import { useDocsData } from "./m6-data";
 
 const DOCS_SECTIONS = ["catalog", "quickstart", "plans"] as const;
 
@@ -26,60 +27,27 @@ export default function DocsApp({
   const { toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
   const section = resolveSubSection(pathname, "docs", DOCS_SECTIONS, "catalog");
-  const [loading, setLoading] = useState(true);
-  const [currency, setCurrency] = useState("");
-  const [models, setModels] = useState<CatalogRow[]>([]);
-  const [plans, setPlans] = useState<PublicPlan[]>([]);
+  const { loading, currency, models, plans, faqItems, gatewayEndpoints, metrics } = useDocsData();
+  const { copiedKey, copyText } = useCopyFeedback();
   const [selectedId, setSelectedId] = useState("");
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    async function load() {
-      setLoading(true);
-      try {
-        const [mRes, pRes] = await Promise.all([
-          apiRequest<{ base_currency?: string; data: PublicModel[] }>("/api/v1/public/models"),
-          apiRequest<{ currency?: string; data: PublicPlan[] }>("/api/v1/public/plans"),
-        ]);
-        if (!active) return;
-        const cur = mRes.base_currency || pRes.currency || "";
-        setCurrency(cur);
-        const rows = (mRes.data ?? []).map((model) => toCatalogRow(model));
-        setModels(rows);
-        setPlans(pRes.data ?? []);
-        if (rows.length > 0) {
-          setSelectedId((prev) => (prev && rows.some((r) => r.id === prev) ? prev : rows[0].id));
-        }
-      } catch {
-        if (active) {
-          setModels([]);
-          setPlans([]);
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
+    if (models.length === 0) return;
+    if (!selectedId || !models.some((model) => model.id === selectedId)) {
+      setSelectedId(models[0].id);
     }
-    void load();
-    return () => {
-      active = false;
-    };
-  }, []);
+  }, [models, selectedId]);
 
   const activeModel = models.find((m) => m.id === selectedId) ?? models[0] ?? null;
+  const defaultModelId =
+    models.find((model) => model.modality === "LLM")?.id ?? "YOUR_MODEL_ID";
 
   function go(nextSection: string) {
     onNavigate(buildSurfacePath("docs", nextSection, "catalog"));
   }
 
-  async function copyText(key: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      // Clipboard API may be restricted in headless contexts.
-    }
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(null), 1500);
+  function openConsole() {
+    onNavigate("/portal");
   }
 
   const navItems = [
@@ -138,7 +106,7 @@ export default function DocsApp({
               size="sm"
               variant="secondary"
               className="hidden sm:inline-flex"
-              onClick={() => copyText("llms", `${window.location.origin}/llms.txt`)}
+              onClick={() => void copyText("llms", `${window.location.origin}/llms.txt`)}
             >
               {copiedKey === "llms" ? (
                 <Check className="h-3.5 w-3.5 text-healthy" />
@@ -171,7 +139,7 @@ export default function DocsApp({
             >
               <Contrast className="h-4 w-4" />
             </Button>
-            <Button size="default" variant="primary" onClick={() => onNavigate("/portal")}>
+            <Button size="default" variant="primary" onClick={openConsole}>
               {t("common.openConsole")}
             </Button>
           </div>
@@ -196,7 +164,7 @@ export default function DocsApp({
               </code>
               <button
                 type="button"
-                onClick={() => copyText("baseUrl", brand.apiBaseUrl)}
+                onClick={() => void copyText("baseUrl", brand.apiBaseUrl)}
                 aria-label={t("docs.copyBaseUrl")}
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-secondary transition-colors hover:bg-panel hover:text-primary cursor-pointer"
               >
@@ -211,12 +179,18 @@ export default function DocsApp({
         </Panel>
 
         {section === "quickstart" ? (
-          <DocsQuickstartSection brand={brand} activeModel={activeModel} />
+          <DocsQuickstartSection
+            brand={brand}
+            activeModel={activeModel}
+            defaultModelId={defaultModelId}
+            gatewayEndpoints={gatewayEndpoints}
+            onOpenConsole={openConsole}
+          />
         ) : section === "plans" ? (
           <DocsPlansSection
             plans={plans}
             currency={currency}
-            onOpenConsole={() => onNavigate("/portal")}
+            onOpenConsole={openConsole}
           />
         ) : (
           <DocsCatalogSection
@@ -225,9 +199,12 @@ export default function DocsApp({
             currency={currency}
             selectedId={selectedId}
             emptyDescription={brand.description}
+            metrics={metrics}
             onSelectModel={setSelectedId}
           />
         )}
+
+        <DocsFaqAccordion items={faqItems} />
       </main>
 
       <footer className="mt-8 border-t border-hairline bg-panel">
@@ -238,7 +215,7 @@ export default function DocsApp({
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() => onNavigate("/portal")}
+              onClick={openConsole}
               className="text-secondary hover:text-primary cursor-pointer"
             >
               {t("common.portal")}

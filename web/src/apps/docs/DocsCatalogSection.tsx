@@ -1,6 +1,8 @@
+import { Check, ChevronRight, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   Badge,
+  Button,
   DataTable,
   EmptyState,
   FilterBar,
@@ -10,17 +12,16 @@ import {
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount } from "@/lib/api";
-import { parseRetailSpec } from "@/lib/retail-spec";
 import type { CatalogRow } from "./catalog";
+import { DocsMetricBadges } from "./DocsMetricBadges";
+import { DocsModelCard } from "./DocsModelCard";
+import { DocsModelDrawer } from "./DocsModelDrawer";
+import { DocsModelPrice } from "./DocsModelPrice";
+import { useCopyFeedback } from "./m6-copy";
+import { priceSortValue } from "./m6-pricing";
+import type { CatalogView, PriceUnit, PublicModelMetric } from "./m6-types";
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
-
-function priceSortValue(row: CatalogRow): number {
-  if (row.billingMode === "per_call") return row.fixedMicro;
-  if (row.billingMode === "items") return row.fixedMicro || row.inputMicroPer1m;
-  return row.inputMicroPer1m;
-}
 
 export function DocsCatalogSection({
   models,
@@ -28,6 +29,7 @@ export function DocsCatalogSection({
   currency,
   selectedId,
   emptyDescription,
+  metrics,
   onSelectModel,
 }: {
   models: CatalogRow[];
@@ -35,16 +37,17 @@ export function DocsCatalogSection({
   currency: string;
   selectedId: string;
   emptyDescription: string;
+  metrics: Record<string, PublicModelMetric>;
   onSelectModel: (id: string) => void;
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
-  const basisLabels = {
-    perCall: tx("surface.retailPerCall"),
-    perUnit: tx("surface.retailPerUnit"),
-  };
+  const { copiedKey, copyText } = useCopyFeedback();
   const [modality, setModality] = useState("all");
   const [query, setQuery] = useState("");
+  const [view, setView] = useState<CatalogView>("table");
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -71,14 +74,54 @@ export function DocsCatalogSection({
       header: t("common.modelId"),
       sortable: true,
       sortValue: (row) => row.id,
-      cell: (row) => (
-        <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-primary tabular-mono">{row.id}</span>
-          {row.displayName && row.displayName !== row.id ? (
-            <span className="text-[12px] text-secondary">{row.displayName}</span>
-          ) : null}
-        </div>
-      ),
+      cell: (row) => {
+        const copied = copiedKey === `model-${row.id}`;
+        return (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="break-all font-medium text-primary tabular-mono">{row.id}</span>
+              {row.displayName && row.displayName !== row.id ? (
+                <span className="text-[12px] text-secondary">{row.displayName}</span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-[12px]"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void copyText(`model-${row.id}`, row.id);
+                }}
+                aria-label={`${copied ? t("common.copied") : t("docs.copyModelId")} ${row.id}`}
+                data-testid={`docs-copy-model-${row.id}`}
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-healthy" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copied ? t("common.copied") : t("docs.copyModelId")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-[12px]"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setDetailId(row.id);
+                }}
+                aria-label={`${t("docs.modelDetails")} ${row.id}`}
+                data-testid={`docs-model-detail-${row.id}`}
+              >
+                <span>{t("docs.modelDetails")}</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <DocsMetricBadges metric={metrics[row.id]} testId={`docs-metrics-${row.id}`} />
+          </div>
+        );
+      },
     },
     {
       key: "modality",
@@ -92,7 +135,11 @@ export function DocsCatalogSection({
       header: t("docs.endpoint"),
       sortable: true,
       sortValue: (row) => row.endpoint,
-      cell: (row) => <span className="whitespace-nowrap text-[12px] text-secondary tabular-mono">{row.endpoint}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap text-[12px] text-secondary tabular-mono">
+          {row.endpoint}
+        </span>
+      ),
     },
     {
       key: "price",
@@ -100,46 +147,9 @@ export function DocsCatalogSection({
       sortable: true,
       sortValue: priceSortValue,
       align: "right",
-      cell: (row) => {
-        const details = parseRetailSpec(row.retailSpecJson, currency, basisLabels);
-        const title = details.length > 0 ? details.join(" · ") : undefined;
-        if (details.length > 1) {
-          return (
-            <div className="flex flex-col items-end gap-0.5" title={title}>
-              {details.map((line, idx) => (
-                <span key={`${row.id}-${idx}`} className="whitespace-nowrap text-[12px] tabular-mono text-primary">
-                  {line}
-                </span>
-              ))}
-            </div>
-          );
-        }
-        if (row.billingMode === "per_call") {
-          return (
-            <span className="whitespace-nowrap" title={title}>
-              <span className="tabular-mono">{formatMicroAmount(row.fixedMicro, currency)}</span>{" "}
-              <span className="text-secondary">{t("portal.perCall")}</span>
-            </span>
-          );
-        }
-        if (row.billingMode === "items") {
-          return details.length > 0 ? (
-            <span className="whitespace-nowrap text-[12px] tabular-mono text-primary" title={title}>
-              {details[0]}
-            </span>
-          ) : (
-            <span className="text-secondary">{t("portal.tieredItemized")}</span>
-          );
-        }
-        return (
-          <span className="whitespace-nowrap" title={title}>
-            <span className="tabular-mono">{formatMicroAmount(row.inputMicroPer1m, currency)}</span>
-            <span className="text-tertiary"> / </span>
-            <span className="tabular-mono">{formatMicroAmount(row.outputMicroPer1m, currency)}</span>{" "}
-            <span className="text-secondary">{t("portal.per1m")}</span>
-          </span>
-        );
-      },
+      cell: (row) => (
+        <DocsModelPrice model={row} currency={currency} unit={priceUnit} align="right" />
+      ),
     },
     {
       key: "capabilities",
@@ -172,6 +182,8 @@ export function DocsCatalogSection({
     return <EmptyState title={t("docs.emptyCatalog")} description={emptyDescription} />;
   }
 
+  const detailModel = detailId ? models.find((model) => model.id === detailId) ?? null : null;
+
   return (
     <div id="catalog-table" className="min-w-0 space-y-6">
       <Panel className="p-5">
@@ -190,18 +202,100 @@ export function DocsCatalogSection({
             { value: "Embedding", label: "Embedding" },
           ]}
         />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={t("docs.viewMode")}
+          >
+            <Button
+              size="sm"
+              variant={view === "table" ? "primary" : "secondary"}
+              aria-pressed={view === "table"}
+              onClick={() => setView("table")}
+              data-testid="docs-view-table"
+            >
+              {t("docs.viewTable")}
+            </Button>
+            <Button
+              size="sm"
+              variant={view === "cards" ? "primary" : "secondary"}
+              aria-pressed={view === "cards"}
+              onClick={() => setView("cards")}
+              data-testid="docs-view-cards"
+            >
+              {t("docs.viewCards")}
+            </Button>
+          </div>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={t("docs.priceUnit")}
+          >
+            <Button
+              size="sm"
+              variant={priceUnit === "1m" ? "primary" : "secondary"}
+              aria-pressed={priceUnit === "1m"}
+              onClick={() => setPriceUnit("1m")}
+              data-testid="docs-unit-1m"
+            >
+              /1M
+            </Button>
+            <Button
+              size="sm"
+              variant={priceUnit === "1k" ? "primary" : "secondary"}
+              aria-pressed={priceUnit === "1k"}
+              onClick={() => setPriceUnit("1k")}
+              data-testid="docs-unit-1k"
+            >
+              /1K
+            </Button>
+          </div>
+        </div>
       </Panel>
-      <DataTable
-        columns={columns}
-        rows={filtered}
-        rowKey={(row) => row.id}
-        selectedKey={selectedId}
-        onRowSelect={(row) => onSelectModel(row.id)}
-        emptyMessage={t("docs.noMatchingModels")}
-        enableColumnToggle
-        pageSizeOptions={PAGE_SIZE_OPTIONS}
-        onResetFilters={resetFilters}
-        hasActiveFilters={query.trim() !== "" || modality !== "all"}
+
+      {view === "table" ? (
+        <DataTable
+          columns={columns}
+          rows={filtered}
+          rowKey={(row) => row.id}
+          selectedKey={selectedId}
+          onRowSelect={(row) => onSelectModel(row.id)}
+          emptyMessage={t("docs.noMatchingModels")}
+          enableColumnToggle
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          onResetFilters={resetFilters}
+          hasActiveFilters={query.trim() !== "" || modality !== "all"}
+        />
+      ) : filtered.length === 0 ? (
+        <EmptyState title={t("docs.noMatchingModels")} description={emptyDescription} />
+      ) : (
+        <div
+          data-testid="docs-model-cards"
+          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        >
+          {filtered.map((row) => (
+            <DocsModelCard
+              key={row.id}
+              model={row}
+              metric={metrics[row.id]}
+              currency={currency}
+              priceUnit={priceUnit}
+              selected={row.id === selectedId}
+              copied={copiedKey === `model-${row.id}`}
+              onCopyId={() => void copyText(`model-${row.id}`, row.id)}
+              onSelect={() => onSelectModel(row.id)}
+              onOpenDetails={() => setDetailId(row.id)}
+            />
+          ))}
+        </div>
+      )}
+
+      <DocsModelDrawer
+        model={detailModel}
+        metric={detailModel ? metrics[detailModel.id] : undefined}
+        currency={currency}
+        onClose={() => setDetailId(null)}
       />
     </div>
   );

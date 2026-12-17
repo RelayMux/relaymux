@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Panel } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { ConsoleResourcesPanel } from "./ConsoleResourcesPanel";
 import { useAdminText } from "./i18n";
 import type { AdminSettingsPayload } from "./types";
 
@@ -57,50 +58,53 @@ export function ConsoleModulesPanel() {
   }
 
   return (
-    <Panel className="h-fit p-5 md:p-6">
-      <h2 className="text-[16px] font-semibold text-primary">{ta("consoleModulesTitle")}</h2>
-      <p className="mt-1 text-[14px] leading-5 text-secondary">
-        {ta("consoleModulesDesc")}
-      </p>
-      {msg ? (
-        <div className="mt-3 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[14px] text-healthy">
-          {msg}
-        </div>
-      ) : null}
-      {errMsg ? (
-        <div role="alert" className="mt-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger">
-          {errMsg}
-        </div>
-      ) : null}
-      <div className="mt-4 space-y-3">
-        <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
-          <input
-            type="checkbox"
-            checked={registrationEnabled}
-            onChange={(e) => setRegistrationEnabled(e.target.checked)}
-          />
-          <span>{ta("registrationEnabledLabel")}</span>
-        </label>
-        <div className="border-t border-hairline pt-3 text-[14px] font-semibold text-secondary">
-          {ta("portalModulesLabel")}
-        </div>
-        {PORTAL_MODULES.map((mod) => (
-          <label key={mod.key} className="flex items-center gap-2 text-[14px] text-secondary">
+    <div className="space-y-4">
+      <Panel className="h-fit p-5 md:p-6">
+        <h2 className="text-[16px] font-semibold text-primary">{ta("consoleModulesTitle")}</h2>
+        <p className="mt-1 text-[14px] leading-5 text-secondary">
+          {ta("consoleModulesDesc")}
+        </p>
+        {msg ? (
+          <div className="mt-3 rounded-control border border-healthy-border bg-healthy-subtle px-3 py-1.5 text-[14px] text-healthy">
+            {msg}
+          </div>
+        ) : null}
+        {errMsg ? (
+          <div role="alert" className="mt-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[14px] text-danger">
+            {errMsg}
+          </div>
+        ) : null}
+        <div className="mt-4 space-y-3">
+          <label className="flex items-center gap-2 text-[14px] font-medium text-primary">
             <input
               type="checkbox"
-              checked={Boolean(modules[mod.key])}
-              onChange={(e) => setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))}
+              checked={registrationEnabled}
+              onChange={(e) => setRegistrationEnabled(e.target.checked)}
             />
-            <span>{ta(mod.labelKey)}</span>
-            <span className="ml-auto text-[12px] text-tertiary tabular-mono">{mod.key}</span>
+            <span>{ta("registrationEnabledLabel")}</span>
           </label>
-        ))}
-        <div className="flex justify-end border-t border-hairline pt-3">
-          <Button type="button" variant="primary" onClick={() => void handleSaveConfig()}>
-            {ta("saveConsoleConfigBtn")}
-          </Button>
+          <div className="border-t border-hairline pt-3 text-[14px] font-semibold text-secondary">
+            {ta("portalModulesLabel")}
+          </div>
+          {PORTAL_MODULES.map((mod) => (
+            <label key={mod.key} className="flex items-center gap-2 text-[14px] text-secondary">
+              <input
+                type="checkbox"
+                checked={Boolean(modules[mod.key])}
+                onChange={(e) => setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))}
+              />
+              <span>{ta(mod.labelKey)}</span>
+              <span className="ml-auto text-[12px] text-tertiary tabular-mono">{mod.key}</span>
+            </label>
+          ))}
+          <div className="flex justify-end border-t border-hairline pt-3">
+            <Button type="button" variant="primary" onClick={() => void handleSaveConfig()}>
+              {ta("saveConsoleConfigBtn")}
+            </Button>
+          </div>
         </div>
-      </div>
-    </Panel>
+      </Panel>
+      <ConsoleResourcesPanel />
+    </div>
   );
 }

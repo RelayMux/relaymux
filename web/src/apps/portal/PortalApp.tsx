@@ -20,18 +20,19 @@ import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath, resolveSubSection } from "@/lib/router";
 import { PortalAccountSection } from "./PortalAccountSection";
 import { PortalBillingSection } from "./PortalBillingSection";
+import { PortalFaq, PortalGatewayEndpoints } from "./PortalFaq";
 import { PortalKeysSection } from "./PortalKeysSection";
 import { PortalModelsSection } from "./PortalModelsSection";
+import { PortalOnboarding } from "./PortalOnboarding";
 import { PortalOverviewSection } from "./PortalOverviewSection";
 import { PortalPlaygroundSection } from "./PortalPlaygroundSection";
 import { PortalRegisterView } from "./PortalRegisterView";
 import { PortalTasksSection } from "./PortalTasksSection";
+import { PortalTopbarBell } from "./PortalTopbarBell";
 import { PortalUsageSection } from "./PortalUsageSection";
-import {
-  DEFAULT_CONSOLE_CONFIG,
-  loadPortalWorkspace,
-} from "./portal-workspace";
-import type { ConsoleConfig, PortalApiKey, PortalOrder, PortalOverview, PortalPlan, PortalPublicModel } from "./types";
+import { usePortalConsoleConfig } from "./portal-m6-types";
+import { loadPortalWorkspace } from "./portal-workspace";
+import type { PortalApiKey, PortalOrder, PortalOverview, PortalPlan, PortalPublicModel } from "./types";
 
 const PORTAL_ROUTES = ["overview", "models", "pricing", "keys", "usage", "tasks", "playground", "billing", "account"] as const;
 type PortalSection = "overview" | "models" | "keys" | "usage" | "tasks" | "playground" | "billing" | "account";
@@ -52,28 +53,15 @@ export default function PortalApp({
   const cleanPath = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
   const registerRoute = cleanPath === "/portal/register";
 
+  const config = usePortalConsoleConfig();
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [config, setConfig] = useState<ConsoleConfig>(DEFAULT_CONSOLE_CONFIG);
   const [overview, setOverview] = useState<PortalOverview | null>(null);
   const [keys, setKeys] = useState<PortalApiKey[]>([]);
   const [orders, setOrders] = useState<PortalOrder[]>([]);
   const [plans, setPlans] = useState<PortalPlan[]>([]);
   const [models, setModels] = useState<PortalPublicModel[]>([]);
   const [optInBusy, setOptInBusy] = useState(false);
-  useEffect(() => {
-    let active = true;
-    apiRequest<Partial<ConsoleConfig>>("/api/v1/public/console-config")
-      .then((res) => {
-        if (!active || !res) return;
-        setConfig({
-          registration_enabled: Boolean(res.registration_enabled),
-          portal_modules: { ...DEFAULT_CONSOLE_CONFIG.portal_modules, ...(res.portal_modules ?? {}) },
-        });
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -224,6 +212,7 @@ export default function PortalApp({
       searchPlaceholder={t("common.searchPlaceholder")}
       onNavigateSurface={onNavigate}
       commandItems={commandItems}
+      notificationSlot={<PortalTopbarBell />}
       topRightSlot={
         mods.billing ? (
           <Button variant="primary" size="default" onClick={() => navigateSection("billing")}>
@@ -262,17 +251,32 @@ export default function PortalApp({
         {!moduleEnabled ? (
           <EmptyState title={t("portal.moduleDisabledTitle")} description={t("portal.moduleDisabledDesc")} />
         ) : section === "overview" ? (
-          <PortalOverviewSection
-            brand={brand}
-            overview={overview}
-            currency={currency}
-            activeSub={activeSub}
-            activeKeys={activeKeys}
-            models={models}
-            optInBusy={optInBusy}
-            onToggleWalletOptIn={() => void toggleWalletOptIn()}
-            onNavigateSection={(target) => navigateSection(target)}
-          />
+          <>
+            <PortalOverviewSection
+              brand={brand}
+              overview={overview}
+              currency={currency}
+              activeSub={activeSub}
+              activeKeys={activeKeys}
+              models={models}
+              optInBusy={optInBusy}
+              onToggleWalletOptIn={() => void toggleWalletOptIn()}
+              onNavigateSection={(target) => navigateSection(target)}
+            />
+            <PortalOnboarding
+              activeKeys={activeKeys}
+              models={models}
+              overview={overview}
+              modules={mods}
+              onNavigateSection={navigateSection}
+              onNavigateDocs={() => onNavigate("/docs/quickstart")}
+            />
+            <PortalFaq items={config.faq_items} />
+            <PortalGatewayEndpoints
+              endpoints={config.gateway_endpoints}
+              fallbackUrl={brand.apiBaseUrl}
+            />
+          </>
         ) : section === "models" ? (
           <PortalModelsSection />
         ) : section === "keys" ? (

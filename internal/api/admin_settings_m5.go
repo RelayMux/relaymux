@@ -97,10 +97,24 @@ func (s *Server) handleAdminSettingsGet(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAdminSettingsUpdate(w http.ResponseWriter, r *http.Request) {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	const maxBodyBytes = 1 << 20 // fits max FAQ/endpoint configs including CJK UTF-8
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	var body adminSettingsUpdateRequest
-	if err := dec.Decode(&body); err != nil || dec.Decode(new(any)) != io.EOF {
+	err := dec.Decode(&body)
+	if err == nil {
+		if trailing := dec.Decode(new(any)); trailing == nil {
+			err = errors.New("unexpected trailing JSON")
+		} else if !errors.Is(trailing, io.EOF) {
+			err = trailing
+		}
+	}
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeProtocolError(w, "", http.StatusRequestEntityTooLarge, "invalid_request", "settings payload exceeds size limit", "")
+			return
+		}
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid settings payload", "")
 		return
 	}

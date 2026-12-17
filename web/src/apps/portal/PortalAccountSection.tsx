@@ -1,5 +1,6 @@
 import { KeyRound, ShieldCheck, UserRound } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { SessionDevices } from "@/components/shell/session-devices";
 import { Badge, Button, Input, Panel } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
@@ -37,6 +38,7 @@ export function PortalAccountSection({
   const [totpBusy, setTotpBusy] = useState(false);
   const [totpMsg, setTotpMsg] = useState("");
   const [totpErr, setTotpErr] = useState("");
+  const [sessionsRefresh, setSessionsRefresh] = useState(0);
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
     setPwMsg("");
@@ -62,6 +64,7 @@ export function PortalAccountSection({
       setNewPassword("");
       setConfirmPassword("");
       setPwMsg(`${t("portal.accountPasswordUpdated")} ${res.revoked_sessions ?? 0}`);
+      setSessionsRefresh((count) => count + 1);
     } catch (err) {
       setPwErr(err instanceof ApiError ? err.message : t("portal.accountPasswordFailed"));
     } finally {
@@ -263,6 +266,8 @@ export function PortalAccountSection({
           </div>
         </Panel>
       </div>
+
+      <SessionDevices basePath="/api/v1/portal/sessions" refreshKey={sessionsRefresh} />
     </div>
   );
 }
