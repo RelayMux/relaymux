@@ -13,3 +13,9 @@
 
 - `GET /api/v1/admin/analytics/models` accepts opt-in `bucket=hour|day`, `from`, `until`; includes `trend` when requested and keeps legacy response fields. `GET /api/v1/portal/usage/trend` returns the same aggregate trend DTO with owner, model, key and status filters. Usage logs accept additive `until` with `from`; legacy `to` still works. Trend response includes normalized window and per-bucket `start`, `end`, counts, tokens, charge (int64 micro), cache, eligible sample counts and nullable metrics.
 - Falsify hour-boundary, same-window drilldown, no-data versus zero, async outlier, cross-account scope and clipboard rejection regressions. Run Go (SQLite and PostgreSQL), cross-platform vet/DAG/LOC, frontend static gates and desktop/mobile Chrome. Reuse the existing Docker test instance and verify on the real Mock records before handing back.
+
+## Acceptance record
+
+- Implementation `12d4cdb`. Full Go suite passed with SQLite and temporary PostgreSQL, Linux/Windows vet and DAG checks passed, and changed Go files are gofmt-clean. Frontend typecheck, lint and ESLint self-tests, LOC, 1,688-key EN/ZH parity, build and white-label checks passed. All 48 touched production files remained within 450 lines.
+- Chrome embedded-binary suite: 20/20 on desktop and mobile. Covers real clipboard, denied clipboard, UTC hour/day selection, missing vs zero samples, owner-scoped filters and exact log drilldowns.
+- Docker image `relaymux:m6-usage-12d4cdb` first passed against a copy of the existing Mock volume. The local `8080` Compose instance was backed up and upgraded in place. The Dec 11–17 UTC range returned 168 hourly buckets and 114 requests, 45,064 cached read tokens and zero writes. Synchronous duration P95 was 4,730 ms, TTFT P95 was 483 ms, and weighted output speed was 886.32 tok/s. The sampled bucket's two requests matched the request ledger, and 5 async errors were isolated. The running UI was verified in desktop light and mobile dark Chrome.
