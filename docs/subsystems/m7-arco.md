@@ -1,0 +1,17 @@
+# M7 · Arco Design Pro frontend rebuild
+
+**Direction approved 2026-12-17:** replace the old visual system across Admin, Portal and Docs with Arco Design Pro 2.0. Retire the previous component implementation and visual behavior. Review a running development preview with the existing local Docker data before any production packaging. Branch `work/m7-arco`, based on M6 `161c41d`.
+
+## Visual and architectural contract
+
+- Use the community [Figma design resource](https://www.figma.com/design/polpdxPGyLsqxgs40KR54y/Arco-Design-Pro-2.0-%E8%AE%BE%E8%AE%A1%E8%B5%84%E6%BA%90--Community-?node-id=236-30024), the MIT [Arco Design Pro](https://github.com/arco-design/arco-design-pro) templates as visual references, and the official [React skill](https://github.com/arco-design/arco-design-skill/tree/main/skills/arco-design) for component APIs. Write RelayMux-specific views on its Vite/React/TypeScript stack.
+- `@arco-design/web-react` is the UI implementation. Centralize imports in `web/src/components/ui` and keep the app boundary mechanically checked. Use Arco's Layout, Menu, Breadcrumb, PageHeader, Card, Button, Input, Select, Checkbox, Tabs, Table, Pagination, Drawer, Modal, Collapse, Message, Skeleton, Empty and Tag where they match the behavior. Remove Radix runtime imports and dependencies; no parallel old/new theme switch. Tailwind remains a layout utility; the existing SVG charts keep their data interaction and use Arco-aligned semantic tokens.
+- Admin: Pro-style navigation, page heading, dense but legible tables, coordinated filter rows, and dashboard/telemetry with grouped KPI and chart regions. Portal: same patterns with customer-only terminology, coherent model/usage/key workflows. Docs: public navigation, an editorial header, a catalog with aligned filters and clearly grouped quickstart content. Reorganize the current features rather than adding dummy pages or duplicating business logic.
+- Map Arco design tokens to RelayMux semantics and the per-host accent; preserve runtime branding, attribution, dark theme and EN/ZH. Use localized Arco controls (including overlays); no raw colors in business pages. Keep the shared change visually coherent down to 390 px.
+- Preserve existing API, route, identity, billing, model registry, white-label and Mock data contracts. There is no data migration or Docker volume replacement. Frontend implementation and old component DOM/CSS are not compatibility surfaces.
+
+## Implementation and acceptance
+
+1. **Foundation:** Arco provider/theme, component migration, dev proxy and import ratchet. Preview in a dev server on loopback backed by the already running Docker Desktop M6 API. Expose API, inference, discovery and signed-media paths to the preview via that proxy. The application remains one codebase and all three surfaces keep separate entry chunks.
+2. **Views:** rebuild shared navigation/login and all three surfaces, starting with Admin telemetry/logs, Portal use/key creation and the public catalog. Reuse behavior and use Arco page layouts and controls rather than duplicating M6 styling.
+3. **Local review:** static type/lint/LOC/i18n and development-browser checks only, including light/dark, navigation, hour drilldown, table interactions and the one-time key flow. Supply a live preview URL with the same Mock data. Hold `pnpm build`, production Playwright, packaging, release tags and replacement of the running image for explicit user approval after the local visual review.

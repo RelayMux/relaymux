@@ -35,6 +35,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 - **M4 ([docs/subsystems/m4-distribution.md](m4-distribution.md))**: Approved & implemented (`a0a55fd`).
 - **M5 ([docs/subsystems/m5-console.md](m5-console.md))**: Approved & implemented on `work/m5-console` (`163edd3`).
 - **M6 ([docs/subsystems/m6-polish.md](m6-polish.md))**: Approved & implemented on `work/m6-polish` (`4e50f0c`); awaiting merge review.
+- **M7 ([docs/subsystems/m7-arco.md](m7-arco.md))**: Arco Design Pro frontend rebuild in progress on `work/m7-arco`; packaging held for local visual review.
 
 ## Invariant Checklist for Adding a New Subsystem
 

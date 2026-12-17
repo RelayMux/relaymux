@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -18,6 +18,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M4 · Linux & Docker Production Distribution** | `Mod 8` Linux `amd64`/`arm64` static binaries, multi-stage Docker image & Compose profiles (`SQLite` / `PostgreSQL + paymux`), production boot hardening (`RELAYMUX_ENV`/`RELAYMUX_SECRET_KEY`, `version`/`healthcheck` subcommands, configurable `SIGTERM` drain), `docker.yml`/`release.yml`/`plugins-verify.yml` CI (zero LLM in Actions), `.agents` + `LESSONS.md` Agent harness, `docs/DEPLOYMENT.md` | M3 | [subsystems/m4-distribution.md](subsystems/m4-distribution.md) | `a0a55fd` |
 | `[x]` | **M5 · Commercial Console UX, Full-Lifecycle Admin Ops & Self-Service Portal** | `Mod 0` `0006_m5_console.sql` + atomic settings/audit/session store + IP limiter + egress-safe proxy probe, `Mod 1` self-registration/password/TOTP, `Mod 7` 3-surface sub-routing + 5-group Admin cockpit + self-service Portal + white-label DTO firewall + full EN/ZH i18n & E2E closure | M4 | [subsystems/m5-console.md](subsystems/m5-console.md) | `163edd3` |
 | `[x]` | **M6 · Visual Ergonomics, Interactive Charts & Motion, Analytics & Developer Onboarding** | `Mod 0` zero-migration telemetry/redeem/ops store + `console_config` extension, `Mod 1` `SessionView`/session security + terminal `revoked` keys, `Mod 7` calibrated tokens/CJK typography + SVG charts/motion + Drawer/Modal CRUD + collapsible shell + 100% EN/ZH i18n + Marketplace/onboarding/multi-turn Playground + firewall/E2E closure | M5 | [subsystems/m6-polish.md](subsystems/m6-polish.md) | `4e50f0c` (`work/m6-polish`, awaiting merge review) |
+| `[ ]` | **M7 · Arco Design Pro frontend rebuild** | `Mod 7` Arco React components and Pro layouts for Admin, Portal and Docs; review against the existing Docker Desktop Mock dataset | M6 | [subsystems/m7-arco.md](subsystems/m7-arco.md) | In progress (`work/m7-arco`) |
 
 ---
 
@@ -83,3 +84,8 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 - **Pass Gate**: Docs-only `M6-0` diff on `work/m6-polish` (`b9aeb43` base); zero new SQL migrations and zero new top-level `internal/*` packages; all M6 new/modified production files `<= 450 LOC` (`PortalApp`/`DocsApp <= 300 LOC`, repo ceiling `<= 600 LOC`); CJK typography and calibrated hierarchy verified; zero always-open inline CRUD forms; interactive charts + motion + `prefers-reduced-motion` verified; 100% EN/ZH parity with locale/sidebar persistence; telemetry/console-config/key-status/redeem-purge/batch-probe/session contracts covered by Go tests (including `revoked` `409`, atomic `'revoked'` purge audit, `SessionView` zero leak, max 4 concurrency + `10s` timeout); `whitelabel_firewall_test.go` walks every new M6 public/portal endpoint and forbids `token_hash`/`csrf_token`/`code_hash`/`storage_key`/`webhook_url`/`webhook_secret`/supplier/route/cost/raw-count keys and seeded values; multi-turn memory-only-key Playground verified; local Chrome 3-scenario E2E (Desktop Light/Dark `1440x900` + Mobile `390x844` both themes) with updated body bg RGB (`rgb(243, 245, 248)` / `rgb(17, 19, 24)`) and all Go/frontend/LOC/DAG/build/white-label/i18n gates green.
 - **Non-Goals**: No channel × user-group coupling, affiliate/referral/check-in reward systems, or channel-first routing; no third-party OAuth/Passkey/WebAuthn/SMTP email verification or embedded payment SDKs (`paymux` untouched); no heavy third-party chart/UI libraries (`echarts`, `recharts`, `chart.js`, `antd`, `mui`); no new SQL migrations, DDL changes, or new top-level `internal/*` packages; no server-side session-proxied Playground inference.
 - **Local acceptance follow-up**: [Hourly usage, request performance and key copy](subsystems/m6-usage-followup.md) implemented at `12d4cdb`.
+
+### `[ ]` M7 · Arco Design Pro frontend rebuild
+- **Scope**: Replace the component implementation and visual hierarchy across Admin, Portal and Docs with Arco Design Pro. Preserve application routes, business behavior, white-label boundaries and data.
+- **Local review gate**: Use a Vite development preview connected to the existing Docker Desktop API. Confirm the redesigned navigation, key flows, tables, filters and dialogs in both themes at desktop and mobile widths.
+- **Release gate**: Wait for local visual approval before production build or packaging. No backend schema changes.
