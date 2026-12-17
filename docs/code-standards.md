@@ -76,10 +76,10 @@ RelayMux maintains **100% original copyright ownership** to support dual licensi
   - `docs` and `portal` (plus shared `components/` and `lib/`) must **never** import from `web/src/apps/admin/`.
   - Post-build verification (`pnpm run check:whitelabel`) fails CI if any internal/supplier/cost term leaks into `docs`, `portal`, `shared`, or entry chunks.
 - **Token-Only Styling**:
-  - All colors in `web/src/apps/**` and `web/src/components/**` must come from Layer 2/3 semantic tokens in `web/src/styles/tokens.css`.
+  - Use the upstream Arco Design primitive, semantic, and component tokens. Shared layout utilities may reference those variables without redefining them. Business pages use component variants and layout classes without overriding Arco internals.
   - Hardcoded hex/rgb/hsl/oklch values, raw Tailwind color classes (`bg-blue-500`, `bg-black`, `bg-white`), CSS gradients, and heavy drop shadows are blocked by `web/eslint/relaymux-design-rules.mjs`.
 - **Component Whitelist**:
-  - Business pages (`web/src/apps/**`) must import UI primitives exclusively from `@/components/ui/*` and `@/components/shell/*`, never directly from `@radix-ui/*`.
+  - Business pages (`web/src/apps/**`) use shared UI primitives from `@/components/ui` and `@/components/shell`. Import Arco only inside `web/src/components/ui`; Radix is not part of the frontend stack.
 - **Tabular Monospace Alignment**:
   - Every model ID, key prefix, endpoint, currency amount, cost, margin percentage, and latency metric must render in `JetBrains Mono` with `tabular-nums`.
 - **i18n Parity**:
