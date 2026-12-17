@@ -19,6 +19,7 @@ import {
   formatLatencyMs,
   successTone,
   telemetryDrilldown,
+  telemetryLoadedWindow,
   telemetryQueryString,
   telemetryWindowInvalid,
   type AdminModelTelemetry,
@@ -38,6 +39,7 @@ export function ModelTelemetryView({
   const [dateTo, setDateTo] = useState("");
   const [currency, setCurrency] = useState("");
   const [data, setData] = useState<AdminModelTelemetry | null>(null);
+  const [loadedWindow, setLoadedWindow] = useState<TelemetryWindow | null>(null);
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState("");
 
@@ -64,6 +66,7 @@ export function ModelTelemetryView({
       );
       if (reqId !== requestSeq.current) return;
       setData(res);
+      setLoadedWindow(telemetryLoadedWindow(res, range));
     } catch (err) {
       if (reqId !== requestSeq.current) return;
       setErrMsg(err instanceof ApiError ? err.message : ta("telemetryLoadFailed"));
@@ -87,7 +90,7 @@ export function ModelTelemetryView({
     setDateTo("");
   }
 
-  const range: TelemetryWindow = { days, from: dateFrom, to: dateTo };
+  const drilldownBase = data && loadedWindow && !loading && !errMsg ? loadedWindow : null;
   const daily = data?.daily ?? [];
   const topModels = data?.top_models ?? [];
   const topUsers = data?.top_users ?? [];
@@ -317,7 +320,11 @@ export function ModelTelemetryView({
                 className="mt-4"
                 items={modelItems}
                 emptyMessage={ta("telemetryTopModelsEmpty")}
-                onSelect={(item) => onOpenLogs(telemetryDrilldown(range, { modelId: item.id }))}
+                onSelect={
+                  drilldownBase
+                    ? (item) => onOpenLogs(telemetryDrilldown(drilldownBase, { modelId: item.id }))
+                    : undefined
+                }
               />
             </Panel>
             <Panel className="p-5">
@@ -327,7 +334,11 @@ export function ModelTelemetryView({
                 className="mt-4"
                 items={userItems}
                 emptyMessage={ta("telemetryTopUsersEmpty")}
-                onSelect={(item) => onOpenLogs(telemetryDrilldown(range, { userId: item.id }))}
+                onSelect={
+                  drilldownBase
+                    ? (item) => onOpenLogs(telemetryDrilldown(drilldownBase, { userId: item.id }))
+                    : undefined
+                }
               />
             </Panel>
           </div>

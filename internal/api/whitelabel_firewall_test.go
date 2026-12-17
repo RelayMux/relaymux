@@ -19,7 +19,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|supplier)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -93,9 +93,11 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		taskWebhookURL    = "https://internal-hook-secret.example/cb"
 		taskWebhookSecret = "whsec_internal_999"
 		taskUpstreamID    = "up-task-secret-88"
-		taskResultJSON    = `{"status":"ok","url":"https://vendor-expired.example/raw.png","storage_key":"raw-leak","provider_name":"SECRET-UPSTREAM-VENDOR-99"}`
+		taskResultJSON    = `{"status":"ok","url":"https://vendor-expired.example/raw.png","storage_key":"raw-leak","provider_name":"SECRET-UPSTREAM-VENDOR-99","token_hash":"raw-token-hash-sentinel","csrf_token":"raw-csrf-sentinel","code_hash":"raw-code-hash-sentinel","supplier":"raw-supplier-sentinel","nested":{"token_hash":"nested-token-hash-sentinel","csrf_token":"nested-csrf-sentinel","code_hash":"nested-code-hash-sentinel","supplier":"nested-supplier-sentinel","keep":"nested-safe-keep","items":[{"code_hash":"list-code-hash-sentinel","supplier":"list-supplier-sentinel","value":"list-safe-keep"}]}}`
 		mediaStorageKey   = "secret-s3-prefix/internal-object-99.png"
 		mediaAssetID      = "med_wl_ready_99"
+		providerAPIKey    = "sk-vendor"
+		paymuxSecret      = "whsec_wl"
 	)
 
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -120,11 +122,11 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		"base_currency":    "CNY",
 		"margin_floor_bps": 0,
 		"sync_fx":          false,
-		"paymux":           map[string]any{"enabled": true, "endpoint": pm.URL, "secret": "whsec_wl"},
+		"paymux":           map[string]any{"enabled": true, "endpoint": pm.URL, "secret": paymuxSecret},
 	}, 200)
 
 	prov, _ := st.CreateProvider(ctx, domain.Provider{
-		Name: secretSupplierName, ProtocolType: domain.ProtocolOpenAIChat, BaseURL: up.URL, APIKey: "sk-vendor", Enabled: true,
+		Name: secretSupplierName, ProtocolType: domain.ProtocolOpenAIChat, BaseURL: up.URL, APIKey: providerAPIKey, Enabled: true,
 	})
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/models", domain.Model{
 		ID: "wl-model", DisplayName: "WL Model", BillingMode: domain.BillingPerCall, FixedMicro: 2_000_000, VisibleInStorefront: true, Enabled: true,
@@ -197,6 +199,24 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	_ = json.Unmarshal([]byte(call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/redeem-batches", map[string]any{
 		"kind": "wallet", "amount_micro": 1_000_000, "code_count": 1,
 	}, 201)), &batch)
+	codeHashRows, err := st.SQLDB().QueryContext(ctx, `SELECT code_hash FROM redeem_codes WHERE batch_id = ?`, batch.Batch.ID)
+	if err != nil {
+		t.Fatalf("query seeded redeem code hashes: %v", err)
+	}
+	var seededCodeHashes []string
+	for codeHashRows.Next() {
+		var hash string
+		if err := codeHashRows.Scan(&hash); err != nil {
+			_ = codeHashRows.Close()
+			t.Fatalf("scan seeded redeem code hash: %v", err)
+		}
+		seededCodeHashes = append(seededCodeHashes, hash)
+	}
+	if err := codeHashRows.Err(); err != nil {
+		_ = codeHashRows.Close()
+		t.Fatalf("iterate seeded redeem code hashes: %v", err)
+	}
+	_ = codeHashRows.Close()
 
 	// 2. Hit EVERY /api/v1/public/* and /api/v1/portal/* endpoint and enforce the White-Label JSON Firewall!
 	endpoints := []struct {
@@ -231,7 +251,14 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	leakValues := []string{
 		secretSupplierName, secretUpstreamModel, secretProviderRef,
 		mediaStorageKey, taskWebhookURL, taskWebhookSecret, taskUpstreamID, "vendor-expired.example",
+		providerAPIKey, paymuxSecret, portalSecret, portalKey.KeyHash,
+		userTok, userSess.TokenHash, userSess.CSRFToken,
+		"raw-token-hash-sentinel", "raw-csrf-sentinel", "raw-code-hash-sentinel", "raw-supplier-sentinel",
+		"nested-token-hash-sentinel", "nested-csrf-sentinel", "nested-code-hash-sentinel", "nested-supplier-sentinel",
+		"list-code-hash-sentinel", "list-supplier-sentinel",
 	}
+	leakValues = append(leakValues, seededCodeHashes...)
+	leakValues = append(leakValues, batch.Codes...)
 	taskDetailRaw := ""
 	for _, ep := range endpoints {
 		raw := call(ep.tok, ep.csrf, ep.method, ep.url, ep.body, ep.want)
@@ -241,6 +268,9 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		}
 		walkJSONKeys(t, ep.method+" "+ep.url, decoded, "$")
 		for _, leaked := range leakValues {
+			if leaked == "" {
+				continue
+			}
 			if strings.Contains(raw, leaked) {
 				t.Errorf("white-label value leak on %s %s: leaked %q", ep.method, ep.url, leaked)
 			}

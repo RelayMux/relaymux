@@ -62,12 +62,105 @@ export type LogsDrilldownInput = Omit<LogsDrilldown, "id">;
 export const TELEMETRY_DAY_PRESETS = [7, 30, 90] as const;
 export const DEFAULT_TELEMETRY_DAYS = 7;
 
+export interface TelemetryDateBounds {
+  from: string;
+  to: string;
+}
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function normalizeUtcDate(value: string): string | null {
+  const match = DATE_ONLY_RE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function shiftUtcDate(value: string, deltaDays: number): string | null {
+  if (!normalizeUtcDate(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + deltaDays));
+  return date.toISOString().slice(0, 10);
+}
+
+function utcDateString(now: Date): string {
+  return now.toISOString().slice(0, 10);
+}
+
+function normalizeDays(days: number): number {
+  return Number.isFinite(days) && days >= 1 ? Math.floor(days) : DEFAULT_TELEMETRY_DAYS;
+}
+
+/**
+ * Resolves the UTC calendar bounds that GET /admin/analytics/models actually
+ * aggregates for this window (see parseModelAnalyticsQuery/parseUsageDateRange):
+ * presets are UTC calendar days, to-only spans `days` UTC days ending on `to`,
+ * from-only runs from `from` through today (or through `from` when it is in
+ * the future), and explicit two-date windows are preserved verbatim.
+ */
+export function telemetryEffectiveBounds(
+  window: TelemetryWindow,
+  now: Date = new Date(),
+): TelemetryDateBounds | null {
+  const today = utcDateString(now);
+  const hasFrom = Boolean(window.from);
+  const hasTo = Boolean(window.to);
+  if (!hasFrom && !hasTo) {
+    const from = shiftUtcDate(today, -(normalizeDays(window.days) - 1));
+    return from ? { from, to: today } : null;
+  }
+  if (hasFrom && hasTo) {
+    return { from: window.from, to: window.to };
+  }
+  if (hasFrom) {
+    if (!normalizeUtcDate(window.from)) return null;
+    const to = window.from > today ? window.from : today;
+    return { from: window.from, to };
+  }
+  if (!normalizeUtcDate(window.to)) return null;
+  const from = shiftUtcDate(window.to, -(normalizeDays(window.days) - 1));
+  return from ? { from, to: window.to } : null;
+}
+
+/**
+ * Bounds for the loaded telemetry response. Prefer the server-returned daily
+ * skeleton so drilldown always matches the currently displayed data even if
+ * the UTC day rolls over mid-session.
+ */
+export function telemetryLoadedWindow(
+  data: Pick<AdminModelTelemetry, "daily"> | null | undefined,
+  window: TelemetryWindow,
+  now: Date = new Date(),
+): TelemetryWindow {
+  if (window.from && window.to) {
+    return { days: window.days, from: window.from, to: window.to };
+  }
+  const daily = data?.daily ?? [];
+  const first = daily.length > 0 ? daily[0]?.day ?? "" : "";
+  const last = daily.length > 0 ? daily[daily.length - 1]?.day ?? "" : "";
+  if (normalizeUtcDate(first) && normalizeUtcDate(last) && first <= last) {
+    return { days: window.days, from: first, to: last };
+  }
+  const bounds = telemetryEffectiveBounds(window, now);
+  return bounds ? { days: window.days, from: bounds.from, to: bounds.to } : { ...window };
+}
+
 export function telemetryQueryString(window: TelemetryWindow): string {
   const params = new URLSearchParams();
-  if (window.from || window.to) {
-    if (window.from) params.set("from", window.from);
-    if (window.to) params.set("to", window.to);
-  } else {
+  if (window.from) params.set("from", window.from);
+  if (window.to) params.set("to", window.to);
+  if (!window.from) {
+    // Presets and to-only windows both resolve their lower UTC day from `days`.
     params.set("days", String(window.days));
   }
   return params.toString();
@@ -76,9 +169,14 @@ export function telemetryQueryString(window: TelemetryWindow): string {
 export function telemetryDrilldown(
   window: TelemetryWindow,
   extra: Pick<LogsDrilldownInput, "modelId" | "userId">,
+  now: Date = new Date(),
 ): LogsDrilldownInput {
   const base: LogsDrilldownInput = { days: window.days };
-  if (window.from || window.to) {
+  const bounds = telemetryEffectiveBounds(window, now);
+  if (bounds) {
+    base.from = bounds.from;
+    base.to = bounds.to;
+  } else if (window.from || window.to) {
     if (window.from) base.from = window.from;
     if (window.to) base.to = window.to;
   }
