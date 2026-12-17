@@ -34,7 +34,7 @@ Living index of RelayMux's 9 modules + companion `paymux` repo, actual implement
 - **M3 ([docs/subsystems/m3-multimodal.md](m3-multimodal.md))**: Approved & implemented (`650bd0a`).
 - **M4 ([docs/subsystems/m4-distribution.md](m4-distribution.md))**: Approved & implemented (`a0a55fd`).
 - **M5 ([docs/subsystems/m5-console.md](m5-console.md))**: Approved & implemented on `work/m5-console` (`163edd3`).
-- **M6 ([docs/subsystems/m6-polish.md](m6-polish.md))**: Approved (in progress on work/m6-polish).
+- **M6 ([docs/subsystems/m6-polish.md](m6-polish.md))**: Approved & implemented on `work/m6-polish` (`4e50f0c`); awaiting merge review.
 
 ## Invariant Checklist for Adding a New Subsystem
 
