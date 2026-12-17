@@ -1,4 +1,5 @@
 import {
+  Activity,
   BarChart3,
   Cpu,
   CreditCard,
@@ -26,6 +27,7 @@ import { DashboardView } from "./DashboardView";
 import { GuardrailsView } from "./GuardrailsView";
 import { useStableAdminText } from "./adminStableText";
 import { MarginAnalyticsView } from "./MarginAnalyticsView";
+import { ModelTelemetryView } from "./ModelTelemetryView";
 import { ModelsRoutesView } from "./ModelsRoutesView";
 import { OpsAuditView } from "./OpsAuditView";
 import { PluginsTasksView } from "./PluginsTasksView";
@@ -33,10 +35,12 @@ import { ProvidersView } from "./ProvidersView";
 import { RequestLogsView } from "./RequestLogsView";
 import { SettingsTabsView } from "./SettingsTabsView";
 import { UsersTiersView } from "./UsersTiersView";
+import type { LogsDrilldown, LogsDrilldownInput } from "./telemetry";
 
 const ADMIN_SECTIONS = [
   "dashboard",
   "analytics",
+  "telemetry",
   "logs",
   "models",
   "providers",
@@ -66,6 +70,7 @@ export default function AdminApp({
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [createModelSignal, setCreateModelSignal] = useState(0);
   const [exportCsvSignal, setExportCsvSignal] = useState(0);
+  const [logsDrilldown, setLogsDrilldown] = useState<LogsDrilldown | null>(null);
 
   useEffect(() => {
     const clean = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
@@ -75,7 +80,15 @@ export default function AdminApp({
   }, [pathname, onNavigate]);
 
   function navigateSection(id: string) {
+    if (id === "logs") setLogsDrilldown(null);
     onNavigate(buildSurfacePath("admin", id, ""));
+  }
+
+  const handleCreateModelHandled = useCallback(() => setCreateModelSignal(0), []);
+
+  function handleTelemetryDrilldown(drilldown: LogsDrilldownInput) {
+    setLogsDrilldown((prev) => ({ ...drilldown, id: (prev?.id ?? 0) + 1 }));
+    onNavigate(buildSurfacePath("admin", "logs", ""));
   }
 
   const reloadSession = useCallback(async () => {
@@ -137,6 +150,7 @@ export default function AdminApp({
   const navItems: NavItem[] = [
     { id: "dashboard", label: ta("dashboard"), icon: <LayoutDashboard className="h-4 w-4" />, group: ta("groupObserve") },
     { id: "analytics", label: ta("marginAnalytics"), icon: <BarChart3 className="h-4 w-4" />, group: ta("groupObserve") },
+    { id: "telemetry", label: ta("modelTelemetry"), icon: <Activity className="h-4 w-4" />, group: ta("groupObserve") },
     { id: "logs", label: ta("requestLogs"), icon: <ScrollText className="h-4 w-4" />, group: ta("groupObserve") },
     { id: "models", label: ta("modelsRoutes"), icon: <GitBranch className="h-4 w-4" />, group: ta("groupCore") },
     { id: "providers", label: ta("providersEgress"), icon: <Server className="h-4 w-4" />, group: ta("groupCore") },
@@ -251,10 +265,16 @@ export default function AdminApp({
         <DashboardView ta={ta} onNavigateSection={navigateSection} />
       ) : section === "analytics" ? (
         <MarginAnalyticsView exportSignal={exportCsvSignal} />
+      ) : section === "telemetry" ? (
+        <ModelTelemetryView onOpenLogs={handleTelemetryDrilldown} />
       ) : section === "logs" ? (
-        <RequestLogsView />
+        <RequestLogsView key={logsDrilldown?.id ?? 0} preset={logsDrilldown} />
       ) : section === "models" ? (
-        <ModelsRoutesView ta={ta} createSignal={createModelSignal} />
+        <ModelsRoutesView
+          ta={ta}
+          createSignal={createModelSignal}
+          onCreateHandled={handleCreateModelHandled}
+        />
       ) : section === "providers" ? (
         <ProvidersView />
       ) : section === "users" ? (

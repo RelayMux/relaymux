@@ -1,0 +1,261 @@
+import { useEffect, useRef, useState } from "react";
+import { DonutShareChart, type ChartTone, type DonutSlice } from "@/components/charts";
+import { Button, DataTable, Panel, SkeletonBar, type ColumnDef } from "@/components/ui";
+import { useI18n } from "@/i18n";
+import { useSurfaceText } from "@/i18n/surface";
+import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { formatBpsPercent, formatSignedMicroAmount } from "./portal-format";
+import { TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
+import type { PortalModelAnalyticsResponse, PortalModelShareItem } from "./types";
+
+type ShareMetric = "spend" | "tokens" | "requests";
+
+const METRICS: ShareMetric[] = ["spend", "tokens", "requests"];
+const TONES: ChartTone[] = ["accent", "healthy", "warning", "danger", "secondary"];
+
+function metricLabel(metric: ShareMetric, tx: (key: "surface.modelShareMetricSpend" | "surface.modelShareMetricTokens" | "surface.modelShareMetricRequests") => string): string {
+  if (metric === "spend") return tx("surface.modelShareMetricSpend");
+  if (metric === "tokens") return tx("surface.modelShareMetricTokens");
+  return tx("surface.modelShareMetricRequests");
+}
+
+function metricValue(item: PortalModelShareItem, metric: ShareMetric): number {
+  if (metric === "spend") return item.charge_micro;
+  if (metric === "tokens") return item.tokens;
+  return item.requests;
+}
+
+function savingsTone(value: number): string {
+  if (value > 0) return "text-healthy";
+  if (value < 0) return "text-danger";
+  return "text-primary";
+}
+
+export function PortalModelShare({ currency }: { currency: string }) {
+  const { t } = useI18n();
+  const tx = useSurfaceText();
+  const [metric, setMetric] = useState<ShareMetric>("spend");
+  const [analytics, setAnalytics] = useState<PortalModelAnalyticsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<{ message?: string } | null>(null);
+  const requestSeq = useRef(0);
+
+  useEffect(() => {
+    const seq = ++requestSeq.current;
+    setLoading(true);
+    setError(null);
+    apiRequest<PortalModelAnalyticsResponse>("/api/v1/portal/analytics/models?days=7")
+      .then((res) => {
+        if (seq !== requestSeq.current) return;
+        setAnalytics({
+          items: Array.isArray(res.items) ? res.items : [],
+          cache_savings_micro: res.cache_savings_micro ?? 0,
+        });
+      })
+      .catch((err) => {
+        if (seq !== requestSeq.current) return;
+        setAnalytics(null);
+        setError({ message: err instanceof ApiError ? err.message : undefined });
+      })
+      .finally(() => {
+        if (seq === requestSeq.current) setLoading(false);
+      });
+    return () => {
+      requestSeq.current += 1;
+    };
+  }, []);
+
+  const items = analytics?.items ?? [];
+  const hasData = items.length > 0;
+  const cacheReadTotal = items.reduce((sum, item) => sum + item.cache_read_tokens, 0);
+  const cacheWriteTotal = items.reduce((sum, item) => sum + item.cache_write_tokens, 0);
+  const totalSavings = analytics?.cache_savings_micro ?? 0;
+  const activeMetricLabel = metricLabel(metric, tx);
+  const sortedItems = [...items].sort((left, right) => {
+    const diff = metricValue(right, metric) - metricValue(left, metric);
+    if (diff !== 0) return diff;
+    return right.charge_micro - left.charge_micro || left.model_id.localeCompare(right.model_id);
+  });
+  const slices: DonutSlice[] = sortedItems
+    .map((item, index) => ({
+      id: item.model_id,
+      label: item.model_id,
+      value: metricValue(item, metric),
+      tone: TONES[index % TONES.length],
+    }))
+    .filter((slice) => slice.value > 0);
+  const formatMetricValue = (value: number) =>
+    metric === "spend" ? formatMicroAmount(value, currency) : value.toLocaleString();
+  const noMetricMessage = tx("surface.modelShareNoMetric").replace("{metric}", activeMetricLabel.toLowerCase());
+
+  const columns: ColumnDef<PortalModelShareItem>[] = [
+    {
+      key: "model",
+      header: tx("surface.modelShareModel"),
+      sortable: true,
+      sortValue: (r) => r.model_id,
+      cell: (r) => <span className="font-medium text-primary tabular-mono">{r.model_id}</span>,
+    },
+    {
+      key: "requests",
+      header: tx("surface.modelShareRequests"),
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.requests,
+      cell: (r) => (
+        <div className="flex flex-col items-end gap-0.5">
+          <span className="tabular-mono text-primary">{r.requests.toLocaleString()}</span>
+          <span className="text-[12px] text-tertiary tabular-mono">{formatBpsPercent(r.request_share_bps)}</span>
+        </div>
+      ),
+    },
+    {
+      key: "tokens",
+      header: tx("surface.modelShareTokens"),
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.tokens,
+      cell: (r) => (
+        <div className="flex flex-col items-end gap-0.5">
+          <span className="tabular-mono text-primary">{r.tokens.toLocaleString()}</span>
+          <span className="text-[12px] text-tertiary tabular-mono">{formatBpsPercent(r.token_share_bps)}</span>
+        </div>
+      ),
+    },
+    {
+      key: "spend",
+      header: tx("surface.modelShareSpend"),
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.charge_micro,
+      cell: (r) => (
+        <div className="flex flex-col items-end gap-0.5">
+          <span className="tabular-mono text-primary">{formatMicroAmount(r.charge_micro, currency)}</span>
+          <span className="text-[12px] text-tertiary tabular-mono">{formatBpsPercent(r.spend_share_bps)}</span>
+        </div>
+      ),
+    },
+    {
+      key: "cacheRead",
+      header: tx("surface.modelShareCacheRead"),
+      mono: true,
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.cache_read_tokens,
+      cell: (r) => r.cache_read_tokens.toLocaleString(),
+    },
+    {
+      key: "cacheWrite",
+      header: tx("surface.modelShareCacheWrite"),
+      mono: true,
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.cache_write_tokens,
+      cell: (r) => r.cache_write_tokens.toLocaleString(),
+    },
+    {
+      key: "savings",
+      header: tx("surface.modelShareEstSavings"),
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.cache_savings_micro,
+      cell: (r) => (
+        <span className={`tabular-mono ${savingsTone(r.cache_savings_micro)}`}>
+          {formatSignedMicroAmount(r.cache_savings_micro, currency)}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <Panel data-testid="portal-model-shares" className="min-w-0 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-[16px] font-semibold text-primary">{tx("surface.modelShareTitle")}</h2>
+          <p className="mt-1 max-w-2xl text-[14px] text-secondary">{tx("surface.modelShareSubtitle")}</p>
+        </div>
+        {hasData ? (
+          <div
+            role="group"
+            aria-label={tx("surface.modelShareMetricAria")}
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {METRICS.map((item) => (
+              <Button
+                key={item}
+                variant={metric === item ? "primary" : "secondary"}
+                aria-pressed={metric === item}
+                onClick={() => setMetric(item)}
+                data-testid={`portal-model-share-metric-${item}`}
+              >
+                {metricLabel(item, tx)}
+              </Button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {loading ? (
+        <div className="mt-5 space-y-3">
+          <SkeletonBar className="h-28 w-full" />
+          <SkeletonBar className="h-10 w-full" />
+        </div>
+      ) : error ? (
+        <div role="alert" className="mt-5 rounded-control border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[14px] text-danger">
+          {error.message || tx("surface.modelShareLoadFailed")}
+        </div>
+      ) : !hasData ? (
+        <div className="mt-6 py-8 text-center">
+          <h3 className="text-[14px] font-medium text-primary">{tx("surface.modelShareEmptyTitle")}</h3>
+          <p className="mx-auto mt-1 max-w-md text-[14px] text-secondary">{tx("surface.modelShareEmptyDesc")}</p>
+        </div>
+      ) : (
+        <>
+          <div className="mt-5 grid grid-cols-1 gap-4 border-y border-hairline py-4 sm:grid-cols-3">
+            <div className="min-w-0">
+              <div className="text-[12px] font-medium text-secondary">{tx("surface.modelShareCacheRead")}</div>
+              <div className="mt-1 text-[18px] font-semibold text-primary tabular-mono">
+                {cacheReadTotal.toLocaleString()}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[12px] font-medium text-secondary">{tx("surface.modelShareCacheWrite")}</div>
+              <div className="mt-1 text-[18px] font-semibold text-primary tabular-mono">
+                {cacheWriteTotal.toLocaleString()}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[12px] font-medium text-secondary">{tx("surface.modelShareEstSavings")}</div>
+              <div className={`mt-1 text-[18px] font-semibold tabular-mono ${savingsTone(totalSavings)}`}>
+                {formatSignedMicroAmount(totalSavings, currency)}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 min-w-0">
+            <DonutShareChart
+              key={metric}
+              slices={slices}
+              centerLabel={activeMetricLabel}
+              formatValue={formatMetricValue}
+              emptyMessage={noMetricMessage}
+            />
+          </div>
+
+          <div className="mt-4">
+            <DataTable
+              columns={columns}
+              rows={sortedItems}
+              rowKey={(r) => r.model_id}
+              emptyMessage={t("portal.noUsage")}
+              framed={false}
+              enableColumnToggle
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+            />
+          </div>
+          <p className="mt-2 text-[12px] text-tertiary">{tx("surface.modelShareSavingsHint")}</p>
+        </>
+      )}
+    </Panel>
+  );
+}

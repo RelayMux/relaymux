@@ -1,5 +1,10 @@
 import http from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import {
+  assertCreateCtaFlow,
+  assertMintBatchCtaFlow,
+  fillAndWaitForQuery,
+} from "./m6-ops";
 
 const ADMIN_EMAIL = process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test";
 const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
@@ -254,6 +259,53 @@ async function seedLiveBackend(baseURL: string) {
   seededOnce = true;
 }
 
+/**
+ * Seeds fresh M6-2 admin-operations fixtures for each Dark test run so
+ * admin-key-toggle and purge-invalid always have live rows to operate on.
+ */
+async function seedDarkOpsFixtures(baseURL: string): Promise<{ adminKeyName: string }> {
+  const loginRes = await fetch(`${baseURL}/api/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASS }),
+  });
+  expect(loginRes.status).toBe(200);
+  const cookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
+  const loginData = (await loginRes.json()) as { csrf_token: string };
+  const headers = {
+    "Content-Type": "application/json",
+    Cookie: cookie,
+    "X-CSRF-Token": loginData.csrf_token,
+  };
+
+  const usersRes = await fetch(`${baseURL}/api/v1/admin/users`, { headers: { Cookie: cookie } });
+  expect(usersRes.status).toBe(200);
+  const usersData = (await usersRes.json()) as { data?: Array<{ id: string; email: string }> };
+  const buyerId = usersData.data?.find((user) => user.email === BUYER_EMAIL)?.id;
+  expect(buyerId).toBeTruthy();
+
+  const adminKeyName = `seed-admin-key-${Date.now()}`;
+  const keyRes = await fetch(`${baseURL}/api/v1/admin/keys`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ user_id: buyerId, name: adminKeyName, allowed_models: ["*"] }),
+  });
+  expect(keyRes.status).toBe(201);
+
+  const expiredRes = await fetch(`${baseURL}/api/v1/admin/redeem-batches`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      kind: "wallet",
+      amount_micro: 1_500_000,
+      code_count: 1,
+      code_expires_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+    }),
+  });
+  expect(expiredRes.status).toBe(201);
+  return { adminKeyName };
+}
+
 async function signInViaUI(page: Page, email: string, password: string) {
   const submit = page.getByTestId("auth-submit");
   if (await submit.isVisible()) {
@@ -314,6 +366,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
   });
 
   test("Light mode live surface verification (/docs, /portal, /admin)", async ({ page, baseURL }) => {
+    test.setTimeout(180_000);
     await seedLiveBackend(baseURL!);
     const errors = attachErrorCollector(page);
 
@@ -477,11 +530,27 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
 
     // 2. Live Customer Portal login, 2-group navigation, modules & voucher redeem.
     await page.goto("/portal?theme=light", { waitUntil: "networkidle" });
+    const portalModelShareResponsePromise = page.waitForResponse(
+      (res) => {
+        const url = new URL(res.url());
+        return (
+          res.request().method() === "GET" &&
+          url.pathname === "/api/v1/portal/analytics/models"
+        );
+      },
+      { timeout: 15_000 },
+    );
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
     await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
     await expect(page.getByTestId("portal-announcements")).toContainText(ANNOUNCEMENT_TITLE);
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // M6-2: Portal model shares panel renders from owner-scoped analytics.
+    const portalModelShareResponse = await portalModelShareResponsePromise;
+    expect(portalModelShareResponse.status()).toBe(200);
+    await expect(page.getByTestId("portal-model-shares")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("portal-model-shares").getByRole("alert")).toHaveCount(0);
 
     // M6-1: Portal InteractiveTrendChart legend toggles, mode switch, tooltip, and reduced motion.
     const spendChart = page.getByTestId("portal-spend-chart");
@@ -600,6 +669,21 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("portal-save-key-btn").click();
     await expect(page.getByText("e2e-renamed-key").first()).toBeVisible();
 
+    // M6-2: pause freshly minted key, edit while paused, then resume.
+    const activeKeyRow = page.locator("tbody tr").filter({ hasText: "e2e-renamed-key" }).first();
+    await expect(activeKeyRow).toBeVisible({ timeout: 10_000 });
+    await activeKeyRow.getByTestId("portal-key-toggle").click();
+    await expect(activeKeyRow).toContainText(/disabled/i, { timeout: 10_000 });
+    await activeKeyRow.getByTestId("portal-edit-key-btn").click();
+    const pausedKeyName = `e2e-paused-key-${Date.now()}`;
+    await page.locator("#portal-edit-key-name").fill(pausedKeyName);
+    await page.getByTestId("portal-save-key-btn").click();
+    const pausedKeyRow = page.locator("tbody tr").filter({ hasText: pausedKeyName }).first();
+    await expect(pausedKeyRow).toBeVisible({ timeout: 10_000 });
+    await expect(pausedKeyRow).toContainText(/disabled/i);
+    await pausedKeyRow.getByTestId("portal-key-toggle").click();
+    await expect(pausedKeyRow).toContainText(/active/i, { timeout: 10_000 });
+
     async function openPortalSection(label: string) {
       if (await mobileTrigger.isVisible()) {
         await mobileTrigger.click();
@@ -656,6 +740,32 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("portal-tasks-section")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // M6-2: Portal task list task_id + from/to query filters.
+    await fillAndWaitForQuery(
+      page,
+      "portal-task-id",
+      "/api/v1/portal/tasks",
+      "tsk_m6_e2e_missing",
+      { task_id: "tsk_m6_e2e_missing" },
+    );
+    const portalTaskDay = new Date().toISOString().slice(0, 10);
+    await fillAndWaitForQuery(
+      page,
+      "portal-task-from",
+      "/api/v1/portal/tasks",
+      portalTaskDay,
+      { from: portalTaskDay },
+    );
+    await fillAndWaitForQuery(
+      page,
+      "portal-task-to",
+      "/api/v1/portal/tasks",
+      portalTaskDay,
+      { from: portalTaskDay, to: portalTaskDay },
+    );
+    await expect(page.getByTestId("portal-tasks-section").getByRole("alert")).toBeHidden();
+    await assertNoHorizontalOverflow(page);
+
     await openPortalSection("Playground");
     await expect(page.getByTestId("portal-playground")).toBeVisible();
     await expect(page.getByTestId("playground-memory-note")).toContainText("Memory-only key");
@@ -689,7 +799,9 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     page,
     baseURL,
   }) => {
+    test.setTimeout(180_000);
     await seedLiveBackend(baseURL!);
+    const { adminKeyName } = await seedDarkOpsFixtures(baseURL!);
     const errors = attachErrorCollector(page);
 
     // 1. Portal in Dark mode: zero supplier/procurement leakage in rendered DOM.
@@ -753,16 +865,37 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       await assertNoHorizontalOverflow(page);
     }
 
+    // M6-2: Model Telemetry is a first-class Admin route at /admin/telemetry.
+    const telemetryResponsePromise = page.waitForResponse(
+      (res) => {
+        const url = new URL(res.url());
+        return res.request().method() === "GET" && url.pathname === "/api/v1/admin/analytics/models";
+      },
+      { timeout: 15_000 },
+    );
+    await openAdminSection("Model Telemetry");
+    expect(new URL(page.url()).pathname).toBe("/admin/telemetry");
+    const telemetryResponse = await telemetryResponsePromise;
+    expect(telemetryResponse.status()).toBe(200);
+    await expect(page.getByTestId("admin-model-telemetry")).toBeVisible();
+    await expect(page.locator("main").getByText("Model Telemetry").first()).toBeVisible();
+    await expect(page.getByTestId("telemetry-date-from")).toBeVisible();
+    await expect(page.getByTestId("telemetry-date-to")).toBeVisible();
+
     await openAdminSection("Models & Routes");
     await expect(page.getByText("Lossy Override")).toBeVisible();
     await page.getByTestId("open-simulator-btn").click();
     await expect(page.getByTestId("price-simulator-panel")).toBeVisible();
     await page.getByTestId("run-simulation-btn").click();
     await expect(page.getByTestId("simulation-result")).toBeVisible();
+    await assertCreateCtaFlow(page, "create-model");
+    await assertCreateCtaFlow(page, "create-route");
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Providers & Egress");
     await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
+    await assertCreateCtaFlow(page, "create-provider");
+    await assertCreateCtaFlow(page, "create-proxy");
 
     await openAdminSection("Users & Tiers");
     const buyerRow = page.locator("tbody tr").filter({ hasText: BUYER_EMAIL }).first();
@@ -777,18 +910,77 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertNoHorizontalOverflow(page);
     await userDrawer.getByRole("button", { name: "Close drawer" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
+    await assertCreateCtaFlow(page, "create-user");
     await page.getByRole("tab", { name: "Access Tiers & Keys" }).click();
     await expect(page.getByText("Global Virtual API Keys").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // M6-2: Admin create-tier dialog and global key pause -> resume.
+    await assertCreateCtaFlow(page, "create-tier");
+    const seededAdminKeyRow = page.locator("tbody tr").filter({ hasText: adminKeyName }).first();
+    await expect(seededAdminKeyRow).toBeVisible({ timeout: 15_000 });
+    await expect(seededAdminKeyRow).toContainText(/active/i);
+    const waitForKeyStatus = () =>
+      page.waitForResponse(
+        (res) => {
+          const url = new URL(res.url());
+          return (
+            res.request().method() === "PUT" &&
+            url.pathname.startsWith("/api/v1/admin/keys/") &&
+            url.pathname.endsWith("/status")
+          );
+        },
+        { timeout: 15_000 },
+      );
+    const pauseKeyResponse = waitForKeyStatus();
+    await seededAdminKeyRow.getByTestId("admin-key-toggle").click();
+    expect((await pauseKeyResponse).status()).toBe(200);
+    await expect(seededAdminKeyRow).toContainText(/disabled/i, { timeout: 10_000 });
+    const resumeKeyResponse = waitForKeyStatus();
+    await seededAdminKeyRow.getByTestId("admin-key-toggle").click();
+    expect((await resumeKeyResponse).status()).toBe(200);
+    await expect(seededAdminKeyRow).toContainText(/active/i, { timeout: 10_000 });
+    await assertNoHorizontalOverflow(page);
+
     await openAdminSection("Billing Ops");
     await expect(page.getByRole("tab", { name: "Plans", exact: true })).toBeVisible();
+    await assertCreateCtaFlow(page, "create-plan");
     await page.getByRole("tab", { name: "Subscriptions", exact: true }).click();
     await expect(page.getByTestId("billing-subs-panel")).toBeVisible();
     await page.getByRole("tab", { name: "Orders", exact: true }).click();
     await expect(page.getByTestId("billing-orders-panel")).toBeVisible();
     await page.getByRole("tab", { name: "Redeem", exact: true }).click();
     await expect(page.getByText("Mint Redemption Code Batch").first()).toBeVisible();
+
+    // M6-2: Mint batch CTA opens its drawer, redeem rows load, and purge revokes expired codes.
+    await assertMintBatchCtaFlow(page);
+    const redeemRows = page.getByTestId("redeem-code-rows");
+    await expect(redeemRows).toBeVisible({ timeout: 15_000 });
+    await expect(redeemRows.locator("tbody tr").first()).toBeVisible({ timeout: 15_000 });
+    await redeemRows.getByTestId("purge-invalid").click();
+    const purgeDialog = page.getByRole("dialog");
+    await expect(purgeDialog).toBeVisible();
+    await expect(purgeDialog).toContainText("Purge Invalid Redeem Codes");
+    const purgeResponsePromise = page.waitForResponse(
+      (res) => {
+        const url = new URL(res.url());
+        return (
+          res.request().method() === "POST" &&
+          url.pathname === "/api/v1/admin/redeem-codes/purge-invalid"
+        );
+      },
+      { timeout: 15_000 },
+    );
+    await purgeDialog.getByTestId("purge-invalid-confirm").click();
+    const purgeResponse = await purgeResponsePromise;
+    expect(purgeResponse.status()).toBe(200);
+    const purgeBody = (await purgeResponse.json()) as { revoked: number };
+    expect(purgeBody.revoked).toBeGreaterThanOrEqual(1);
+    await expect(purgeDialog).toBeHidden({ timeout: 10_000 });
+    await expect(redeemRows.getByRole("status")).toContainText(/revoked \d+ expired unused code/i);
+    await expect(
+      redeemRows.locator("tbody tr").filter({ hasText: /revoked/i }).first(),
+    ).toBeVisible({ timeout: 15_000 });
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Margin Analytics");
@@ -823,10 +1015,36 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("test-plugin-fal-video").click();
     await expect(page.getByTestId("plugin-test-report")).toBeVisible();
     await expect(page.getByText("CONTRACT PASS")).toBeVisible();
+
+    // M6-2: Admin task list task_id + from/to query filters.
+    await fillAndWaitForQuery(
+      page,
+      "admin-task-id",
+      "/api/v1/admin/tasks",
+      "tsk_m6_e2e_missing_admin",
+      { task_id: "tsk_m6_e2e_missing_admin" },
+    );
+    const adminTaskDay = new Date().toISOString().slice(0, 10);
+    await fillAndWaitForQuery(
+      page,
+      "admin-task-from",
+      "/api/v1/admin/tasks",
+      adminTaskDay,
+      { from: adminTaskDay },
+    );
+    await fillAndWaitForQuery(
+      page,
+      "admin-task-to",
+      "/api/v1/admin/tasks",
+      adminTaskDay,
+      { from: adminTaskDay, to: adminTaskDay },
+    );
+    await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Guardrails");
     await expect(page.getByText("Content Guardrails RE2 Ruleset", { exact: true }).first()).toBeVisible();
+    await assertCreateCtaFlow(page, "create-rule");
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Ops & Audit");
@@ -837,6 +1055,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByRole("tab", { name: "Announcements & Modules" }).click();
     await expect(page.getByTestId("announcements-panel")).toBeVisible();
     await expect(page.getByTestId("announcements-panel")).toContainText(ANNOUNCEMENT_TITLE);
+    await assertCreateCtaFlow(page, "create-announcement");
     await assertNoHorizontalOverflow(page);
 
     // 3. Portal -> Admin pure route shortcut while signed in as Admin.

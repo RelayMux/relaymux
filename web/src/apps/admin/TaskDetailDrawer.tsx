@@ -1,7 +1,10 @@
 import { Badge, Button, CodeBlock, Drawer, Panel } from "@/components/ui";
 import { adminModalityLabel } from "./adminEnums";
+import { useAdminCatalogText } from "./catalogText";
 import { useAdminText, type AdminMessageKey } from "./i18n";
 import type { AdminAsyncTask } from "./types";
+
+export type AdminTaskWithDuration = AdminAsyncTask & { duration_ms?: number };
 
 const TASK_STATUS_KEY: Record<string, AdminMessageKey> = {
   queued: "taskStatusQueued",
@@ -38,12 +41,13 @@ export function TaskDetailDrawer({
   onClose,
   onCancel,
 }: {
-  task: AdminAsyncTask | null;
+  task: AdminTaskWithDuration | null;
   cancelling: boolean;
   onClose: () => void;
   onCancel: (id: string) => Promise<void>;
 }) {
   const ta = useAdminText();
+  const tc = useAdminCatalogText();
   const cancellable =
     task !== null &&
     (task.status === "queued" || task.status === "submitting" || task.status === "in_progress");
@@ -84,6 +88,7 @@ export function TaskDetailDrawer({
             <MetaRow label={ta("endpointLabel")} value={task.endpoint || "--"} />
             <MetaRow label={ta("taskUpstreamId")} value={task.upstream_task_id || "--"} />
             <MetaRow label={ta("taskPollAttempts")} value={String(task.poll_attempts)} />
+            <MetaRow label={tc("catalogTaskDuration")} value={`${task.duration_ms ?? 0}ms`} />
             <MetaRow label={ta("createdAtLabel")} value={new Date(task.created_at).toLocaleString()} mono={false} />
             <MetaRow label={ta("updatedAtLabel")} value={new Date(task.updated_at).toLocaleString()} mono={false} />
             <MetaRow label={ta("completedAtLabel")} value={task.completed_at ? new Date(task.completed_at).toLocaleString() : "--"} mono={false} />

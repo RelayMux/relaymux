@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  DonutShareChart,
+  HorizontalRankChart,
+  type DonutSlice,
+  type RankChartItem,
+} from "@/components/charts";
+import {
   Badge,
   Button,
   DataTable,
@@ -32,25 +38,24 @@ function SplitPanel({
   rows: SplitRow[];
   currency: string;
 }) {
+  const ta = useAdminText();
+  const slices: DonutSlice[] = rows
+    .filter((row) => row.amountMicro > 0)
+    .map((row, index) => ({
+      id: row.label,
+      label: row.label,
+      value: row.amountMicro,
+      tone: index === 0 ? "accent" : "secondary",
+    }));
   return (
     <Panel className="p-5">
       <h2 className="text-[16px] font-semibold text-primary">{title}</h2>
-      <div className="mt-3 space-y-3">
-        {rows.map((row) => (
-          <div key={row.label}>
-            <div className="flex items-center justify-between gap-2 text-[12px]">
-              <span className="text-secondary">{row.label}</span>
-              <span className="text-primary tabular-mono">
-                {formatMicroAmount(row.amountMicro, currency)}{" "}
-                <span className="text-tertiary">· {row.pct.toFixed(1)}%</span>
-              </span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-              <div className="h-full bg-accent" style={{ width: `${Math.min(100, row.pct)}%` }} />
-            </div>
-          </div>
-        ))}
-      </div>
+      <DonutShareChart
+        className="mt-4"
+        slices={slices}
+        formatValue={(value) => formatMicroAmount(value, currency)}
+        emptyMessage={ta("telemetryEmptyData")}
+      />
     </Panel>
   );
 }
@@ -140,6 +145,13 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     data?.monthly_contract_cost_micro ?? 0,
   );
 
+  const costMixItems: RankChartItem[] = (data?.cost_mix ?? []).map((item) => ({
+    id: item.label,
+    label: item.label,
+    value: item.cost_micro,
+    formattedValue: formatMicroAmount(item.cost_micro, currency),
+    meta: <span className="w-full text-right tabular-mono">{item.pct}%</span>,
+  }));
   const cur = currency || ta("currencyBase");
   const settlementColumns: ColumnDef<MarginAnalyticsResponse["providers"][number]>[] = [
     { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span> },
@@ -236,23 +248,11 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
         <Panel className="flex flex-col justify-between gap-6 p-5">
           <div>
             <h2 className="text-[16px] font-semibold text-primary">{ta("analyticsCostMixTitle")}</h2>
-            <div className="mt-4 space-y-3">
-              {(data?.cost_mix ?? []).length === 0 ? (
-                <div className="text-[14px] text-tertiary">{ta("analyticsCostMixEmpty")}</div>
-              ) : (
-                (data?.cost_mix ?? []).map((item) => (
-                  <div key={item.label}>
-                    <div className="flex items-center justify-between text-[14px]">
-                      <span className="text-secondary">{item.label}</span>
-                      <span className="text-primary tabular-mono">{item.pct}%</span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
-                      <div className="h-full bg-accent" style={{ width: `${item.pct}%` }} />
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            <HorizontalRankChart
+              className="mt-4"
+              items={costMixItems}
+              emptyMessage={ta("analyticsCostMixEmpty")}
+            />
           </div>
           <div className="border-t border-hairline pt-4 text-[14px] text-secondary">
             <div className="flex items-center justify-between">

@@ -16,16 +16,17 @@ import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { useStableAdminText } from "./adminStableText";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
+import type { LogsDrilldown } from "./telemetry";
 import type { AdminUsageItem, AdminUsageResponse } from "./types";
 
-export function RequestLogsView() {
+export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = {}) {
   const ta = useStableAdminText();
   const requestSeq = useRef(0);
-  const [days, setDays] = useState(7);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [userId, setUserId] = useState("");
-  const [modelId, setModelId] = useState("");
+  const [days, setDays] = useState(preset?.days ?? 7);
+  const [dateFrom, setDateFrom] = useState(preset?.from ?? "");
+  const [dateTo, setDateTo] = useState(preset?.to ?? "");
+  const [userId, setUserId] = useState(preset?.userId ?? "");
+  const [modelId, setModelId] = useState(preset?.modelId ?? "");
   const [providerId, setProviderId] = useState("");
   const [status, setStatus] = useState("all");
   const [errorCode, setErrorCode] = useState("");
@@ -248,7 +249,7 @@ export function RequestLogsView() {
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-secondary">{ta("logsDays")}</span>
             <div className="flex flex-wrap items-center gap-1">
-              {[1, 7, 30].map((d) => (
+              {[1, 7, 30, 90].map((d) => (
                 <Button
                   key={d}
                   size="sm"

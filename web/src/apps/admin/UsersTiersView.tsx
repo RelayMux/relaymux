@@ -5,6 +5,7 @@ import {
   Button,
   DataTable,
   Input,
+  Modal,
   Panel,
   PanelHeader,
   Tabs,
@@ -16,13 +17,14 @@ import {
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
-import { useAdminText } from "./i18n";
+import { CommerceSelect } from "./CommerceSelect";
+import { useCommerceText } from "./commerceI18n";
 import { TiersKeysPanel } from "./TiersKeysPanel";
 import { UserDetailDrawer } from "./UserDetailDrawer";
 import type { AdminAccessTier, AdminApiKey, AdminUser } from "./types";
 
 export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
-  const ta = useAdminText();
+  const ta = useCommerceText();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [tiers, setTiers] = useState<AdminAccessTier[]>([]);
   const [keys, setKeys] = useState<AdminApiKey[]>([]);
@@ -30,33 +32,64 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
-
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createErr, setCreateErr] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newPass, setNewPass] = useState("");
   const [newRole, setNewRole] = useState<"user" | "admin">("user");
   const [newBal, setNewBal] = useState("0");
 
   const load = useCallback(async () => {
-    const [uRes, tRes, kRes, sRes] = await Promise.all([
-      apiRequest<{ data: AdminUser[] }>("/api/v1/admin/users"),
-      apiRequest<{ data: AdminAccessTier[] }>("/api/v1/admin/tiers"),
-      apiRequest<{ data: AdminApiKey[] }>("/api/v1/admin/keys"),
-      apiRequest<{ settings: { base_currency: string } }>("/api/v1/admin/settings"),
-    ]);
-    setUsers(uRes.data ?? []);
-    setTiers(tRes.data ?? []);
-    setKeys(kRes.data ?? []);
-    setCurrency(sRes.settings?.base_currency || "");
-  }, []);
+    try {
+      const [uRes, tRes, kRes, sRes] = await Promise.all([
+        apiRequest<{ data: AdminUser[] }>("/api/v1/admin/users"),
+        apiRequest<{ data: AdminAccessTier[] }>("/api/v1/admin/tiers"),
+        apiRequest<{ data: AdminApiKey[] }>("/api/v1/admin/keys"),
+        apiRequest<{ settings: { base_currency: string } }>("/api/v1/admin/settings"),
+      ]);
+      setUsers(uRes.data ?? []);
+      setTiers(tRes.data ?? []);
+      setKeys(kRes.data ?? []);
+      setCurrency(sRes.settings?.base_currency || "");
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : ta("commerceLoadFailed"));
+    }
+  }, [ta]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  function resetCreateDraft() {
+    setNewEmail("");
+    setNewPass("");
+    setNewRole("user");
+    setNewBal("0");
+  }
+
+  function openCreate() {
+    setMsg("");
+    setErrMsg("");
+    setCreateErr("");
+    resetCreateDraft();
+    setCreateOpen(true);
+  }
+
+  function closeCreate() {
+    if (creating) return;
+    setCreateOpen(false);
+    setCreateErr("");
+    resetCreateDraft();
+  }
+
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
+    if (creating) return;
     setErrMsg("");
     setMsg("");
+    setCreateErr("");
+    setCreating(true);
     try {
       await apiRequest("/api/v1/admin/users", {
         method: "POST",
@@ -67,13 +100,14 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
           balance_micro: Math.round(Number(newBal || 0) * 1_000_000),
         },
       });
-      setNewEmail("");
-      setNewPass("");
-      setNewBal("0");
+      resetCreateDraft();
       setMsg(ta("userCreatedMsg"));
+      setCreateOpen(false);
       await load();
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : ta("userCreateFailed"));
+      setCreateErr(err instanceof ApiError ? err.message : ta("userCreateFailed"));
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -81,18 +115,30 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
     {
       key: "email",
       header: ta("emailLabel"),
+      sortable: true,
+      sortValue: (r) => r.email,
       cell: (r) => <span className="font-medium text-primary">{r.email}</span>,
     },
     {
       key: "role",
       header: ta("roleLabel"),
-      cell: (r) => <Badge tone={r.role === "admin" ? "accent" : "neutral"}>{adminEnumLabel(ta, r.role)}</Badge>,
+      sortable: true,
+      sortValue: (r) => r.role,
+      cell: (r) => (
+        <Badge tone={r.role === "admin" ? "accent" : "neutral"}>
+          {adminEnumLabel(ta, r.role)}
+        </Badge>
+      ),
     },
     {
       key: "status",
       header: ta("statusCol"),
+      sortable: true,
+      sortValue: (r) => r.status,
       cell: (r) => (
-        <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge>
+        <Badge tone={r.status === "active" ? "healthy" : "neutral"}>
+          {adminEnumLabel(ta, r.status)}
+        </Badge>
       ),
     },
     {
@@ -100,6 +146,8 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       header: ta("balanceLabel"),
       mono: true,
       align: "right",
+      sortable: true,
+      sortValue: (r) => r.balance_micro,
       cell: (r) => formatMicroAmount(r.balance_micro, currency),
     },
     {
@@ -114,7 +162,9 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       header: ta("twoFactorLabel"),
       align: "right",
       cell: (r) => (
-        <Badge tone={r.totp_enabled ? "healthy" : "neutral"}>{r.totp_enabled ? ta("stateOn") : ta("stateOff")}</Badge>
+        <Badge tone={r.totp_enabled ? "healthy" : "neutral"}>
+          {r.totp_enabled ? ta("stateOn") : ta("stateOff")}
+        </Badge>
       ),
     },
   ];
@@ -123,12 +173,19 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
     <div className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="users" />
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy"
+        >
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
+        <div
+          role="alert"
+          className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+        >
           {errMsg}
         </div>
       ) : null}
@@ -140,60 +197,24 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
         </TabsList>
 
         <TabsContent value="users" className="space-y-6">
-          <Panel className="p-5">
-            <div className="flex items-center gap-2">
-              <UserPlus className="h-4 w-4 text-accent" />
-              <h2 className="text-[16px] font-semibold text-primary">{ta("createAccountTitle")}</h2>
-            </div>
-            <form onSubmit={handleCreateUser} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
-              <Input
-                label={ta("emailLabel")}
-                type="email"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="dev@company.com"
-                required
-              />
-              <Input
-                label={ta("passwordLabel")}
-                type="password"
-                value={newPass}
-                onChange={(e) => setNewPass(e.target.value)}
-                placeholder={ta("passwordMinPlaceholder")}
-                required
-              />
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="new-user-role" className="text-[12px] font-medium text-secondary">{ta("roleLabel")}</label>
-                <select
-                  id="new-user-role"
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as "user" | "admin")}
-                  className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-                >
-                  <option value="user">{adminEnumLabel(ta, "user")}</option>
-                  <option value="admin">{adminEnumLabel(ta, "admin")}</option>
-                </select>
-              </div>
-              <Input
-                label={ta("initialBalanceLabel").replace("{cur}", currency || ta("currencyBase"))}
-                type="number"
-                step="0.01"
-                min="0"
-                value={newBal}
-                onChange={(e) => setNewBal(e.target.value)}
-                className="tabular-mono"
-              />
-              <div className="flex justify-end md:col-span-4">
-                <Button type="submit" variant="primary" size="sm">{ta("createAccountTitle")}</Button>
-              </div>
-            </form>
-          </Panel>
-
           <Panel>
             <PanelHeader
               title={ta("usersPanelTitle")}
               action={
-                <span className="text-[12px] text-tertiary">{ta("accountsCount").replace("{count}", String(users.length))}</span>
+                <>
+                  <span className="text-[12px] text-tertiary">
+                    {ta("accountsCount").replace("{count}", String(users.length))}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={openCreate}
+                    data-testid="create-user"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>{ta("createAccountTitle")}</span>
+                  </Button>
+                </>
               }
             />
             <div className="overflow-x-auto p-4 md:p-5">
@@ -205,15 +226,98 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
                 onRowSelect={(row) => setSelectedUserId(row.id)}
                 emptyMessage={ta("usersEmpty")}
                 framed={false}
+                enableColumnToggle
+                pageSizeOptions={[20, 50, 100]}
               />
             </div>
           </Panel>
         </TabsContent>
 
         <TabsContent value="tiers">
-          <TiersKeysPanel tiers={tiers} users={users} keys={keys} currency={currency} onReload={load} />
+          <TiersKeysPanel
+            tiers={tiers}
+            users={users}
+            keys={keys}
+            currency={currency}
+            onReload={load}
+          />
         </TabsContent>
       </Tabs>
+
+      <Modal
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (!open) closeCreate();
+        }}
+        title={ta("createAccountTitle")}
+        description={ta("commerceUserModalDesc")}
+        maxWidthClass="max-w-[560px]"
+        footer={
+          <>
+            <Button variant="ghost" disabled={creating} onClick={closeCreate}>
+              {ta("cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="create-user-form"
+              variant="primary"
+              loading={creating}
+            >
+              {ta("createAccountTitle")}
+            </Button>
+          </>
+        }
+      >
+        {createErr ? (
+          <div
+            role="alert"
+            className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger"
+          >
+            {createErr}
+          </div>
+        ) : null}
+        <form id="create-user-form" onSubmit={handleCreateUser} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Input
+            id="new-user-email"
+            label={ta("emailLabel")}
+            type="email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            placeholder={ta("commerceUserEmailPlaceholder")}
+            required
+            containerClassName="sm:col-span-2"
+          />
+          <Input
+            id="new-user-password"
+            label={ta("passwordLabel")}
+            type="password"
+            value={newPass}
+            onChange={(e) => setNewPass(e.target.value)}
+            placeholder={ta("passwordMinPlaceholder")}
+            required
+          />
+          <CommerceSelect
+            id="new-user-role"
+            label={ta("roleLabel")}
+            value={newRole}
+            onChange={(e) => setNewRole(e.target.value as "user" | "admin")}
+          >
+            <option value="user">{adminEnumLabel(ta, "user")}</option>
+            <option value="admin">{adminEnumLabel(ta, "admin")}</option>
+          </CommerceSelect>
+          <Input
+            id="new-user-balance"
+            label={ta("initialBalanceLabel").replace("{cur}", currency || ta("currencyBase"))}
+            type="number"
+            step="0.01"
+            min="0"
+            value={newBal}
+            onChange={(e) => setNewBal(e.target.value)}
+            className="tabular-mono"
+            containerClassName="sm:col-span-2"
+          />
+        </form>
+      </Modal>
 
       <UserDetailDrawer
         userId={selectedUserId}

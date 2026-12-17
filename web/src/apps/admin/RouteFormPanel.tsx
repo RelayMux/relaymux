@@ -1,6 +1,7 @@
-import { type FormEvent, useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Button, Drawer, Input } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
 import type { AdminProvider, AdminRouteWithProvider } from "./types";
 
@@ -10,29 +11,35 @@ const DEFAULT_COST_SPEC =
 type CostBuilderMode = "token" | "fixed" | "monthly";
 
 export function RouteFormPanel({
+  open,
   modelId,
   providers,
+  defaultProviderId,
   editing,
   onSaved,
   onClose,
 }: {
+  open: boolean;
   modelId: string;
   providers: AdminProvider[];
+  defaultProviderId: string;
   editing: AdminRouteWithProvider["route"] | null;
   onSaved: () => Promise<void>;
   onClose: () => void;
 }) {
   const ta = useAdminText();
-  const [providerId, setProviderId] = useState(editing?.provider_id ?? providers[0]?.id ?? "");
-  const [upstreamModel, setUpstreamModel] = useState(editing?.upstream_model ?? "");
-  const [priority, setPriority] = useState(String(editing?.priority ?? 10));
-  const [weight, setWeight] = useState(String(editing?.weight ?? 100));
-  const [zone, setZone] = useState(editing?.zone ?? "");
-  const [pluginId, setPluginId] = useState(editing?.plugin_id ?? "");
-  const [pluginConfig, setPluginConfig] = useState(editing?.plugin_config_json || "{}");
-  const [costSpec, setCostSpec] = useState(editing?.cost_spec_json || DEFAULT_COST_SPEC);
-  const [allowLossy, setAllowLossy] = useState(editing?.allow_lossy_failover ?? false);
-  const [enabled, setEnabled] = useState(editing?.enabled ?? true);
+  const tc = useAdminCatalogText();
+  const busyRef = useRef(false);
+  const [providerId, setProviderId] = useState("");
+  const [upstreamModel, setUpstreamModel] = useState("");
+  const [priority, setPriority] = useState("10");
+  const [weight, setWeight] = useState("100");
+  const [zone, setZone] = useState("");
+  const [pluginId, setPluginId] = useState("");
+  const [pluginConfig, setPluginConfig] = useState("{}");
+  const [costSpec, setCostSpec] = useState(DEFAULT_COST_SPEC);
+  const [allowLossy, setAllowLossy] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -44,6 +51,41 @@ export function RouteFormPanel({
   const [fixedPrice, setFixedPrice] = useState("1");
   const [monthlyFee, setMonthlyFee] = useState("4800");
   const [builderMsg, setBuilderMsg] = useState("");
+
+  useEffect(() => {
+    setErrMsg("");
+    setBuilderMsg("");
+    if (!open) return;
+    if (editing) {
+      setProviderId(editing.provider_id);
+      setUpstreamModel(editing.upstream_model);
+      setPriority(String(editing.priority));
+      setWeight(String(editing.weight));
+      setZone(editing.zone ?? "");
+      setPluginId(editing.plugin_id ?? "");
+      setPluginConfig(editing.plugin_config_json || "{}");
+      setCostSpec(editing.cost_spec_json || DEFAULT_COST_SPEC);
+      setAllowLossy(editing.allow_lossy_failover ?? false);
+      setEnabled(editing.enabled ?? true);
+    } else {
+      setProviderId(defaultProviderId);
+      setUpstreamModel("");
+      setPriority("10");
+      setWeight("100");
+      setZone("");
+      setPluginId("");
+      setPluginConfig("{}");
+      setCostSpec(DEFAULT_COST_SPEC);
+      setAllowLossy(false);
+      setEnabled(true);
+    }
+    setBuilderMode("token");
+    setBuilderCurrency("CNY");
+    setInputPrice("5");
+    setOutputPrice("20");
+    setFixedPrice("1");
+    setMonthlyFee("4800");
+  }, [open, editing, defaultProviderId]);
 
   function applyBuilder() {
     setErrMsg("");
@@ -84,7 +126,9 @@ export function RouteFormPanel({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busyRef.current) return;
     setErrMsg("");
+    busyRef.current = true;
     setBusy(true);
     try {
       if (editing) {
@@ -124,27 +168,46 @@ export function RouteFormPanel({
     } catch (err) {
       setErrMsg(err instanceof ApiError ? `${err.code}: ${err.message}` : ta("routeSaveFailed"));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <Panel className="p-5">
-      <h2 className="text-[16px] font-semibold text-primary">
-        {editing
+    <Drawer
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={
+        editing
           ? ta("routeEditTitle").replace("{id}", editing.id).replace("{rev}", String(editing.cost_revision))
-          : ta("routeAttachTitle").replace("{model}", modelId)}
-      </h2>
+          : ta("routeAttachTitle").replace("{model}", modelId)
+      }
+      subtitle={tc("catalogRouteFormSubtitle")}
+      className="max-w-[680px]"
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+            {ta("cancel")}
+          </Button>
+          <Button type="submit" form="route-form" variant="primary" loading={busy} disabled={busy}>
+            {editing ? ta("routeUpdateBtn") : ta("routePublishBtn")}
+          </Button>
+        </>
+      }
+    >
       {errMsg ? (
-        <div role="alert" className="mt-2 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
+        <div role="alert" className="mb-3 rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-[12px] text-danger">
           {errMsg}
         </div>
       ) : null}
-      <form onSubmit={handleSubmit} className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+      <form id="route-form" onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {!editing ? (
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">{ta("providerLabel")}</label>
+          <div className="flex flex-col gap-1.5 sm:col-span-2">
+            <label htmlFor="route-provider" className="text-[12px] font-medium text-secondary">{ta("providerLabel")}</label>
             <select
+              id="route-provider"
               value={providerId}
               onChange={(e) => setProviderId(e.target.value)}
               className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
@@ -156,16 +219,58 @@ export function RouteFormPanel({
             </select>
           </div>
         ) : null}
-        <Input label={ta("colUpstreamModel")} value={upstreamModel} onChange={(e) => setUpstreamModel(e.target.value)} placeholder="claude-sonnet-4-6" required className="tabular-mono" />
-        <Input label={ta("colZone")} value={zone} onChange={(e) => setZone(e.target.value)} placeholder="global / cn" />
-        <Input label={ta("colPriority")} type="number" value={priority} onChange={(e) => setPriority(e.target.value)} className="tabular-mono" />
-        <Input label={ta("colWeight")} type="number" value={weight} onChange={(e) => setWeight(e.target.value)} className="tabular-mono" />
-        <Input label={ta("pluginIdMultimodal")} value={pluginId} onChange={(e) => setPluginId(e.target.value)} placeholder="fal-video / openai-images" className="tabular-mono" />
-        <Input label={ta("pluginConfigLabel")} value={pluginConfig} onChange={(e) => setPluginConfig(e.target.value)} placeholder="{}" className="tabular-mono" containerClassName="md:col-span-2" />
-        <div className="flex flex-wrap items-center gap-4 pt-5 text-[14px] text-secondary">
+        <Input
+          id="route-upstream-model"
+          label={ta("colUpstreamModel")}
+          value={upstreamModel}
+          onChange={(e) => setUpstreamModel(e.target.value)}
+          placeholder="claude-sonnet-4-6"
+          required
+          className="tabular-mono"
+        />
+        <Input
+          id="route-zone"
+          label={ta("colZone")}
+          value={zone}
+          onChange={(e) => setZone(e.target.value)}
+          placeholder={tc("catalogRouteZonePlaceholder")}
+        />
+        <Input
+          id="route-priority"
+          label={ta("colPriority")}
+          type="number"
+          value={priority}
+          onChange={(e) => setPriority(e.target.value)}
+          className="tabular-mono"
+        />
+        <Input
+          id="route-weight"
+          label={ta("colWeight")}
+          type="number"
+          value={weight}
+          onChange={(e) => setWeight(e.target.value)}
+          className="tabular-mono"
+        />
+        <Input
+          id="route-plugin-id"
+          label={ta("pluginIdMultimodal")}
+          value={pluginId}
+          onChange={(e) => setPluginId(e.target.value)}
+          placeholder="fal-video / openai-images"
+          className="tabular-mono"
+        />
+        <Input
+          id="route-plugin-config"
+          label={ta("pluginConfigLabel")}
+          value={pluginConfig}
+          onChange={(e) => setPluginConfig(e.target.value)}
+          placeholder="{}"
+          className="tabular-mono"
+        />
+        <div className="flex flex-wrap items-center gap-4 text-[14px] text-secondary sm:col-span-2">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)} />
-            <span>allow_lossy_failover</span>
+            <span>{tc("catalogRouteAllowLossy")}</span>
           </label>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
@@ -173,12 +278,12 @@ export function RouteFormPanel({
           </label>
         </div>
 
-        <div className="rounded-control border border-hairline bg-canvas p-4 md:col-span-3">
+        <div className="rounded-control border border-hairline bg-canvas p-4 sm:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[14px] font-medium text-primary">{ta("routeBuilderTitle")}</span>
             <span className="text-[12px] text-tertiary">{ta("routeBuilderHint")}</span>
           </div>
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-5">
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="cost-builder-mode" className="text-[12px] font-medium text-secondary">{ta("routeBuilderMode")}</label>
               <select
@@ -206,13 +311,37 @@ export function RouteFormPanel({
             </div>
             {builderMode === "token" ? (
               <>
-                <Input label={ta("inputPriceLabel").replace("{cur}", builderCurrency)} value={inputPrice} onChange={(e) => setInputPrice(e.target.value)} className="tabular-mono" />
-                <Input label={ta("outputPriceLabel").replace("{cur}", builderCurrency)} value={outputPrice} onChange={(e) => setOutputPrice(e.target.value)} className="tabular-mono" />
+                <Input
+                  id="cost-builder-input"
+                  label={ta("inputPriceLabel").replace("{cur}", builderCurrency)}
+                  value={inputPrice}
+                  onChange={(e) => setInputPrice(e.target.value)}
+                  className="tabular-mono"
+                />
+                <Input
+                  id="cost-builder-output"
+                  label={ta("outputPriceLabel").replace("{cur}", builderCurrency)}
+                  value={outputPrice}
+                  onChange={(e) => setOutputPrice(e.target.value)}
+                  className="tabular-mono"
+                />
               </>
             ) : builderMode === "fixed" ? (
-              <Input label={ta("routeFixedPerCall").replace("{cur}", builderCurrency)} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} className="tabular-mono" />
+              <Input
+                id="cost-builder-fixed"
+                label={ta("routeFixedPerCall").replace("{cur}", builderCurrency)}
+                value={fixedPrice}
+                onChange={(e) => setFixedPrice(e.target.value)}
+                className="tabular-mono"
+              />
             ) : (
-              <Input label={`${ta("analyticsMonthlyFee")} (${builderCurrency})`} value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className="tabular-mono" />
+              <Input
+                id="cost-builder-monthly"
+                label={`${ta("analyticsMonthlyFee")} (${builderCurrency})`}
+                value={monthlyFee}
+                onChange={(e) => setMonthlyFee(e.target.value)}
+                className="tabular-mono"
+              />
             )}
             <div className="flex items-end">
               <Button type="button" size="sm" variant="secondary" data-testid="apply-cost-builder-btn" onClick={applyBuilder}>
@@ -223,9 +352,10 @@ export function RouteFormPanel({
           {builderMsg ? <div className="mt-2 text-[12px] text-healthy">{builderMsg}</div> : null}
         </div>
 
-        <div className="md:col-span-3 flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">{ta("routeCostSpecLabel")}</label>
+        <div className="flex flex-col gap-1.5 sm:col-span-2">
+          <label htmlFor="route-cost-spec" className="text-[12px] font-medium text-secondary">{ta("routeCostSpecLabel")}</label>
           <textarea
+            id="route-cost-spec"
             rows={3}
             value={costSpec}
             onChange={(e) => setCostSpec(e.target.value)}
@@ -233,13 +363,7 @@ export function RouteFormPanel({
             required
           />
         </div>
-        <div className="md:col-span-3 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>{ta("cancel")}</Button>
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? ta("routePublishing") : editing ? ta("routeUpdateBtn") : ta("routePublishBtn")}
-          </Button>
-        </div>
       </form>
-    </Panel>
+    </Drawer>
   );
 }

@@ -1,5 +1,5 @@
 import { Play, Plus, RefreshCw, Trash2, XCircle } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -12,20 +12,11 @@ import {
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminModalityLabel } from "./adminEnums";
+import { useAdminCatalogText } from "./catalogText";
 import { useAdminText, type AdminMessageKey } from "./i18n";
-import { TaskDetailDrawer } from "./TaskDetailDrawer";
-import type { AdminAsyncTask, AdminPluginBundle, PluginContractReport } from "./types";
-
-const PLUGIN_TEMPLATE = `function manifest() {
-  return { id: "custom-adapter", version: "1.0.0", modality: "image", endpoints: ["/v1/images/generations"], async: false, poll_interval_ms: 2000, timeout_sec: 120 };
-}
-function submit(ctx) {
-  return { status: "completed", result: { model: ctx.model, data: [] }, usage: { images: 1 } };
-}
-function poll() { return { status: "completed" }; }
-function cancel() { return { cancelled: true }; }
-function normalizeUsage() { return { images: 1 }; }
-module.exports = { manifest: manifest, submit: submit, poll: poll, cancel: cancel, normalizeUsage: normalizeUsage };`;
+import { PluginFormDrawer } from "./PluginFormDrawer";
+import { TaskDetailDrawer, type AdminTaskWithDuration } from "./TaskDetailDrawer";
+import type { AdminPluginBundle, PluginContractReport } from "./types";
 
 function taskTone(status: string): "healthy" | "warning" | "danger" | "accent" | "neutral" {
   switch (status) {
@@ -54,89 +45,87 @@ const TASK_STATUS_KEY: Record<string, AdminMessageKey> = {
 
 export function PluginsTasksView() {
   const ta = useAdminText();
+  const tc = useAdminCatalogText();
   const fmtId = (key: AdminMessageKey, id: string) => ta(key).replace("{id}", id);
+  const taskSeq = useRef(0);
   const [plugins, setPlugins] = useState<AdminPluginBundle[]>([]);
-  const [tasks, setTasks] = useState<AdminAsyncTask[]>([]);
+  const [tasks, setTasks] = useState<AdminTaskWithDuration[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
-  const [showEditor, setShowEditor] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [selectedTask, setSelectedTask] = useState<AdminAsyncTask | null>(null);
+  const [taskId, setTaskId] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [pluginDrawerOpen, setPluginDrawerOpen] = useState(false);
+  const [editingPlugin, setEditingPlugin] = useState<AdminPluginBundle | null>(null);
+  const [selectedTask, setSelectedTask] = useState<AdminTaskWithDuration | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-
-  const [pluginId, setPluginId] = useState("custom-adapter");
-  const [version, setVersion] = useState("1.0.0");
-  const [modality, setModality] = useState("image");
-  const [sourceJs, setSourceJs] = useState(PLUGIN_TEMPLATE);
-  const [enabled, setEnabled] = useState(true);
-
   const [testReport, setTestReport] = useState<{ id: string; report: PluginContractReport } | null>(null);
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const taskPath = statusFilter
-      ? `/api/v1/admin/tasks?status=${encodeURIComponent(statusFilter)}&limit=50`
-      : "/api/v1/admin/tasks?limit=50";
-    const [pRes, tRes] = await Promise.all([
-      apiRequest<{ data: AdminPluginBundle[] }>("/api/v1/admin/plugins"),
-      apiRequest<{ data: AdminAsyncTask[] }>(taskPath),
-    ]);
-    setPlugins(pRes.data ?? []);
-    setTasks(tRes.data ?? []);
-  }, [statusFilter]);
+    const reqId = ++taskSeq.current;
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setErrMsg(ta("logsInvalidDateRange"));
+      return;
+    }
+    setErrMsg("");
+    const params = new URLSearchParams({ limit: "50" });
+    if (statusFilter) params.set("status", statusFilter);
+    if (taskId.trim()) params.set("task_id", taskId.trim());
+    if (dateFrom) params.set("from", dateFrom);
+    if (dateTo) params.set("to", dateTo);
+    try {
+      const [pRes, tRes] = await Promise.all([
+        apiRequest<{ data: AdminPluginBundle[] }>("/api/v1/admin/plugins"),
+        apiRequest<{ data: AdminTaskWithDuration[] }>(`/api/v1/admin/tasks?${params.toString()}`),
+      ]);
+      if (reqId !== taskSeq.current) return;
+      const taskList = tRes.data ?? [];
+      setPlugins(pRes.data ?? []);
+      setTasks(taskList);
+      setSelectedTask((prev) => (prev ? taskList.find((t) => t.id === prev.id) ?? prev : prev));
+    } catch (err) {
+      if (reqId !== taskSeq.current) return;
+      setErrMsg(err instanceof ApiError ? err.message : tc("catalogTasksLoadFailed"));
+    }
+  }, [statusFilter, taskId, dateFrom, dateTo, ta, tc]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  function openCreate() {
-    setEditingId(null);
-    setPluginId("custom-adapter");
-    setVersion("1.0.0");
-    setModality("image");
-    setSourceJs(PLUGIN_TEMPLATE);
-    setEnabled(true);
-    setShowEditor(true);
-    setErrMsg("");
+  function resetTaskFilters() {
+    setStatusFilter("");
+    setTaskId("");
+    setDateFrom("");
+    setDateTo("");
   }
 
-  function openEdit(p: AdminPluginBundle) {
-    setEditingId(p.id);
-    setPluginId(p.id);
-    setVersion(p.version);
-    setModality(p.modality);
-    setSourceJs(p.source_js);
-    setEnabled(p.enabled);
-    setShowEditor(true);
-    setErrMsg("");
-  }
+  const hasActiveFilters = statusFilter !== "" || taskId.trim() !== "" || dateFrom !== "" || dateTo !== "";
 
-  async function handleSavePlugin(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
+  function openCreatePlugin() {
+    setEditingPlugin(null);
+    setPluginDrawerOpen(true);
     setErrMsg("");
     setMsg("");
-    try {
-      const target = editingId ? `/api/v1/admin/plugins/${encodeURIComponent(editingId)}` : "/api/v1/admin/plugins";
-      await apiRequest(target, {
-        method: editingId ? "PUT" : "POST",
-        body: {
-          id: pluginId.trim(),
-          version: version.trim(),
-          modality,
-          source_js: sourceJs,
-          enabled,
-        },
-      });
-      setShowEditor(false);
-      setMsg(fmtId("pluginSavedMsg", pluginId.trim()));
-      await load();
-    } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : ta("pluginSaveFailed"));
-    } finally {
-      setBusy(false);
-    }
+  }
+
+  function openEditPlugin(p: AdminPluginBundle) {
+    setEditingPlugin(p);
+    setPluginDrawerOpen(true);
+    setErrMsg("");
+    setMsg("");
+  }
+
+  function closePluginDrawer() {
+    setPluginDrawerOpen(false);
+    setEditingPlugin(null);
+  }
+
+  async function handlePluginSaved({ id }: { editing: boolean; id: string }) {
+    closePluginDrawer();
+    setMsg(fmtId("pluginSavedMsg", id));
+    await load();
   }
 
   async function handleTestPlugin(id: string) {
@@ -197,7 +186,7 @@ export function PluginsTasksView() {
             <Play className="h-3 w-3" />
             <span>{ta("pluginTest")}</span>
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>{ta("edit")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => openEditPlugin(r)}>{ta("edit")}</Button>
           <Button size="sm" variant="ghost" onClick={() => void handleDeletePlugin(r.id)} aria-label={`${ta("pluginDelete")} ${r.id}`}>
             <Trash2 className="h-3.5 w-3.5 text-danger" />
           </Button>
@@ -206,20 +195,38 @@ export function PluginsTasksView() {
     },
   ];
 
-  const taskCols: ColumnDef<AdminAsyncTask>[] = [
-    { key: "id", header: ta("taskColId"), mono: true, cell: (r) => r.id },
+  const taskCols: ColumnDef<AdminTaskWithDuration>[] = [
+    { key: "id", header: ta("taskColId"), mono: true, sortable: true, sortValue: (r) => r.id, cell: (r) => r.id },
     { key: "model", header: ta("taskColModel"), mono: true, cell: (r) => r.model_id },
     { key: "plugin", header: ta("taskColPlugin"), mono: true, cell: (r) => r.plugin_id },
     {
       key: "status",
       header: ta("taskColStatus"),
+      sortable: true,
+      sortValue: (r) => r.status,
       cell: (r) => {
         const key = TASK_STATUS_KEY[r.status];
         return <Badge tone={taskTone(r.status)}>{key ? ta(key) : r.status}</Badge>;
       },
     },
     { key: "polls", header: ta("taskColPolls"), mono: true, align: "right", cell: (r) => String(r.poll_attempts) },
-    { key: "created", header: ta("taskColCreated"), align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+    {
+      key: "duration",
+      header: tc("catalogTaskDuration"),
+      mono: true,
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.duration_ms ?? 0,
+      cell: (r) => `${r.duration_ms ?? 0}ms`,
+    },
+    {
+      key: "created",
+      header: ta("taskColCreated"),
+      align: "right",
+      sortable: true,
+      sortValue: (r) => new Date(r.created_at).getTime(),
+      cell: (r) => new Date(r.created_at).toLocaleString(),
+    },
     {
       key: "action",
       header: ta("taskColAction"),
@@ -274,46 +281,12 @@ export function PluginsTasksView() {
         <PanelHeader
           title={ta("pluginsBundlesTitle")}
           action={
-            <Button size="sm" variant="primary" onClick={openCreate}>
+            <Button size="sm" variant="primary" data-testid="create-plugin" onClick={openCreatePlugin}>
               <Plus className="h-3.5 w-3.5" />
               <span>{ta("pluginNew")}</span>
             </Button>
           }
         />
-        {showEditor ? (
-          <form onSubmit={handleSavePlugin} className="space-y-4 border-b border-hairline p-5">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-              <Input label={ta("pluginIdLabel")} value={pluginId} onChange={(e) => setPluginId(e.target.value)} disabled={Boolean(editingId)} required className="tabular-mono" />
-              <Input label={ta("pluginVersionLabel")} value={version} onChange={(e) => setVersion(e.target.value)} required className="tabular-mono" />
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[12px] font-medium text-secondary">{ta("pluginModality")}</label>
-                <select value={modality} onChange={(e) => setModality(e.target.value)} className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary">
-                  <option value="image">{ta("modalityImage")}</option>
-                  <option value="video">{ta("modalityVideo")}</option>
-                  <option value="audio">{ta("modalityAudio")}</option>
-                </select>
-              </div>
-              <label className="flex items-center gap-2 pt-5 text-[14px] text-secondary">
-                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-                <span>{ta("pluginEnabled")}</span>
-              </label>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[12px] font-medium text-secondary">{ta("pluginSourceLabel")}</label>
-              <textarea
-                rows={8}
-                value={sourceJs}
-                onChange={(e) => setSourceJs(e.target.value)}
-                className="rounded-control border border-hairline bg-canvas p-2.5 text-[14px] text-primary tabular-mono"
-                required
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setShowEditor(false)}>{ta("cancel")}</Button>
-              <Button type="submit" variant="primary" disabled={busy}>{busy ? ta("pluginValidating") : ta("pluginSave")}</Button>
-            </div>
-          </form>
-        ) : null}
         <div className="overflow-x-auto p-4 md:p-5">
           <DataTable columns={pluginCols} rows={plugins} rowKey={(r) => r.id} emptyMessage={ta("pluginsEmpty")} framed={false} />
         </div>
@@ -323,24 +296,53 @@ export function PluginsTasksView() {
         <PanelHeader
           title={ta("tasksTitle")}
           action={
-            <div className="flex items-center gap-2">
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-              >
-                <option value="">{ta("tasksAllStates")}</option>
-                {Object.entries(TASK_STATUS_KEY).map(([value, key]) => (
-                  <option key={value} value={value}>{ta(key)}</option>
-                ))}
-              </select>
-              <Button size="sm" variant="secondary" onClick={() => void load()}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>{ta("refresh")}</span>
-              </Button>
-            </div>
+            <Button size="sm" variant="secondary" onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{ta("refresh")}</span>
+            </Button>
           }
         />
+        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 md:p-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="admin-task-status" className="text-[12px] font-medium text-secondary">{ta("logsStatus")}</label>
+            <select
+              id="admin-task-status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+            >
+              <option value="">{ta("tasksAllStates")}</option>
+              {Object.entries(TASK_STATUS_KEY).map(([value, key]) => (
+                <option key={value} value={value}>{ta(key)}</option>
+              ))}
+            </select>
+          </div>
+          <Input
+            id="admin-task-id"
+            label={tc("catalogTaskId")}
+            data-testid="admin-task-id"
+            value={taskId}
+            onChange={(e) => setTaskId(e.target.value)}
+            placeholder={tc("catalogTaskIdPlaceholder")}
+            className="tabular-mono"
+          />
+          <Input
+            id="admin-task-from"
+            type="date"
+            label={ta("logsDateFrom")}
+            data-testid="admin-task-from"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+          />
+          <Input
+            id="admin-task-to"
+            type="date"
+            label={ta("logsDateTo")}
+            data-testid="admin-task-to"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+          />
+        </div>
         <div className="overflow-x-auto p-4 md:p-5">
           <DataTable
             columns={taskCols}
@@ -349,11 +351,23 @@ export function PluginsTasksView() {
             selectedKey={selectedTask?.id}
             onRowSelect={(row) => setSelectedTask(row)}
             emptyMessage={ta("tasksEmpty")}
+            enableColumnToggle
+            pageSize={50}
+            pageSizeOptions={[20, 50, 100]}
+            onResetFilters={resetTaskFilters}
+            hasActiveFilters={hasActiveFilters}
+            toolbarRight={<span className="text-[12px] text-tertiary">{ta("tableSortScopeHint")}</span>}
             framed={false}
           />
         </div>
       </Panel>
 
+      <PluginFormDrawer
+        open={pluginDrawerOpen}
+        editing={editingPlugin}
+        onClose={closePluginDrawer}
+        onSaved={handlePluginSaved}
+      />
       <TaskDetailDrawer
         task={selectedTask}
         cancelling={Boolean(selectedTask && cancellingId === selectedTask.id)}

@@ -1,9 +1,10 @@
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
   DataTable,
+  Input,
   Panel,
   SkeletonBar,
   type ColumnDef,
@@ -12,6 +13,7 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
 import { PortalTaskDrawer } from "./PortalTaskDrawer";
+import { formatDurationMs, resolveTaskDurationMs } from "./portal-format";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalTaskView } from "./types";
 
@@ -37,33 +39,50 @@ export function PortalTasksSection() {
   const { t } = useI18n();
   const tx = useSurfaceText();
   const [status, setStatus] = useState("all");
+  const [taskId, setTaskId] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [tasks, setTasks] = useState<PortalTaskView[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      requestSeq.current += 1;
+      setLoading(false);
+      setErrorMsg(t("portal.usageInvalidDateRange"));
+      return;
+    }
+    const seq = ++requestSeq.current;
     setLoading(true);
     setErrorMsg("");
     try {
       const query = new URLSearchParams({ limit: "50" });
       if (status !== "all") query.set("status", status);
+      const trimmedId = taskId.trim();
+      if (trimmedId) query.set("task_id", trimmedId);
+      if (dateFrom) query.set("from", dateFrom);
+      if (dateTo) query.set("to", dateTo);
       const res = await apiRequest<{ data?: PortalTaskView[] }>(
         `/api/v1/portal/tasks?${query.toString()}`,
       );
+      if (seq !== requestSeq.current) return;
       setTasks(res.data ?? []);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setErrorMsg(err instanceof ApiError ? err.message : t("portal.tasksLoadFailed"));
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, [status, t]);
+  }, [dateFrom, dateTo, status, taskId, t]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   async function cancelTask(id: string) {
     setCancellingId(id);
@@ -74,13 +93,22 @@ export function PortalTasksSection() {
         { method: "POST", body: {} },
       );
       setRefreshKey((n) => n + 1);
-      await load();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : t("portal.tasksCancelFailed"));
     } finally {
       setCancellingId(null);
     }
   }
+
+  function resetFilters() {
+    setStatus("all");
+    setTaskId("");
+    setDateFrom("");
+    setDateTo("");
+  }
+
+  const hasActiveFilters =
+    status !== "all" || taskId.trim() !== "" || dateFrom !== "" || dateTo !== "";
 
   const columns: ColumnDef<PortalTaskView>[] = [
     {
@@ -116,6 +144,21 @@ export function PortalTasksSection() {
           {statusLabel(r.status, tx)}
         </Badge>
       ),
+    },
+    {
+      key: "duration",
+      header: tx("surface.taskDuration"),
+      sortable: true,
+      sortValue: (r) => resolveTaskDurationMs(r),
+      align: "right",
+      cell: (r) => {
+        const ms = resolveTaskDurationMs(r);
+        return (
+          <span className="whitespace-nowrap text-secondary tabular-mono" title={`${ms} ms`}>
+            {formatDurationMs(ms)}
+          </span>
+        );
+      },
     },
     {
       key: "media",
@@ -172,28 +215,62 @@ export function PortalTasksSection() {
         </div>
       ) : null}
 
-      <Panel className="flex flex-wrap items-end justify-between gap-3 p-5">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="portal-tasks-status" className="text-[12px] font-medium text-secondary">
-            {t("portal.tasksStatus")}
-          </label>
-          <select
-            id="portal-tasks-status"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-          >
-            {STATUS_FILTERS.map((value) => (
-              <option key={value} value={value}>
-                {value === "all" ? t("portal.tasksAll") : statusLabel(value, tx)}
-              </option>
-            ))}
-          </select>
+      <Panel className="p-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <label htmlFor="portal-tasks-status" className="text-[12px] font-medium text-secondary">
+              {t("portal.tasksStatus")}
+            </label>
+            <select
+              id="portal-tasks-status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="h-9 w-full min-w-0 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+            >
+              {STATUS_FILTERS.map((value) => (
+                <option key={value} value={value}>
+                  {value === "all" ? t("portal.tasksAll") : statusLabel(value, tx)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Input
+            id="portal-task-id"
+            label={t("portal.taskId")}
+            value={taskId}
+            onChange={(e) => setTaskId(e.target.value)}
+            placeholder={tx("surface.taskFilterIdPlaceholder")}
+            className="tabular-mono"
+            containerClassName="min-w-0"
+            data-testid="portal-task-id"
+          />
+          <Input
+            id="portal-task-from"
+            type="date"
+            label={tx("surface.taskFilterFrom")}
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className="tabular-mono"
+            containerClassName="min-w-0"
+            data-testid="portal-task-from"
+          />
+          <Input
+            id="portal-task-to"
+            type="date"
+            label={tx("surface.taskFilterTo")}
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            className="tabular-mono"
+            containerClassName="min-w-0"
+            data-testid="portal-task-to"
+          />
         </div>
-        <Button variant="secondary" onClick={() => void load()}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>{t("portal.refresh")}</span>
-        </Button>
+        <div className="mt-4 flex justify-end">
+          <Button variant="secondary" onClick={() => void load()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{t("portal.refresh")}</span>
+          </Button>
+        </div>
       </Panel>
 
       <Panel className="p-5">
@@ -210,8 +287,8 @@ export function PortalTasksSection() {
             framed={false}
             enableColumnToggle
             pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
-            onResetFilters={() => setStatus("all")}
-            hasActiveFilters={status !== "all"}
+            onResetFilters={resetFilters}
+            hasActiveFilters={hasActiveFilters}
             toolbarRight={
               <span className="text-[12px] text-tertiary">
                 <span className="tabular-mono">{tasks.length.toLocaleString()}</span> {t("portal.records")}

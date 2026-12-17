@@ -1,5 +1,5 @@
 import { Calculator } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { Badge, Button, Input, Panel } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
@@ -23,10 +23,13 @@ export function PriceSimulatorPanel({
   const [result, setResult] = useState<PriceSimulationResponse | null>(null);
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   async function handleRun(e: FormEvent) {
     e.preventDefault();
+    if (busyRef.current) return;
     setErrMsg("");
+    busyRef.current = true;
     setBusy(true);
     try {
       const usage: Record<string, number> = {
@@ -51,6 +54,7 @@ export function PriceSimulatorPanel({
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("simFailed"));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }

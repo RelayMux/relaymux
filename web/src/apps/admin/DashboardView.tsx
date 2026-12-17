@@ -1,6 +1,14 @@
 import { Activity, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
+  DonutShareChart,
+  HorizontalRankChart,
+  InteractiveTrendChart,
+  type DonutSlice,
+  type RankChartItem,
+  type TrendSeries,
+} from "@/components/charts";
+import {
   Badge,
   Button,
   DataTable,
@@ -19,6 +27,7 @@ import type {
   AdminDashboardResponse,
   AdminDashboardWindow,
   AdminOpenCircuit,
+  MarginAnalyticsResponse,
 } from "./types";
 
 function marginPct(bps: number): string {
@@ -67,6 +76,7 @@ export function DashboardView({
   onNavigateSection: (id: string) => void;
 }) {
   const [data, setData] = useState<AdminDashboardResponse | null>(null);
+  const [marginData, setMarginData] = useState<MarginAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState("");
 
@@ -74,8 +84,12 @@ export function DashboardView({
     setLoading(true);
     setErrMsg("");
     try {
-      const res = await apiRequest<AdminDashboardResponse>("/api/v1/admin/dashboard");
+      const [res, margin] = await Promise.all([
+        apiRequest<AdminDashboardResponse>("/api/v1/admin/dashboard"),
+        apiRequest<MarginAnalyticsResponse>("/api/v1/admin/analytics/margin?days=7").catch(() => null),
+      ]);
       setData(res);
+      setMarginData(margin);
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("dashLoadFailed"));
     } finally {
@@ -108,6 +122,53 @@ export function DashboardView({
   const currency = data?.base_currency || "";
   const healthy = Boolean(data && data.health.status === "ok");
   const openCircuits = data?.open_circuits ?? []; const recentAlerts = data?.recent_alerts ?? [];
+  const marginDaily = marginData?.daily ?? [];
+  const trendSeries: TrendSeries[] = [
+    {
+      key: "revenue",
+      label: ta("dashRevenue"),
+      tone: "accent",
+      values: marginDaily.map((d) => d.revenue_micro),
+    },
+    {
+      key: "cost",
+      label: ta("analyticsUpstreamCost"),
+      tone: "secondary",
+      values: marginDaily.map((d) => d.cost_micro),
+    },
+  ];
+  const allRevenueSlices: DonutSlice[] = [
+    {
+      id: "payg",
+      label: ta("analyticsPayg"),
+      value: marginData?.payg_revenue_micro ?? 0,
+      tone: "accent",
+    },
+    {
+      id: "sub",
+      label: ta("analyticsSub"),
+      value: marginData?.subscription_revenue_micro ?? 0,
+      tone: "healthy",
+    },
+  ];
+  const revenueSlices = allRevenueSlices.filter((slice) => slice.value > 0);
+  const providerItems: RankChartItem[] = [...(marginData?.providers ?? [])]
+    .filter((p) => p.total_cost_micro > 0)
+    .sort((a, b) => b.total_cost_micro - a.total_cost_micro)
+    .slice(0, 6)
+    .map((p) => ({
+      id: p.provider_id,
+      label: p.provider_name,
+      value: p.total_cost_micro,
+      formattedValue: formatMicroAmount(p.total_cost_micro, currency),
+      meta: (
+        <span className="truncate">
+          {ta("telemetryDashRankMeta")
+            .replace("{requests}", p.requests.toLocaleString())
+            .replace("{margin}", marginPct(p.margin_bps))}
+        </span>
+      ),
+    }));
   return (
     <div data-testid="admin-dashboard" className="mx-auto max-w-[1320px] space-y-6 p-4 md:p-6">
       <AdminPageHeader section="dashboard" />
@@ -183,6 +244,40 @@ export function DashboardView({
             <WindowPanel title={ta("dashLast24h")} w={data.last_24h} currency={currency} ta={ta} />
             <WindowPanel title={ta("dashLast7d")} w={data.last_7d} currency={currency} ta={ta} />
           </div>
+
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <Panel className="p-5">
+              <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryDashTrendTitle")}</h2>
+              <p className="mt-1 text-[14px] leading-5 text-secondary">{ta("telemetryDashTrendSubtitle")}</p>
+              <InteractiveTrendChart
+                className="mt-4"
+                labels={marginDaily.map((d) => d.date.slice(5))}
+                series={trendSeries}
+                height={210}
+                formatValue={(value) => formatMicroAmount(value, currency)}
+                emptyMessage={ta("telemetryEmptyData")}
+              />
+            </Panel>
+            <Panel className="p-5">
+              <h2 className="text-[16px] font-semibold text-primary">{ta("analyticsRevenueSplit")}</h2>
+              <DonutShareChart
+                className="mt-4"
+                slices={revenueSlices}
+                centerLabel={ta("dashLast7d")}
+                formatValue={(value) => formatMicroAmount(value, currency)}
+                emptyMessage={ta("telemetryEmptyData")}
+              />
+            </Panel>
+          </div>
+
+          <Panel className="p-5">
+            <h2 className="text-[16px] font-semibold text-primary">{ta("telemetryDashRankTitle")}</h2>
+            <HorizontalRankChart
+              className="mt-4"
+              items={providerItems}
+              emptyMessage={ta("telemetryDashRankEmpty")}
+            />
+          </Panel>
 
           <Panel>
             <PanelHeader title={ta("dashOpenCircuits")} />

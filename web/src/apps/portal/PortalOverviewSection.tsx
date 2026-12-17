@@ -5,6 +5,7 @@ import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { PortalAnnouncementsBanner } from "./PortalAnnouncementsBanner";
+import { PortalModelShare } from "./PortalModelShare";
 import { PortalQuickConnectPanel } from "./PortalQuickConnectPanel";
 import { PortalSpendChart } from "./PortalSpendChart";
 import { PortalWindowBar } from "./PortalWindowBar";
@@ -217,6 +218,8 @@ export function PortalOverviewSection({
         <PortalSpendChart daily={overview?.daily_usage ?? []} currency={currency} />
         <PortalQuickConnectPanel brand={brand} sampleModel={sampleModel} />
       </div>
+
+      <PortalModelShare currency={currency} />
 
       <Panel>
         <PanelHeader

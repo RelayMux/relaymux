@@ -32,6 +32,71 @@ function extractKeyList(filePath, blockStartPattern) {
   return keys;
 }
 
+function extractModuleKeys(filePath) {
+  const src = fs.readFileSync(filePath, "utf8");
+  const exportRe = /export\s+const\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?::[^=]+)?=\s*\{/g;
+  const startMatch = exportRe.exec(src);
+  if (!startMatch) {
+    throw new Error(`Could not locate an exported dictionary object in ${filePath}`);
+  }
+  const openIdx = startMatch.index + startMatch[0].lastIndexOf("{");
+  if (openIdx === -1) {
+    throw new Error(`Malformed exported dictionary in ${filePath}`);
+  }
+  let depth = 0;
+  let quote = null;
+  let escaped = false;
+  let closeIdx = -1;
+  for (let i = openIdx; i < src.length; i += 1) {
+    const ch = src[i];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "/") {
+      const newline = src.indexOf("\n", i + 2);
+      if (newline === -1) break;
+      i = newline;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      const endComment = src.indexOf("*/", i + 2);
+      if (endComment === -1) break;
+      i = endComment + 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (closeIdx === -1) {
+    throw new Error(`Unterminated exported dictionary in ${filePath}`);
+  }
+  const body = src.slice(openIdx + 1, closeIdx);
+  const keys = [];
+  const keyRe = /^\s*(?:"([^"]+)"|([A-Za-z0-9_]+))\s*:/gm;
+  let m;
+  while ((m = keyRe.exec(body)) !== null) {
+    keys.push(m[1] ?? m[2]);
+  }
+  return keys;
+}
+
 function assertNoDuplicateKeys(label, keys) {
   const seen = new Set();
   const duplicates = new Set();
@@ -76,41 +141,63 @@ const sharedZh = assertNoDuplicateKeys(
 );
 assertParity("shared/docs/portal", sharedEn, sharedZh);
 
-const surfaceEn = assertNoDuplicateKeys(
-  "docs/portal surface en",
-  extractKeyList(path.join(root, "src/i18n/en-surface.ts"), /export const surfaceEn\s*=/),
-);
-const surfaceZh = assertNoDuplicateKeys(
-  "docs/portal surface zh-CN",
-  extractKeyList(path.join(root, "src/i18n/zh-surface.ts"), /export const surfaceZh[^=]*=/),
-);
-assertParity("docs/portal surface", surfaceEn, surfaceZh);
-assertNoDuplicates("shared en vs surface en", sharedEn, surfaceEn);
-assertNoDuplicates("shared zh-CN vs surface zh-CN", sharedZh, surfaceZh);
+function discoverPairModules(dir, label) {
+  if (!fs.existsSync(dir)) {
+    console.error(`[i18n] Missing ${label} i18n directory: ${dir}`);
+    process.exit(1);
+  }
+  const files = fs.readdirSync(dir);
+  const enFiles = files.filter((file) => /^en-[A-Za-z0-9_-]+\.ts$/.test(file)).sort();
+  const zhFiles = files
+    .filter((file) => /^zh-[A-Za-z0-9_-]+\.ts$/.test(file) && file !== "zh-CN.ts")
+    .sort();
+  const enNames = new Set(enFiles.map((file) => file.slice(3, -3)));
+  const zhNames = new Set(zhFiles.map((file) => file.slice(3, -3)));
+  const missingZh = [...enNames].filter((name) => !zhNames.has(name)).sort();
+  const missingEn = [...zhNames].filter((name) => !enNames.has(name)).sort();
+  if (missingZh.length > 0 || missingEn.length > 0) {
+    console.error(`[i18n] Unpaired ${label} dictionary modules:`);
+    if (missingZh.length) console.error(`  Missing zh-<name>.ts for: ${missingZh.join(", ")}`);
+    if (missingEn.length) console.error(`  Missing en-<name>.ts for: ${missingEn.join(", ")}`);
+    process.exit(1);
+  }
+  return [...enNames].sort();
+}
+
+function checkPairModules(dir, label, names, sharedEn = null, sharedZh = null) {
+  const enAll = new Set();
+  const zhAll = new Set();
+  for (const name of names) {
+    const enPath = path.join(dir, `en-${name}.ts`);
+    const zhPath = path.join(dir, `zh-${name}.ts`);
+    const enKeys = assertNoDuplicateKeys(`${label}-${name} en`, extractModuleKeys(enPath));
+    const zhKeys = assertNoDuplicateKeys(`${label}-${name} zh-CN`, extractModuleKeys(zhPath));
+    assertParity(`${label}-${name}`, enKeys, zhKeys);
+    assertNoDuplicates(`${label} en (${name} vs other modules)`, enKeys, enAll);
+    assertNoDuplicates(`${label} zh-CN (${name} vs other modules)`, zhKeys, zhAll);
+    if (sharedEn) assertNoDuplicates(`shared en vs ${label}-${name} en`, sharedEn, enKeys);
+    if (sharedZh) assertNoDuplicates(`shared zh-CN vs ${label}-${name} zh-CN`, sharedZh, zhKeys);
+    for (const key of enKeys) enAll.add(key);
+    for (const key of zhKeys) zhAll.add(key);
+  }
+  assertParity(`${label} (combined)`, enAll, zhAll);
+  return { enAll, zhAll };
+}
+
+const i18nDir = path.join(root, "src/i18n");
+const i18nModules = discoverPairModules(i18nDir, "i18n");
+if (i18nModules.length > 0) {
+  const { enAll, zhAll } = checkPairModules(i18nDir, "i18n", i18nModules, sharedEn, sharedZh);
+  assertNoDuplicates("shared en vs i18n combined en", sharedEn, enAll);
+  assertNoDuplicates("shared zh-CN vs i18n combined zh-CN", sharedZh, zhAll);
+  console.log(`[i18n] Shared modules discovered and verified: ${i18nModules.join(", ")}`);
+}
 
 const adminDir = path.join(root, "src/apps/admin/i18n");
-const adminCoreEn = assertNoDuplicateKeys(
-  "admin-core en",
-  extractKeyList(path.join(adminDir, "en-core.ts"), /export const adminEnCore\s*=/),
-);
-const adminCoreZh = assertNoDuplicateKeys(
-  "admin-core zh-CN",
-  extractKeyList(path.join(adminDir, "zh-core.ts"), /export const adminZhCore[^=]*=/),
-);
-const adminOpsEn = assertNoDuplicateKeys(
-  "admin-ops en",
-  extractKeyList(path.join(adminDir, "en-ops.ts"), /export const adminEnOps\s*=/),
-);
-const adminOpsZh = assertNoDuplicateKeys(
-  "admin-ops zh-CN",
-  extractKeyList(path.join(adminDir, "zh-ops.ts"), /export const adminZhOps[^=]*=/),
-);
-
-assertParity("admin-core", adminCoreEn, adminCoreZh);
-assertParity("admin-ops", adminOpsEn, adminOpsZh);
-assertNoDuplicates("admin en (core vs ops)", adminCoreEn, adminOpsEn);
-assertNoDuplicates("admin zh-CN (core vs ops)", adminCoreZh, adminOpsZh);
-
-const adminEn = new Set([...adminCoreEn, ...adminOpsEn]);
-const adminZh = new Set([...adminCoreZh, ...adminOpsZh]);
-assertParity("admin (combined)", adminEn, adminZh);
+const adminModules = discoverPairModules(adminDir, "admin");
+if (adminModules.length === 0) {
+  console.error("[i18n] No admin dictionary module pairs discovered.");
+  process.exit(1);
+}
+checkPairModules(adminDir, "admin", adminModules);
+console.log(`[i18n] Admin modules discovered and verified: ${adminModules.join(", ")}`);

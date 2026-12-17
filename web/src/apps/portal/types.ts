@@ -71,6 +71,29 @@ export interface PortalApiKey {
   created_at: string;
 }
 
+export interface PortalKeyStatusResult {
+  id: string;
+  status: string;
+}
+
+export interface PortalModelShareItem {
+  model_id: string;
+  requests: number;
+  tokens: number;
+  charge_micro: number;
+  request_share_bps: number;
+  token_share_bps: number;
+  spend_share_bps: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cache_savings_micro: number;
+}
+
+export interface PortalModelAnalyticsResponse {
+  items: PortalModelShareItem[];
+  cache_savings_micro: number;
+}
+
 export interface PortalUsageRow {
   request_id: string;
   api_key_id: string;
@@ -182,6 +205,7 @@ export interface PortalTaskView {
   created_at: string;
   updated_at: string;
   completed_at?: string;
+  duration_ms: number;
   media: PortalMediaItem[];
 }
 

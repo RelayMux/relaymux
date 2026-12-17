@@ -1,9 +1,10 @@
 import { Download } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge, Button, CodeBlock, Drawer, Panel, SkeletonBar } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
+import { formatDurationMs, resolveTaskDurationMs } from "./portal-format";
 import { statusLabel } from "./portal-labels";
 import type { PortalTaskView } from "./types";
 
@@ -73,26 +74,31 @@ export function PortalTaskDrawer({
   const [detail, setDetail] = useState<PortalTaskView | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const detailSeq = useRef(0);
 
   useEffect(() => {
     let active = true;
+    const seq = ++detailSeq.current;
     if (!taskId) {
       setDetail(null);
       setLoading(false);
       setErrorMsg("");
       return;
     }
+    setDetail((prev) => (prev && prev.id === taskId ? prev : null));
     setLoading(true);
     setErrorMsg("");
     apiRequest<PortalTaskView>(`/api/v1/portal/tasks/${encodeURIComponent(taskId)}`)
       .then((res) => {
-        if (active) setDetail(res);
+        if (active && seq === detailSeq.current) setDetail(res);
       })
       .catch((err) => {
-        if (active) setErrorMsg(err instanceof ApiError ? err.message : "error");
+        if (active && seq === detailSeq.current) {
+          setErrorMsg(err instanceof ApiError ? err.message : "error");
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && seq === detailSeq.current) setLoading(false);
       });
     return () => {
       active = false;
@@ -147,6 +153,7 @@ export function PortalTaskDrawer({
             <MetaRow label={t("portal.taskCreated")} value={new Date(detail.created_at).toLocaleString()} />
             <MetaRow label={t("portal.taskUpdated")} value={new Date(detail.updated_at).toLocaleString()} />
             <MetaRow label={t("portal.taskCompleted")} value={detail.completed_at ? new Date(detail.completed_at).toLocaleString() : "--"} />
+            <MetaRow label={tx("surface.taskDuration")} value={formatDurationMs(resolveTaskDurationMs(detail))} mono />
             <MetaRow label={t("portal.taskError")} value={detail.error_code || "--"} mono />
             <MetaRow label={t("portal.taskErrorMessage")} value={detail.error_message || "--"} />
           </Panel>

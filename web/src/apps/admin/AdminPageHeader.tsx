@@ -4,6 +4,7 @@ import { useAdminText, type AdminMessageKey } from "./i18n";
 export type AdminSection =
   | "dashboard"
   | "analytics"
+  | "telemetry"
   | "logs"
   | "models"
   | "providers"
@@ -17,6 +18,7 @@ export type AdminSection =
 const SECTION_KEYS: Record<AdminSection, { title: AdminMessageKey; subtitle: AdminMessageKey }> = {
   dashboard: { title: "dashboard", subtitle: "sectionSubtitleDashboard" },
   analytics: { title: "marginAnalytics", subtitle: "sectionSubtitleAnalytics" },
+  telemetry: { title: "modelTelemetry", subtitle: "sectionSubtitleTelemetry" },
   logs: { title: "requestLogs", subtitle: "logsSubtitle" },
   models: { title: "modelsRoutes", subtitle: "sectionSubtitleModels" },
   providers: { title: "providersEgress", subtitle: "sectionSubtitleProviders" },

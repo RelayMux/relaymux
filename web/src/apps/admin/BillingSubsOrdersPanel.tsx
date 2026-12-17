@@ -12,7 +12,8 @@ import {
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
-import { useStableAdminText } from "./adminStableText";
+import { CommerceSelect } from "./CommerceSelect";
+import { useStableCommerceText } from "./commerceI18n";
 import type {
   AdminOrderRow,
   AdminSubscriptionRow,
@@ -55,7 +56,7 @@ export function BillingSubsOrdersPanel({
   mode: "subscriptions" | "orders";
   currency: string;
 }) {
-  const ta = useStableAdminText();
+  const ta = useStableCommerceText();
   const [status, setStatus] = useState("all");
   const [userId, setUserId] = useState("");
   const [planId, setPlanId] = useState("");
@@ -70,6 +71,7 @@ export function BillingSubsOrdersPanel({
   const [errMsg, setErrMsg] = useState("");
   const [extendTarget, setExtendTarget] = useState<AdminSubscriptionRow | null>(null);
   const [extendDays, setExtendDays] = useState("30");
+  const [extendErr, setExtendErr] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -118,7 +120,7 @@ export function BillingSubsOrdersPanel({
     setOffset(0);
   }
 
-  async function runAction(id: string, suffix: string, body: unknown, doneMsg: string) {
+  async function runAction(id: string, suffix: string, body: unknown, doneMsg: string): Promise<string | null> {
     setErrMsg("");
     setMsg("");
     setBusy(true);
@@ -129,27 +131,43 @@ export function BillingSubsOrdersPanel({
       });
       setMsg(doneMsg);
       await load();
+      return null;
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : ta("billingActionFailed").replace("{action}", suffix));
+      const message = err instanceof ApiError ? err.message : ta("billingActionFailed").replace("{action}", suffix);
+      setErrMsg(message);
+      return message;
     } finally {
       setBusy(false);
     }
   }
 
+  function closeExtendModal() {
+    if (busy) return;
+    setExtendTarget(null);
+    setExtendDays("30");
+    setExtendErr("");
+  }
+
   async function handleExtend() {
-    if (!extendTarget) return;
+    if (!extendTarget || busy) return;
     const days = Number(extendDays);
     if (!Number.isFinite(days) || days < 1) {
-      setErrMsg(ta("extendDaysInvalid"));
+      setExtendErr(ta("extendDaysInvalid"));
       return;
     }
-    await runAction(
+    setExtendErr("");
+    const actionErr = await runAction(
       extendTarget.id,
       "extend",
       { extend_days: Math.trunc(days) },
       ta("subscriptionExtendedMsg").replace("{days}", String(Math.trunc(days))),
     );
+    if (actionErr) {
+      setExtendErr(actionErr);
+      return;
+    }
     setExtendTarget(null);
+    setExtendDays("30");
   }
 
   const subCols: ColumnDef<AdminSubscriptionRow>[] = [
@@ -160,14 +178,14 @@ export function BillingSubsOrdersPanel({
     { key: "windows", header: ta("windowsCol"), cell: (r) => (
       r.window_5h || r.window_7d ? (
         <div className="space-y-1.5">
-          <WindowMini label="5h" w={r.window_5h} currency={currency} />
-          <WindowMini label="7d" w={r.window_7d} currency={currency} />
+          <WindowMini label={ta("commerceWindow5h")} w={r.window_5h} currency={currency} />
+          <WindowMini label={ta("commerceWindow7d")} w={r.window_7d} currency={currency} />
         </div>
       ) : <span className="text-[12px] text-tertiary">--</span>
     ) },
     { key: "actions", header: ta("actionsCol"), align: "right", cell: (r) => (
       <div className="flex justify-end gap-1">
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setExtendTarget(r); setExtendDays("30"); }}>{ta("extendSubTitle")}</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setExtendTarget(r); setExtendDays("30"); setExtendErr(""); }}>{ta("extendSubTitle")}</Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void runAction(r.id, "reset-quota", {}, ta("quotaResetMsg"))}>{ta("resetQuotaBtn")}</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction(r.id, "revoke", {}, ta("subscriptionRevokedMsg"))}>{ta("revokeBtn")}</Button>
       </div>
@@ -193,44 +211,38 @@ export function BillingSubsOrdersPanel({
 
   return (
     <div className="space-y-4">
-      {msg ? <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div> : null}
-      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div> : null}
+      {msg ? <div role="status" aria-live="polite" className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[14px] text-healthy">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">{errMsg}</div> : null}
 
       <Panel data-testid={mode === "subscriptions" ? "billing-subs-panel" : "billing-orders-panel"}>
         <PanelHeader
           title={mode === "subscriptions" ? ta("billingTabSubscriptions") : ta("billingTabOrders")}
           action={<span className="text-[12px] text-tertiary">{ta("recordsCount").replace("{count}", total.toLocaleString())}</span>}
         />
-        <div className="grid grid-cols-2 gap-3 border-b border-hairline p-4 md:grid-cols-4 md:p-5">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`billing-${mode}-status`} className="text-[12px] font-medium text-secondary">{ta("statusCol")}</label>
-            <select
-              id={`billing-${mode}-status`}
-              value={status}
-              onChange={(e) => applyFilter(setStatus, e.target.value)}
-              className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
+        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-4 sm:grid-cols-2 md:grid-cols-4 md:p-5">
+          <CommerceSelect
+            id={`billing-${mode}-status`}
+            label={ta("statusCol")}
+            value={status}
+            onChange={(e) => applyFilter(setStatus, e.target.value)}
+          >
+            <option value="all">{ta("logsAll")}</option>
+            {statusOptions.map((s) => <option key={s} value={s}>{adminEnumLabel(ta, s)}</option>)}
+          </CommerceSelect>
+          <Input id={`billing-${mode}-user-id`} label={ta("logsUserId")} value={userId} onChange={(e) => applyFilter(setUserId, e.target.value)} placeholder={ta("logsUserIdPlaceholder")} className="tabular-mono" />
+          {mode === "subscriptions" ? (
+            <Input id={`billing-${mode}-plan-id`} label={ta("planIdLabel")} value={planId} onChange={(e) => applyFilter(setPlanId, e.target.value)} placeholder={ta("planIdPlaceholder")} className="tabular-mono" />
+          ) : (
+            <CommerceSelect
+              id="billing-orders-kind"
+              label={ta("kindLabel")}
+              value={kind}
+              onChange={(e) => applyFilter(setKind, e.target.value)}
             >
               <option value="all">{ta("logsAll")}</option>
-              {statusOptions.map((s) => <option key={s} value={s}>{adminEnumLabel(ta, s)}</option>)}
-            </select>
-          </div>
-          <Input label={ta("logsUserId")} value={userId} onChange={(e) => applyFilter(setUserId, e.target.value)} placeholder={ta("logsUserIdPlaceholder")} className="tabular-mono" />
-          {mode === "subscriptions" ? (
-            <Input label={ta("planIdLabel")} value={planId} onChange={(e) => applyFilter(setPlanId, e.target.value)} placeholder={ta("planIdPlaceholder")} className="tabular-mono" />
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="billing-orders-kind" className="text-[12px] font-medium text-secondary">{ta("kindLabel")}</label>
-              <select
-                id="billing-orders-kind"
-                value={kind}
-                onChange={(e) => applyFilter(setKind, e.target.value)}
-                className="h-9 rounded-control border border-hairline bg-panel px-2.5 text-[14px] text-primary"
-              >
-                <option value="all">{ta("logsAll")}</option>
-                <option value="plan">{ta("kindPlan")}</option>
-                <option value="topup">{ta("kindTopup")}</option>
-              </select>
-            </div>
+              <option value="plan">{ta("kindPlan")}</option>
+              <option value="topup">{ta("kindTopup")}</option>
+            </CommerceSelect>
           )}
         </div>
         <div className="overflow-x-auto p-4 md:p-5">
@@ -245,17 +257,22 @@ export function BillingSubsOrdersPanel({
 
       <Modal
         open={Boolean(extendTarget)}
-        onOpenChange={(open) => { if (!open) setExtendTarget(null); }}
+        onOpenChange={(open) => { if (!open) closeExtendModal(); }}
         title={ta("extendSubTitle")}
         description={extendTarget ? `${extendTarget.user_email} · ${extendTarget.plan_name}` : undefined}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setExtendTarget(null)}>{ta("cancel")}</Button>
-            <Button variant="primary" disabled={busy} onClick={() => void handleExtend()}>{ta("extendSubTitle")}</Button>
+            <Button variant="ghost" disabled={busy} onClick={closeExtendModal}>{ta("cancel")}</Button>
+            <Button variant="primary" loading={busy} disabled={busy} onClick={() => void handleExtend()}>{ta("extendSubTitle")}</Button>
           </>
         }
       >
-        <Input label={ta("extendDaysLabel")} type="number" min="1" value={extendDays} onChange={(e) => setExtendDays(e.target.value)} className="tabular-mono" />
+        {extendErr ? (
+          <div role="alert" className="mb-4 rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[14px] text-danger">
+            {extendErr}
+          </div>
+        ) : null}
+        <Input id="extend-days-input" label={ta("extendDaysLabel")} type="number" min="1" value={extendDays} onChange={(e) => setExtendDays(e.target.value)} className="tabular-mono" disabled={busy} />
       </Modal>
     </div>
   );
