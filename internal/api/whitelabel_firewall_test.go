@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -13,10 +14,12 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/RelayMux/relaymux/internal/payment"
+	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -81,10 +84,19 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		return w.Body.String()
 	}
 
-	// 1. Seed secret upstream provider, paymux checkout, model, route, plan, subscription, usage, and order.
+	// 1. Seed secret upstream provider, paymux checkout, model, route, plan, subscription, usage, order,
+	//    announcement, async task, and private media asset.
 	const secretSupplierName = "SECRET-UPSTREAM-VENDOR-99"
 	const secretUpstreamModel = "internal-upstream-model-x"
 	const secretProviderRef = "pmx_internal_ref_777"
+	const (
+		taskWebhookURL    = "https://internal-hook-secret.example/cb"
+		taskWebhookSecret = "whsec_internal_999"
+		taskUpstreamID    = "up-task-secret-88"
+		taskResultJSON    = `{"status":"ok","url":"https://vendor-expired.example/raw.png","storage_key":"raw-leak","provider_name":"SECRET-UPSTREAM-VENDOR-99"}`
+		mediaStorageKey   = "secret-s3-prefix/internal-object-99.png"
+		mediaAssetID      = "med_wl_ready_99"
+	)
 
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -117,10 +129,16 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/models", domain.Model{
 		ID: "wl-model", DisplayName: "WL Model", BillingMode: domain.BillingPerCall, FixedMicro: 2_000_000, VisibleInStorefront: true, Enabled: true,
 	}, 200)
-	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/models/wl-model/routes", domain.ModelRoute{
+	var route domain.ModelRoute
+	_ = json.Unmarshal([]byte(call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/models/wl-model/routes", domain.ModelRoute{
 		ProviderID: prov.ID, UpstreamModel: secretUpstreamModel,
 		CostSpecJSON: `{"v":1,"currency":"CNY","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":500000}]}]}`,
 		Enabled:      true,
+	}, 201)), &route)
+
+	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/announcements", map[string]any{
+		"title": "Scheduled Maintenance", "body": "Planned gateway upgrade window",
+		"level": "info", "pinned": true, "enabled": true,
 	}, 201)
 
 	var plan domain.SubscriptionPlan
@@ -130,20 +148,49 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	_ = json.Unmarshal([]byte(rawPlan), &plan)
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/users/"+customer.ID+"/subscriptions", map[string]any{"plan_id": plan.ID}, 201)
 
-	// Create portal key + run an inference call to populate usage_records + create wallet redeem batch.
-	keyRespRaw := call(userTok, userSess.CSRFToken, "POST", "/api/v1/portal/keys", map[string]any{"name": "portal-key", "budget_micro": 5_000_000}, 201)
-	var keyResp struct {
-		Key    domain.APIKey `json:"key"`
-		Secret string        `json:"secret"`
+	// Mint the inference key directly so POST /api/v1/portal/keys is exercised and walked inside the endpoint loop.
+	portalKey, portalSecret, err := srv.AuthService().CreateAPIKey(ctx, customer.ID, "portal-key", []string{"*"}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_ = json.Unmarshal([]byte(keyRespRaw), &keyResp)
 
 	infReq := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"wl-model","messages":[{"role":"user","content":"hi"}]}`))
-	infReq.Header.Set("Authorization", "Bearer "+keyResp.Secret)
+	infReq.Header.Set("Authorization", "Bearer "+portalSecret)
 	infW := httptest.NewRecorder()
 	srv.ServeHTTP(infW, infReq)
 	if infW.Code != 200 {
 		t.Fatalf("inference failed: %d %s", infW.Code, infW.Body.String())
+	}
+
+	now := time.Now().UTC()
+	seededTask, _, err := st.AdmitAsyncTask(ctx, store.AdmitTaskRequest{
+		Task: domain.AsyncTask{
+			ID: "tsk_wl_secret_1", UserID: customer.ID, APIKeyID: portalKey.ID, ModelID: "wl-model",
+			ProviderID: prov.ID, RouteID: route.ID, Modality: domain.ModalityImage,
+			Endpoint: "/v1/images/generations", RequestJSON: `{"prompt":"x"}`, ResultJSON: "{}",
+			WebhookURL: taskWebhookURL, WebhookSecret: taskWebhookSecret,
+			TimeoutAt: now.Add(10 * time.Minute),
+		},
+		Hold: store.HoldRequest{
+			RequestID: "req_wl_task_seed", UserID: customer.ID, APIKeyID: portalKey.ID,
+			ModelID: "wl-model", HoldMicro: 100_000, ForceWallet: true,
+		},
+		MaxAsyncTasks: 10,
+	})
+	if err != nil {
+		t.Fatalf("seed async task: %v", err)
+	}
+	if _, err := st.SQLDB().ExecContext(ctx,
+		`UPDATE async_tasks SET status = 'completed', upstream_task_id = ?, result_json = ?, updated_at = ?, completed_at = ? WHERE id = ?`,
+		taskUpstreamID, taskResultJSON, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), seededTask.ID); err != nil {
+		t.Fatalf("complete seeded task: %v", err)
+	}
+	asset, err := st.CreateMediaAsset(ctx, domain.MediaAsset{
+		ID: mediaAssetID, TaskID: &seededTask.ID, UserID: customer.ID, StorageKey: mediaStorageKey,
+		ContentType: "image/png", SizeBytes: 2048, Status: domain.MediaReady, ExpiresAt: now.Add(2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("seed media asset: %v", err)
 	}
 
 	var batch domain.RedeemBatchCreated
@@ -159,29 +206,80 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	}{
 		{"", "", "GET", "/api/v1/public/models", nil, 200},
 		{"", "", "GET", "/api/v1/public/plans", nil, 200},
+		{"", "", "GET", "/api/v1/public/console-config", nil, 200},
+		{"", "", "GET", "/api/v1/public/announcements", nil, 200},
+		{"", "", "GET", "/api/v1/public/status", nil, 200},
 		{userTok, "", "GET", "/api/v1/portal/overview", nil, 200},
+		{userTok, "", "GET", "/api/v1/portal/models", nil, 200},
+		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/keys", map[string]any{"name": "walked-key", "budget_micro": 5_000_000}, 201},
 		{userTok, "", "GET", "/api/v1/portal/keys", nil, 200},
-		{userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/keys/" + keyResp.Key.ID, map[string]any{"name": "renamed-key", "budget_micro": 8_000_000}, 200},
+		{userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/keys/" + portalKey.ID, map[string]any{"name": "renamed-key", "budget_micro": 8_000_000}, 200},
 		{userTok, "", "GET", "/api/v1/portal/usage?days=30", nil, 200},
+		{userTok, "", "GET", "/api/v1/portal/tasks", nil, 200},
+		{userTok, "", "GET", "/api/v1/portal/tasks/" + seededTask.ID, nil, 200},
+		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/tasks/" + seededTask.ID + "/cancel", nil, 200},
+		{userTok, "", "GET", "/api/v1/portal/subscriptions", nil, 200},
 		{userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/subscription/wallet-opt-in", map[string]any{"wallet_opt_in": true}, 200},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/redeem", map[string]any{"code": batch.Codes[0]}, 200},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/orders", map[string]any{"kind": "topup", "amount_micro": 3_000_000}, 201},
 		{userTok, "", "GET", "/api/v1/portal/orders", nil, 200},
-		{userTok, userSess.CSRFToken, "DELETE", "/api/v1/portal/keys/" + keyResp.Key.ID, nil, 200},
+		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/auth/totp/setup", nil, 200},
+		{userTok, userSess.CSRFToken, "DELETE", "/api/v1/portal/keys/" + portalKey.ID, nil, 200},
 	}
 
+	leakValues := []string{
+		secretSupplierName, secretUpstreamModel, secretProviderRef,
+		mediaStorageKey, taskWebhookURL, taskWebhookSecret, taskUpstreamID, "vendor-expired.example",
+	}
+	taskDetailRaw := ""
 	for _, ep := range endpoints {
 		raw := call(ep.tok, ep.csrf, ep.method, ep.url, ep.body, ep.want)
 		var decoded any
 		if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-			t.Fatalf("%s invalid json: %v", ep.url, err)
+			t.Fatalf("%s %s invalid json: %v", ep.method, ep.url, err)
 		}
 		walkJSONKeys(t, ep.method+" "+ep.url, decoded, "$")
-		for _, leaked := range []string{secretSupplierName, secretUpstreamModel, secretProviderRef} {
+		for _, leaked := range leakValues {
 			if strings.Contains(raw, leaked) {
 				t.Errorf("white-label value leak on %s %s: leaked %q", ep.method, ep.url, leaked)
 			}
 		}
+		switch ep.url {
+		case "/api/v1/portal/tasks/" + seededTask.ID:
+			taskDetailRaw = raw
+		case "/api/v1/public/announcements":
+			if !strings.Contains(raw, "Scheduled Maintenance") {
+				t.Errorf("public announcements missing active seeded announcement: %s", raw)
+			}
+		}
+	}
+
+	// Verify task detail returns exactly one freshly signed media URL with a valid HMAC signature.
+	if taskDetailRaw == "" {
+		t.Fatal("task detail endpoint was not walked")
+	}
+	var detail portalTaskView
+	if err := json.Unmarshal([]byte(taskDetailRaw), &detail); err != nil {
+		t.Fatalf("decode task detail: %v", err)
+	}
+	if detail.ID != seededTask.ID || len(detail.Media) != 1 {
+		t.Fatalf("task detail media mismatch: %+v", detail)
+	}
+	item := detail.Media[0]
+	if item.ID != asset.ID || item.ContentType != "image/png" || item.SizeBytes != 2048 ||
+		!strings.HasPrefix(item.URL, "/v1/media/"+asset.ID+"?") || !item.ExpiresAt.After(now) {
+		t.Fatalf("task detail media item mismatch: %+v", item)
+	}
+	parsed, err := url.Parse(item.URL)
+	if err != nil || parsed.Path != "/v1/media/"+asset.ID {
+		t.Fatalf("task detail signed URL invalid: %q err=%v", item.URL, err)
+	}
+	exp, err := media.ParseExpiry(parsed.Query().Get("exp"))
+	if err != nil {
+		t.Fatalf("task detail exp param invalid: %v", err)
+	}
+	if err := srv.media.VerifySignature(asset.ID, exp, parsed.Query().Get("sig")); err != nil {
+		t.Fatalf("task detail signed URL failed verification: %v", err)
 	}
 
 	// 3. Verify Admin TOTP 2FA lifecycle (setup -> enable -> enforce on login -> disable).

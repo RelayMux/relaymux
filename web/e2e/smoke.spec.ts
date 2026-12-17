@@ -5,6 +5,7 @@ const ADMIN_EMAIL = process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test";
 const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
 const BUYER_EMAIL = "customer@relaymux.test";
 const BUYER_PASS = "CustomerPass123!@#";
+const ANNOUNCEMENT_TITLE = "Gateway Maintenance Window";
 
 let seededRedeemCode = "";
 let seededOnce = false;
@@ -233,6 +234,23 @@ async function seedLiveBackend(baseURL: string) {
     seededRedeemCode = batchRes.json.codes[0];
   }
 
+  // 7. Seed a pinned active announcement idempotently (Admin -> DB -> Docs/Portal).
+  const annListRes = await fetch(`${baseURL}/api/v1/admin/announcements`, {
+    headers: { Cookie: cookie },
+  });
+  expect(annListRes.status).toBe(200);
+  const annList = (await annListRes.json()) as { data?: Array<{ title: string }> };
+  if (!(annList.data ?? []).some((a) => a.title === ANNOUNCEMENT_TITLE)) {
+    const created = await adminPost("/api/v1/admin/announcements", "POST", {
+      title: ANNOUNCEMENT_TITLE,
+      body: "Scheduled gateway maintenance Sunday 02:00-04:00 UTC. In-flight requests drain safely.",
+      level: "warning",
+      pinned: true,
+      enabled: true,
+    });
+    expect(created.status).toBe(201);
+  }
+
   seededOnce = true;
 }
 
@@ -331,6 +349,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("docs-public-status")).toBeVisible();
     await expect(page.getByTestId("docs-public-status")).toContainText("claude-sonnet-4-6");
     await expect(page.getByTestId("docs-public-status")).toContainText("kling-v2-master");
+    await expect(page.locator("main").getByText(ANNOUNCEMENT_TITLE).first()).toBeVisible();
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
@@ -338,6 +357,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.goto("/portal?theme=light", { waitUntil: "networkidle" });
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
     await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
+    await expect(page.getByTestId("portal-announcements")).toContainText(ANNOUNCEMENT_TITLE);
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
@@ -440,6 +460,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(darkBg).toBe("rgb(11, 12, 14)");
     await signInViaUI(page, BUYER_EMAIL, BUYER_PASS);
     await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
+    await expect(page.getByTestId("portal-announcements")).toContainText(ANNOUNCEMENT_TITLE);
     await assertNoHorizontalOverflow(page);
 
     const portalText = await page.locator("body").innerText();
@@ -502,6 +523,18 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
 
     await openAdminSection("Users & Tiers");
+    const buyerRow = page.locator("tbody tr").filter({ hasText: BUYER_EMAIL }).first();
+    await expect(buyerRow).toBeVisible();
+    await buyerRow.getByText(BUYER_EMAIL).click();
+    const userDrawer = page.getByRole("dialog");
+    await expect(userDrawer).toBeVisible();
+    await expect(userDrawer).toContainText(BUYER_EMAIL);
+    for (const expected of ["Tier Override vs Effective Limits", "Effective Tier & Limits", "Balance", "Held"]) {
+      await expect(userDrawer).toContainText(expected);
+    }
+    await assertNoHorizontalOverflow(page);
+    await userDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await page.getByRole("tab", { name: "Access Tiers & Keys" }).click();
     await expect(page.getByText("Global Virtual API Keys").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
@@ -545,6 +578,21 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await openAdminSection("Settings");
     await page.getByRole("tab", { name: "Announcements & Modules" }).click();
     await expect(page.getByTestId("announcements-panel")).toBeVisible();
+    await expect(page.getByTestId("announcements-panel")).toContainText(ANNOUNCEMENT_TITLE);
+    await assertNoHorizontalOverflow(page);
+
+    // 3. Portal -> Admin pure route shortcut while signed in as Admin.
+    await page.goto("/portal?theme=dark", { waitUntil: "networkidle" });
+    await expect(page.getByTestId("portal-wallet-balance")).toBeVisible();
+    const portalMobileTrigger = page.getByTestId("mobile-menu-trigger");
+    if (await portalMobileTrigger.isVisible()) {
+      await portalMobileTrigger.click();
+    }
+    const adminShortcut = page.locator('[data-testid="portal-admin-shortcut"]:visible');
+    await expect(adminShortcut).toBeVisible();
+    await adminShortcut.click();
+    await expect.poll(() => new URL(page.url()).pathname).toMatch(/^\/admin(\/dashboard)?$/);
+    await expect(page.getByTestId("admin-dashboard")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     expect(errors).toEqual([]);
