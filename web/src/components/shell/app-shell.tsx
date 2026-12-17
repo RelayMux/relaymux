@@ -1,5 +1,5 @@
 import { Contrast, Menu, Search } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   CommandPalette,
@@ -18,6 +18,7 @@ export interface NavItem {
   id: string;
   label: string;
   icon: ReactNode;
+  group?: string;
 }
 
 interface HealthState {
@@ -120,33 +121,40 @@ export function AppShell({
 
   const navList = (
     <nav className="flex flex-col gap-0.5 px-2.5 py-3" aria-label={consoleLabel}>
-      {navItems.map((item) => {
+      {navItems.map((item, idx) => {
         const active = item.id === activeNavId;
+        const showGroup = Boolean(item.group) && item.group !== navItems[idx - 1]?.group;
         return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => {
-              onSelectNav(item.id);
-              setMobileMenuOpen(false);
-            }}
-            className={cn(
-              "flex h-8 w-full items-center gap-2.5 rounded-control border px-2.5 text-left text-[13px] font-medium transition-colors cursor-pointer",
-              active
-                ? "border-accent-border bg-elevated text-primary"
-                : "border-transparent text-secondary hover:bg-elevated hover:text-primary",
-            )}
-          >
-            <span
+          <Fragment key={item.id}>
+            {showGroup ? (
+              <div className="px-2.5 pt-3 pb-1 text-[10px] font-medium uppercase tracking-[0.08em] text-tertiary">
+                {item.group}
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                onSelectNav(item.id);
+                setMobileMenuOpen(false);
+              }}
               className={cn(
-                "flex shrink-0 items-center",
-                active ? "text-accent" : "text-tertiary",
+                "flex h-8 w-full items-center gap-2.5 rounded-control border px-2.5 text-left text-[13px] font-medium transition-colors cursor-pointer",
+                active
+                  ? "border-accent-border bg-elevated text-primary"
+                  : "border-transparent text-secondary hover:bg-elevated hover:text-primary",
               )}
             >
-              {item.icon}
-            </span>
-            <span className="truncate">{item.label}</span>
-          </button>
+              <span
+                className={cn(
+                  "flex shrink-0 items-center",
+                  active ? "text-accent" : "text-tertiary",
+                )}
+              >
+                {item.icon}
+              </span>
+              <span className="truncate">{item.label}</span>
+            </button>
+          </Fragment>
         );
       })}
     </nav>

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -107,22 +106,4 @@ func (s *Server) handleSyncFX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, q)
-}
-
-func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
-	limit := 50
-	if r.URL.Query().Has("limit") {
-		n, err := strconv.Atoi(r.URL.Query().Get("limit"))
-		if err != nil || n < 1 || n > 200 {
-			writeProtocolError(w, "", 400, "invalid_request", "limit must be between 1 and 200", "")
-			return
-		}
-		limit = n
-	}
-	items, err := s.fullStore.ListAuditLogs(r.Context(), limit)
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"data": items})
 }

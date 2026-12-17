@@ -11,25 +11,64 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { apiRequest, formatMicroAmount } from "@/lib/api";
-import type { MarginAnalyticsResponse } from "./types";
+import { useAdminText } from "./i18n";
+import { MarginTrendChart } from "./MarginTrendChart";
+import type { MarginAnalyticsResponse, MarginRouteAlert } from "./types";
 
-function buildPolyline(values: number[], maxVal: number, width: number, height: number): string {
-  if (values.length === 0) return "";
-  if (values.length === 1) {
-    const y = height - Math.round((values[0] / maxVal) * (height - 20)) - 10;
-    return `10,${y} ${width - 10},${y}`;
-  }
-  const stepX = (width - 20) / (values.length - 1);
-  return values
-    .map((v, idx) => {
-      const x = Math.round(10 + idx * stepX);
-      const y = height - Math.round((v / maxVal) * (height - 24)) - 12;
-      return `${x},${y}`;
-    })
-    .join(" ");
+interface SplitRow {
+  label: string;
+  amountMicro: number;
+  pct: number;
+}
+
+function SplitPanel({
+  title,
+  rows,
+  currency,
+}: {
+  title: string;
+  rows: SplitRow[];
+  currency: string;
+}) {
+  return (
+    <Panel className="p-5">
+      <h2 className="text-[14px] font-medium text-primary">{title}</h2>
+      <div className="mt-3 space-y-3">
+        {rows.map((row) => (
+          <div key={row.label}>
+            <div className="flex items-center justify-between gap-2 text-[12px]">
+              <span className="text-secondary">{row.label}</span>
+              <span className="text-primary tabular-mono">
+                {formatMicroAmount(row.amountMicro, currency)}{" "}
+                <span className="text-tertiary">· {row.pct.toFixed(1)}%</span>
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-elevated">
+              <div className="h-full bg-accent" style={{ width: `${Math.min(100, row.pct)}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function splitRows(
+  aLabel: string,
+  aValue: number,
+  bLabel: string,
+  bValue: number,
+): SplitRow[] {
+  const total = aValue + bValue;
+  const pct = (v: number) => (total > 0 ? Math.round((v * 1000) / total) / 10 : 0);
+  return [
+    { label: aLabel, amountMicro: aValue, pct: pct(aValue) },
+    { label: bLabel, amountMicro: bValue, pct: pct(bValue) },
+  ];
 }
 
 export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) {
+  const ta = useAdminText();
   const [days, setDays] = useState(30);
   const [data, setData] = useState<MarginAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,7 +76,9 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
   const load = useCallback(async (d: number) => {
     setLoading(true);
     try {
-      const res = await apiRequest<MarginAnalyticsResponse>(`/api/v1/admin/analytics/margin?days=${d}`);
+      const res = await apiRequest<MarginAnalyticsResponse>(
+        `/api/v1/admin/analytics/margin?days=${d}`,
+      );
       setData(res);
     } finally {
       setLoading(false);
@@ -50,9 +91,13 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
 
   useEffect(() => {
     if (exportSignal <= 0 || !data) return;
-    const header = "provider,cost_mode,requests,revenue_micro,total_cost_micro,margin_bps,roi_bps,status\n";
-    const body = data.providers
-      .map((r) => `${r.provider_name},${r.cost_mode},${r.requests},${r.revenue_micro},${r.total_cost_micro},${r.margin_bps},${r.roi_bps ?? ""},${r.status}`)
+    const header =
+      "provider,cost_mode,requests,revenue_micro,metered_cost_micro,monthly_fee_micro,total_cost_micro,unknown_cost_count,margin_bps,roi_bps,status\n";
+    const body = (data.providers ?? [])
+      .map(
+        (r) =>
+          `${r.provider_name},${r.cost_mode},${r.requests},${r.revenue_micro},${r.metered_cost_micro},${r.monthly_fee_micro},${r.total_cost_micro},${r.unknown_cost_count},${r.margin_bps},${r.roi_bps ?? ""},${r.status}`,
+      )
       .join("\n");
     const blob = new Blob([header + body], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -77,28 +122,30 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
   const currency = data?.base_currency || "";
   const providers = data?.providers ?? [];
   const daily = data?.daily ?? [];
-  const maxDaily = Math.max(1, ...daily.map((d) => Math.max(d.revenue_micro, d.cost_micro)));
-  const revPoints = buildPolyline(daily.map((d) => d.revenue_micro), maxDaily, 600, 180);
-  const costPoints = buildPolyline(daily.map((d) => d.cost_micro), maxDaily, 600, 180);
+  const alerts = data?.alerts ?? [];
+
+  const revenueRows = splitRows(
+    ta("analyticsPayg"),
+    data?.payg_revenue_micro ?? 0,
+    ta("analyticsSub"),
+    data?.subscription_revenue_micro ?? 0,
+  );
+  const costRows = splitRows(
+    ta("analyticsMetered"),
+    data?.metered_cost_micro ?? 0,
+    ta("analyticsMonthly"),
+    data?.monthly_contract_cost_micro ?? 0,
+  );
 
   const settlementColumns: ColumnDef<MarginAnalyticsResponse["providers"][number]>[] = [
     { key: "provider", header: "Provider", cell: (r) => <span className="font-medium text-primary">{r.provider_name}</span> },
     { key: "costMode", header: "Cost Mode", cell: (r) => <span className="text-secondary">{r.cost_mode}</span> },
     { key: "requests", header: "Requests", mono: true, align: "right", cell: (r) => r.requests.toLocaleString() },
-    {
-      key: "revenue",
-      header: `Revenue (${currency || "Base"})`,
-      mono: true,
-      align: "right",
-      cell: (r) => formatMicroAmount(r.revenue_micro, currency),
-    },
-    {
-      key: "cost",
-      header: `Upstream Cost (${currency || "Base"})`,
-      mono: true,
-      align: "right",
-      cell: (r) => formatMicroAmount(r.total_cost_micro, currency),
-    },
+    { key: "revenue", header: `Revenue (${currency || "Base"})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.revenue_micro, currency) },
+    { key: "metered", header: "Metered Cost", mono: true, align: "right", cell: (r) => formatMicroAmount(r.metered_cost_micro, currency) },
+    { key: "monthly", header: "Monthly Fee", mono: true, align: "right", cell: (r) => formatMicroAmount(r.monthly_fee_micro, currency) },
+    { key: "cost", header: `Upstream Cost (${currency || "Base"})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.total_cost_micro, currency) },
+    { key: "unknown", header: "Unknown", mono: true, align: "right", cell: (r) => String(r.unknown_cost_count) },
     {
       key: "margin",
       header: "Gross Margin",
@@ -135,9 +182,18 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
     },
   ];
 
-  const firstDate = daily[0]?.date.slice(5) ?? "";
-  const midDate = daily[Math.floor(daily.length / 2)]?.date.slice(5) ?? "";
-  const lastDate = daily[daily.length - 1]?.date.slice(5) ?? "";
+  const alertColumns: ColumnDef<MarginRouteAlert>[] = [
+    { key: "model", header: "Model", mono: true, cell: (r) => <span className="font-medium text-primary">{r.model_id}</span> },
+    { key: "route", header: "Route ID", mono: true, cell: (r) => <span className="text-[12px] text-secondary">{r.route_id}</span> },
+    { key: "provider", header: "Provider", cell: (r) => r.provider_name },
+    { key: "status", header: "Status", align: "right", cell: (r) => <Badge tone={r.status === "margin_inversion" ? "danger" : "warning"}>{r.status}</Badge> },
+    {
+      key: "lossy",
+      header: "Lossy Override",
+      align: "right",
+      cell: (r) => <Badge tone={r.allow_lossy_failover ? "accent" : "neutral"}>{r.allow_lossy_failover ? "Allowed" : "Blocked"}</Badge>,
+    },
+  ];
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
@@ -148,12 +204,7 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
         </span>
         <div className="flex items-center gap-1.5">
           {[7, 30, 90].map((d) => (
-            <Button
-              key={d}
-              size="sm"
-              variant={days === d ? "primary" : "secondary"}
-              onClick={() => setDays(d)}
-            >
+            <Button key={d} size="sm" variant={days === d ? "primary" : "secondary"} onClick={() => setDays(d)}>
               {d}d
             </Button>
           ))}
@@ -170,42 +221,13 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
         ]}
       />
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Panel className="p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-[14px] font-medium text-primary">Revenue vs. Cost Trend</h2>
-              <p className="mt-0.5 text-[12px] text-secondary">
-                {days}-day daily gross revenue against upstream procurement cost
-              </p>
-            </div>
-            <div className="flex items-center gap-4 text-[12px] text-secondary">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-0.5 w-3 bg-accent" />
-                Daily Revenue
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-0.5 w-3 bg-tertiary" />
-                Upstream Cost
-              </span>
-            </div>
-          </div>
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
+        <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
+      </div>
 
-          <div className="mt-4 w-full overflow-hidden rounded-control border border-hairline bg-canvas p-3">
-            <svg viewBox="0 0 600 180" role="img" aria-label="Revenue versus upstream cost trend" className="h-44 w-full">
-              <line x1="0" y1="45" x2="600" y2="45" className="stroke-hairline" strokeWidth="1" />
-              <line x1="0" y1="95" x2="600" y2="95" className="stroke-hairline" strokeWidth="1" />
-              <line x1="0" y1="145" x2="600" y2="145" className="stroke-hairline" strokeWidth="1" />
-              {revPoints ? <polyline fill="none" className="stroke-accent" strokeWidth="2" points={revPoints} /> : null}
-              {costPoints ? <polyline fill="none" className="stroke-tertiary" strokeWidth="1.75" points={costPoints} /> : null}
-            </svg>
-            <div className="mt-1 flex justify-between text-[11px] text-tertiary tabular-mono">
-              <span>{firstDate}</span>
-              <span>{midDate}</span>
-              <span>{lastDate}</span>
-            </div>
-          </div>
-        </Panel>
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <MarginTrendChart daily={daily} currency={currency} days={days} hint={ta("analyticsSelectHint")} />
 
         <Panel className="flex flex-col justify-between gap-5 p-5">
           <div>
@@ -228,35 +250,38 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
               )}
             </div>
           </div>
-
-          <div className="border-t border-hairline pt-4">
-            <div className="flex items-center justify-between text-[12px]">
-              <span className="font-medium text-primary">Margin Guard Alerts</span>
-              <span className="text-tertiary tabular-mono">{(data?.alerts ?? []).length} routes</span>
+          <div className="border-t border-hairline pt-4 text-[12px] text-secondary">
+            <div className="flex items-center justify-between">
+              <span>Unknown Cost Attempts</span>
+              <span className="font-medium text-primary tabular-mono">
+                {data?.unknown_cost_attempts ?? 0}
+              </span>
             </div>
-            <div className="mt-2.5 space-y-2">
-              {(data?.alerts ?? []).length === 0 ? (
-                <div className="text-[12px] text-tertiary">All enabled routes satisfy the margin floor.</div>
-              ) : (
-                (data?.alerts ?? []).slice(0, 4).map((a) => (
-                  <div
-                    key={a.route_id}
-                    className="flex items-center justify-between rounded-control border border-hairline bg-canvas px-3 py-2 text-[12px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium text-primary tabular-mono">{a.model_id}</div>
-                      <div className="text-[11px] text-tertiary">{a.provider_name}</div>
-                    </div>
-                    <Badge tone={a.status === "margin_inversion" ? "danger" : "warning"}>
-                      {a.status}
-                    </Badge>
-                  </div>
-                ))
-              )}
+            <div className="mt-1.5 flex items-center justify-between">
+              <span>Margin Guard Alerts</span>
+              <span className="font-medium text-primary tabular-mono">{alerts.length} routes</span>
             </div>
           </div>
         </Panel>
       </div>
+
+      <Panel>
+        <PanelHeader
+          title={ta("analyticsAlerts")}
+          action={
+            <span className="text-[12px] text-tertiary tabular-mono">{alerts.length} routes</span>
+          }
+        />
+        <div className="overflow-x-auto p-3">
+          <DataTable
+            columns={alertColumns}
+            rows={alerts}
+            rowKey={(r) => r.route_id}
+            emptyMessage={ta("dashNoAlerts")}
+            className="border-0"
+          />
+        </div>
+      </Panel>
 
       <Panel>
         <PanelHeader
@@ -267,7 +292,7 @@ export function MarginAnalyticsView({ exportSignal }: { exportSignal: number }) 
             </span>
           }
         />
-        <div className="p-3">
+        <div className="overflow-x-auto p-3">
           <DataTable
             columns={settlementColumns}
             rows={providers}

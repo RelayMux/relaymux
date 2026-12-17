@@ -10,6 +10,7 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { TaskDetailDrawer } from "./TaskDetailDrawer";
 import type { AdminAsyncTask, AdminPluginBundle, PluginContractReport } from "./types";
 
 const PLUGIN_TEMPLATE = `function manifest() {
@@ -45,6 +46,8 @@ export function PluginsTasksView() {
   const [statusFilter, setStatusFilter] = useState("");
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [selectedTask, setSelectedTask] = useState<AdminAsyncTask | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const [pluginId, setPluginId] = useState("custom-adapter");
   const [version, setVersion] = useState("1.0.0");
@@ -151,12 +154,16 @@ export function PluginsTasksView() {
   async function handleCancelTask(id: string) {
     setErrMsg("");
     setMsg("");
+    setCancellingId(id);
     try {
       await apiRequest(`/api/v1/admin/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
       setMsg(`Async task "${id}" cancelled and hold released.`);
+      setSelectedTask(null);
       await load();
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : "Failed to cancel task");
+    } finally {
+      setCancellingId(null);
     }
   }
 
@@ -198,7 +205,14 @@ export function PluginsTasksView() {
       align: "right",
       cell: (r) =>
         r.status === "queued" || r.status === "submitting" || r.status === "in_progress" ? (
-          <Button size="sm" variant="ghost" onClick={() => void handleCancelTask(r.id)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleCancelTask(r.id);
+            }}
+          >
             <XCircle className="h-3.5 w-3.5 text-danger" />
             <span>Cancel</span>
           </Button>
@@ -308,9 +322,24 @@ export function PluginsTasksView() {
           }
         />
         <div className="overflow-x-auto p-3">
-          <DataTable columns={taskCols} rows={tasks} rowKey={(r) => r.id} emptyMessage="No async multimodal tasks recorded yet." className="border-0" />
+          <DataTable
+            columns={taskCols}
+            rows={tasks}
+            rowKey={(r) => r.id}
+            selectedKey={selectedTask?.id}
+            onRowSelect={(row) => setSelectedTask(row)}
+            emptyMessage="No async multimodal tasks recorded yet."
+            className="border-0"
+          />
         </div>
       </Panel>
+
+      <TaskDetailDrawer
+        task={selectedTask}
+        cancelling={Boolean(selectedTask && cancellingId === selectedTask.id)}
+        onClose={() => setSelectedTask(null)}
+        onCancel={handleCancelTask}
+      />
     </div>
   );
 }

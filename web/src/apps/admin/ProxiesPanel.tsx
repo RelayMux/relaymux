@@ -11,7 +11,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
-import type { AdminProxy } from "./types";
+import { useAdminText } from "./i18n";
+import type { AdminProxy, ProxyTestResult } from "./types";
 
 export function ProxiesPanel({
   proxies,
@@ -28,8 +29,11 @@ export function ProxiesPanel({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [enabled, setEnabled] = useState(true);
+  const ta = useAdminText();
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, ProxyTestResult>>({});
 
   function startEdit(p: AdminProxy) {
     setEditingId(p.id);
@@ -104,6 +108,32 @@ export function ProxiesPanel({
     }
   }
 
+  async function handleTest(id: string) {
+    setErrMsg("");
+    setMsg("");
+    setTestingId(id);
+    try {
+      // Server-controlled HEAD probe endpoint; never sends a user-supplied URL.
+      const res = await apiRequest<ProxyTestResult>(`/api/v1/admin/proxies/${id}/test`, {
+        method: "POST",
+        body: {},
+      });
+      setTestResults((prev) => ({ ...prev, [id]: res }));
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [id]: {
+          ok: false,
+          status_code: 0,
+          latency_ms: 0,
+          error: err instanceof ApiError ? err.message : "Proxy test failed",
+        },
+      }));
+    } finally {
+      setTestingId(null);
+    }
+  }
+
   const cols: ColumnDef<AdminProxy>[] = [
     { key: "name", header: "Proxy Name", cell: (r) => <span className="font-medium text-primary">{r.name}</span> },
     { key: "proto", header: "Protocol", mono: true, cell: (r) => <Badge>{r.protocol}</Badge> },
@@ -111,11 +141,36 @@ export function ProxiesPanel({
     { key: "auth", header: "Auth", cell: (r) => <span className="text-secondary">{r.username || (r.has_password ? "Set" : "None")}</span> },
     { key: "status", header: "Status", cell: (r) => <StatusDot tone={r.enabled ? "healthy" : "neutral"} label={r.enabled ? "Enabled" : "Disabled"} /> },
     {
+      key: "probe",
+      header: "Connectivity Test",
+      cell: (r) => {
+        const res = testResults[r.id];
+        if (!res) return <span className="text-[12px] text-tertiary">--</span>;
+        const text = res.ok
+          ? `OK · ${res.status_code} · ${res.latency_ms}ms`
+          : res.error || `Failed · ${res.status_code}`;
+        return (
+          <span className="block max-w-[220px] truncate" title={text} data-testid={`proxy-test-result-${r.id}`}>
+            <Badge tone={res.ok ? "healthy" : "danger"}>{text}</Badge>
+          </span>
+        );
+      },
+    },
+    {
       key: "actions",
       header: "",
       align: "right",
       cell: (r) => (
         <div className="flex items-center justify-end gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid={`test-proxy-${r.id}`}
+            disabled={testingId === r.id}
+            onClick={() => void handleTest(r.id)}
+          >
+            {testingId === r.id ? ta("proxyTesting") : ta("proxyTest")}
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => startEdit(r)}>Edit</Button>
           <Button size="sm" variant="ghost" onClick={() => void handleDelete(r.id)}>
             <Trash2 className="h-3.5 w-3.5 text-danger" />

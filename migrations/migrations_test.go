@@ -1,6 +1,18 @@
 package migrations
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+var expectedMigrationVersions = []string{
+	"0001_init.sql",
+	"0002_m1_core.sql",
+	"0003_m2_commerce.sql",
+	"0004_settlement_recovery.sql",
+	"0005_m3_multimodal.sql",
+	"0006_m5_console.sql",
+}
 
 func TestForDialect(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "postgres"} {
@@ -14,5 +26,45 @@ func TestForDialect(t *testing.T) {
 	}
 	if _, err := ForDialect("mysql"); err == nil {
 		t.Fatal("expected error for unsupported dialect")
+	}
+}
+
+func TestDialectMigrationParity(t *testing.T) {
+	sqliteFiles, err := ForDialect("sqlite")
+	if err != nil {
+		t.Fatalf("ForDialect(sqlite): %v", err)
+	}
+	postgresFiles, err := ForDialect("postgres")
+	if err != nil {
+		t.Fatalf("ForDialect(postgres): %v", err)
+	}
+	if len(sqliteFiles) != len(expectedMigrationVersions) {
+		t.Fatalf("sqlite migration count = %d, want %d", len(sqliteFiles), len(expectedMigrationVersions))
+	}
+	if len(postgresFiles) != len(sqliteFiles) {
+		t.Fatalf("dialect migration count mismatch: sqlite=%d postgres=%d", len(sqliteFiles), len(postgresFiles))
+	}
+	foundM5 := false
+	for i, want := range expectedMigrationVersions {
+		if sqliteFiles[i].Version != want {
+			t.Fatalf("sqlite[%d] version = %q, want %q", i, sqliteFiles[i].Version, want)
+		}
+		if postgresFiles[i].Version != sqliteFiles[i].Version {
+			t.Fatalf("dialect version mismatch at %d: sqlite=%q postgres=%q", i, sqliteFiles[i].Version, postgresFiles[i].Version)
+		}
+		if strings.TrimSpace(sqliteFiles[i].SQL) == "" || strings.TrimSpace(postgresFiles[i].SQL) == "" {
+			t.Fatalf("migration %q has empty SQL for one dialect", want)
+		}
+		if want == "0006_m5_console.sql" {
+			foundM5 = true
+			for _, ddl := range []string{"announcements", "idx_usage_created_model", "idx_usage_provider_created", "idx_orders_status_created", "idx_subs_status_expires"} {
+				if !strings.Contains(sqliteFiles[i].SQL, ddl) || !strings.Contains(postgresFiles[i].SQL, ddl) {
+					t.Fatalf("migration %q missing %q in one dialect", want, ddl)
+				}
+			}
+		}
+	}
+	if !foundM5 {
+		t.Fatal("expected 0006_m5_console.sql in dialect parity check")
 	}
 }

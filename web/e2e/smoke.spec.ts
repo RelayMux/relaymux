@@ -400,19 +400,15 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     // Sign out customer before signing into Admin.
     await page.evaluate(() => fetch("/api/v1/auth/logout", { method: "POST", credentials: "include" }));
 
-    // 2. Admin in Dark mode: live Models & Routes + Price Simulator + Margin Guard + live Margin Analytics.
+    // 2. Admin in Dark mode: Dashboard landing, 5-group nav, all 11 sections, plugin test & zero overflow.
     await page.goto("/admin?theme=dark", { waitUntil: "networkidle" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await signInViaUI(page, ADMIN_EMAIL, ADMIN_PASS);
-    await expect(page.getByText("Lossy Override")).toBeVisible();
-    await page.getByTestId("open-simulator-btn").click();
-    await expect(page.getByTestId("price-simulator-panel")).toBeVisible();
-    await page.getByTestId("run-simulation-btn").click();
-    await expect(page.getByTestId("simulation-result")).toBeVisible();
+    await expect(page.getByTestId("admin-dashboard")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     const mobileTrigger = page.getByTestId("mobile-menu-trigger");
-    // M5-1: live /health indicator renders alongside admin sidebar footer.
+    // Live /health indicator renders alongside the admin sidebar footer (or inside mobile drawer).
     if (await mobileTrigger.isVisible()) {
       await mobileTrigger.click();
     }
@@ -423,7 +419,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       await page.getByRole("button", { name: "Close menu" }).click();
     }
 
-    // M5-1: Cmd+K opens command palette and navigates to /admin/providers.
+    // Cmd+K opens command palette and navigates to /admin/providers.
     await page.getByTestId("command-palette-trigger").click();
     await expect(page.getByTestId("command-palette")).toBeVisible();
     await page.getByTestId("command-palette-input").fill("providers");
@@ -432,33 +428,51 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(new URL(page.url()).pathname).toBe("/admin/providers");
     await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
 
-    if (await mobileTrigger.isVisible()) {
-      await mobileTrigger.click();
+    async function openAdminSection(label: string) {
+      if (await mobileTrigger.isVisible()) {
+        await mobileTrigger.click();
+      }
+      await page.getByRole("button", { name: label }).click();
+      await assertNoHorizontalOverflow(page);
     }
-    await page.getByRole("button", { name: "Providers & Costs" }).click();
+
+    await openAdminSection("Models & Routes");
+    await expect(page.getByText("Lossy Override")).toBeVisible();
+    await page.getByTestId("open-simulator-btn").click();
+    await expect(page.getByTestId("price-simulator-panel")).toBeVisible();
+    await page.getByTestId("run-simulation-btn").click();
+    await expect(page.getByTestId("simulation-result")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openAdminSection("Providers & Egress");
     await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
-    await assertNoHorizontalOverflow(page);
 
-    if (await mobileTrigger.isVisible()) {
-      await mobileTrigger.click();
-    }
-    await page.getByRole("button", { name: "Plans & Users" }).click();
+    await openAdminSection("Users & Tiers");
     await page.getByRole("tab", { name: "Access Tiers & Keys" }).click();
-    await expect(page.getByText("Global Virtual API Keys")).toBeVisible();
+    await expect(page.getByText("Global Virtual API Keys").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    if (await mobileTrigger.isVisible()) {
-      await mobileTrigger.click();
-    }
-    await page.getByRole("button", { name: "Margin Analytics" }).click();
+    await openAdminSection("Billing Ops");
+    await expect(page.getByRole("tab", { name: "Plans", exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Subscriptions", exact: true }).click();
+    await expect(page.getByTestId("billing-subs-panel")).toBeVisible();
+    await page.getByRole("tab", { name: "Orders", exact: true }).click();
+    await expect(page.getByTestId("billing-orders-panel")).toBeVisible();
+    await page.getByRole("tab", { name: "Redeem", exact: true }).click();
+    await expect(page.getByText("Mint Redemption Code Batch").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openAdminSection("Margin Analytics");
     await expect(page.getByText("Provider Settlement")).toBeVisible();
     await expect(page.getByText("CPA-Claude-Pool").first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    if (await mobileTrigger.isVisible()) {
-      await mobileTrigger.click();
-    }
-    await page.getByRole("button", { name: "Plugins & Tasks" }).click();
+    await openAdminSection("Request Logs");
+    await expect(page.getByTestId("admin-request-logs")).toBeVisible();
+    await expect(page.locator("main").getByText("Request Logs").first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openAdminSection("Plugins & Tasks");
     await expect(page.getByText("Goja Multimodal Plugin Bundles")).toBeVisible();
     await expect(page.getByText("fal-video").first()).toBeVisible();
     await page.getByTestId("test-plugin-fal-video").click();
@@ -466,12 +480,17 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByText("CONTRACT PASS")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    if (await mobileTrigger.isVisible()) {
-      await mobileTrigger.click();
-    }
-    await page.getByRole("button", { name: "Guardrails & Ops" }).click();
+    await openAdminSection("Guardrails");
     await expect(page.getByText("Content Guardrails RE2 Ruleset")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openAdminSection("Ops & Audit");
     await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openAdminSection("Settings");
+    await page.getByRole("tab", { name: "Announcements & Modules" }).click();
+    await expect(page.getByTestId("announcements-panel")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     expect(errors).toEqual([]);

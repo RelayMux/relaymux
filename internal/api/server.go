@@ -46,6 +46,14 @@ type serverOptions struct {
 	holdConfig     ledger.HoldConfig
 	guardrailsHook guardrails.Hook
 	multimodalOpts []multimodal.Option
+	proxyProbeURL  string
+}
+
+// WithProxyProbeURLForTest overrides the fixed server-controlled proxy probe endpoint in tests only.
+func WithProxyProbeURLForTest(url string) Option {
+	return func(o *serverOptions) {
+		o.proxyProbeURL = strings.TrimSpace(url)
+	}
 }
 
 // WithMultimodalOptions customizes the M3 multimodal async engine (e.g. dev HTTP webhooks in tests).
@@ -79,29 +87,30 @@ func WithGuardrailsHook(h guardrails.Hook) Option {
 // Server serves health probes, public brand metadata, AI discovery endpoints,
 // the embedded React SPA, the 4-protocol LLM data plane, and minimal M1 admin CRUD.
 type Server struct {
-	store        Store
-	fullStore    *store.Store
-	brand        *brand.Resolver
-	egress       *egress.Pool
-	auth         *auth.Service
-	ratelimit    *ratelimit.Enforcer
-	catalog      *catalog.Service
-	router       *router.Router
-	ledger       *ledger.Service
-	fx           *pricing.FXService
-	pricingsync  *pricingsync.Service
-	subscription *subscription.Service
-	payment      *payment.Service
-	media        *media.Service
-	plugins      *pluginrt.Runtime
-	multimodal   *multimodal.Service
-	backup       *ops.BackupService
-	guardrails   *guardrails.Evaluator
-	webFS        fs.FS
-	indexHTML    []byte
-	version      string
-	logger       *slog.Logger
-	mux          *http.ServeMux
+	store         Store
+	fullStore     *store.Store
+	brand         *brand.Resolver
+	egress        *egress.Pool
+	auth          *auth.Service
+	ratelimit     *ratelimit.Enforcer
+	catalog       *catalog.Service
+	router        *router.Router
+	ledger        *ledger.Service
+	fx            *pricing.FXService
+	pricingsync   *pricingsync.Service
+	subscription  *subscription.Service
+	payment       *payment.Service
+	media         *media.Service
+	plugins       *pluginrt.Runtime
+	multimodal    *multimodal.Service
+	backup        *ops.BackupService
+	guardrails    *guardrails.Evaluator
+	webFS         fs.FS
+	indexHTML     []byte
+	version       string
+	proxyProbeURL string
+	logger        *slog.Logger
+	mux           *http.ServeMux
 }
 
 // NewServer constructs the HTTP handler, wiring M1 subsystems automatically when backed by *store.Store.
@@ -133,13 +142,17 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 	}
 
 	s := &Server{
-		store:     st,
-		brand:     brand.NewResolver(st, logger),
-		webFS:     webFS,
-		indexHTML: indexHTML,
-		version:   version,
-		logger:    logger,
-		mux:       http.NewServeMux(),
+		store:         st,
+		brand:         brand.NewResolver(st, logger),
+		webFS:         webFS,
+		indexHTML:     indexHTML,
+		version:       version,
+		proxyProbeURL: defaultProxyProbeURL,
+		logger:        logger,
+		mux:           http.NewServeMux(),
+	}
+	if so.proxyProbeURL != "" {
+		s.proxyProbeURL = so.proxyProbeURL
 	}
 	if full, ok := st.(*store.Store); ok {
 		pool := egress.NewPool(so.egressOpts)
@@ -263,6 +276,24 @@ func (s *Server) registerRoutes() {
 
 		s.mux.HandleFunc("GET /api/v1/admin/ops/backups", s.requireAdmin(s.handleAdminListBackups))
 		s.mux.HandleFunc("POST /api/v1/admin/ops/backups/run", s.requireAdmin(s.handleAdminRunBackup))
+
+		// M5 console admin operations.
+		s.mux.HandleFunc("GET /api/v1/admin/dashboard", s.requireAdmin(s.handleAdminDashboard))
+		s.mux.HandleFunc("GET /api/v1/admin/usage", s.requireAdmin(s.handleAdminListUsage))
+		s.mux.HandleFunc("GET /api/v1/admin/usage/{request_id}", s.requireAdmin(s.handleAdminUsageDetail))
+		s.mux.HandleFunc("GET /api/v1/admin/users/{id}", s.requireAdmin(s.handleAdminUserDetail))
+		s.mux.HandleFunc("PUT /api/v1/admin/users/{id}/status", s.requireAdmin(s.handleAdminSetUserStatus))
+		s.mux.HandleFunc("POST /api/v1/admin/proxies/{id}/test", s.requireAdmin(s.handleAdminTestProxy))
+		s.mux.HandleFunc("PUT /api/v1/admin/auth/password", s.requireAdmin(s.handleAdminChangePassword))
+		s.mux.HandleFunc("GET /api/v1/admin/subscriptions", s.requireAdmin(s.handleAdminListSubscriptions))
+		s.mux.HandleFunc("POST /api/v1/admin/subscriptions/{id}/extend", s.requireAdmin(s.handleAdminExtendSubscription))
+		s.mux.HandleFunc("POST /api/v1/admin/subscriptions/{id}/revoke", s.requireAdmin(s.handleAdminRevokeSubscription))
+		s.mux.HandleFunc("POST /api/v1/admin/subscriptions/{id}/reset-quota", s.requireAdmin(s.handleAdminResetSubscriptionQuota))
+		s.mux.HandleFunc("GET /api/v1/admin/orders", s.requireAdmin(s.handleAdminListOrders))
+		s.mux.HandleFunc("GET /api/v1/admin/announcements", s.requireAdmin(s.handleAdminListAnnouncements))
+		s.mux.HandleFunc("POST /api/v1/admin/announcements", s.requireAdmin(s.handleAdminCreateAnnouncement))
+		s.mux.HandleFunc("PUT /api/v1/admin/announcements/{id}", s.requireAdmin(s.handleAdminUpdateAnnouncement))
+		s.mux.HandleFunc("DELETE /api/v1/admin/announcements/{id}", s.requireAdmin(s.handleAdminDeleteAnnouncement))
 	}
 
 	s.mux.HandleFunc("/api/", s.handleAPINotFound)

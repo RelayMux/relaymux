@@ -5,38 +5,22 @@ import {
   Button,
   DataTable,
   Input,
+  Pagination,
   Panel,
   PanelHeader,
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
-import { GuardrailsRulesPanel } from "./GuardrailsRulesPanel";
+import { AuditDetailDrawer } from "./AuditDetailDrawer";
 import { useAdminText } from "./i18n";
-import type { AdminBackupRun, AdminSettingsPayload } from "./types";
+import type { AdminBackupRun, AdminSettingsPayload, AuditLogEntry, AuditLogResponse } from "./types";
 
-function splitCSV(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+const AUDIT_PAGE_LIMIT = 50;
 
-export function GuardrailsOpsView() {
+export function OpsAuditView() {
   const ta = useAdminText();
   const [settings, setSettings] = useState<AdminSettingsPayload | null>(null);
   const [backups, setBackups] = useState<AdminBackupRun[]>([]);
-
-  // External Guardrails + Exemptions
-  const [grMode, setGrMode] = useState("off");
-  const [grPolicy, setGrPolicy] = useState("fail_open");
-  const [extUrl, setExtUrl] = useState("");
-  const [extModel, setExtModel] = useState("");
-  const [extKey, setExtKey] = useState("");
-  const [extTimeoutMs, setExtTimeoutMs] = useState("2000");
-  const [exemptTiers, setExemptTiers] = useState("");
-  const [exemptModels, setExemptModels] = useState("");
-
-  // Media S3
   const [mediaEnabled, setMediaEnabled] = useState(false);
   const [mediaEndpoint, setMediaEndpoint] = useState("");
   const [mediaRegion, setMediaRegion] = useState("auto");
@@ -48,8 +32,6 @@ export function GuardrailsOpsView() {
   const [mediaSignedTtl, setMediaSignedTtl] = useState("900");
   const [mediaRetentionDays, setMediaRetentionDays] = useState("0");
   const [mediaMaxStageBytes, setMediaMaxStageBytes] = useState("0");
-
-  // Backup S3
   const [bkpEnabled, setBkpEnabled] = useState(false);
   const [bkpEndpoint, setBkpEndpoint] = useState("");
   const [bkpRegion, setBkpRegion] = useState("auto");
@@ -59,10 +41,17 @@ export function GuardrailsOpsView() {
   const [bkpSecret, setBkpSecret] = useState("");
   const [bkpForcePathStyle, setBkpForcePathStyle] = useState(false);
   const [bkpScheduleHours, setBkpScheduleHours] = useState("24");
-
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const [audits, setAudits] = useState<AuditLogEntry[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [actionFilter, setActionFilter] = useState("");
+  const [actorFilter, setActorFilter] = useState("");
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditLoading, setAuditLoading] = useState(true);
+  const [selectedAudit, setSelectedAudit] = useState<AuditLogEntry | null>(null);
 
   const load = useCallback(async () => {
     const [sRes, bRes] = await Promise.all([
@@ -71,15 +60,6 @@ export function GuardrailsOpsView() {
     ]);
     setSettings(sRes);
     setBackups(bRes.data ?? []);
-
-    setGrMode(sRes.guardrails?.mode || "off");
-    setGrPolicy(sRes.guardrails?.failure_policy || "fail_open");
-    setExtUrl(sRes.guardrails?.external_url || "");
-    setExtModel(sRes.guardrails?.external_model || "");
-    setExtTimeoutMs(String(sRes.guardrails?.external_timeout_ms || 2000));
-    setExemptTiers((sRes.guardrails?.exempt_tiers || []).join(", "));
-    setExemptModels((sRes.guardrails?.exempt_models || []).join(", "));
-
     setMediaEnabled(Boolean(sRes.media_s3?.enabled));
     setMediaEndpoint(sRes.media_s3?.endpoint || "");
     setMediaRegion(sRes.media_s3?.region || "auto");
@@ -90,7 +70,6 @@ export function GuardrailsOpsView() {
     setMediaSignedTtl(String(sRes.media_s3?.signed_url_ttl_sec ?? 900));
     setMediaRetentionDays(String(sRes.media_s3?.retention_days ?? 0));
     setMediaMaxStageBytes(String(sRes.media_s3?.max_stage_bytes ?? 0));
-
     setBkpEnabled(Boolean(sRes.backup_s3?.enabled));
     setBkpEndpoint(sRes.backup_s3?.endpoint || "");
     setBkpRegion(sRes.backup_s3?.region || "auto");
@@ -101,40 +80,29 @@ export function GuardrailsOpsView() {
     setBkpScheduleHours(String(sRes.backup_s3?.schedule_hours ?? 0));
   }, []);
 
+  const loadAudits = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const qs = new URLSearchParams({ limit: String(AUDIT_PAGE_LIMIT), offset: String(auditOffset) });
+      if (actionFilter.trim()) qs.set("action", actionFilter.trim());
+      if (actorFilter.trim()) qs.set("actor", actorFilter.trim());
+      const res = await apiRequest<AuditLogResponse>(`/api/v1/admin/audit-logs?${qs.toString()}`);
+      setAudits(res.data ?? []);
+      setAuditTotal(res.total ?? (res.data ?? []).length);
+    } catch (err) {
+      setErrMsg(err instanceof ApiError ? err.message : "Failed to load audit logs");
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [auditOffset, actionFilter, actorFilter]);
+
   useEffect(() => {
     void load();
   }, [load]);
 
-  async function handleSaveGuardrails(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setErrMsg("");
-    setMsg("");
-    try {
-      await apiRequest("/api/v1/admin/settings", {
-        method: "PUT",
-        body: {
-          guardrails: {
-            mode: grMode,
-            failure_policy: grPolicy,
-            external_url: extUrl.trim(),
-            external_model: extModel.trim(),
-            external_timeout_ms: Number(extTimeoutMs || 2000),
-            exempt_tiers: splitCSV(exemptTiers),
-            exempt_models: splitCSV(exemptModels),
-            ...(extKey.trim() ? { external_api_key: extKey.trim() } : {}),
-          },
-        },
-      });
-      setExtKey("");
-      setMsg(ta("guardrailsSaved"));
-      await load();
-    } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : "Failed to save guardrails configuration");
-    } finally {
-      setBusy(false);
-    }
-  }
+  useEffect(() => {
+    void loadAudits();
+  }, [loadAudits]);
 
   async function handleSaveS3(e: FormEvent) {
     e.preventDefault();
@@ -214,100 +182,25 @@ export function GuardrailsOpsView() {
     { key: "time", header: "Created", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
   ];
 
+  const auditCols: ColumnDef<AuditLogEntry>[] = [
+    { key: "action", header: "Action", mono: true, cell: (r) => <Badge tone="accent">{r.action}</Badge> },
+    { key: "target", header: "Target", mono: true, cell: (r) => r.target },
+    { key: "actor", header: "Actor", mono: true, cell: (r) => r.actor_user_id },
+    { key: "ip", header: "IP", mono: true, cell: (r) => r.ip || "--" },
+    { key: "time", header: "Time", mono: true, align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
+  ];
+
   return (
     <div className="mx-auto max-w-[1320px] space-y-5 p-4 md:p-6">
       {msg ? (
-        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">
-          {msg}
-        </div>
+        <div className="rounded-control border border-healthy-border bg-healthy-subtle px-3 py-2 text-[12px] text-healthy">{msg}</div>
       ) : null}
       {errMsg ? (
-        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">
-          {errMsg}
-        </div>
+        <div role="alert" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-2 text-[12px] text-danger">{errMsg}</div>
       ) : null}
 
-      <GuardrailsRulesPanel />
-
       <Panel className="p-5">
-        <h2 className="text-[14px] font-medium text-primary">Guardrails Moderation & Exemptions</h2>
-        <form onSubmit={handleSaveGuardrails} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">Guardrails Mode</label>
-            <select
-              value={grMode}
-              onChange={(e) => setGrMode(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-            >
-              <option value="off">off</option>
-              <option value="shadow">shadow</option>
-              <option value="enforce">enforce</option>
-            </select>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-[12px] font-medium text-secondary">Failure Policy</label>
-            <select
-              value={grPolicy}
-              onChange={(e) => setGrPolicy(e.target.value)}
-              className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
-            >
-              <option value="fail_open">fail_open</option>
-              <option value="fail_closed">fail_closed</option>
-            </select>
-          </div>
-          <Input
-            label="External Moderation URL"
-            value={extUrl}
-            onChange={(e) => setExtUrl(e.target.value)}
-            placeholder="https://api.openai.com/v1/moderations"
-            className="tabular-mono"
-            containerClassName="md:col-span-2"
-          />
-          <Input
-            label="External Model"
-            value={extModel}
-            onChange={(e) => setExtModel(e.target.value)}
-            placeholder="omni-moderation-latest"
-            className="tabular-mono"
-          />
-          <Input
-            label={settings?.guardrails?.has_external_api_key ? "External API Key (saved)" : "External API Key"}
-            type="password"
-            value={extKey}
-            onChange={(e) => setExtKey(e.target.value)}
-          />
-          <Input
-            label={ta("externalTimeout")}
-            type="number"
-            min="100"
-            value={extTimeoutMs}
-            onChange={(e) => setExtTimeoutMs(e.target.value)}
-            className="tabular-mono"
-          />
-          <Input
-            label="Exempt Tiers (CSV)"
-            value={exemptTiers}
-            onChange={(e) => setExemptTiers(e.target.value)}
-            placeholder="enterprise, internal"
-            className="tabular-mono"
-          />
-          <Input
-            label="Exempt Models (CSV)"
-            value={exemptModels}
-            onChange={(e) => setExemptModels(e.target.value)}
-            placeholder="eval-model"
-            className="tabular-mono"
-          />
-          <div className="flex justify-end md:col-span-4">
-            <Button type="submit" variant="primary" disabled={busy} data-testid="save-guardrails-btn">
-              {ta("saveGuardrailsConfig")}
-            </Button>
-          </div>
-        </form>
-      </Panel>
-
-      <Panel className="p-5">
-        <h2 className="text-[14px] font-medium text-primary">S3/R2 Media & Backup Custody</h2>
+        <h2 className="text-[14px] font-medium text-primary">S3/R2 Media &amp; Backup Custody</h2>
         <form onSubmit={handleSaveS3} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="space-y-2">
@@ -374,6 +267,51 @@ export function GuardrailsOpsView() {
           <DataTable columns={backupCols} rows={backups} rowKey={(r) => r.id} emptyMessage="No S3 backup snapshots yet." className="border-0" />
         </div>
       </Panel>
+
+      <Panel>
+        <PanelHeader
+          title="Admin Audit Logs (admin_audit_logs)"
+          action={<span className="text-[12px] text-tertiary tabular-mono">{auditTotal.toLocaleString()} entries · click a row for detail</span>}
+        />
+        <div className="grid grid-cols-1 gap-3 border-b border-hairline p-3 md:grid-cols-3">
+          <Input
+            label="Action Filter"
+            value={actionFilter}
+            onChange={(e) => { setActionFilter(e.target.value); setAuditOffset(0); }}
+            placeholder="settings.update"
+            className="tabular-mono"
+          />
+          <Input
+            label="Actor Filter"
+            value={actorFilter}
+            onChange={(e) => { setActorFilter(e.target.value); setAuditOffset(0); }}
+            placeholder="actor user id"
+            className="tabular-mono"
+          />
+          <div className="flex items-end text-[12px] text-tertiary">
+            {auditLoading ? "Loading audit entries..." : "Filter by action prefix or actor ID."}
+          </div>
+        </div>
+        <div className="overflow-x-auto p-3">
+          <DataTable
+            columns={auditCols}
+            rows={audits}
+            rowKey={(r) => r.id}
+            selectedKey={selectedAudit?.id}
+            onRowSelect={(row) => setSelectedAudit(row)}
+            emptyMessage="No audit entries match the selected filters."
+            className="border-0"
+          />
+        </div>
+        <Pagination
+          page={Math.floor(auditOffset / AUDIT_PAGE_LIMIT) + 1}
+          pageSize={AUDIT_PAGE_LIMIT}
+          total={auditTotal}
+          onPageChange={(p) => setAuditOffset((p - 1) * AUDIT_PAGE_LIMIT)}
+        />
+      </Panel>
+
+      <AuditDetailDrawer entry={selectedAudit} onClose={() => setSelectedAudit(null)} />
     </div>
   );
 }

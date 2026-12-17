@@ -27,6 +27,22 @@ export function resolveSubSection(
   return validIds.includes(first) ? first : fallback;
 }
 
+export function resolveNestedTab(
+  pathname: string,
+  basePath: string,
+  validTabs: readonly string[],
+  fallback: string,
+): string {
+  const path = normalizePath(pathname);
+  const prefix = basePath.replace(/\/+$/, "");
+  if (path !== prefix && !path.startsWith(`${prefix}/`)) {
+    return fallback;
+  }
+  const rest = path.slice(prefix.length).replace(/^\/+/, "");
+  const first = rest.split("/")[0] ?? "";
+  return validTabs.includes(first) ? first : fallback;
+}
+
 export function buildSurfacePath(
   surface: Surface,
   section: string,

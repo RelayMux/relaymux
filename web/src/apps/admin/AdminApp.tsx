@@ -1,12 +1,15 @@
 import {
   BarChart3,
   Cpu,
-  Download,
+  CreditCard,
+  Database,
   GitBranch,
+  LayoutDashboard,
   LogOut,
-  Palette,
   Plus,
+  ScrollText,
   Server,
+  Settings,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -17,26 +20,35 @@ import { Button, Panel, SkeletonBar, type CommandPaletteItem } from "@/component
 import { useI18n } from "@/i18n";
 import { fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
-import { buildSurfacePath, resolveSubSection } from "@/lib/router";
-import { GuardrailsOpsView } from "./GuardrailsOpsView";
+import { buildSurfacePath, resolveNestedTab, resolveSubSection } from "@/lib/router";
+import { BillingOpsView } from "./BillingOpsView";
+import { DashboardView } from "./DashboardView";
+import { GuardrailsView } from "./GuardrailsView";
 import { adminText, type AdminMessageKey } from "./i18n";
 import { MarginAnalyticsView } from "./MarginAnalyticsView";
 import { ModelsRoutesView } from "./ModelsRoutesView";
-import { PlansUsersView } from "./PlansUsersView";
+import { OpsAuditView } from "./OpsAuditView";
 import { PluginsTasksView } from "./PluginsTasksView";
 import { ProvidersView } from "./ProvidersView";
-import { SettingsBrandView } from "./SettingsBrandView";
+import { RequestLogsView } from "./RequestLogsView";
+import { SettingsTabsView } from "./SettingsTabsView";
+import { UsersTiersView } from "./UsersTiersView";
 
 const ADMIN_SECTIONS = [
+  "dashboard",
+  "analytics",
+  "logs",
   "models",
   "providers",
-  "analytics",
+  "users",
+  "billing",
   "plugins",
   "guardrails",
-  "plans",
+  "ops",
   "settings",
 ] as const;
 
+const SETTINGS_TABS = ["brand", "announcements", "commerce", "security"] as const;
 export default function AdminApp({
   brand,
   pathname,
@@ -48,14 +60,22 @@ export default function AdminApp({
 }) {
   const { locale, t } = useI18n();
   const ta = (key: AdminMessageKey) => adminText(locale, key);
-  const section = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "models");
+  const section = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "dashboard");
+  const settingsTab = resolveNestedTab(pathname, "/admin/settings", SETTINGS_TABS, "brand");
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [createModelSignal, setCreateModelSignal] = useState(0);
   const [exportCsvSignal, setExportCsvSignal] = useState(0);
 
+  useEffect(() => {
+    const clean = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
+    if (clean === "/admin") {
+      onNavigate("/admin/dashboard");
+    }
+  }, [pathname, onNavigate]);
+
   function navigateSection(id: string) {
-    onNavigate(buildSurfacePath("admin", id, "models"));
+    onNavigate(buildSurfacePath("admin", id, ""));
   }
 
   const reloadSession = useCallback(async () => {
@@ -115,13 +135,17 @@ export default function AdminApp({
   }
 
   const navItems: NavItem[] = [
-    { id: "models", label: ta("modelsRoutes"), icon: <GitBranch className="h-4 w-4" /> },
-    { id: "providers", label: ta("providersCosts"), icon: <Server className="h-4 w-4" /> },
-    { id: "analytics", label: ta("marginAnalytics"), icon: <BarChart3 className="h-4 w-4" /> },
-    { id: "plugins", label: ta("pluginsTasks"), icon: <Cpu className="h-4 w-4" /> },
-    { id: "guardrails", label: ta("guardrailsOps"), icon: <ShieldCheck className="h-4 w-4" /> },
-    { id: "plans", label: ta("plansUsers"), icon: <Users className="h-4 w-4" /> },
-    { id: "settings", label: ta("settingsBrand"), icon: <Palette className="h-4 w-4" /> },
+    { id: "dashboard", label: ta("dashboard"), icon: <LayoutDashboard className="h-4 w-4" />, group: ta("groupObserve") },
+    { id: "analytics", label: ta("marginAnalytics"), icon: <BarChart3 className="h-4 w-4" />, group: ta("groupObserve") },
+    { id: "logs", label: ta("requestLogs"), icon: <ScrollText className="h-4 w-4" />, group: ta("groupObserve") },
+    { id: "models", label: ta("modelsRoutes"), icon: <GitBranch className="h-4 w-4" />, group: ta("groupCore") },
+    { id: "providers", label: ta("providersEgress"), icon: <Server className="h-4 w-4" />, group: ta("groupCore") },
+    { id: "users", label: ta("usersTiers"), icon: <Users className="h-4 w-4" />, group: ta("groupCommerce") },
+    { id: "billing", label: ta("billingOps"), icon: <CreditCard className="h-4 w-4" />, group: ta("groupCommerce") },
+    { id: "plugins", label: ta("pluginsTasks"), icon: <Cpu className="h-4 w-4" />, group: ta("groupRuntime") },
+    { id: "guardrails", label: ta("guardrails"), icon: <ShieldCheck className="h-4 w-4" />, group: ta("groupRuntime") },
+    { id: "ops", label: ta("opsAudit"), icon: <Database className="h-4 w-4" />, group: ta("groupRuntime") },
+    { id: "settings", label: ta("settings"), icon: <Settings className="h-4 w-4" />, group: ta("groupSystem") },
   ];
 
   const activeNav = navItems.find((n) => n.id === section) ?? navItems[0];
@@ -134,6 +158,26 @@ export default function AdminApp({
       keywords: [item.id],
       onSelect: () => navigateSection(item.id),
     })),
+    {
+      id: "admin-action-new-model",
+      label: ta("addModel"),
+      group: ta("commandNavGroup"),
+      keywords: ["create", "model"],
+      onSelect: () => {
+        navigateSection("models");
+        setCreateModelSignal((n) => n + 1);
+      },
+    },
+    {
+      id: "admin-action-export-csv",
+      label: ta("exportCsv"),
+      group: ta("commandNavGroup"),
+      keywords: ["analytics", "margin", "csv"],
+      onSelect: () => {
+        navigateSection("analytics");
+        setExportCsvSignal((n) => n + 1);
+      },
+    },
     {
       id: "admin-goto-portal",
       label: t("common.portal"),
@@ -165,10 +209,9 @@ export default function AdminApp({
       topRightSlot={
         section === "analytics" ? (
           <Button variant="primary" size="default" onClick={() => setExportCsvSignal((n) => n + 1)}>
-            <Download className="h-3.5 w-3.5" />
             <span>{ta("exportCsv")}</span>
           </Button>
-        ) : (
+        ) : section === "models" ? (
           <Button
             variant="primary"
             size="default"
@@ -180,7 +223,7 @@ export default function AdminApp({
             <Plus className="h-3.5 w-3.5" />
             <span>{ta("addModel")}</span>
           </Button>
-        )
+        ) : undefined
       }
       sidebarFooter={
         <div className="space-y-2">
@@ -204,23 +247,32 @@ export default function AdminApp({
         </div>
       }
     >
-      {section === "models" ? (
+      {section === "dashboard" ? (
+        <DashboardView ta={ta} onNavigateSection={navigateSection} />
+      ) : section === "analytics" ? (
+        <MarginAnalyticsView exportSignal={exportCsvSignal} />
+      ) : section === "logs" ? (
+        <RequestLogsView />
+      ) : section === "models" ? (
         <ModelsRoutesView ta={ta} createSignal={createModelSignal} />
       ) : section === "providers" ? (
         <ProvidersView />
-      ) : section === "analytics" ? (
-        <MarginAnalyticsView exportSignal={exportCsvSignal} />
+      ) : section === "users" ? (
+        <UsersTiersView currentUserId={session.user.id} />
+      ) : section === "billing" ? (
+        <BillingOpsView />
       ) : section === "plugins" ? (
         <PluginsTasksView />
       ) : section === "guardrails" ? (
-        <GuardrailsOpsView />
-      ) : section === "plans" ? (
-        <PlansUsersView />
+        <GuardrailsView />
+      ) : section === "ops" ? (
+        <OpsAuditView />
       ) : (
-        <SettingsBrandView
+        <SettingsTabsView
+          tab={settingsTab}
+          onTabChange={(next) => onNavigate(`/admin/settings/${next}`)}
           totpEnabled={session.user.totp_enabled}
           onTotpChanged={reloadSession}
-          onOpenGuardrails={() => navigateSection("guardrails")}
         />
       )}
     </AppShell>

@@ -6,6 +6,8 @@ import type { AdminProvider, AdminRouteWithProvider } from "./types";
 const DEFAULT_COST_SPEC =
   '{"v":1,"currency":"CNY","items":[{"meter":"input_tokens","basis":1000000,"tiers":[{"price_micro":5000000}]},{"meter":"output_tokens","basis":1000000,"tiers":[{"price_micro":20000000}]}]}';
 
+type CostBuilderMode = "token" | "fixed" | "monthly";
+
 export function RouteFormPanel({
   modelId,
   providers,
@@ -31,6 +33,52 @@ export function RouteFormPanel({
   const [enabled, setEnabled] = useState(editing?.enabled ?? true);
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Structured procurement cost builder (keeps raw JSON editable for advanced tiered specs).
+  const [builderMode, setBuilderMode] = useState<CostBuilderMode>("token");
+  const [builderCurrency, setBuilderCurrency] = useState<"CNY" | "USD">("CNY");
+  const [inputPrice, setInputPrice] = useState("5");
+  const [outputPrice, setOutputPrice] = useState("20");
+  const [fixedPrice, setFixedPrice] = useState("1");
+  const [monthlyFee, setMonthlyFee] = useState("4800");
+  const [builderMsg, setBuilderMsg] = useState("");
+
+  function applyBuilder() {
+    setErrMsg("");
+    setBuilderMsg("");
+    const toMicro = (raw: string) => Math.round(Number(raw) * 1_000_000);
+    const rawValues =
+      builderMode === "token"
+        ? [inputPrice, outputPrice]
+        : builderMode === "fixed"
+          ? [fixedPrice]
+          : [monthlyFee];
+    if (rawValues.some((v) => v.trim() === "" || !Number.isFinite(Number(v)) || Number(v) < 0)) {
+      setErrMsg("Enter non-negative numeric values for the structured cost builder.");
+      return;
+    }
+    let spec: Record<string, unknown>;
+    if (builderMode === "monthly") {
+      spec = { v: 1, currency: builderCurrency, monthly_fee_micro: toMicro(monthlyFee) };
+    } else if (builderMode === "fixed") {
+      spec = {
+        v: 1,
+        currency: builderCurrency,
+        items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: toMicro(fixedPrice) }] }],
+      };
+    } else {
+      spec = {
+        v: 1,
+        currency: builderCurrency,
+        items: [
+          { meter: "input_tokens", basis: 1_000_000, tiers: [{ price_micro: toMicro(inputPrice) }] },
+          { meter: "output_tokens", basis: 1_000_000, tiers: [{ price_micro: toMicro(outputPrice) }] },
+        ],
+      };
+    }
+    setCostSpec(JSON.stringify(spec));
+    setBuilderMsg("Applied structured procurement spec to JSON. Raw JSON remains editable below.");
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -120,8 +168,59 @@ export function RouteFormPanel({
             <span>Enabled</span>
           </label>
         </div>
+
+        <div className="rounded-control border border-hairline bg-canvas p-3 md:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] font-medium text-primary">Procurement Cost Spec Builder</span>
+            <span className="text-[11px] text-tertiary">Structured helper · raw JSON stays editable below</span>
+          </div>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-5">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="cost-builder-mode" className="text-[12px] font-medium text-secondary">Mode</label>
+              <select
+                id="cost-builder-mode"
+                value={builderMode}
+                onChange={(e) => setBuilderMode(e.target.value as CostBuilderMode)}
+                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              >
+                <option value="token">Token Metered</option>
+                <option value="fixed">Fixed Per-Call</option>
+                <option value="monthly">Monthly Contract</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="cost-builder-currency" className="text-[12px] font-medium text-secondary">Currency</label>
+              <select
+                id="cost-builder-currency"
+                value={builderCurrency}
+                onChange={(e) => setBuilderCurrency(e.target.value as "CNY" | "USD")}
+                className="h-8 rounded-control border border-hairline bg-panel px-2 text-[13px] text-primary"
+              >
+                <option value="CNY">CNY</option>
+                <option value="USD">USD</option>
+              </select>
+            </div>
+            {builderMode === "token" ? (
+              <>
+                <Input label={`Input / 1M (${builderCurrency})`} value={inputPrice} onChange={(e) => setInputPrice(e.target.value)} className="tabular-mono" />
+                <Input label={`Output / 1M (${builderCurrency})`} value={outputPrice} onChange={(e) => setOutputPrice(e.target.value)} className="tabular-mono" />
+              </>
+            ) : builderMode === "fixed" ? (
+              <Input label={`Fixed Price / Call (${builderCurrency})`} value={fixedPrice} onChange={(e) => setFixedPrice(e.target.value)} className="tabular-mono" />
+            ) : (
+              <Input label={`Monthly Fee (${builderCurrency})`} value={monthlyFee} onChange={(e) => setMonthlyFee(e.target.value)} className="tabular-mono" />
+            )}
+            <div className="flex items-end">
+              <Button type="button" size="sm" variant="secondary" data-testid="apply-cost-builder-btn" onClick={applyBuilder}>
+                Apply to JSON
+              </Button>
+            </div>
+          </div>
+          {builderMsg ? <div className="mt-2 text-[11px] text-healthy">{builderMsg}</div> : null}
+        </div>
+
         <div className="md:col-span-3 flex flex-col gap-1.5">
-          <label className="text-[12px] font-medium text-secondary">Procurement cost_spec_json</label>
+          <label className="text-[12px] font-medium text-secondary">Procurement cost_spec_json (raw JSON)</label>
           <textarea
             rows={3}
             value={costSpec}
