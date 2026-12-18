@@ -77,6 +77,9 @@ export function DateRangePicker({
         allowClear
         editable
         style={{ width: 276 }}
+        panelRender={(panel) => (
+          <div className="max-w-[calc(100vw-24px)] overflow-x-auto">{panel}</div>
+        )}
         onChange={(dateStrings) => {
           onChange({
             from: dateStrings?.[0] ?? "",

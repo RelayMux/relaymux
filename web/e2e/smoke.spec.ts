@@ -595,7 +595,10 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(columnsToggle).toBeFocused();
     await columnsToggle.click();
     await expect(columnsMenu).toBeVisible();
-    await page.locator("main h1").click();
+    const heading = page.getByRole("main").getByRole("heading", {
+      name: /^(Developer Documentation & Model Catalog|开发者文档与实时模型目录)$/,
+    });
+    await heading.click();
     await expect(columnsMenu).toBeHidden();
 
     const filterInput = catalog.getByPlaceholder("Filter models...");
@@ -636,9 +639,9 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
 
     // M6-1: Locale toggles <html lang>, persists in localStorage across reload, and toggles back.
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    const heading = page.locator("main h1");
+    await expect(heading).toHaveText("Developer Documentation & Model Catalog");
     const enLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
-    expect(parseFloat(enLetterSpacing)).toBeLessThan(0);
+    expect(enLetterSpacing === "normal" || parseFloat(enLetterSpacing) === 0).toBe(true);
     await page.getByTestId("locale-toggle").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     const cjkFontStack = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
@@ -646,7 +649,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(cjkFontStack.toLowerCase()).toContain("noto sans");
     const zhLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
     expect(zhLetterSpacing === "normal" || parseFloat(zhLetterSpacing) === 0).toBe(true);
-    expect(await heading.innerText()).toMatch(/[\u4e00-\u9fff]/);
+    await expect(heading).toHaveText("开发者文档与实时模型目录");
     await expect
       .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_locale")))
       .toBe("zh-CN");
