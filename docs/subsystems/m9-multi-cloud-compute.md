@@ -1,6 +1,6 @@
 # M9 实施记录 · 跨云模型部署与 GPU 资源管理
 
-**方案 B 已批准。M9.1 已验收，M9.2 离线通过。[验收 A 首轮](#10-验收-a-首轮实测)在 Modal 创建 CPU 函数时受阻，已停止并回收测试资源，三目标推理尚未进行。M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
+**方案 B 已批准。M9.1 已验收，M9.2 离线通过。[验收 A 第二轮](#11-验收-a-第二轮实测)完成三份云端 CPU 构建与两云 SDXL 权重复核。Modal 部署结果回传失败，已对账和回收，三目标实机推理仍为 0/3。M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
 
 **目标是让运营人员只维护一份工作负载，部署时再选供应商和算力形态。** 首个验收场景是将同一版本的 ComfyUI 工作流分别部署到 Modal Serverless、Runpod Serverless 和 Runpod 整租 GPU（Pod）。切换部署时，调用方沿用原模型 ID、请求参数和结果格式。
 
@@ -133,7 +133,7 @@ RELAYMUX_M92_LIVE=0 python -I -B scripts/compute/probe-m92.py  # 预期拒绝，
 
 - [CPU 任务](../../internal/compute/workloads/prepared.py)在目标云 CPU 的临时盘用 [ComfyUI](../../internal/compute/workloads/comfyui.lock) 和 [vLLM](../../internal/compute/workloads/vllm.lock) 的版本及 wheel 哈希清单安装依赖，锁定 ComfyUI 源码提交与压缩包摘要。只向卷写独立的只读用途数据文件和运行环境归档。归档包含可执行依赖，受信任的摘要仅来自本次 CPU 进程，保存在卷外。GPU 在本地临时盘重新校验后安全解包，不直接从可写卷导入 Python。权重只在挂载路径校验，GPU 无需联网拉模型。
 - [Modal Volumes](https://modal.com/docs/guide/volumes) 使用独立的新卷，CPU 提交，复核和 GPU 只读挂载。按 [Runpod v2](https://api.runpod.io/v2/openapi.json) 使用单独的 [Global Volume](https://docs.runpod.io/storage/globalvolume/overview)，Serverless 和 Pod 均映射至 `/runpod-volume`。该卷不保证文件锁、原子改名或即时可见，不能直接部署 Python 虚拟环境。网关只挂载预先核准的卷，不能接收用户提供的挂载路径、镜像、命令和下载地址。CPU Pod 的全局卷挂载仍需实机验证，API 若拒绝就停止，不切到收费 GPU 做准备。
-- 网关仅在配置 `RELAYMUX_PREPARED_DIR` 时强制启用。指定仓库外的绝对目录，限制为操作员可写、网关只读。两项镜像配置指向同一份经核准的轻量镜像摘要。Runpod 连接用只读 registry ID，Modal 连接用只读 Secret 名称。固定 Runner 1.2.0 的实际文件 SHA-256。缺失或过期的 CPU 结果、镜像或账号不符、卷不可见、运行环境或权重不匹配均阻断预检、登记及新的租机或部署。续验时间不进入修订摘要。卷和归档改变时须登记新修订。存量无卷配置及 M8 兼容入口保留。
+- 网关仅在配置 `RELAYMUX_PREPARED_DIR` 时强制启用。指定仓库外的绝对目录，限制为操作员可写、网关只读。两项镜像配置指向同一份经核准的轻量镜像摘要。Runpod 连接用只读 registry ID，Modal 连接用只读 Secret 名称。固定 Runner 1.2.1 的实际文件 SHA-256。部署前在目标系统核对文件内容和摘要，旧版摘要不可沿用。缺失或过期的 CPU 结果、镜像或账号不符、卷不可见、运行环境或权重不匹配均阻断预检、登记及新的租机或部署。续验时间不进入修订摘要。卷和归档改变时须登记新修订。存量无卷配置及 M8 兼容入口保留。
 - [准备工具](../../scripts/compute/prepare-m92.py)为独立操作员命令，仅允许已批准直连的隔离环境。禁止代理必选连接使用。操作员经安全环境注入 Modal 部署凭据或 Runpod 管理凭据，不传给 GPU。先运行一次构建，再用该次输出的 `--archive` 在新 CPU 工作进程复核，无额外源站下载才签出 15 分钟有效的本地记录。相同运行号拒绝重复执行。失败保留 `.claim` 与未决标记，核对远端及账单后才能解除。并发运行只允许一个写入者。验后变动不能仅靠时间戳发现，GPU 启动时必须复验。不要与其他写入者共享验收卷。
 - 沿用旧系统在云端准备、提交卷、加载权重的职责划分。只读核对 Wanflux `c6591bd` 的 H3、Qwen 和 YuE2 下载行为，未引入其代码、配置、状态或身份。未启用 GPU 快照或 FlashBoot。本次仅覆盖两套固定运行环境，不推断其他 11 项的适配情况。
 
@@ -157,9 +157,9 @@ if [ "$PLATFORM" = runpod ]; then extra=(--region "$REGION" --flavor "$FLAVOR");
 
 ## 8. 验收 A 预算与回收方案
 
-2026-12-18 获准按以下方案执行一次，允许上传隔离私有镜像、创建及清理两个临时测试卷。首轮异常后按要求结束，见[第 10 节](#10-验收-a-首轮实测)。剩余预算不构成重试授权。
+2026-12-18 的[首轮](#10-验收-a-首轮实测)和[第二轮](#11-验收-a-第二轮实测)分别获批。每轮允许上传隔离私有镜像、创建及清理两个临时测试卷。两轮合计不超过 5 美元，均已停止。剩余预算不构成重试授权。
 
-**单次隔离测试支出上限 5 美元，总计最多 80 GPU 分钟，单个计算资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
+**总支出上限 5 美元，总计最多 80 GPU 分钟，单个计算资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
 
 | 顺序与测试 | GPU 和资源上限 | 报价参考 | 预算保护价 |
 | --- | --- | --- | --- |
@@ -230,7 +230,7 @@ docker build --network none --pull=false --platform linux/amd64 --target prepare
 | 18:44:01 至 18:44:20 | 新建一个 Modal Volume v2，卷 ID 的 SHA-256 前 16 位为 `42159928e91d2fc5`。18:44:05 发起 `a92cbf-mo-co-build`，15 秒后失败。约束为 1 至 2 核、2 至 8 GiB、单容器、重试 0 次。未启动 Runpod 准备，也未建 Runpod 卷。 |
 | 18:44:46 至 18:54:24 | 关闭网关、临时媒体服务和费用监测，确认本地端口 18979、18980 均无监听。Modal 应用 `stopped`，任务、活跃容器、Sandbox 均为 0。本轮卷为空，核对名称与 ID 后单独删除。首次即时清理检查未确认，未重复删除。18:47:42 独立清单确认消失，18:54:24 禁止创建的按名查询返回 `NotFoundError`。一个既有卷保留。 |
 | 拉取凭据与镜像 | Modal Secret 和代理令牌均为 0。Runpod 仓库引用删除返回 204，复查仓库引用、Pod、Endpoint、Global Volume 和 Network Volume 均为 0。经用户确认删除本轮独立私有包的唯一版本，原账号查询由 200 变为 404。本地保留轻量镜像与核查记录。 |
-| 费用 | 18:43:45 至 18:47:21 共 5 次采样，18:48:11 和 18:53:12 另行复查。相对基线，Modal 计量差、已出账差及 Runpod 余额差均为 0 微美元，Runpod 当时费率为 0。[GHCR 容器存储及传输](https://docs.github.com/en/billing/concepts/product-billing/github-packages)按当时免费政策计。当前可见合计 $0.00，未确认最终尾款。已安排 12 月 19 日及 22 日 18:58 在本机各只读复查一次。若设备或授权不可用，保留未核实状态。 |
+| 费用 | 18:43:45 至 18:47:21 共 5 次采样，18:48:11 和 18:53:12 另行复查。相对基线，Modal 计量差、已出账差及 Runpod 余额差均为 0 微美元，Runpod 当时费率为 0。[GHCR 容器存储及传输](https://docs.github.com/en/billing/concepts/product-billing/github-packages)按当时免费政策计。当前可见合计 $0.00，未确认最终尾款。两轮的延迟账单复查时间合并至第 11 节。若设备或授权不可用，保留未核实状态。 |
 
 镜像清单摘要为 `sha256:924549266a4acd78f89efc8ac7cd656f7437f9027622a0e6896342a86eb980af`。本地镜像配置摘要为 `sha256:424c991e49d284be0c052896cbf9c2345f48c8fc758fe4de9bbe3137d6ea8564`。
 
@@ -249,3 +249,55 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
 uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python scripts/compute/check-modal-artifacts.py
 python -B -I scripts/compute/check-m91.py
 ```
+
+## 11. 验收 A 第二轮实测
+
+**2026-12-18，北京时间，基线 `5b49196`。A 未通过。** 首轮的版本问题已在实机验证中消除。隔离控制端 Python 3.11.15、Modal 1.7.1，Linux/amd64 镜像 Python 3.11.18。独立临时目录、SQLite、回环网关及私有测试媒体存储。匿名媒体请求返回 403。两端账号校验通过，Runpod 推理密钥访问管理接口返回 403。未提供准备回执的四项预检全部被拒绝。
+
+### CPU 构建与跨进程复核
+
+| 启动时间 | 云端 CPU 任务 | 用时 | 从模型源下载的字节数 | 结果 |
+| --- | --- | ---: | ---: | --- |
+| 19:00:40 | Modal ComfyUI 构建 | 200 秒 | 6,938,081,905 | SDXL Turbo 文件摘要与清单一致 |
+| 19:04:23 | Modal vLLM 构建 | 236 秒 | 999,586,347 | Qwen 权重、配置与分词文件校验通过，尚未独立复核或推理 |
+| 19:09:10 | Runpod ComfyUI 构建 | 286 秒 | 6,938,081,905 | 挂载 Global Volume，未分配 GPU，退出后 Pod 清单为空 |
+| 19:14:08 | Modal ComfyUI 复核 | 30 秒 | 0 | 新进程只读挂载，权重与归档复验相符 |
+| 19:14:51 | Runpod ComfyUI 复核 | 109 秒 | 0 | 新 CPU Pod 挂载同一卷，复验相符，退租已确认 |
+
+运行号前缀 `b2b648-`。先按第 7 节执行 `prepare-m92.py` 的三次构建，再带各自的 `--archive` 复核 SDXL。两云各从 Hugging Face 拉取一次同一份权重，在本云的独立进程中复用。Runpod 两台先后运行的 CPU Pod 均为 EU-RO-1 的 cpu5c，4 vCPU、50 GB 临时盘，单价 $0.14/小时，账号观测费率 $0.147/小时。CPU 规格在 US-IL-1 无库存。[Runpod v2 的 CreatePodRequest](https://api.runpod.io/v2/openapi.json) 允许 CPU Pod 挂载 Global Volume，本轮已验证挂载、写入和再次读取。
+
+| 校验对象 | SHA-256 |
+| --- | --- |
+| 独立私有包清单 | `d3423163cf6cde5a476e40b1ec8145446e79a7680f2a4ca32ddffaf946015186` |
+| SDXL Turbo 权重 | `e869ac7d6942cb327d68d5ed83a40447aadf20e0c3358d98b2cc9e270db0da26` |
+| Modal ComfyUI 归档 | `a34dd5e5fb6b8fb3a003ea482d1ee7ea6ccf9e5d9399d24e15e88f946ff4a7b9` |
+| Runpod ComfyUI 归档 | `7ecd0136b31c51b7b15983b254fba75cbd03e2f973bdcc573934054f83d300c3` |
+| Modal vLLM 归档 | `de66ee4bc6ed3cfddd53d3d54b3fe894c8b218ab3a6d3ca574c533c99e6e86ba` |
+| 三个 SDXL 目标的蓝图 | `fdbba7d3f9bd978993bfb779510b5abc590531b4db79b71ce59f794ac75c31fd` |
+| 三个目标及缩放示例的逻辑运行环境 | `5f661102c6224fa6fbde015c6b6a57913e5887895ce40e00aa4b20f833bbb8fc` |
+
+私有包匿名拉取返回 401。重新上传后的清单摘要与首轮不同。按新摘要拉回后，镜像配置及七层解压摘要与原镜像一致，部署绑定本轮清单。19:15:08 至 19:17:16 登记 Modal L4、Runpod Serverless ADA_24、Runpod Dedicated RTX 4090 三个目标及第二个缩放工作流。Runpod GPU 目标均选 US-IL-1。SDXL 逻辑摘要相同，缩放工作流有独立蓝图，四个制品摘要各不相同。
+
+### 部署、对账与回收
+
+- 19:17:21 申请首个 Modal Serverless L4 目标。19:17:41 网关返回 502。Windows 隔离网关启动了本地 Python Runner 1.2.0。Modal 已接受部署，但 Runner 用 GBK 输出含 U+2713 的成功日志时抛出 `UnicodeEncodeError`。网关误将任务记为 `failed`，实际应用为 `deployed`。仅请求一次部署，未重复提交、试跑、发布或调用推理。
+- 19:18:25 主动对账恢复远端应用 ID。核对部署派生名称、ID 和零任务后，19:18:46 排空停机成功。复查应用 `stopped`，活跃任务、容器和 Sandbox 均为零。未观察到 GPU 容器，无法据此确认最终 GPU 账单。
+- 19:18:59 Runpod 临时卷删除返回 204，按 ID 回查返回 404。19:19:31 删除本轮 Modal 卷，删除前共 25,381,108,892 字节，19:20:02 按名查询返回 `NotFoundError`。两卷 ID 的 SHA-256 前 16 位分别为 `dec19a0dbbd22cdb` 和 `218a8398c15bbe7d`。保留原有 Modal 卷。19:20:08 网关与临时媒体服务关闭，端口 18979、18980 无监听。
+- Modal 本轮应用均已停止，Secret、代理令牌、活跃容器归零。Runpod Pod、Endpoint、两种卷和仓库凭据引用清单均为空。用户手动删除本轮私有包，经同账号鉴权复查返回 404。本地保留轻量镜像与核查记录。
+- 19:00:23 至 19:20:06 共 25 次费用采样，最大间隔 52 秒。相对 18:38:39 的两轮共同基线，19:22:59 复核 Modal 计量增量 10,462 微美元、已出账增量 0，Runpod 余额减少 14,806 微美元、当前费率 0。已观察到的账单与余额净支出合计 **$0.014806**。含未抵扣的 Modal 计量合计 **$0.025268**。供应商分项明细当时尚未返回，暂不能逐作业分摊。12 月 19 日及 22 日 19:25 已安排在本机各只读复查一次，最终费用待核实。
+
+**仍无实机推理证据。** SDXL 0/3，第二工作流仅登记。vLLM 独立复核、普通文本与增量流、在途任务、修订切换与回退、媒体取回及账本结算未执行。未修改生产路由，M9.3 未启动。
+
+### 回归与下一轮前置检查
+
+`3879ee5` 将 [Runner](../../scripts/compute/relaymux-modal-runner.py) 升至 1.2.1。Go 与 Runner 的管道固定读写 UTF-8 JSON，输出错误不再被捕获为确定的部署失败。响应缺失时 Go 对变更操作要求先对账。本轮文件 SHA-256 为 `49f246086443c46e6fd64c5b770550111b5e86571ac149cd6f064120f15a3264`。新一轮如获批准，建议用隔离 Linux 网关和 Python 3.11 Runner，核对部署文件摘要后重新准备测试卷。此次没有使用修复版再次向云端提交。
+
+[回归](../../internal/compute/modal_driver_test.go)在 Windows 与无网络的 Linux/amd64 容器内强制 Runner 继承 GBK 管道，修复前均复现中文输入解码失败和成功日志编码失败。修复后两项均通过。使用真实 Go 驱动、Python Runner 与模拟 Modal CLI。Windows 使用下列首条命令。Linux 将测试二进制与 Runner 按仓库目录结构放入只读挂载，在 `internal/compute` 下执行第三条命令。
+
+```bash
+go test -count=1 -timeout=150s -run '^TestModal(RunnerProxyFailClosedZeroDirectConnectAndAllowlist|DriverMockCLIRoundTripAndSecretScrub)$' ./internal/compute -v
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o compute.test ./internal/compute
+./compute.test -test.v -test.timeout=120s -test.run '^TestModal(RunnerProxyFailClosedZeroDirectConnectAndAllowlist|DriverMockCLIRoundTripAndSecretScrub)$'
+```
+
+另复跑第 10 节的格式、双平台 vet、13 个旧制品和 `check-m91.py`，25 个 Go 测试包、SQLite、PostgreSQL 16.16 升级与恢复通过。107 个格式提示均仅涉及 CRLF。未重跑完整 Linux race 和前端套件。没有推送、合并或修改生产。
