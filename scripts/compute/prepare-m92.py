@@ -21,6 +21,10 @@ sys.path.insert(0, str(ROOT / "internal/compute/workloads"))
 from prepared import FILES, HEX
 
 
+class IncompatibleModalPython(ValueError):
+    pass
+
+
 def require(value):
     if not value:
         raise ValueError("unverified preparation")
@@ -44,6 +48,10 @@ def validate(a):
         require(a.region in ("US-IL-1", "EU-RO-1") and a.flavor and valid_id(a.flavor))
     else:
         require(a.platform == "modal" and not a.region and not a.flavor and len(a.volume) <= 63)
+        # Modal serializes this local function for the prepared worker image.
+        # Reject incompatible bytecode before claiming a run or touching its receipt.
+        if sys.version_info[:2] != (3, 11):
+            raise IncompatibleModalPython("Modal CPU preparation requires Python 3.11. No job submitted.")
 
 
 def modal_stage(a):
@@ -225,5 +233,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except IncompatibleModalPython as exc:
+        sys.exit(str(exc))
     except Exception as exc:
         sys.exit("CPU preparation failed (" + type(exc).__name__ + "). Reconcile rm-cpu-<run> and billing before retry.")

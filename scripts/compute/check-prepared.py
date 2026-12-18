@@ -91,6 +91,22 @@ class Prepared(unittest.TestCase):
                                   flavor="cpu5c", directory=d, platform="runpod", region="US-IL-1",
                                   image="ghcr.io/example/worker@sha256:" + "a"*64)
 
+    def test_modal_python_matches_prepared_image_before_claim(self):
+        dockerfile = (ROOT / "internal/compute/workloads/Dockerfile").read_text(encoding="utf8")
+        self.assertTrue(dockerfile.startswith("FROM python:3.11-"))
+        with (TemporaryDirectory() as tmp,
+              patch.dict(os.environ, RELAYMUX_M92_LIVE="1", RELAYMUX_PREPARE_EGRESS="direct"),
+              patch.dict(scope, modal_stage=lambda _: self.fail("unexpected cloud call"))):
+            a = self.args(Path(tmp))
+            a.platform, a.region, a.flavor = "modal", None, None
+            with patch.object(sys, "version_info", (3, 13, 18)):
+                with self.assertRaisesRegex(ValueError, "Python 3[.]11"):
+                    execute(a)
+                self.assertFalse(list(a.directory.iterdir()))
+                cli["validate"](self.args(a.directory))
+            with patch.object(sys, "version_info", (3, 11, 15)):
+                cli["validate"](a)
+
     def test_guard_and_receipt(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, RELAYMUX_M92_LIVE="0", RELAYMUX_PREPARE_EGRESS="direct"):
             d = Path(tmp)
