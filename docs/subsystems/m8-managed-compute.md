@@ -86,3 +86,32 @@ Use a dedicated Modal workspace with the `main` environment and a unique applica
 - The test Secret, job dictionary and proxy token were removed. The shared `relaymux-shared-models` volume was retained. The final read-only check found no active apps.
 - The assembled Worker matched the tested source byte for byte. Subsequent Runner and reconciliation fixes were verified locally with simulated CLI failures and state transitions. Real connection and inspection probes passed. The paid deployment was not repeated.
 - For local regression, use the [repository checks](../../AGENTS.md#local-verification-commands). The paid test requires both the `modal_live` Go build tag and `RELAYMUX_MODAL_LIVE=1`, with separate human approval, budget and teardown for each run.
+
+## 7. Modal catalog extension
+
+The operator catalog now includes the 13 registered Wanflux blueprints from revision `c6591bd`. This extends the original single-worker M8 acceptance scope. The release embeds [the catalog](../../internal/compute/artifacts/modal/catalog.json) and the worker sources. It does not import running apps, credentials, prices, task history or files from another installation.
+
+| Operator selection | Gateway operation | Notes |
+|---|---|---|
+| ACE-Step 1.5, MiniMax-Music3 | POST /v1/audio/music | The tested ACE-Step source digest is unchanged. |
+| YuE2-3B with SheetSage2 | POST /v1/audio/music | Hidden whitelist, internal evaluation with explicit zero retail pricing. The operator supplies procurement cost and accepts the cost of testing. |
+| H3 Lite, Highspeed, Pro | POST /v1/videos | One worker with three profiles. For the high-resolution second stage deploy FlashVSR+ in the same workspace under the default name `rm-flashvsr-video`. |
+| FlashVSR+ | POST /v1/videos | Pass an inline video data URI or a validated public video URL in `video_url`. |
+| Lokarts ONNX | POST /v1/cv/infer | Hidden whitelist. Use `task` with ben2, depth, sam2 or ocr. |
+| SeedVR2 | POST /v1/images/upscale | Supply `image_base64`. |
+| Qwen-Image-Layered, Ming Design Layer | POST /v1/images/layer-split | Supply `image_base64`. |
+| ComfyUI starter | POST /v1/images/generations | Fixed SDXL Turbo graph matching the checkpoint. Client graph overrides are disabled. |
+| vLLM starter | POST /v1/chat/completions | Qwen2.5-7B-Instruct text chat. Streaming packages the completed output in SSE frames. |
+
+Select **Admin → Compute → Jobs & Artifacts** to inspect the scripts. Use **Create from script** to prepare a deployment. Each deployment needs its own app name and an operator-managed connection. The Runner downloads weights into the Modal volume `relaymux-shared-models`. Deployment can incur charges and does not publish the model. Keep test workloads separate from production. Recalculate the runner SHA-256 pin when updating the runner.
+
+Media submissions return a gateway task. Poll GET /v1/tasks/{id} and use the signed asset links in the result. Configure S3 media custody first. Gateway request bodies are limited to 32 MiB including base64 overhead. The plugin HTTP response limit for inline image results is 20 MiB. Internal volume paths and caller-controlled upload URLs are excluded from gateway input.
+
+For YuE2 send a prompt or lyrics and one of the following inputs.
+
+- With inline `reference_audio` (base64 or a base64 audio data URI), SheetSage2 transcribes the recording in its own image before YuE2 runs. Set `cot` to `melody` or `full`. The score guides composition and carries no voice identity. Transcription failure stops the job.
+- With `abc` or `abc_score`, the music worker uses the supplied notation directly. Without a reference or score it uses its original text path.
+
+The async task store holds the request payload, including inline media. The transcriber uses per-call scratch files. The separate CPU downloaders prewarm both sets of weights on deployment. SheetSage2 has no public route.
+
+Run the offline worker checks from the repository root with `uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python scripts/compute/check-modal-artifacts.py`. They use real Modal declarations and ASGI handlers with simulated remote calls. Go tests cover the runner with a mock CLI, catalog publication, price and access checks, and plugin contracts. Only the original ACE-Step run has paid GPU evidence.

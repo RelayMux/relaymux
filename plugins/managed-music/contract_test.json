@@ -1,0 +1,39 @@
+{
+  "provider_base_url": "https://worker.test",
+  "upstream_model": "yue2",
+  "endpoint": "/v1/audio/music",
+  "request": {
+    "prompt": "piano",
+    "cot": "melody",
+    "abc": "X:1\nK:C\nCDEF|"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/music",
+      "status": 202,
+      "body": "{\"id\":\"job_123\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/music/job_123",
+      "status": 200,
+      "body": "{\"status\":\"in_progress\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/music/job_123",
+      "status": 200,
+      "body": "{\"audio_format\":\"mp3\",\"duration_seconds\":30,\"metadata\":{\"abc_score\":\"X:1\\nK:C\\nCDEF|\"},\"status\":\"completed\"}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/music/job_123/cancel",
+      "status": 200,
+      "body": "{\"status\":\"cancelled\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "calls",
+  "test_cancel": true
+}

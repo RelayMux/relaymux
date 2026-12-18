@@ -20,8 +20,14 @@ func TestAllBuiltinFirstWavePluginsPassContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListBuiltin: %v", err)
 	}
-	if len(builtins) != 5 {
-		t.Fatalf("expected 5 builtin plugins, got %d", len(builtins))
+	ids := map[string]bool{}
+	for _, bp := range builtins {
+		ids[bp.ID] = true
+	}
+	for _, id := range []string{"ace-step-music", "openai-images", "openai-audio", "kling-video", "fal-video", "managed-image", "managed-video", "managed-music"} {
+		if !ids[id] {
+			t.Errorf("missing built-in plugin %q", id)
+		}
 	}
 
 	rt := NewRuntime(egress.NewPool(egress.Options{}))

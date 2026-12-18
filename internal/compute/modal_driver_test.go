@@ -229,6 +229,10 @@ elif args[:1] == ["deploy"]:
     if os.environ["RELAYMUX_APP_NAME"] == "rm-no-url":
         sys.exit(0)
     assert os.environ["RELAYMUX_PROXY_AUTH"] == "true"
+    if args[1].endswith("minimax_h3.py"):
+        tier = os.environ["RELAYMUX_H3_TIER"]
+        assert os.environ["RELAYMUX_GPU"] == "RTX-PRO-6000"
+        assert os.environ["RELAYMUX_SCALEDOWN_WINDOW"] == {"pro":"120","highspeed":"90","lite":"60"}[tier]
     with open(args[1], "rb") as source:
         compile(source.read(), args[1], "exec")
     print("Created web function web_app => https://org--rm-ace-demo-web-app.modal.run")
@@ -293,6 +297,11 @@ else:
 		t.Fatalf("modal deploy logs leaked secret: %s", dRes.Logs)
 	}
 
+	for _, other := range BuiltinArtifacts()[1:] {
+		if _, err := drv.Deploy(ctx, dctx, DeploySpec{Deployment: dep, Artifact: other}); err != nil {
+			t.Fatalf("mock CLI %s: %v", other.ID, err)
+		}
+	}
 	missing := dep
 	missing.AppName = "rm-no-url"
 	if _, err := drv.Deploy(ctx, dctx, DeploySpec{Deployment: missing, Artifact: art}); !errors.Is(err, ErrUncertainOutcome) {

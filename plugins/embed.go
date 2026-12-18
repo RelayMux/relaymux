@@ -6,12 +6,25 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
+//go:embed managed.js
+var managedTransport string
+
 //go:embed */plugin.js */manifest.json */contract_test.json
 var FS embed.FS
+
+// AssembleSource resolves the one built-in transport shared by the managed
+// adapters. The verifier and gateway must execute exactly the same JavaScript.
+func AssembleSource(source string) string {
+	if strings.HasSuffix(strings.TrimSpace(source), "\n// include managed.js") {
+		return source + "\n" + managedTransport
+	}
+	return source
+}
 
 // BuiltinPlugin holds an embedded first-wave multimodal plugin bundle and its Golden fixture.
 type BuiltinPlugin struct {
@@ -60,7 +73,7 @@ func ListBuiltin() ([]BuiltinPlugin, error) {
 			Version:      meta.Version,
 			Modality:     meta.Modality,
 			ManifestJSON: string(manBytes),
-			SourceJS:     string(srcBytes),
+			SourceJS:     AssembleSource(string(srcBytes)),
 			FixtureJSON:  string(fixBytes),
 		})
 	}

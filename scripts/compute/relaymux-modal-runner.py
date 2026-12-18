@@ -364,7 +364,7 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(f"modal secret create failed (rc={rc_sec}): {out_sec[-300:]}")
 
         if bool(req.get("prewarm_weights")):
-            rc_dl, out_dl = run_cmd([modal_exec, "run", f"{artifact_path}::download_weights"], env, 1800, secrets, logs)
+            rc_dl, out_dl = run_cmd([modal_exec, "run", f"{artifact_path}::download_weights"], env, 4200, secrets, logs)
             if rc_dl != 0:
                 raise RuntimeError(f"download_weights failed (rc={rc_dl}): {out_dl[-300:]}")
 

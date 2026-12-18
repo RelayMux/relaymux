@@ -19,9 +19,24 @@ async function assertNoHorizontalOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(1);
 }
 
+async function assertHeaderInsets(page: Page) {
+  const title = page.getByRole("heading", { name: "Managed Compute", exact: true });
+  const create = page.getByRole("button", { name: "New Deployment", exact: true });
+  await expect(title).toBeVisible();
+  await expect(create).toBeVisible();
+  const bounds = await page.locator("main").boundingBox();
+  expect(bounds).not.toBeNull();
+  for (const element of [title, create]) {
+    const box = await element.boundingBox();
+    expect(box!.x - bounds!.x).toBeGreaterThanOrEqual(24);
+    expect(bounds!.x + bounds!.width - box!.x - box!.width).toBeGreaterThanOrEqual(24);
+  }
+}
+
 test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)", () => {
   test("renders Managed Compute section in light and dark themes with zero overflow or console errors", async ({
     page,
+    isMobile,
   }) => {
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -38,15 +53,37 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
 
     await expect(page.getByText("Compute Disabled")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/RELAYMUX_COMPUTE_ENABLED=false/)).toBeVisible();
+    await assertHeaderInsets(page);
     await assertNoHorizontalOverflow(page);
 
     // Switch to Jobs & Artifacts tab and verify the embedded trusted ACE-Step 1.5 artifact appears.
-    await page.getByRole("button", { name: "Jobs & Artifacts" }).click();
+    const jobsTab = page.getByRole("tab", { name: "Jobs & Artifacts" });
+    await jobsTab.click();
+    await expect(jobsTab).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("ACE-Step 1.5 Text-to-Music")).toBeVisible();
+    await expect(page.getByText(/Modal Volume/)).toBeInViewport();
+    await expect(page.getByText("Script SHA-256")).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeInViewport();
+    await assertNoHorizontalOverflow(page);
+
+    const search = page.getByPlaceholder("Search by model, GPU or modality");
+    await expect(page.getByText("Built-in Deployment Scripts (13)")).toBeVisible();
+    await search.fill("h3");
+    await expect(page.getByText(/^MiniMax-H3 (Highspeed|Lite|Pro)$/)).toHaveCount(3);
+    await search.fill("SheetSage");
+    await expect(page.getByText("YuE2-3B + SheetSage2", { exact: true })).toBeVisible();
+    await expect(page.getByText("Whitelist only", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Create from script" }).click();
+    const create = page.getByRole("dialog");
+    await expect(create.locator("#compute-dep-slug")).toHaveValue("yue2");
+    await expect(create.locator("#compute-dep-app")).toHaveValue("rm-yue2");
+    await create.getByRole("button", { name: "Cancel" }).click();
+    await expect(create).toBeHidden();
+    await search.fill("");
     await assertNoHorizontalOverflow(page);
 
     // Switch to Connections tab and open Add Connection drawer.
-    await page.getByRole("button", { name: "Connections" }).click();
+    await page.getByRole("tab", { name: "Connections" }).click();
     await page.getByRole("button", { name: "Add Connection" }).click();
     const drawer = page.getByRole("dialog");
     await expect(drawer).toBeVisible();
@@ -67,6 +104,20 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
     await page.getByTestId("theme-toggle").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await assertNoHorizontalOverflow(page);
+
+    if (!isMobile) {
+      await page.setViewportSize({ width: 2560, height: 960 });
+      await page.getByTestId("locale-toggle").click();
+      await page.getByRole("tab", { name: "任务与制品" }).click();
+      const script = page.getByText("ACE-Step 1.5 Text-to-Music", { exact: true });
+      const weights = page.getByText(/Modal 云端存储卷/);
+      await expect(weights).toBeInViewport();
+      // Script metadata should remain grouped even on an ultrawide display.
+      const scriptBox = await script.boundingBox();
+      const weightsBox = await weights.boundingBox();
+      expect(Math.abs(weightsBox!.x - scriptBox!.x)).toBeLessThan(200);
+      await assertNoHorizontalOverflow(page);
+    }
 
     expect(errors).toEqual([]);
   });

@@ -1,0 +1,14 @@
+{
+  "id": "managed-image",
+  "version": "1.0.0",
+  "modality": "image",
+  "endpoints": [
+    "/v1/images/upscale",
+    "/v1/images/layer-split",
+    "/v1/cv/infer",
+    "/v1/images/generations"
+  ],
+  "async": true,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 900
+}

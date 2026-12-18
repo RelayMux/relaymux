@@ -2,6 +2,7 @@ package compute
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -63,6 +64,20 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		return PublishResult{}, err
 	}
 
+	var profile modalArtifactRuntimeSpec
+	if artifact.Driver == domain.ComputeDriverModal {
+		bundle, err := trustedModalBundle(artifact)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		profile = bundle.spec
+		if req.UpstreamModel == "" {
+			req.UpstreamModel = profile.ModelID
+		}
+		if profile.AccessMode == domain.AccessWhitelistOnly && req.AccessMode == "" {
+			req.AccessMode = domain.AccessWhitelistOnly
+		}
+	}
 	modelID := strings.TrimSpace(req.ModelID)
 	if modelID == "" {
 		return PublishResult{}, fmt.Errorf("%w: model_id is required", domain.ErrInvalidConfig)
@@ -121,9 +136,25 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		}
 	}
 
+	if err := validateArtifactAccess(profile, targetModel); err != nil {
+		return PublishResult{}, err
+	}
 	pluginConfig := strings.TrimSpace(req.PluginConfigJSON)
 	if pluginConfig == "" {
 		pluginConfig = "{}"
+	}
+	if profile.Endpoint != "" && artifact.Modality == domain.ModalityImage {
+		// Bind the specific operation even when several workers use the same image adapter.
+		var config map[string]json.RawMessage
+		if json.Unmarshal([]byte(pluginConfig), &config) != nil || config == nil {
+			return PublishResult{}, fmt.Errorf("%w: plugin_config_json must be an object", domain.ErrInvalidConfig)
+		}
+		config["endpoint"], _ = json.Marshal(profile.Endpoint)
+		raw, err := json.Marshal(config)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		pluginConfig = string(raw)
 	}
 	priority := req.Priority
 	if priority <= 0 {
@@ -155,7 +186,7 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 	}
 
 	// Create or update the dedicated managed provider holding the encrypted inference credential (e.g. Modal wk.ws).
-	prov, err := s.upsertManagedProvider(ctx, dep, conn)
+	prov, err := s.upsertManagedProvider(ctx, dep, conn, profile)
 	if err != nil {
 		return PublishResult{}, err
 	}
@@ -221,6 +252,29 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 	}, nil
 }
 
+func validateArtifactAccess(spec modalArtifactRuntimeSpec, m domain.Model) error {
+	if spec.AccessMode == domain.AccessWhitelistOnly && (m.AccessMode != domain.AccessWhitelistOnly || m.VisibleInStorefront) {
+		return fmt.Errorf("%w: artifact requires a hidden whitelist-only model", domain.ErrInvalidConfig)
+	}
+	if spec.CommercialUseAllowed != nil && !*spec.CommercialUseAllowed {
+		if m.BillingMode != domain.BillingItems || m.FixedMicro != 0 || m.MinHoldMicro != 0 {
+			return fmt.Errorf("%w: internal evaluation requires an explicit zero retail price", domain.ErrInvalidConfig)
+		}
+		book, err := pricing.Retail(m)
+		if err != nil {
+			return err
+		}
+		for _, item := range book.Items {
+			for _, tier := range item.Tiers {
+				if tier.Price == nil || *tier.Price != 0 {
+					return fmt.Errorf("%w: commercial publication is disabled", domain.ErrInvalidConfig)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // Withdraw disables the published route (blocking new admissions) while keeping provider credentials intact for in-flight tasks.
 func (s *Service) Withdraw(ctx context.Context, actor domain.Actor, deploymentID string) (domain.ComputeDeployment, error) {
 	if !s.enabled {
@@ -243,7 +297,11 @@ func (s *Service) Withdraw(ctx context.Context, actor domain.Actor, deploymentID
 	return s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.withdraw", dep)
 }
 
-func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeDeployment, conn domain.ComputeConnection) (domain.Provider, error) {
+func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeDeployment, conn domain.ComputeConnection, profile modalArtifactRuntimeSpec) (domain.Provider, error) {
+	timeoutMs := 60000
+	if profile.Endpoint == "/v1/chat/completions" {
+		timeoutMs = max(timeoutMs, profile.TimeoutSec*1000)
+	}
 	provName := fmt.Sprintf("managed-%s-r%d", dep.Slug, dep.Revision)
 	if dep.PublishedProviderID != nil && strings.TrimSpace(*dep.PublishedProviderID) != "" {
 		prev, err := s.store.GetProvider(ctx, *dep.PublishedProviderID, true)
@@ -265,7 +323,7 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 		APIKey:         dep.InferenceSecret,
 		EgressMode:     conn.EgressMode,
 		ProxyID:        conn.ProxyID,
-		TimeoutMs:      60000,
+		TimeoutMs:      timeoutMs,
 		MaxConcurrency: 10,
 		Enabled:        true,
 	})

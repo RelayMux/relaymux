@@ -1,0 +1,311 @@
+[
+  {
+    "slug": "ace-step-1-5",
+    "name": "ACE-Step 1.5 Text-to-Music",
+    "version": "1.5.0",
+    "modality": "audio",
+    "plugin": "ace-step-music",
+    "runtime": {
+      "artifact_file": "ace_step_15.py",
+      "model_id": "ace-step-1.5",
+      "gpu": "L4",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 240,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/audio/music",
+      "cpu": 4,
+      "memory_mib": 20480,
+      "weights_repo": "ACE-Music/Ace-Step1.5",
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "ace-step-1.5",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "20480",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
+    "slug": "lokarts-cv-onnx",
+    "name": "Lokarts 4-in-1 ONNX CV",
+    "version": "1.0.0",
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": {
+      "artifact_file": "lokarts_cv_onnx.py",
+      "model_id": "lokarts-cv-onnx",
+      "gpu": "L4",
+      "scaledown_window_sec": 30,
+      "gpu_snapshot": true,
+      "timeout_sec": 120,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/cv/infer",
+      "cpu": 2,
+      "memory_mib": 8192,
+      "access_mode": "whitelist_only",
+      "deploy_env": {
+        "RELAYMUX_MAX_CONTAINERS": "5",
+        "RELAYMUX_WORKER_CPU": "2.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "8192"
+      }
+    }
+  },
+  {
+    "slug": "yue2",
+    "name": "YuE2-3B + SheetSage2",
+    "version": "1.0.0",
+    "modality": "audio",
+    "plugin": "managed-music",
+    "runtime": {
+      "artifact_file": "yue2_music.py",
+      "model_id": "yue2",
+      "gpu": "L4",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 780,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/audio/music",
+      "cpu": 4,
+      "memory_mib": 24576,
+      "weights_repo": "m-a-p/YuE2-3B",
+      "access_mode": "whitelist_only",
+      "commercial_use_allowed": false,
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "yue2",
+        "YUE2_GPU": "L4",
+        "YUE2_DEFAULT_COT": "full",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "24576",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
+    "slug": "minimax-music-3",
+    "name": "MiniMax-Music3",
+    "version": "1.0.0",
+    "modality": "audio",
+    "plugin": "managed-music",
+    "runtime": {
+      "artifact_file": "minimax_music3.py",
+      "model_id": "minimax-music-3",
+      "gpu": "L40S",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": false,
+      "timeout_sec": 1080,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/audio/music",
+      "cpu": 4,
+      "memory_mib": 28672,
+      "weights_repo": "MiniMaxAI/MiniMax-Music3",
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "minimax-music-3",
+        "MINIMAX_MUSIC3_GPU": "L40S",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "28672",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
+    "slug": "flashvsr-video",
+    "name": "FlashVSR+ Video",
+    "version": "1.0.0",
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": {
+      "artifact_file": "flashvsr_video_upscale.py",
+      "model_id": "flashvsr-video",
+      "gpu": "L40S",
+      "scaledown_window_sec": 20,
+      "gpu_snapshot": true,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/videos",
+      "cpu": 4,
+      "memory_mib": 32768,
+      "weights_repo": "OpenImagingLab/FlashVSR_Plus",
+      "deploy_env": {
+        "FLASHVSR_DEFAULT_MODE": "turbo",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "32768"
+      }
+    }
+  },
+  {
+    "slug": "minimax-h3-lite",
+    "name": "MiniMax-H3 Lite",
+    "version": "1.0.0",
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": {
+      "artifact_file": "minimax_h3.py",
+      "model_id": "minimax-h3-lite",
+      "gpu": "RTX-PRO-6000",
+      "scaledown_window_sec": 60,
+      "gpu_snapshot": false,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/videos",
+      "cpu": 6,
+      "memory_mib": 49152,
+      "weights_repo": "MiniMaxAI/MiniMax-H3",
+      "deploy_env": {
+        "RELAYMUX_H3_TIER": "lite",
+        "RELAYMUX_PUBLIC_MODEL_ID": "minimax-h3-lite",
+        "RELAYMUX_WORKER_CPU": "6.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "49152"
+      }
+    }
+  },
+  {
+    "slug": "minimax-h3-highspeed",
+    "name": "MiniMax-H3 Highspeed",
+    "version": "1.0.0",
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": {
+      "artifact_file": "minimax_h3.py",
+      "model_id": "minimax-h3-highspeed",
+      "gpu": "RTX-PRO-6000",
+      "scaledown_window_sec": 90,
+      "gpu_snapshot": false,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/videos",
+      "cpu": 6,
+      "memory_mib": 49152,
+      "weights_repo": "MiniMaxAI/MiniMax-H3",
+      "deploy_env": {
+        "RELAYMUX_H3_TIER": "highspeed",
+        "RELAYMUX_PUBLIC_MODEL_ID": "minimax-h3-highspeed",
+        "RELAYMUX_WORKER_CPU": "6.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "49152"
+      }
+    }
+  },
+  {
+    "slug": "minimax-h3",
+    "name": "MiniMax-H3 Pro",
+    "version": "1.0.0",
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": {
+      "artifact_file": "minimax_h3.py",
+      "model_id": "minimax-h3",
+      "gpu": "RTX-PRO-6000",
+      "scaledown_window_sec": 120,
+      "gpu_snapshot": false,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/videos",
+      "cpu": 6,
+      "memory_mib": 49152,
+      "weights_repo": "MiniMaxAI/MiniMax-H3",
+      "deploy_env": {
+        "RELAYMUX_H3_TIER": "pro",
+        "RELAYMUX_PUBLIC_MODEL_ID": "minimax-h3",
+        "RELAYMUX_WORKER_CPU": "6.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "49152"
+      }
+    }
+  },
+  {
+    "slug": "seedvr2-upscale",
+    "name": "SeedVR2 Upscale",
+    "version": "1.0.0",
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": {
+      "artifact_file": "seedvr2_upscale.py",
+      "model_id": "seedvr2",
+      "gpu": "A10G",
+      "scaledown_window_sec": 5,
+      "gpu_snapshot": true,
+      "timeout_sec": 150,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/images/upscale",
+      "cpu": 4,
+      "memory_mib": 16384,
+      "deploy_env": {
+        "SEEDVR2_DIT_MODEL": "seedvr2_ema_3b_fp16.safetensors"
+      }
+    }
+  },
+  {
+    "slug": "ming-image-design-layer",
+    "name": "Ming-Image Design Layer",
+    "version": "1.0.0",
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": {
+      "artifact_file": "ming_image_design_layer.py",
+      "model_id": "ming-image-design-layer",
+      "gpu": "H100",
+      "scaledown_window_sec": 5,
+      "gpu_snapshot": true,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/images/layer-split",
+      "weights_repo": "inclusionAI/Ming-Image-0.1-Design-Layer",
+      "memory_mib": 98304
+    }
+  },
+  {
+    "slug": "qwen-image-layered",
+    "name": "Qwen-Image-Layered",
+    "version": "1.0.0",
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": {
+      "artifact_file": "qwen_image_layered.py",
+      "model_id": "qwen-image-layered",
+      "gpu": "H100",
+      "scaledown_window_sec": 5,
+      "gpu_snapshot": true,
+      "timeout_sec": 150,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/images/layer-split",
+      "weights_repo": "Qwen/Qwen-Image-Layered",
+      "memory_mib": 73728
+    }
+  },
+  {
+    "slug": "comfyui-workflow-starter",
+    "name": "ComfyUI · SDXL Turbo",
+    "version": "1.0.0",
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": {
+      "artifact_file": "comfyui_workflow.py",
+      "model_id": "sdxl-turbo",
+      "gpu": "L40S",
+      "scaledown_window_sec": 30,
+      "gpu_snapshot": true,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/images/generations",
+      "weights_repo": "stabilityai/sdxl-turbo",
+      "starter": true
+    }
+  },
+  {
+    "slug": "vllm-serverless-llm",
+    "name": "vLLM · Qwen2.5-7B-Instruct",
+    "version": "1.0.0",
+    "modality": "llm",
+    "plugin": "",
+    "runtime": {
+      "artifact_file": "vllm_serverless.py",
+      "model_id": "qwen2.5-7b-serverless",
+      "gpu": "A10G",
+      "scaledown_window_sec": 45,
+      "gpu_snapshot": false,
+      "timeout_sec": 120,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/chat/completions",
+      "weights_repo": "Qwen/Qwen2.5-7B-Instruct",
+      "starter": true
+    }
+  }
+]

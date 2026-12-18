@@ -212,7 +212,11 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 		return job, latestDep, err
 	}
 
-	claimed, err := s.store.StartComputeJob(ctx, job.ID, s.nowFn().Add(defaultJobLease))
+	lease := defaultJobLease
+	if artifact.Driver == domain.ComputeDriverModal {
+		lease = modalDeployTimeout + 5*time.Minute
+	}
+	claimed, err := s.store.StartComputeJob(ctx, job.ID, s.nowFn().Add(lease))
 	if err != nil || !claimed {
 		latestJob, _ := s.store.GetComputeJob(ctx, job.ID)
 		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)

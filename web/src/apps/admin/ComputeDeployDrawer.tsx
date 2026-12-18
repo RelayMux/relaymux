@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
+import { artifactSpec, deploymentSlug } from "./computeArtifact";
 import { useAdminText } from "./i18n";
 import type { ComputeArtifact, ComputeConnection, ComputeDeployment } from "./types-compute";
 
@@ -12,12 +13,14 @@ export function ComputeCreateDeploymentDrawer({
   open,
   connections,
   artifacts,
+  initialArtifactId,
   onClose,
   onCreated,
 }: {
   open: boolean;
   connections: ComputeConnection[];
   artifacts: ComputeArtifact[];
+  initialArtifactId: string | null;
   onClose: () => void;
   onCreated: () => Promise<void> | void;
 }) {
@@ -32,11 +35,21 @@ export function ComputeCreateDeploymentDrawer({
   useEffect(() => {
     if (!open) return;
     setErrMsg("");
-    setSlug("");
-    setAppName("");
+    const artifact = artifacts.find((a) => a.id === initialArtifactId) ?? artifacts[0];
+    const initialSlug = deploymentSlug(artifact);
+    setSlug(initialSlug);
+    setAppName(initialSlug ? "rm-" + initialSlug : "");
     setConnectionId(connections[0]?.id ?? "");
-    setArtifactId(artifacts[0]?.id ?? "");
-  }, [open, connections, artifacts]);
+    setArtifactId(artifact?.id ?? "");
+  }, [open, connections, artifacts, initialArtifactId]);
+
+  function changeArtifact(id: string) {
+    const previous = deploymentSlug(artifacts.find((a) => a.id === artifactId));
+    const next = deploymentSlug(artifacts.find((a) => a.id === id));
+    if (!slug || slug === previous) setSlug(next);
+    if (!appName || appName === "rm-" + previous) setAppName("rm-" + next);
+    setArtifactId(id);
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -95,12 +108,24 @@ export function ComputeCreateDeploymentDrawer({
       ) : null}
 
       <form id="compute-create-dep-form" className="space-y-4" onSubmit={handleSubmit}>
+        <Select
+          id="compute-dep-art"
+          label={ta("computeArtifactLabel")}
+          value={artifactId}
+          onChange={changeArtifact}
+        >
+          {artifacts.map((a) => (
+            <SelectOption key={a.id} value={a.id}>
+              {a.name} v{a.version} ({a.driver})
+            </SelectOption>
+          ))}
+        </Select>
+
         <Input
           id="compute-dep-slug"
           label={ta("computeSlugLabel")}
           value={slug}
           onChange={(e) => setSlug(e.target.value)}
-          placeholder="ace-step-1-5"
           required
         />
 
@@ -109,7 +134,7 @@ export function ComputeCreateDeploymentDrawer({
           label={ta("computeAppNameLabel")}
           value={appName}
           onChange={(e) => setAppName(e.target.value)}
-          placeholder="rm-ace-step-1-5"
+          required
         />
 
         <Select
@@ -125,18 +150,6 @@ export function ComputeCreateDeploymentDrawer({
           ))}
         </Select>
 
-        <Select
-          id="compute-dep-art"
-          label={ta("computeArtifactLabel")}
-          value={artifactId}
-          onChange={setArtifactId}
-        >
-          {artifacts.map((a) => (
-            <SelectOption key={a.id} value={a.id}>
-              {a.name} v{a.version} ({a.driver})
-            </SelectOption>
-          ))}
-        </Select>
       </form>
     </Drawer>
   );
@@ -144,18 +157,24 @@ export function ComputeCreateDeploymentDrawer({
 
 export function ComputePublishDrawer({
   deployment,
+  artifact,
   onClose,
   onPublished,
 }: {
   deployment: ComputeDeployment | null;
+  artifact?: ComputeArtifact;
   onClose: () => void;
   onPublished: (modelId: string) => Promise<void> | void;
 }) {
   const ta = useAdminText();
+  const profile = artifactSpec(artifact);
+  const restricted = profile.access_mode === "whitelist_only";
+  const evaluation = profile.commercial_use_allowed === false;
+  const [acceptCost, setAcceptCost] = useState(false);
   const [modelId, setModelId] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [fixedMicro, setFixedMicro] = useState("200000");
-  const [costSpec, setCostSpec] = useState(DEFAULT_COST_SPEC);
+  const [fixedMicro, setFixedMicro] = useState("");
+  const [costSpec, setCostSpec] = useState("");
   const [visible, setVisible] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
@@ -163,12 +182,13 @@ export function ComputePublishDrawer({
   useEffect(() => {
     if (!deployment) return;
     setErrMsg("");
-    setModelId(deployment.published_model_id || deployment.slug);
-    setDisplayName("ACE-Step 1.5 Music");
-    setFixedMicro("200000");
-    setCostSpec(DEFAULT_COST_SPEC);
-    setVisible(true);
-  }, [deployment]);
+    setModelId(deployment.published_model_id || profile.model_id || deployment.slug);
+    setDisplayName(artifact?.name ?? deployment.slug);
+    setFixedMicro(evaluation ? "0" : "");
+    setCostSpec("");
+    setVisible(!restricted);
+    setAcceptCost(false);
+  }, [deployment, artifact, profile.model_id, restricted, evaluation]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -181,7 +201,13 @@ export function ComputePublishDrawer({
         body: {
           model_id: modelId.trim(),
           display_name: displayName.trim(),
-          billing_mode: "per_call",
+          upstream_model: profile.model_id,
+          access_mode: restricted ? "whitelist_only" : "public",
+          billing_mode: evaluation ? "items" : "per_call",
+          retail_spec_json: evaluation
+            ? JSON.stringify({ v: 1, items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: 0 }] }] })
+            : undefined,
+          allow_lossy_failover: evaluation && acceptCost,
           fixed_micro: Number(fixedMicro),
           cost_spec_json: costSpec.trim(),
           visible_in_storefront: visible,
@@ -207,7 +233,7 @@ export function ComputePublishDrawer({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             {ta("cancel")}
           </Button>
-          <Button type="submit" form="compute-publish-form" variant="primary" loading={busy} disabled={busy}>
+          <Button type="submit" form="compute-publish-form" variant="primary" loading={busy} disabled={busy || !artifact || (evaluation && !acceptCost)}>
             {ta("computePublishSubmit")}
           </Button>
         </>
@@ -244,6 +270,8 @@ export function ComputePublishDrawer({
           label={ta("computePublishRetailMicro")}
           type="number"
           value={fixedMicro}
+          min={evaluation ? 0 : 1}
+          disabled={evaluation}
           onChange={(e) => setFixedMicro(e.target.value)}
           className="tabular-mono"
           required
@@ -253,12 +281,20 @@ export function ComputePublishDrawer({
           id="compute-pub-cost"
           label={ta("computePublishCostSpec")}
           value={costSpec}
+          required
+          placeholder={DEFAULT_COST_SPEC}
           onChange={(e) => setCostSpec(e.target.value)}
           rows={4}
           className="tabular-mono"
         />
 
-        <Checkbox checked={visible} onChange={(e) => setVisible(e.target.checked)}>
+        {restricted && <p className="text-[13px] text-arco-text-2">{ta(evaluation ? "computeEvaluation" : "computeWhitelist")}</p>}
+        {evaluation && (
+          <Checkbox checked={acceptCost} onChange={(e) => setAcceptCost(e.target.checked)}>
+            {ta("computeAcceptCost")}
+          </Checkbox>
+        )}
+        <Checkbox disabled={restricted} checked={visible} onChange={(e) => setVisible(e.target.checked)}>
           {ta("visibleInStorefront")}
         </Checkbox>
       </form>

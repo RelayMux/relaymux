@@ -1,0 +1,38 @@
+{
+  "provider_base_url": "https://worker.test",
+  "upstream_model": "seedvr2",
+  "endpoint": "/v1/images/upscale",
+  "request": {
+    "image_base64": "aW1hZ2U=",
+    "upscale_factor": 2
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/images/upscale",
+      "status": 202,
+      "body": "{\"id\":\"job_123\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/image-jobs/job_123",
+      "status": 200,
+      "body": "{\"status\":\"in_progress\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/image-jobs/job_123",
+      "status": 200,
+      "body": "{\"result\":{\"image\":{\"b64_json\":\"aW1hZ2U=\",\"mime_type\":\"image/png\"}},\"status\":\"completed\"}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1/image-jobs/job_123/cancel",
+      "status": 200,
+      "body": "{\"status\":\"cancelled\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "calls",
+  "test_cancel": true
+}

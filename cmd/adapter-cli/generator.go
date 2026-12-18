@@ -12,6 +12,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
+	"github.com/RelayMux/relaymux/plugins"
 )
 
 // GenerateOptions describes build-time plugin generation inputs from public vendor docs.
@@ -154,7 +155,7 @@ func VerifyPluginDir(ctx context.Context, dir string) (pluginrt.ContractReport, 
 	}
 
 	rt := pluginrt.NewRuntime(egress.NewPool(egress.Options{}))
-	report := rt.VerifyContract(ctx, expectedManifest.ID, string(srcBytes), fixture)
+	report := rt.VerifyContract(ctx, expectedManifest.ID, plugins.AssembleSource(string(srcBytes)), fixture)
 	if report.Passed && (report.Manifest.ID != expectedManifest.ID || report.Manifest.Version != expectedManifest.Version || report.Manifest.Modality != expectedManifest.Modality) {
 		report.Passed = false
 		report.Errors = append(report.Errors, "manifest.json does not match plugin manifest() hook")

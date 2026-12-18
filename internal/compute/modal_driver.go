@@ -17,6 +17,10 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
+// Allow for a one-hour weight merge plus image preparation and deployment.
+// Leave additional time on the deployment lease for saving the final outcome.
+const modalDeployTimeout = 95 * time.Minute
+
 // ModalDriverConfig configures the optional versioned Modal CLI Runner subprocess boundary.
 type ModalDriverConfig struct {
 	PythonBin            string
@@ -32,12 +36,6 @@ type modalCredPayload struct {
 	TokenID     string `json:"token_id"`
 	TokenSecret string `json:"token_secret"`
 	HFToken     string `json:"hf_token,omitempty"`
-}
-
-type modalArtifactRuntimeSpec struct {
-	ArtifactFile   string            `json:"artifact_file"`
-	PrewarmWeights bool              `json:"prewarm_weights,omitempty"`
-	DeployEnv      map[string]string `json:"deploy_env,omitempty"`
 }
 
 type runnerResponse struct {
@@ -66,9 +64,6 @@ func NewModalDriver(cfg ModalDriverConfig) *ModalDriver {
 		} else {
 			cfg.PythonBin = "python"
 		}
-	}
-	if cfg.CommandTimeout <= 0 {
-		cfg.CommandTimeout = 20 * time.Minute
 	}
 	return &ModalDriver{cfg: cfg}
 }
@@ -119,22 +114,19 @@ func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec Deplo
 	if err != nil {
 		return DeployResult{}, err
 	}
-	var rtSpec modalArtifactRuntimeSpec
-	if err := json.Unmarshal([]byte(spec.Artifact.RuntimeSpecJSON), &rtSpec); err != nil || strings.TrimSpace(rtSpec.ArtifactFile) == "" {
-		return DeployResult{}, fmt.Errorf("%w: modal artifact missing runtime_spec_json.artifact_file", domain.ErrInvalidConfig)
+	bundle, err := trustedModalBundle(spec.Artifact)
+	if err != nil {
+		return DeployResult{}, err
 	}
-
+	rtSpec := bundle.spec
 	req := m.baseRequest("deploy", creds, dctx)
 	req["app_name"] = spec.Deployment.AppName
-	if rtSpec.ArtifactFile != "ace_step_15.py" {
-		return DeployResult{}, fmt.Errorf("%w: unsupported Modal artifact", domain.ErrInvalidConfig)
-	}
 	dir, err := os.MkdirTemp("", "relaymux-modal-artifact-*")
 	if err != nil {
 		return DeployResult{}, err
 	}
 	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, rtSpec.ArtifactFile), aceStepSource(), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, rtSpec.ArtifactFile), bundle.source, 0600); err != nil {
 		return DeployResult{}, err
 	}
 	req["artifact_dir"] = dir
@@ -237,7 +229,14 @@ func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, 
 	if err != nil {
 		return runnerResponse{}, err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, m.cfg.CommandTimeout)
+	timeout := m.cfg.CommandTimeout
+	if timeout <= 0 {
+		timeout = 20 * time.Minute
+		if payload["action"] == "deploy" {
+			timeout = modalDeployTimeout
+		}
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	runnerAbs, err := filepath.Abs(m.cfg.RunnerPath)

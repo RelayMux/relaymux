@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -203,6 +204,12 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		m, err := s.plugins.Manifest(ctx, pb.ID, pb.SourceJS)
 		if err != nil {
 			s.logger.Warn("skip invalid route plugin", "plugin_id", pid, "error", err)
+			continue
+		}
+		if m.Modality != req.Model.Modality || (len(m.Endpoints) > 0 && !slices.Contains(m.Endpoints, req.Endpoint)) {
+			continue
+		}
+		if endpoint, _ := parseJSONObject(cand.Route.PluginConfigJSON)["endpoint"].(string); endpoint != "" && endpoint != req.Endpoint {
 			continue
 		}
 		eligible = append(eligible, eligibleCandidate{cand: cand, bundle: pb, manifest: m})

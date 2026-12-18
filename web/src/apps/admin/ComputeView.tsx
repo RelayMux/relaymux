@@ -16,14 +16,20 @@ import {
   Badge,
   Button,
   DataTable,
+  Empty,
   Panel,
   PanelHeader,
   StatusDot,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   type ColumnDef,
   type SignalTone,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
+import { ComputeArtifactsPanel } from "./ComputeArtifactsPanel";
 import { ComputeConnectionDrawer } from "./ComputeConnectionDrawer";
 import {
   ComputeCreateDeploymentDrawer,
@@ -40,8 +46,6 @@ import type {
   ComputeRevision,
   ComputeStatusResponse,
 } from "./types-compute";
-
-type ComputeTab = "deployments" | "connections" | "jobs";
 
 function lifecycleTone(state: string): SignalTone {
   switch (state) {
@@ -66,7 +70,6 @@ function lifecycleTone(state: string): SignalTone {
 
 export function ComputeView() {
   const ta = useAdminText();
-  const [tab, setTab] = useState<ComputeTab>("deployments");
   const [status, setStatus] = useState<ComputeStatusResponse>({ enabled: false, capabilities: [] });
   const [connections, setConnections] = useState<ComputeConnection[]>([]);
   const [artifacts, setArtifacts] = useState<ComputeArtifact[]>([]);
@@ -76,7 +79,7 @@ export function ComputeView() {
 
   const [connDrawerOpen, setConnDrawerOpen] = useState(false);
   const [editingConn, setEditingConn] = useState<ComputeConnection | null>(null);
-  const [createDepOpen, setCreateDepOpen] = useState(false);
+  const [createArtifactId, setCreateArtifactId] = useState<string | null>(null);
   const [publishTarget, setPublishTarget] = useState<ComputeDeployment | null>(null);
   const [inspectDep, setInspectDep] = useState<ComputeDeployment | null>(null);
   const [inspectRevs, setInspectRevs] = useState<ComputeRevision[]>([]);
@@ -345,28 +348,6 @@ export function ComputeView() {
     },
   ];
 
-  const artifactColumns: ColumnDef<ComputeArtifact>[] = [
-    {
-      key: "name",
-      header: ta("computeColArtifact"),
-      cell: (row) => (
-        <div>
-          <div className="font-medium text-arco-text-1">{row.name}</div>
-          <div className="tabular-mono text-[12px] text-arco-text-3">
-            {row.id} · v{row.version}
-          </div>
-        </div>
-      ),
-    },
-    { key: "driver", header: ta("computeColDriver"), cell: (row) => <Badge>{row.driver}</Badge> },
-    { key: "modality", header: ta("modalityLabel"), cell: (row) => <Badge>{row.modality}</Badge> },
-    {
-      key: "sha",
-      header: ta("computeColSha256"),
-      cell: (row) => <span className="tabular-mono text-[12px] text-arco-text-3">{row.artifact_sha256.slice(0, 16)}…</span>,
-    },
-  ];
-
   const jobColumns: ColumnDef<ComputeJob>[] = [
     {
       key: "action",
@@ -396,37 +377,33 @@ export function ComputeView() {
   ];
 
   return (
-    <div className="space-y-4">
-      <AdminPageHeader
-        section="compute"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusDot
-              tone={status.enabled ? "healthy" : "neutral"}
-              label={status.enabled ? ta("computeStatusEnabled") : ta("computeStatusDisabled")}
-            />
-            <Button size="sm" variant="secondary" onClick={() => void loadAll()}>
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              {ta("refresh")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setEditingConn(null);
-                setConnDrawerOpen(true);
-              }}
-            >
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              {ta("computeNewConnection")}
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => setCreateDepOpen(true)}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              {ta("computeNewDeployment")}
-            </Button>
-          </div>
-        }
-      />
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
+        <div className="mr-auto flex flex-wrap items-center gap-3">
+          <AdminPageHeader section="compute" />
+          <StatusDot
+            tone={status.enabled ? "healthy" : "neutral"}
+            label={status.enabled ? ta("computeStatusEnabled") : ta("computeStatusDisabled")}
+          />
+        </div>
+        <Button size="icon" aria-label={ta("refresh")} title={ta("refresh")} onClick={() => void loadAll()}>
+          <RefreshCw className="h-4 w-4" />
+        </Button>
+        <div className="col-span-2 flex flex-wrap items-center gap-2">
+          <Button
+            onClick={() => {
+              setEditingConn(null);
+              setConnDrawerOpen(true);
+            }}
+          >
+            {ta("computeNewConnection")}
+          </Button>
+          <Button variant="primary" onClick={() => setCreateArtifactId(artifacts[0]?.id ?? "")}>
+            <Plus className="h-3.5 w-3.5" />
+            <span>{ta("computeNewDeployment")}</span>
+          </Button>
+        </div>
+      </div>
 
       {!status.enabled ? (
         <Panel className="bg-arco-fill-1 px-4 py-3 text-[13px] text-arco-text-2">
@@ -445,71 +422,43 @@ export function ComputeView() {
         </div>
       ) : null}
 
-      <div className="flex w-fit items-center gap-1 rounded-arco-medium bg-arco-fill-2 p-1">
-        {(
-          [
-            ["deployments", ta("computeTabDeployments")],
-            ["connections", ta("computeTabConnections")],
-            ["jobs", ta("computeTabJobsArtifacts")],
-          ] as const
-        ).map(([id, label]) => (
-          <Button
-            key={id}
-            size="sm"
-            variant={tab === id ? "secondary" : "ghost"}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-
-      {tab === "deployments" ? (
-        <Panel>
-          <PanelHeader title={ta("computeTabDeployments")} />
-          <DataTable
-            columns={deploymentColumns}
-            rows={deployments}
-            rowKey={(r) => r.id}
-            emptyMessage={ta("computeNoDeployments")}
-            framed={false}
-          />
-        </Panel>
-      ) : tab === "connections" ? (
-        <Panel>
-          <PanelHeader title={ta("computeTabConnections")} />
-          <DataTable
-            columns={connectionColumns}
-            rows={connections}
-            rowKey={(r) => r.id}
-            emptyMessage={ta("computeNoConnections")}
-            framed={false}
-          />
-        </Panel>
-      ) : (
-        <div className="space-y-4">
-          <Panel>
-            <PanelHeader title={ta("computeArtifactsTitle")} />
-            <DataTable
-              columns={artifactColumns}
-              rows={artifacts}
-              rowKey={(r) => r.id}
-              emptyMessage={ta("computeNoArtifacts")}
-              framed={false}
-            />
-          </Panel>
-          <Panel>
+      <Tabs defaultValue="deployments">
+        <TabsList aria-label={ta("managedCompute")}>
+          <TabsTrigger value="deployments">{ta("computeTabDeployments")}</TabsTrigger>
+          <TabsTrigger value="connections">{ta("computeTabConnections")}</TabsTrigger>
+          <TabsTrigger value="jobs">{ta("computeTabJobsArtifacts")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="deployments">
+          {deployments.length ? (
+            <DataTable columns={deploymentColumns} rows={deployments} rowKey={(r) => r.id} />
+          ) : (
+            <Empty className="py-10" description={ta("computeNoDeployments")} />
+          )}
+        </TabsContent>
+        <TabsContent value="connections">
+          {connections.length ? (
+            <DataTable columns={connectionColumns} rows={connections} rowKey={(r) => r.id} />
+          ) : (
+            <Empty className="py-10" description={ta("computeNoConnections")} />
+          )}
+        </TabsContent>
+        <TabsContent
+          value="jobs"
+          className="grid grid-cols-1 gap-4 xl:grid-cols-[min(38%,36rem)_minmax(0,1fr)]"
+        >
+          <ComputeArtifactsPanel artifacts={artifacts} onCreate={setCreateArtifactId} />
+          <Panel className="min-w-0">
             <PanelHeader title={ta("computeJobsTitle")} />
-            <DataTable
-              columns={jobColumns}
-              rows={jobs}
-              rowKey={(r) => r.id}
-              emptyMessage={ta("computeNoJobs")}
-              framed={false}
-            />
+            {jobs.length ? (
+              <div className="p-4 md:p-5">
+                <DataTable columns={jobColumns} rows={jobs} rowKey={(r) => r.id} framed={false} />
+              </div>
+            ) : (
+              <Empty className="py-10" description={ta("computeNoJobs")} />
+            )}
           </Panel>
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
 
       <ComputeConnectionDrawer
         open={connDrawerOpen}
@@ -528,18 +477,20 @@ export function ComputeView() {
       />
 
       <ComputeCreateDeploymentDrawer
-        open={createDepOpen}
+        open={createArtifactId !== null}
+        initialArtifactId={createArtifactId}
         connections={connections}
         artifacts={artifacts}
-        onClose={() => setCreateDepOpen(false)}
+        onClose={() => setCreateArtifactId(null)}
         onCreated={async () => {
-          setCreateDepOpen(false);
+          setCreateArtifactId(null);
           await loadAll();
         }}
       />
 
       <ComputePublishDrawer
         deployment={publishTarget}
+        artifact={artifacts.find((a) => a.id === publishTarget?.artifact_id)}
         onClose={() => setPublishTarget(null)}
         onPublished={async (modelId) => {
           setPublishTarget(null);
