@@ -1,6 +1,6 @@
 # M9 实施记录 · 跨云模型部署与 GPU 资源管理
 
-**方案 B 已批准。M9.1 已验收，M9.2 离线通过。验收 A 付费方案待批，M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
+**方案 B 已批准。M9.1 已验收，M9.2 离线通过。验收 A 改为先做云端准备，修订费用与临时测试卷待批，M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
 
 **目标是让运营人员只维护一份工作负载，部署时再选供应商和算力形态。** 首个验收场景是将同一版本的 ComfyUI 工作流分别部署到 Modal Serverless、Runpod Serverless 和 Runpod 整租 GPU（Pod）。切换部署时，调用方沿用原模型 ID、请求参数和结果格式。
 
@@ -109,7 +109,7 @@ pnpm run test:e2e
 
 ### 配置、工作流和管理端
 
-- [镜像定义](../../internal/compute/workloads/Dockerfile) 仅提供 `comfyui` 和 `vllm` 两个受控构建目标。由操作员校验构建来源、依赖、镜像拉取权限和许可后，将两个不可变的 `registry/repository@sha256:…` 引用分别写入 `RELAYMUX_COMFY_IMAGE` 与 `RELAYMUX_VLLM_IMAGE`。账号和推理凭据只经管理端录入。Modal 另设 `RELAYMUX_COMPUTE_MODAL_RUNNER`、`RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256`、`RELAYMUX_COMPUTE_MODAL_BIN`、`RELAYMUX_COMPUTE_PYTHON_BIN`。Runpod 选择明确的数据中心，Serverless 使用独立的调用密钥。缺镜像摘要、平台能力、必要凭据或已审权重时阻断。预检只能证明本地契约和可读远端条件，仍需确认实际拉取和启动。
+- [镜像定义](../../internal/compute/workloads/Dockerfile) 保留 `comfyui`、`vllm` 两个完整目标，新增云端准备使用的 `prepared` 目标。由操作员校验构建来源、依赖、镜像拉取权限和许可后，将两个不可变的 `registry/repository@sha256:…` 引用分别写入 `RELAYMUX_COMFY_IMAGE` 与 `RELAYMUX_VLLM_IMAGE`。账号和推理凭据只经管理端录入。Modal 另设 `RELAYMUX_COMPUTE_MODAL_RUNNER`、`RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256`、`RELAYMUX_COMPUTE_MODAL_BIN`、`RELAYMUX_COMPUTE_PYTHON_BIN`。Runpod 选择明确的数据中心，Serverless 使用独立的调用密钥。缺镜像摘要、平台能力、必要凭据或已审权重时阻断。预检只能证明本地契约和可读远端条件，仍需确认实际拉取和启动。
 - [工作流编辑器](../../web/src/apps/admin/ComputeWorkloads.tsx) 接收 ComfyUI API JSON，配置字段映射、类型、上下限、默认值和输出节点。按[七种受信节点的契约](../../internal/domain/workflow.go)拒绝越界、缺失、断连、环、连线类型错误和未许可权重。复制 [SDXL Turbo](../../internal/compute/workloads/sdxl.json) 后可插入 ImageScale 生成 768 × 768 示例。共享环境依赖和版本由服务端固定。附加权重需预置到已审核镜像，`/opt/worker/checkpoints.json` 与 `RELAYMUX_COMFY_CHECKPOINTS` 同步登记文件名到 SHA-256 的映射。Worker 加载时校验 [SDXL](https://huggingface.co/stabilityai/sdxl-turbo/blob/main/sd_xl_turbo_1.0_fp16.safetensors) 或 [Qwen](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/model.safetensors) 权重。
 - 在管理端验证连接，预检后显式登记，整租另确认操作键和租约。创建部署时选择上个修订或独立实例，按需执行部署、对账、健康检查、未发布试跑。健康检查也可能启动 GPU。显式发布时确认同一模型的替换对象、成本和白名单。SDXL 隐藏且零售价，客户仅能提交映射参数。切回时在仍健康的原部署反向替换，保留旧任务轮询和结算，确认后再排空停止。已停止的服务不能直接切回。
 - [通用 Worker](../../internal/compute/workloads/relaymux_worker.py) 使用固定回环地址访问 [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes) 和 [vLLM 0.10.2](https://docs.vllm.ai/en/v0.10.2/serving/openai_compatible_server.html)。图片通过现有 Poller 和媒体托管返回，文本直接转发 SSE，最终 usage 由原账本结算。首批每个 Serverless 目标限单 Worker。图像结果、执行去重表和 Pod 修订注册驻留在 Worker 进程，重启可能中断任务。网关持久化操作意图和客户幂等记录，远端状态不明时须对账，禁止自动重发或重复结算。当前未验证 Worker 重启后的实机恢复能力。
@@ -125,11 +125,39 @@ uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python -I -B
 RELAYMUX_M92_LIVE=0 python -I -B scripts/compute/probe-m92.py  # 预期拒绝，退出码 1
 ```
 
-[四项 Worker 离线测试](../../scripts/compute/check-m92.py)覆盖 SDK 加载、共享环境、流式转发和实机探针。Python 与 Go 分别用本地 HTTP 对端等待首内容确认后才发送结束事件，检测整段缓存。管理端 API 测试覆盖预检不写入、重复登记、试跑、显式发布、拒绝整图覆盖、幂等派发、签名媒体取回和冻结清零。Runpod 负例先复现对账忽略返回地址异常，再验证异常时不返回凭据。未连接真实云账号，未上传镜像、下载权重或申请 GPU。本机无 `python:3.11-slim-bookworm` 基础镜像缓存，离线未构建 GPU 镜像，未运行真实 ComfyUI 或 vLLM 模型。
+[Worker 离线测试](../../scripts/compute/check-m92.py)覆盖 SDK 加载、共享环境、流式转发和实机探针。Python 与 Go 分别用本地 HTTP 对端等待首内容确认后才发送结束事件，检测整段缓存。管理端 API 测试覆盖预检不写入、重复登记、试跑、显式发布、拒绝整图覆盖、幂等派发、签名媒体取回和冻结清零。Runpod 负例先复现对账忽略返回地址异常，再验证异常时不返回凭据。在 `d91ec98` 离线阶段未连接真实云账号，未上传镜像、下载权重或申请 GPU。本机无 `python:3.11-slim-bookworm` 基础镜像缓存，离线未构建 GPU 镜像，未运行真实 ComfyUI 或 vLLM 模型。
 
-## 8. 验收 A 付费申请 · 待单独批准
+### 云端 CPU 准备与复用
 
-**申请一次隔离测试，支出上限 5 美元，总计最多 80 GPU 分钟，单资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
+同一启动镜像供 CPU 和 GPU 使用。CPU 分别在目标云按固定提交从 Hugging Face 直取 [SDXL](https://huggingface.co/stabilityai/sdxl-turbo/tree/71153311d3dbb46851df1931d3ca6e939de83304) 与 [Qwen](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775)，不从本机中转模型。只下载清单内的文件，流式写入以 SHA-256 区分的目录，校验长度与摘要。已存在的文件若校验失败则阻断，禁止静默覆盖。完整分片可复用，单文件断点续传和任意本地模型导入未实现。
+
+- [CPU 任务](../../internal/compute/workloads/prepared.py)在目标云 CPU 的临时盘用 [ComfyUI](../../internal/compute/workloads/comfyui.lock) 和 [vLLM](../../internal/compute/workloads/vllm.lock) 的版本及 wheel 哈希清单安装依赖，锁定 ComfyUI 源码提交与压缩包摘要。只向卷写独立的只读用途数据文件和运行环境归档。归档包含可执行依赖，受信任的摘要仅来自本次 CPU 进程，保存在卷外。GPU 在本地临时盘重新校验后安全解包，不直接从可写卷导入 Python。权重只在挂载路径校验，GPU 无需联网拉模型。
+- [Modal Volumes](https://modal.com/docs/guide/volumes) 使用独立的新卷，CPU 提交，复核和 GPU 只读挂载。按 [Runpod v2](https://api.runpod.io/v2/openapi.json) 使用单独的 [Global Volume](https://docs.runpod.io/storage/globalvolume/overview)，Serverless 和 Pod 均映射至 `/runpod-volume`。该卷不保证文件锁、原子改名或即时可见，不能直接部署 Python 虚拟环境。网关只挂载预先核准的卷，不能接收用户提供的挂载路径、镜像、命令和下载地址。CPU Pod 的全局卷挂载仍需实机验证，API 若拒绝就停止，不切到收费 GPU 做准备。
+- 网关仅在配置 `RELAYMUX_PREPARED_DIR` 时强制启用。指定仓库外的绝对目录，限制为操作员可写、网关只读。两项镜像配置指向同一份经核准的轻量镜像摘要。Runpod 连接用只读 registry ID，Modal 连接用只读 Secret 名称。固定 Runner 1.2.0 的实际文件 SHA-256。缺失或过期的 CPU 结果、镜像或账号不符、卷不可见、运行环境或权重不匹配均阻断预检、登记及新的租机或部署。续验时间不进入修订摘要。卷和归档改变时须登记新修订。存量无卷配置及 M8 兼容入口保留。
+- [准备工具](../../scripts/compute/prepare-m92.py)为独立操作员命令，仅允许已批准直连的隔离环境。禁止代理必选连接使用。操作员经安全环境注入 Modal 部署凭据或 Runpod 管理凭据，不传给 GPU。先运行一次构建，再用该次输出的 `--archive` 在新 CPU 工作进程复核，无额外源站下载才签出 15 分钟有效的本地记录。相同运行号拒绝重复执行。失败保留 `.claim` 与未决标记，核对远端及账单后才能解除。并发运行只允许一个写入者。验后变动不能仅靠时间戳发现，GPU 启动时必须复验。不要与其他写入者共享验收卷。
+- 沿用旧系统在云端准备、提交卷、加载权重的职责划分。只读核对 Wanflux `c6591bd` 的 H3、Qwen 和 YuE2 下载行为，未引入其代码、配置、状态或身份。未启用 GPU 快照或 FlashBoot。本次仅覆盖两套固定运行环境，不推断其他 11 项的适配情况。
+
+下例展示命令形态。只允许在第 8 节修订预算另行批准后执行。操作员先在私有仓库核验镜像可见性和拉取权限，再配置以下非敏感参数。Runpod 额外提供 `--region` 和 `--flavor`，Modal 不传。复核选用不同运行号，后续只在必要时重新复核同一个已知摘要。
+
+```bash
+docker build --target prepared --platform linux/amd64 -t "$LOCAL_IMAGE" internal/compute/workloads
+# 已配置 RELAYMUX_M92_LIVE=1 和 RELAYMUX_PREPARE_EGRESS=direct 时才允许发起 CPU 作业
+extra=()
+if [ "$PLATFORM" = runpod ]; then extra=(--region "$REGION" --flavor "$FLAVOR"); fi
+python -I -B scripts/compute/prepare-m92.py --approved-isolated-test --direct \
+  --platform "$PLATFORM" --run "$BUILD_RUN" --connection "$CONNECTION_ID" --image "$PIN" \
+  --volume "$VOLUME" --registry "$PULL_REF" --engine "$ENGINE" --directory "$RELAYMUX_PREPARED_DIR" "${extra[@]}"
+python -I -B scripts/compute/prepare-m92.py --approved-isolated-test --direct \
+  --platform "$PLATFORM" --run "$VERIFY_RUN" --connection "$CONNECTION_ID" --image "$PIN" \
+  --volume "$VOLUME" --registry "$PULL_REF" --engine "$ENGINE" --directory "$RELAYMUX_PREPARED_DIR" \
+  --archive "$ARCHIVE_SHA256" "${extra[@]}"
+```
+
+## 8. 验收 A 修订申请 · 待单独批准
+
+原无卷方案曾获 5 美元授权。用户随后同意先补云端 CPU 准备与权重复用，暂停付费执行。以下新方案取代无卷限制，仍须单独批准，不能沿用原付费授权。
+
+**申请一次隔离测试，支出上限 5 美元，总计最多 80 GPU 分钟，单个计算资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
 
 | 顺序与测试 | GPU 和资源上限 | 报价参考 | 预算保护价 |
 | --- | --- | --- | --- |
@@ -138,11 +166,18 @@ RELAYMUX_M92_LIVE=0 python -I -B scripts/compute/probe-m92.py  # 预期拒绝，
 | Runpod Secure Pod SDXL 与缩放工作流 | RTX 4090 24 GB × 1，共享一个 Pod，20 分钟 | [Runpod](https://www.runpod.io/pricing) 参考 $0.89/小时 | $1.50/小时，即 $0.50 |
 | Modal vLLM 普通文本与 SSE | L4 24 GB × 1，20 分钟 | [Modal](https://modal.com/pricing) $0.000206/秒 | $0.2472 |
 
-按参考价 GPU 约 $1.24，按保护价最多 $1.4944。余下 $3.5056 覆盖 CPU、内存、临时磁盘、镜像构建与存放、媒体和流量等。报价与计费粒度以启动时测试账户为准。每分钟复核用时和费用，按已发生费用与尚未出账的用量估算。累计预计达 $4 或单资源到第 15 分钟即停止新请求并开始清理，预留至少 5 分钟。禁止扩大规格、开第二个同类实例或自动重试。限时和预算是操作约束，供应商延迟计费仍可能造成尾款。Pod 使用 `RELAYMUX_POD_LIFETIME=20m` 添加平台定时停止保护，仍须显式退租。
+**费用分配。** GPU 参考约 $1.24，保护价合计 $1.4944。另分配云端准备 $0.65、卷存储及请求 $0.80、GPU 侧 CPU 和内存、磁盘、镜像、媒体与出站合计 $1.05。合计 $3.9944，保留 $1.0056 处理回收和延迟费用。
+
+- Modal 准备与复核共至多 4 次，单次最多 2 物理核、8 GiB、20 分钟，依[公开价格](https://modal.com/pricing)约 $0.211。Runpod 至多 3 次，每次最多一台 4 vCPU Secure CPU Pod、50 GB 临时盘、20 分钟，按 $0.40/小时封顶，共 $0.40。数据中心优先 US-IL-1，库存不足才用 EU-RO-1。只读报价时满足条件的 CPU 在 EU-RO-1，cpu5c 为 $0.14/小时。不得自动换机或重试。
+- 只申请本次新建一个 Modal Volume v2 和一个 Runpod Global Volume，分别预计不超过 32 GiB、20 GB，按实际占用、剩余免费额度及请求费用复核。允许的存续期为本次窗口内最多 3 小时，准备失败提前回收。Modal 可能在删除后继续计量最多 4 天。Runpod 前 100 GB 存储额度按账号共享，读写另计。禁止动已有卷。私有仓库只上传轻量启动镜像，禁止共享写入凭据。准备前先确认独立包的删除路径，无法清理则阻断。
+
+准备顺序为先构建三份环境（Modal 两份，Runpod 一份），再按 GPU 测试顺序及时复核。两种 Runpod 模式共享一份归档和同一份 SDXL，按需多做一次 CPU 复核。每次复核要求 `downloaded=0`。CPU 阶段不得分配 GPU。单次复核失效、达到次数或时间上限时停止，不放宽检查。CPU 作业使用运行号登记，独立核查费用和清理。按卷归属登记供应商、区域、连接、名称、创建回执和实际 ID，禁止猜测或复用已有同名资源。
+
+报价与计费粒度以启动时测试账户为准。每分钟复核用时和费用，按已发生费用与尚未出账的用量估算。累计预计达 $4 或单个计算资源到第 15 分钟即停止新请求并开始清理，预留至少 5 分钟。禁止扩大规格、开第二个同类实例或自动重试。限时和预算是操作约束，供应商延迟计费仍可能造成尾款。Pod 使用 `RELAYMUX_POD_LIFETIME=20m` 添加平台定时停止保护，仍须显式退租。
 
 ### 取证顺序
 
-1. 先在隔离环境构建和检查两个镜像，记录依赖、权重和镜像摘要，验证只读账号权限、调用密钥作用域、Runner 和出站策略。使用独立数据库、媒体桶前缀、测试白名单及新虚拟密钥。只在回环网关 `127.0.0.1:18979` 操作。测试会话和客户密钥由环境变量 `RELAYMUX_A_SESSION`、`RELAYMUX_A_KEY` 注入，禁止写入文件和日志。旧会话授权无效。
+1. 先在隔离环境构建并检查轻量镜像，按第 7 节分别完成两个引擎的 CPU 构建与复核，确认重复加载不再从源站传输，记录依赖、权重和镜像摘要，验证只读账号权限、调用密钥作用域、Runner 和出站策略。使用独立数据库、媒体桶前缀、测试白名单及新虚拟密钥。只在回环网关 `127.0.0.1:18979` 操作。测试会话和客户密钥由环境变量 `RELAYMUX_A_SESSION`、`RELAYMUX_A_KEY` 注入，禁止写入文件和日志。旧会话授权无效。
 2. 三个 SDXL 目标使用同一蓝图名称、版本、工作流、权重清单、模型 ID 及请求参数。逐个登记、部署、检查、试跑，人工显式发布。对每个活动目标单独执行一次[探针](../../scripts/compute/probe-m92.py)，传入登记时核对的摘要。下例仅在批准后使用。`TARGET` 依次为 `modal`、`lb`、`pod`。`RUN_ID` 取本次小写字母数字和短横线标识，同次重试不换键。保存部署、任务、蓝图和环境摘要、PNG 校验和、尺寸及目视检查结果。
 
 ```bash
@@ -156,5 +191,28 @@ RELAYMUX_M92_LIVE=1 python -I -B scripts/compute/probe-m92.py --approved-isolate
 ### 成功或失败均执行的清理
 
 - 按本次运行清单逐一关闭测试准入、排空并确认任务和媒体落账。超时或结果不明先对账并告警，保留未确认状态和资源标识。禁止重复创建或把停机请求直接当作已回收。
-- 确认 Modal 应用停止、活跃容器归零，仅撤销本次创建的代理令牌及 Secret。核实 Runpod Endpoint 的 ID 与名称后删除并再次查询。逐个停掉 Pod 上的修订，确认无其他用户后显式终止本次 Pod，复查远端消失或已终止。全程不创建或删除持久卷。
-- 复核临时磁盘、容器、镜像仓库、测试媒体和令牌残留。只处理获批的本次测试对象。即时和 24 小时后复查资源清单、供应商账单和余额差额，记录未结费用。异常时停止后续测试并汇报，禁止改动既有资源或生产路由。
+- 确认 Modal 应用停止、活跃容器归零，仅撤销本次创建的代理令牌及 Secret。核实 Runpod Endpoint 的 ID 与名称后删除并再次查询。逐个停掉 Pod 上的修订，确认无其他用户后显式终止本次 Pod，复查远端消失或已终止。按本次记录逐个确认 CPU 任务退出、Pod 终止和临时盘回收，核对新卷的归属、ID、名称、所有挂载和使用者。确认无使用者后独立删除本次两个新卷，复查 GET 和清单。禁止级联删除，禁止按同名猜测所有权。
+- 复核临时磁盘、容器、镜像仓库、测试媒体和令牌残留。只处理获批的本次测试对象。即时和 24 小时后复查资源清单、供应商账单和余额差额，Modal 涉及卷尾款时第 4 天再查，记录未结费用。异常时停止后续测试并汇报，禁止改动既有资源或生产路由。
+
+## 9. M9.2 增补证据 · 2026-12-18
+
+**验收 A 未通过，实机步骤待修订方案批准。** 基线 `ff4c301`，私有镜像引用 `b05937b`，云端准备实现 `a84e73e`。本轮主机为 Windows，临时测试使用容器和独立数据库，未连接生产。开发改动与检查均在 `work/m9-multicloud`。
+
+| 范围 | 结果和限制 |
+| --- | --- |
+| 账号与镜像 | 前一轮已验证两家管理凭据与只读拉取引用，临时引用登记后已移除，Runpod 推理密钥没有管理权限。曾向隔离私有 GHCR 路径上传部分层，未发布 manifest。2026-12-18 18:22（UTC+8）读取测试包返回 404。对未完成会话取消请求返回 405，无法确认服务器已回收全部未引用层。未上传本轮轻量镜像。 |
+| 费用与余留 | 相对 17:46（UTC+8）的基线，18:22 只读复核 Modal 计量与账单差、Runpod 余额差均为 0 微美元。Modal 应用、活跃容器、Secret 均为 0，另有 1 个非本次卷，未读卷内容、未作变更。Runpod 的 Pod、Endpoint、仓库凭据引用、全局卷和网络卷均为 0。未申请云端 CPU 或 GPU、未创建测试卷。未取得最终延迟账单。清理本机本轮大型归档、分层文件及两套完整镜像标签，保留轻量镜像和复核记录。未清理共享 Docker 构建缓存。 |
+| 契约与回归 | 先加失败用例，暴露缺失的 CPU 准备入口与网关检查。准备记录绑定连接、引擎、镜像、卷、权重与归档。验证数据损坏、归档变更、错绑、过期、重复操作、异地跳转拦截、超价拒绝和模拟 CPU Pod 失败清理。同一内容第二次读取的下载次数增量为 0。测试使用小文件，只覆盖固定模型清单。 |
+| 构建与启动 | 两个旧完整镜像在本机构建成功，未压缩分别约 8.32 和 10.95 GB。新启动镜像以 `docker build --network none --pull=false --platform linux/amd64 --target prepared` 使用本地基础层构建，129,409,535 字节，镜像配置摘要 `424c991e49d284be0c052896cbf9c2345f48c8fc758fe4de9bbe3137d6ea8564`。这不是仓库 manifest 摘要。单独验证禁网环境下 SDXL 的 1 个、Qwen 的 7 个模拟文件挂载。 |
+| 引擎 | 用已安装的完整镜像依赖作为本机还原样本，不含模型权重。轻量镜像解包后，ComfyUI 0.3.65 通过 CPU 启动检查，系统和节点接口返回 200，七个节点及 bicubic 可用。vLLM 环境的临时归档首次超过本地封装器 330 秒等待上限，确认容器写完并复核摘要后使用同一份归档。恢复后导入 vLLM 0.10.2、PyTorch 2.8.0 成功。 本机测试容器缺少 CUDA 驱动，两个环境里 vLLM 的 `--help` 均停在设备检测，使用测试设备类型只验证了 CLI 参数解析。尚未验证云端依赖安装、模型加载、实机增量流和跨修订切换。 |
+| 自动化 | 第 6、7 节所列命令复跑通过。Go 25 个测试包，SQLite 和隔离 PostgreSQL 16.16 真实升级、恢复，双平台 vet 和静态构建，13 个 M8 制品，5 项 M9.2 Worker 检查，6 项准备与故障注入检查。Linux 竞态首次额外指定 180 秒导致 API 包超时，使用 `CGO_ENABLED=1 go test -race -count=1 ./...` 重跑全部通过，API 包 218.615 秒。Windows 工作区 `gofmt -l .` 列出 107 个仅 CRLF 差异的文件，按 LF 检查索引 271 个 Go 文件为 0。前端八项通过，30 个浏览器测试含四项模拟准备回执的中英文、明暗和移动端检查。 |
+
+额外复跑命令如下。首条同时由 `check-m91.py` 调用。平台命令均为离线测试，实机开关默认关闭。
+
+```bash
+python -I -B scripts/compute/check-prepared.py -v
+go test ./internal/compute -run 'TestM92Runpod|TestPrepared|TestModalDriver' -timeout=125s -count=1
+uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python -I -B scripts/compute/check-m92.py
+docker build --network none --pull=false --platform linux/amd64 --target prepared -t worker:prepared internal/compute/workloads
+(cd web && pnpm run test:e2e --grep 'prepared asset receipt')
+```
