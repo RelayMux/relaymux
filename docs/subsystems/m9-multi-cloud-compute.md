@@ -1,6 +1,6 @@
 # M9 实施记录 · 跨云模型部署与 GPU 资源管理
 
-**方案 B 已批准。M9.1 已验收，M9.2 离线通过。验收 A 改为先做云端准备，修订费用与临时测试卷待批，M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
+**方案 B 已批准。M9.1 已验收，M9.2 离线通过。[验收 A 首轮](#10-验收-a-首轮实测)在 Modal 创建 CPU 函数时受阻，已停止并回收测试资源，三目标推理尚未进行。M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
 
 **目标是让运营人员只维护一份工作负载，部署时再选供应商和算力形态。** 首个验收场景是将同一版本的 ComfyUI 工作流分别部署到 Modal Serverless、Runpod Serverless 和 Runpod 整租 GPU（Pod）。切换部署时，调用方沿用原模型 ID、请求参数和结果格式。
 
@@ -137,27 +137,29 @@ RELAYMUX_M92_LIVE=0 python -I -B scripts/compute/probe-m92.py  # 预期拒绝，
 - [准备工具](../../scripts/compute/prepare-m92.py)为独立操作员命令，仅允许已批准直连的隔离环境。禁止代理必选连接使用。操作员经安全环境注入 Modal 部署凭据或 Runpod 管理凭据，不传给 GPU。先运行一次构建，再用该次输出的 `--archive` 在新 CPU 工作进程复核，无额外源站下载才签出 15 分钟有效的本地记录。相同运行号拒绝重复执行。失败保留 `.claim` 与未决标记，核对远端及账单后才能解除。并发运行只允许一个写入者。验后变动不能仅靠时间戳发现，GPU 启动时必须复验。不要与其他写入者共享验收卷。
 - 沿用旧系统在云端准备、提交卷、加载权重的职责划分。只读核对 Wanflux `c6591bd` 的 H3、Qwen 和 YuE2 下载行为，未引入其代码、配置、状态或身份。未启用 GPU 快照或 FlashBoot。本次仅覆盖两套固定运行环境，不推断其他 11 项的适配情况。
 
-下例展示命令形态。只允许在第 8 节修订预算另行批准后执行。操作员先在私有仓库核验镜像可见性和拉取权限，再配置以下非敏感参数。Runpod 额外提供 `--region` 和 `--flavor`，Modal 不传。复核选用不同运行号，后续只在必要时重新复核同一个已知摘要。
+下例展示命令形态。新一轮测试需单独批准。Modal 的 CPU 函数通过 `serialized=True` 传输，操作端与轻量镜像须同为 Python 3.11。先在隔离环境安装 `modal[api-proxy-support]==1.7.1`，将 `PYTHON311` 指向该解释器。上传镜像、登记拉取凭据及建卷前，先离线核验解释器与 SDK。后续核验私有镜像可见性及拉取权限。Runpod 额外提供 `--region` 和 `--flavor`，Modal 不传。复核选用不同运行号，后续只在必要时重新复核同一个已知摘要。
 
 ```bash
+set -e
+"$PYTHON311" -I -B -c 'import sys, modal; sys.exit(0 if sys.version_info[:2] == (3, 11) and modal.__version__ == "1.7.1" else 1)'
 docker build --target prepared --platform linux/amd64 -t "$LOCAL_IMAGE" internal/compute/workloads
 # 已配置 RELAYMUX_M92_LIVE=1 和 RELAYMUX_PREPARE_EGRESS=direct 时才允许发起 CPU 作业
 extra=()
 if [ "$PLATFORM" = runpod ]; then extra=(--region "$REGION" --flavor "$FLAVOR"); fi
-python -I -B scripts/compute/prepare-m92.py --approved-isolated-test --direct \
+"$PYTHON311" -I -B scripts/compute/prepare-m92.py --approved-isolated-test --direct \
   --platform "$PLATFORM" --run "$BUILD_RUN" --connection "$CONNECTION_ID" --image "$PIN" \
   --volume "$VOLUME" --registry "$PULL_REF" --engine "$ENGINE" --directory "$RELAYMUX_PREPARED_DIR" "${extra[@]}"
-python -I -B scripts/compute/prepare-m92.py --approved-isolated-test --direct \
+"$PYTHON311" -I -B scripts/compute/prepare-m92.py --approved-isolated-test --direct \
   --platform "$PLATFORM" --run "$VERIFY_RUN" --connection "$CONNECTION_ID" --image "$PIN" \
   --volume "$VOLUME" --registry "$PULL_REF" --engine "$ENGINE" --directory "$RELAYMUX_PREPARED_DIR" \
   --archive "$ARCHIVE_SHA256" "${extra[@]}"
 ```
 
-## 8. 验收 A 修订申请 · 待单独批准
+## 8. 验收 A 预算与回收方案
 
-原无卷方案曾获 5 美元授权。用户随后同意先补云端 CPU 准备与权重复用，暂停付费执行。以下新方案取代无卷限制，仍须单独批准，不能沿用原付费授权。
+2026-12-18 获准按以下方案执行一次，允许上传隔离私有镜像、创建及清理两个临时测试卷。首轮异常后按要求结束，见[第 10 节](#10-验收-a-首轮实测)。剩余预算不构成重试授权。
 
-**申请一次隔离测试，支出上限 5 美元，总计最多 80 GPU 分钟，单个计算资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
+**单次隔离测试支出上限 5 美元，总计最多 80 GPU 分钟，单个计算资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
 
 | 顺序与测试 | GPU 和资源上限 | 报价参考 | 预算保护价 |
 | --- | --- | --- | --- |
@@ -215,4 +217,35 @@ go test ./internal/compute -run 'TestM92Runpod|TestPrepared|TestModalDriver' -ti
 uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python -I -B scripts/compute/check-m92.py
 docker build --network none --pull=false --platform linux/amd64 --target prepared -t worker:prepared internal/compute/workloads
 (cd web && pnpm run test:e2e --grep 'prepared asset receipt')
+```
+
+## 10. 验收 A 首轮实测
+
+**2026-12-18，北京时间。基线 `1204415`，A 未通过，GPU 0 分钟。** 操作端用 Python 3.13.18 运行 Modal SDK 1.7.1，轻量镜像为 Python 3.11。Modal 在注册序列化的 `modal_stage.<locals>.prepare` 函数时返回 `InvalidError`。未进入准备函数，未生成可用于部署的回执。按第 8 节终止，未自动重试。
+
+| 时间 | 实测与复核 |
+| --- | --- |
+| 18:38:39 起 | 保存隔离账户计量、账单与余额基线。只读报价为 Modal L4 $0.74/小时，Runpod EU-RO-1 的 4 vCPU $0.14/小时。登记的两端拉取引用只含只读权限。私有镜像共 7 层，压缩层合计 48,705,055 字节。匿名拉取返回 401，授权读取清单并核对摘要通过。 |
+| 18:42:11 | 隔离回环网关的四项缺失准备回执检查均被阻断，未创建计算资源。 |
+| 18:44:01 至 18:44:20 | 新建一个 Modal Volume v2，卷 ID 的 SHA-256 前 16 位为 `42159928e91d2fc5`。18:44:05 发起 `a92cbf-mo-co-build`，15 秒后失败。约束为 1 至 2 核、2 至 8 GiB、单容器、重试 0 次。未启动 Runpod 准备，也未建 Runpod 卷。 |
+| 18:44:46 至 18:54:24 | 关闭网关、临时媒体服务和费用监测，确认本地端口 18979、18980 均无监听。Modal 应用 `stopped`，任务、活跃容器、Sandbox 均为 0。本轮卷为空，核对名称与 ID 后单独删除。首次即时清理检查未确认，未重复删除。18:47:42 独立清单确认消失，18:54:24 禁止创建的按名查询返回 `NotFoundError`。一个既有卷保留。 |
+| 拉取凭据与镜像 | Modal Secret 和代理令牌均为 0。Runpod 仓库引用删除返回 204，复查仓库引用、Pod、Endpoint、Global Volume 和 Network Volume 均为 0。经用户确认删除本轮独立私有包的唯一版本，原账号查询由 200 变为 404。本地保留轻量镜像与核查记录。 |
+| 费用 | 18:43:45 至 18:47:21 共 5 次采样，18:48:11 和 18:53:12 另行复查。相对基线，Modal 计量差、已出账差及 Runpod 余额差均为 0 微美元，Runpod 当时费率为 0。[GHCR 容器存储及传输](https://docs.github.com/en/billing/concepts/product-billing/github-packages)按当时免费政策计。当前可见合计 $0.00，未确认最终尾款。已安排 12 月 19 日及 22 日 18:58 在本机各只读复查一次。若设备或授权不可用，保留未核实状态。 |
+
+镜像清单摘要为 `sha256:924549266a4acd78f89efc8ac7cd656f7437f9027622a0e6896342a86eb980af`。本地镜像配置摘要为 `sha256:424c991e49d284be0c052896cbf9c2345f48c8fc758fe4de9bbe3137d6ea8564`。
+
+**未验证项。** 云端依赖安装、Hugging Face 权重下载与零重复下载复核、三个目标的 SDXL 推理（0/3）、第二工作流、vLLM 文本与增量流、修订切换与回退、旧任务媒体和账本结算均未取得实机证据。没有发布或切换生产路由，M9.3 继续关闭。
+
+**离线修复 `68f39bc`。** 先复现 Python 3.13 越过本地检查触发模拟提交，再将版本检查移到写运行记录和调用 Modal 之前。3.13.18 实际命令行以退出码 1 拒绝，目录无新增文件。Runpod 路径保持独立。3.11.15 下使用本地模拟卷和 SDK 完成构建、复核两种函数的序列化与反序列化。未重新提交云端函数。
+
+在 Python 3.11.15 与 3.13.18 各自的隔离环境（Modal 1.7.1、FastAPI 和 httpx）分别执行前两条命令，7 项准备与 5 项 Worker 测试均通过。另复跑双平台 vet、13 个 M8 制品及 25 个 Go 测试包，含隔离 PostgreSQL 16.16 升级与恢复、SQLite 回归。Windows 工作区 `gofmt -l .` 列出的 107 项均只有 CRLF 差异。此次只改操作脚本、回归和文档，Linux race 与前端全套检查沿用第 9 节记录。
+
+```bash
+python -I -B -X utf8 scripts/compute/check-prepared.py
+python -I -B -X utf8 scripts/compute/check-m92.py
+gofmt -l .
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python scripts/compute/check-modal-artifacts.py
+python -B -I scripts/compute/check-m91.py
 ```
