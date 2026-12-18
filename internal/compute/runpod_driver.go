@@ -55,8 +55,9 @@ func (*RunpodDriver) Target(mode domain.ComputeMode, region string) (domain.Depl
 }
 
 type rpKeys struct {
-	API    string `json:"api_key"`
-	Invoke string `json:"inference_key"`
+	API      string `json:"api_key"`
+	Invoke   string `json:"inference_key"`
+	Registry string `json:"registry_id,omitempty"`
 }
 
 func keys(dc DriverContext) (rpKeys, error) {
@@ -124,6 +125,15 @@ func (d *RunpodDriver) VerifyConnection(ctx context.Context, dc DriverContext) (
 	}
 	if err = d.call(ctx, dc, "GET", "account", k.API, nil, nil); err != nil {
 		return VerifyResult{}, err
+	}
+	if k.Registry != "" {
+		if !rpID.MatchString(k.Registry) {
+			return VerifyResult{}, domain.ErrInvalidConfig
+		}
+		var reg struct{ ID string }
+		if err = d.call(ctx, dc, "GET", "registries/"+k.Registry, k.API, nil, &reg); err != nil || reg.ID != k.Registry {
+			return VerifyResult{}, fmt.Errorf("%w: private registry unavailable", domain.ErrInvalidConfig)
+		}
 	}
 	return VerifyResult{Summary: "Runpod account verified"}, nil
 }
@@ -249,6 +259,9 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 	env["PORT_HEALTH"] = "8000"
 	env["HEALTH_CHECK_PATH"] = "/ping"
 	body := map[string]any{"name": name, "image": t.Image, "disk": 60, "env": env, "ports": []string{"8000/http"}, "dataCenterIds": []string{t.Region}}
+	if k.Registry != "" {
+		body["registry"] = k.Registry
+	}
 	if kind == "pods" {
 		body["cloud"] = "SECURE"
 		body["gpu"] = map[string]any{"id": "NVIDIA GeForce RTX 4090", "count": 1}

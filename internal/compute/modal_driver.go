@@ -33,23 +33,25 @@ type ModalDriverConfig struct {
 }
 
 type modalCredPayload struct {
-	TokenID     string `json:"token_id"`
-	TokenSecret string `json:"token_secret"`
-	HFToken     string `json:"hf_token,omitempty"`
+	TokenID        string `json:"token_id"`
+	TokenSecret    string `json:"token_secret"`
+	HFToken        string `json:"hf_token,omitempty"`
+	RegistrySecret string `json:"registry_secret,omitempty"`
 }
 
 type runnerResponse struct {
-	Uncertain       bool   `json:"uncertain"`
-	OK              bool   `json:"ok"`
-	RunnerVersion   string `json:"runner_version"`
-	AppCount        int    `json:"app_count"`
-	State           string `json:"state"`
-	RemoteAppID     string `json:"remote_app_id"`
-	BaseURL         string `json:"base_url"`
-	InferenceBearer string `json:"inference_bearer"`
-	Stopped         bool   `json:"stopped"`
-	Logs            string `json:"logs"`
-	Error           string `json:"error"`
+	Uncertain        bool   `json:"uncertain"`
+	OK               bool   `json:"ok"`
+	RunnerVersion    string `json:"runner_version"`
+	AppCount         int    `json:"app_count"`
+	RegistryVerified bool   `json:"registry_verified"`
+	State            string `json:"state"`
+	RemoteAppID      string `json:"remote_app_id"`
+	BaseURL          string `json:"base_url"`
+	InferenceBearer  string `json:"inference_bearer"`
+	Stopped          bool   `json:"stopped"`
+	Logs             string `json:"logs"`
+	Error            string `json:"error"`
 }
 
 // ModalDriver executes allowlisted Modal deployment operations through the versioned Runner.
@@ -98,9 +100,15 @@ func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) 
 		return VerifyResult{}, err
 	}
 	req := m.baseRequest("verify_connection", creds, dctx)
+	if creds.RegistrySecret != "" {
+		req["registry_secret"] = creds.RegistrySecret
+	}
 	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, false)
 	if err != nil {
 		return VerifyResult{Logs: resp.Logs}, err
+	}
+	if creds.RegistrySecret != "" && !resp.RegistryVerified {
+		return VerifyResult{}, fmt.Errorf("%w: private registry was not verified by runner", domain.ErrInvalidConfig)
 	}
 	return VerifyResult{
 		Summary: fmt.Sprintf("Modal connection verified (%d apps visible)", resp.AppCount),
@@ -134,6 +142,9 @@ func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec Deplo
 	rtSpec := bundle.spec
 	if spec.Build != nil {
 		creds.HFToken = ""
+		if creds.RegistrySecret != "" {
+			rtSpec.DeployEnv["RM_PULL_SECRET"] = creds.RegistrySecret
+		}
 	}
 	req := m.baseRequest("deploy", creds, dctx)
 	req["app_name"] = modalRemoteName(spec.Deployment)

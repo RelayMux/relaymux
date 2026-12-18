@@ -82,9 +82,12 @@ class Checks(unittest.TestCase):
     def test_modal_sdk(self):
         env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=encoded(self.graph),
                    RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a" * 64)
+        env["RM_PULL_SECRET"] = "pull-private"
         with patch.dict(os.environ, env):
             app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
             self.assertEqual(app["app"].name, "rm-offline")
+            self.assertIsNotNone(app["pull"])
+            self.assertNotIn("RM_PULL_SECRET", app["settings"])
 
     def test_shared_engine(self):
         graphs = []

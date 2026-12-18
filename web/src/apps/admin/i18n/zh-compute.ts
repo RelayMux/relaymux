@@ -1,6 +1,8 @@
 import type { AdminComputeKey } from "./en-compute";
 
 export const adminZhCompute: Record<AdminComputeKey, string> = {
+  modalPullRef: "Modal 私有镜像拉取 Secret 名称",
+  rpPullRef: "Runpod 私有镜像仓库凭据 ID",
   rpControl: "Runpod 管理 API 密钥",
   rpInference: "Serverless 专用推理密钥",
   wlTitle: "工作负载",

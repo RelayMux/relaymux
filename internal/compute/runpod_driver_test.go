@@ -21,13 +21,14 @@ func TestM92RunpodLifecycle(t *testing.T) {
 	svc.registry.Register(driver)
 	pin := "ghcr.io/example/inference@sha256:" + strings.Repeat("b", 64)
 	WithWorkerImages(pin, pin)(svc)
-	conn, err := st.CreateComputeConnection(ctx, a, domain.ComputeConnection{Name: "test", Enabled: true, Driver: driver.Type(), CredentialJSON: `{"api_key":"test-management-credential","inference_key":"test-invocation-only"}`})
+	conn, err := st.CreateComputeConnection(ctx, a, domain.ComputeConnection{Name: "test", Enabled: true, Driver: driver.Type(), CredentialJSON: `{"api_key":"test-management-credential","inference_key":"test-invocation-only","registry_id":"pull-123"}`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	resources := map[string]map[string]any{}
 	active := false
 	var creates, deletes int
+	registryReady := false
 	driver.transport = func(req *http.Request, options egress.RequestOptions) (*http.Response, error) {
 		path := req.URL.Path
 		auth := req.Header.Get("Authorization")
@@ -66,6 +67,15 @@ func TestM92RunpodLifecycle(t *testing.T) {
 		if auth != "Bearer test-management-credential" || req.URL.Host != "api.runpod.io" {
 			t.Fatal("API credential boundary")
 		}
+		if path == "/v2/registries/pull-123" {
+			if req.Method != "GET" {
+				t.Fatal("registry mutation")
+			}
+			if !registryReady {
+				return reply(404, nil)
+			}
+			return reply(200, map[string]string{"id": "pull-123"})
+		}
 		if path == "/v2/account" {
 			return reply(200, map[string]string{})
 		}
@@ -83,7 +93,7 @@ func TestM92RunpodLifecycle(t *testing.T) {
 				return reply(200, json.RawMessage(`{"endpoints":[],"pods":[],"pagination":{"hasNextPage":false,"nextCursor":null}}`))
 			}
 			env := body["env"].(map[string]any)
-			if body["image"] != pin || body["args"] != nil || env["PORT_HEALTH"] != "8000" {
+			if body["registry"] != "pull-123" || body["image"] != pin || body["args"] != nil || env["PORT_HEALTH"] != "8000" {
 				t.Fatal("unexpected config")
 			}
 			if path == "/v2/serverless" && (body["type"] != "LOAD_BALANCER" || env["RM_PLAN"] == nil || env["RM_CONTROL"] != nil) {
@@ -118,6 +128,12 @@ func TestM92RunpodLifecycle(t *testing.T) {
 	}
 	flow := starter()
 	req := PlanRequest{Engine: "comfyui", Name: "lake", Version: "1", ConnectionID: conn.ID, Mode: domain.Serverless, Workflow: &flow, Region: "missing"}
+	req.Region = "US-KS-2"
+	if _, err = svc.Plan(ctx, a, req, true); err == nil || creates != 0 {
+		t.Fatal("private registry preflight was skipped")
+	}
+	registryReady = true
+	req.Region = "missing"
 	if _, err = svc.Plan(ctx, a, req, true); !errors.Is(err, domain.ErrUnsupportedAction) || creates != 0 {
 		t.Fatal("stock guard", err)
 	}

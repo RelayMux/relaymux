@@ -1,4 +1,6 @@
 export const adminEnCompute = {
+  modalPullRef: "Private image pull secret name in Modal",
+  rpPullRef: "Private registry credential ID in Runpod",
   rpControl: "Runpod management API key",
   rpInference: "Separate endpoint-only key for Serverless",
   wlTitle: "Workloads",

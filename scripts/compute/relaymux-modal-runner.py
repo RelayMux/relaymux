@@ -30,7 +30,7 @@ import tempfile
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-RUNNER_VERSION = "1.0.1"
+RUNNER_VERSION = "1.1.0"
 ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"})
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -228,6 +228,23 @@ def resolve_trusted_artifact(artifact_dir_raw: str, artifact_file_raw: str, expe
     return candidate
 
 
+def verify_registry(modal_exec: str, env: dict[str, str], name: str) -> bool:
+    if not name:
+        return False
+    if not SECRET_NAME_RE.fullmatch(name):
+        raise ValueError("invalid registry secret name")
+    # Do not include the account's secret inventory in returned logs.
+    inventory = subprocess.run([modal_exec, "secret", "list", "--json"], shell=False,
+                               env=env, capture_output=True, timeout=30)
+    if inventory.returncode != 0:
+        raise RuntimeError("registry secret lookup failed")
+    rows = json.loads(inventory.stdout)
+    if not isinstance(rows, list) or not any(
+            isinstance(row, dict) and row.get("Name", row.get("name")) == name for row in rows):
+        raise ValueError("private registry secret unavailable")
+    return True
+
+
 def execute(req: dict[str, Any]) -> dict[str, Any]:
     action = str(req.get("action") or "").strip()
     if action not in ALLOWED_ACTIONS:
@@ -285,7 +302,9 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(items, list) or not all(isinstance(row, dict) for row in items):
                 raise ValueError("invalid Modal app list")
             if action == "verify_connection":
-                return {"ok": True, "runner_version": RUNNER_VERSION, "app_count": len(items), "logs": "\n".join(logs)}
+                verified = verify_registry(modal_exec, env, req.get("registry_secret", ""))
+                return {"ok": True, "runner_version": RUNNER_VERSION, "app_count": len(items),
+                        "registry_verified": verified, "logs": "\n".join(logs)}
 
         app_name = str(req.get("app_name") or "").strip()
         if not APP_NAME_RE.fullmatch(app_name):

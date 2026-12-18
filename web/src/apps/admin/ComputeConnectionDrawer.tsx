@@ -24,6 +24,7 @@ export function ComputeConnectionDrawer({
   const [driver, setDriver] = useState("modal");
   const [tokenId, setTokenId] = useState("");
   const [tokenSecret, setTokenSecret] = useState("");
+  const [pullRef, setPullRef] = useState("");
   const [hfToken, setHfToken] = useState("");
   const [egressMode, setEgressMode] = useState("direct");
   const [proxyId, setProxyId] = useState("");
@@ -34,6 +35,7 @@ export function ComputeConnectionDrawer({
   useEffect(() => {
     if (!open) return;
     setErrMsg("");
+    setPullRef("");
     if (editing) {
       setName(editing.name);
       setDriver(editing.driver);
@@ -62,12 +64,13 @@ export function ComputeConnectionDrawer({
     setErrMsg("");
     try {
       let credentialJSON = "";
-      if (tokenId.trim() || tokenSecret.trim() || hfToken.trim()) {
+      if (tokenId.trim() || tokenSecret.trim() || hfToken.trim() || pullRef.trim()) {
         const creds: Record<string, string> = driver === "runpod" ? { api_key: tokenId.trim(), inference_key: tokenSecret.trim() } : {
           token_id: tokenId.trim(),
           token_secret: tokenSecret.trim(),
         };
         if (driver === "modal" && hfToken.trim()) creds.hf_token = hfToken.trim();
+        if (pullRef.trim()) creds[driver === "modal" ? "registry_secret" : "registry_id"] = pullRef.trim();
         credentialJSON = JSON.stringify(creds);
       }
       const payload = {
@@ -142,7 +145,7 @@ export function ComputeConnectionDrawer({
           id="compute-conn-driver"
           label={ta("computeDriverLabel")}
           value={driver}
-          onChange={(next) => {setDriver(next); setTokenId(""); setTokenSecret(""); setHfToken("");}}
+          onChange={(next) => {setDriver(next); setPullRef(""); setTokenId(""); setTokenSecret(""); setHfToken("");}}
           disabled={Boolean(editing)}
         >
           <SelectOption value="modal">Modal</SelectOption>
@@ -156,7 +159,7 @@ export function ComputeConnectionDrawer({
           value={tokenId}
           onChange={(e) => setTokenId(e.target.value)}
           placeholder={editing ? ta("blankKeepsHint") : ""}
-          required={!editing}
+          required={!editing || Boolean(pullRef.trim() || tokenSecret.trim() || hfToken.trim())}
         />
 
         <Input
@@ -166,7 +169,15 @@ export function ComputeConnectionDrawer({
           value={tokenSecret}
           onChange={(e) => setTokenSecret(e.target.value)}
           placeholder={editing ? ta("blankKeepsHint") : ""}
-          required={!editing && driver === "modal"}
+          required={driver === "modal" && (!editing || Boolean(pullRef.trim() || tokenId.trim() || hfToken.trim()))}
+        />
+
+        <Input
+          id="compute-conn-pull-ref"
+          label={ta(driver === "modal" ? "modalPullRef" : "rpPullRef")}
+          value={pullRef}
+          onChange={(e) => setPullRef(e.target.value)}
+          placeholder={ta("optional")}
         />
 
         <div className="space-y-1">
