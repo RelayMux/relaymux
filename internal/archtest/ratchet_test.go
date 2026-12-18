@@ -66,6 +66,7 @@ var packageLayers = map[string]archLayer{
 	"media":      layerL4,
 	"pluginrt":   layerL4,
 	"guardrails": layerL4,
+	"compute":    layerL4,
 
 	// L5: composition & edge
 	"api": layerL5,
@@ -110,7 +111,7 @@ func isGeneratedGoFile(content []byte) bool {
 
 func TestProductionFileLOCLimit(t *testing.T) {
 	root := repoRoot(t)
-	scanDirs := []string{"internal", "cmd"}
+	scanDirs := []string{"internal", "cmd", "scripts/compute"}
 	checked := 0
 	var violations []string
 
@@ -127,14 +128,14 @@ func TestProductionFileLOCLimit(t *testing.T) {
 				return nil
 			}
 			name := d.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			if !strings.HasSuffix(name, ".py") && (!strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go")) {
 				return nil
 			}
 			raw, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			if isGeneratedGoFile(raw) {
+			if strings.HasSuffix(name, ".go") && isGeneratedGoFile(raw) {
 				return nil
 			}
 			rel, err := filepath.Rel(root, path)
@@ -159,11 +160,11 @@ func TestProductionFileLOCLimit(t *testing.T) {
 	}
 
 	if checked == 0 {
-		t.Fatal("expected at least one production Go file to check")
+		t.Fatal("expected at least one production file to check")
 	}
 	if len(violations) > 0 {
 		sort.Strings(violations)
-		t.Fatalf("Go production file LOC ceiling exceeded:\n  %s", strings.Join(violations, "\n  "))
+		t.Fatalf("Production file LOC ceiling exceeded:\n  %s", strings.Join(violations, "\n  "))
 	}
 }
 
@@ -229,8 +230,10 @@ func TestDAGRuleMatrixSelfCheck(t *testing.T) {
 		{"router", "protocol"},
 		{"router", "api"},
 		{"ledger", "protocol"},
+		{"ledger", "compute"},
 		{"ledger", "api"},
 		{"protocol", "api"},
+		{"compute", "api"},
 		{"api", "archtest"},
 	}
 	for _, pair := range forbidden {
@@ -251,7 +254,13 @@ func TestDAGRuleMatrixSelfCheck(t *testing.T) {
 		{"ledger", "router"},
 		{"protocol", "ledger"},
 		{"protocol", "egress"},
+		{"compute", "store"},
+		{"compute", "egress"},
+		{"compute", "pricing"},
+		{"compute", "catalog"},
+		{"compute", "router"},
 		{"api", "protocol"},
+		{"api", "compute"},
 		{"api", "ledger"},
 		{"api", "auth"},
 	}

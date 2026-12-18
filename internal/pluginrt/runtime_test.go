@@ -20,8 +20,8 @@ func TestAllBuiltinFirstWavePluginsPassContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListBuiltin: %v", err)
 	}
-	if len(builtins) != 4 {
-		t.Fatalf("expected 4 first-wave plugins, got %d", len(builtins))
+	if len(builtins) != 5 {
+		t.Fatalf("expected 5 builtin plugins, got %d", len(builtins))
 	}
 
 	rt := NewRuntime(egress.NewPool(egress.Options{}))

@@ -178,6 +178,16 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusBadRequest, "unsupported_protocol", err.Error(), reqID)
 	case errors.Is(err, domain.ErrNoRoutes):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "no_routes_configured", "no enabled upstream routes configured for model", reqID)
+	case errors.Is(err, domain.ErrRouteDraining):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "route_draining", "route is draining and not accepting new requests", reqID)
+	case errors.Is(err, domain.ErrComputeDisabled):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "compute_disabled", err.Error(), reqID)
+	case errors.Is(err, domain.ErrUnsupportedAction):
+		writeProtocolError(w, proto, http.StatusNotImplemented, "unsupported_action", err.Error(), reqID)
+	case errors.Is(err, domain.ErrDeploymentNotHealthy):
+		writeProtocolError(w, proto, http.StatusConflict, "deployment_not_healthy", err.Error(), reqID)
+	case errors.Is(err, domain.ErrReconcileRequired):
+		writeProtocolError(w, proto, http.StatusConflict, "reconcile_required", err.Error(), reqID)
 	case errors.Is(err, domain.ErrMarginInversion):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "margin_guard_blocked", "all candidate routes blocked by margin protection", reqID)
 	case errors.Is(err, domain.ErrEgressBlocked):

@@ -101,6 +101,11 @@ func WithPollInterval(d time.Duration) Option {
 	}
 }
 
+// WithBeforeAdmitHook invokes a callback between route selection and task admission (for deterministic race tests).
+func WithBeforeAdmitHook(fn func(ctx context.Context, routeID string)) Option {
+	return func(s *Service) { s.beforeAdmitHook = fn }
+}
+
 // Service orchestrates the 6-state multimodal async engine, Poller, and signed webhooks.
 type Service struct {
 	store            *store.Store
@@ -114,6 +119,7 @@ type Service struct {
 	pollInterval     time.Duration
 	leaseDuration    time.Duration
 	allowHTTPWebhook bool
+	beforeAdmitHook  func(ctx context.Context, routeID string)
 	nowFn            func() time.Time
 }
 
@@ -179,12 +185,12 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	var (
-		chosen   router.Candidate
+	type eligibleCandidate struct {
+		cand     router.Candidate
 		bundle   domain.PluginBundle
 		manifest pluginrt.Manifest
-		found    bool
-	)
+	}
+	var eligible []eligibleCandidate
 	for _, cand := range candidates {
 		pid := strings.TrimSpace(cand.Route.PluginID)
 		if pid == "" {
@@ -199,10 +205,9 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 			s.logger.Warn("skip invalid route plugin", "plugin_id", pid, "error", err)
 			continue
 		}
-		chosen, bundle, manifest, found = cand, pb, m, true
-		break
+		eligible = append(eligible, eligibleCandidate{cand: cand, bundle: pb, manifest: m})
 	}
-	if !found {
+	if len(eligible) == 0 {
 		return SubmitResponse{}, domain.ErrNoRoutes
 	}
 
@@ -216,42 +221,69 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	timeoutSec := manifest.TimeoutSec
-	if timeoutSec <= 0 {
-		timeoutSec = 600
+	var (
+		chosen       router.Candidate
+		bundle       domain.PluginBundle
+		manifest     pluginrt.Manifest
+		admittedTask domain.AsyncTask
+		holdRec      domain.Hold
+		admitted     bool
+		sawDraining  bool
+	)
+	for _, item := range eligible {
+		if s.beforeAdmitHook != nil {
+			s.beforeAdmitHook(ctx, item.cand.Route.ID)
+		}
+		timeoutSec := item.manifest.TimeoutSec
+		if timeoutSec <= 0 {
+			timeoutSec = 600
+		}
+		now := s.nowFn()
+		task, hold, admitErr := s.store.AdmitAsyncTask(ctx, store.AdmitTaskRequest{
+			Task: domain.AsyncTask{
+				UserID:        req.Auth.User.ID,
+				APIKeyID:      req.Auth.Key.ID,
+				ModelID:       req.Model.ID,
+				ProviderID:    item.cand.Provider.ID,
+				RouteID:       item.cand.Route.ID,
+				PluginID:      item.bundle.ID,
+				Modality:      req.Model.Modality,
+				Endpoint:      req.Endpoint,
+				RequestJSON:   string(reqJSONBytes),
+				WebhookURL:    strings.TrimSpace(req.WebhookURL),
+				WebhookSecret: req.WebhookSecret,
+				TimeoutAt:     now.Add(time.Duration(timeoutSec) * time.Second),
+			},
+			Hold: store.HoldRequest{
+				RequestID:      req.RequestID,
+				UserID:         req.Auth.User.ID,
+				APIKeyID:       req.Auth.Key.ID,
+				ModelID:        req.Model.ID,
+				Endpoint:       req.Endpoint,
+				HoldMicro:      holdMicro,
+				RetailSnapshot: string(retailSnap),
+				RetailRevision: req.Model.RetailRevision,
+				Now:            now,
+			},
+			MaxAsyncTasks:    req.Auth.Limits.MaxAsyncTasks,
+			BypassRateLimits: req.Auth.Limits.BypassRateLimits,
+		})
+		if errors.Is(admitErr, domain.ErrRouteDraining) {
+			sawDraining = true
+			continue
+		}
+		if admitErr != nil {
+			return SubmitResponse{}, admitErr
+		}
+		chosen, bundle, manifest = item.cand, item.bundle, item.manifest
+		admittedTask, holdRec, admitted = task, hold, true
+		break
 	}
-	now := s.nowFn()
-	admittedTask, holdRec, err := s.store.AdmitAsyncTask(ctx, store.AdmitTaskRequest{
-		Task: domain.AsyncTask{
-			UserID:        req.Auth.User.ID,
-			APIKeyID:      req.Auth.Key.ID,
-			ModelID:       req.Model.ID,
-			ProviderID:    chosen.Provider.ID,
-			RouteID:       chosen.Route.ID,
-			PluginID:      bundle.ID,
-			Modality:      req.Model.Modality,
-			Endpoint:      req.Endpoint,
-			RequestJSON:   string(reqJSONBytes),
-			WebhookURL:    strings.TrimSpace(req.WebhookURL),
-			WebhookSecret: req.WebhookSecret,
-			TimeoutAt:     now.Add(time.Duration(timeoutSec) * time.Second),
-		},
-		Hold: store.HoldRequest{
-			RequestID:      req.RequestID,
-			UserID:         req.Auth.User.ID,
-			APIKeyID:       req.Auth.Key.ID,
-			ModelID:        req.Model.ID,
-			Endpoint:       req.Endpoint,
-			HoldMicro:      holdMicro,
-			RetailSnapshot: string(retailSnap),
-			RetailRevision: req.Model.RetailRevision,
-			Now:            now,
-		},
-		MaxAsyncTasks:    req.Auth.Limits.MaxAsyncTasks,
-		BypassRateLimits: req.Auth.Limits.BypassRateLimits,
-	})
-	if err != nil {
-		return SubmitResponse{}, err
+	if !admitted {
+		if sawDraining {
+			return SubmitResponse{}, domain.ErrRouteDraining
+		}
+		return SubmitResponse{}, domain.ErrNoRoutes
 	}
 
 	// Pin procurement snapshot before any upstream dispatch.

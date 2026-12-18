@@ -35,15 +35,27 @@ type SubmitInput struct {
 	RouteConfig   map[string]any `json:"route_config"`
 }
 
+// PendingMediaItem declares an upstream media artifact that Go should stream into white-label
+// custody outside the 5-second Goja hook interrupt window (supporting same-origin provider bearer auth).
+type PendingMediaItem struct {
+	ResultKey    string `json:"result_key"`
+	URL          string `json:"url"`
+	ContentType  string `json:"content_type,omitempty"`
+	FilenameHint string `json:"filename_hint,omitempty"`
+	AuthMode     string `json:"auth_mode,omitempty"` // "" | "none" | "provider_bearer"
+	MaxBytes     int64  `json:"max_bytes,omitempty"`
+}
+
 // SubmitResult is returned by plugin.submit(ctx).
 type SubmitResult struct {
-	Status         string         `json:"status"` // completed | in_progress | failed
-	UpstreamTaskID string         `json:"upstream_task_id,omitempty"`
-	Result         map[string]any `json:"result,omitempty"`
-	Usage          map[string]any `json:"usage,omitempty"`
-	ErrorCode      string         `json:"error_code,omitempty"`
-	ErrorMessage   string         `json:"error_message,omitempty"`
-	PollAfterMs    int            `json:"poll_after_ms,omitempty"`
+	Status         string             `json:"status"` // completed | in_progress | failed
+	UpstreamTaskID string             `json:"upstream_task_id,omitempty"`
+	Result         map[string]any     `json:"result,omitempty"`
+	PendingMedia   []PendingMediaItem `json:"pending_media,omitempty"`
+	Usage          map[string]any     `json:"usage,omitempty"`
+	ErrorCode      string             `json:"error_code,omitempty"`
+	ErrorMessage   string             `json:"error_message,omitempty"`
+	PollAfterMs    int                `json:"poll_after_ms,omitempty"`
 }
 
 // PollInput is passed to plugin.poll(ctx).
@@ -59,12 +71,13 @@ type PollInput struct {
 
 // PollResult is returned by plugin.poll(ctx).
 type PollResult struct {
-	Status       string         `json:"status"` // in_progress | completed | failed
-	Result       map[string]any `json:"result,omitempty"`
-	Usage        map[string]any `json:"usage,omitempty"`
-	ErrorCode    string         `json:"error_code,omitempty"`
-	ErrorMessage string         `json:"error_message,omitempty"`
-	PollAfterMs  int            `json:"poll_after_ms,omitempty"`
+	Status       string             `json:"status"` // in_progress | completed | failed
+	Result       map[string]any     `json:"result,omitempty"`
+	PendingMedia []PendingMediaItem `json:"pending_media,omitempty"`
+	Usage        map[string]any     `json:"usage,omitempty"`
+	ErrorCode    string             `json:"error_code,omitempty"`
+	ErrorMessage string             `json:"error_message,omitempty"`
+	PollAfterMs  int                `json:"poll_after_ms,omitempty"`
 }
 
 // CancelInput is passed to plugin.cancel(ctx).
@@ -99,6 +112,7 @@ type StageMediaInput struct {
 	DataBase64   string `json:"data_base64,omitempty"`
 	ContentType  string `json:"content_type,omitempty"`
 	FilenameHint string `json:"filename_hint,omitempty"`
+	AuthMode     string `json:"auth_mode,omitempty"`
 }
 
 // StageMediaOutput is returned back to JS host.media.stage(opts) with strictly white-label paths.

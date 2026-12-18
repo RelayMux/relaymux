@@ -19,7 +19,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|supplier)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -218,6 +218,50 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	}
 	_ = codeHashRows.Close()
 
+	const (
+		computeConnSecretToken   = "ak-wl-modal-secret-999"
+		computeConnSecretKey     = "as-wl-modal-secret-888"
+		computeInferenceBearer   = "wk-wl-bearer-777.ws-wl-secret-666"
+		computeRunnerLogSentinel = "COMPUTE-RUNNER-SENTINEL-LOG-888"
+	)
+	compConn, err := st.CreateComputeConnection(ctx, domain.Actor{UserID: admin.ID, IP: "127.0.0.1"}, domain.ComputeConnection{
+		Name:           "wl-modal-secret-conn",
+		Driver:         domain.ComputeDriverModal,
+		CredentialJSON: `{"token_id":"` + computeConnSecretToken + `","token_secret":"` + computeConnSecretKey + `"}`,
+		EgressMode:     domain.EgressDirect,
+		Enabled:        true,
+	})
+	if err != nil {
+		t.Fatalf("seed compute connection: %v", err)
+	}
+	arts, _ := st.ListComputeArtifacts(ctx)
+	if len(arts) > 0 {
+		dep, depErr := st.CreateComputeDeployment(ctx, domain.Actor{UserID: admin.ID, IP: "127.0.0.1"}, domain.ComputeDeployment{
+			Slug:            "wl-secret-dep",
+			ConnectionID:    compConn.ID,
+			ArtifactID:      arts[0].ID,
+			Driver:          domain.ComputeDriverModal,
+			AppName:         "rm-wl-secret-app",
+			BaseURL:         "https://wl-secret--rm-wl-secret-app.modal.run",
+			InferenceSecret: computeInferenceBearer,
+		})
+		if depErr != nil {
+			t.Fatalf("seed compute deployment: %v", depErr)
+		}
+		depID := dep.ID
+		_, _, _ = st.CreateOrGetComputeJob(ctx, domain.ComputeJob{
+			DeploymentID:   &depID,
+			ConnectionID:   compConn.ID,
+			Revision:       1,
+			Action:         domain.ComputeActionDeploy,
+			IdempotencyKey: "wl-seed-job-1",
+			Status:         domain.ComputeJobSucceeded,
+			SanitizedLog:   computeRunnerLogSentinel,
+		})
+	}
+	var seededKeyCiphertext string
+	_ = st.SQLDB().QueryRowContext(ctx, `SELECT key_ciphertext FROM api_keys WHERE id = ?`, portalKey.ID).Scan(&seededKeyCiphertext)
+
 	// 2. Hit EVERY /api/v1/public/* and /api/v1/portal/* endpoint and enforce the White-Label JSON Firewall!
 	endpoints := []struct {
 		tok, csrf, method, url string
@@ -252,7 +296,9 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	leakValues := []string{
 		secretSupplierName, secretUpstreamModel, secretProviderRef,
 		mediaStorageKey, taskWebhookURL, taskWebhookSecret, taskUpstreamID, "vendor-expired.example",
-		providerAPIKey, paymuxSecret, portalSecret, portalKey.KeyHash,
+		providerAPIKey, paymuxSecret, portalSecret, portalKey.KeyHash, seededKeyCiphertext,
+		computeConnSecretToken, computeConnSecretKey, computeInferenceBearer, computeRunnerLogSentinel,
+		"wl-modal-secret-conn", "rm-wl-secret-app", "wl-secret--rm-wl-secret-app.modal.run",
 		userTok, userSess.TokenHash, userSess.CSRFToken,
 		"raw-token-hash-sentinel", "raw-csrf-sentinel", "raw-code-hash-sentinel", "raw-supplier-sentinel",
 		"nested-token-hash-sentinel", "nested-csrf-sentinel", "nested-code-hash-sentinel", "nested-supplier-sentinel",

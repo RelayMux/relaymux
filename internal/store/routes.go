@@ -52,6 +52,9 @@ func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	if strings.TrimSpace(r.PluginConfigJSON) == "" {
 		r.PluginConfigJSON = "{}"
 	}
+	if r.DrainState == "" {
+		r.DrainState = domain.RouteDrainActive
+	}
 	now := time.Now().UTC()
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -62,9 +65,9 @@ func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	if update {
 		result, err := tx.ExecContext(ctx, s.rebind(`UPDATE model_routes
    SET cost_revision=cost_revision+1, upstream_model=?, priority=?, weight=?, zone=?, cost_spec_json=?,
-       plugin_id=?, plugin_config_json=?, allow_lossy_failover=?, enabled=?, updated_at=?
+       plugin_id=?, plugin_config_json=?, allow_lossy_failover=?, drain_state=?, enabled=?, updated_at=?
    WHERE id=? AND cost_revision=?`), r.UpstreamModel, r.Priority, r.Weight, r.Zone, r.CostSpecJSON,
-			r.PluginID, r.PluginConfigJSON, r.AllowLossyFailover, r.Enabled, s.nowParam(now), r.ID, r.CostRevision)
+			r.PluginID, r.PluginConfigJSON, r.AllowLossyFailover, string(r.DrainState), r.Enabled, s.nowParam(now), r.ID, r.CostRevision)
 		if err != nil {
 			return domain.ModelRoute{}, classifyDBErr(err)
 		}
@@ -78,10 +81,10 @@ func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	} else {
 		_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO model_routes (
  id, model_id, provider_id, upstream_model, priority, weight, zone,
- cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, enabled, created_at, updated_at
- ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+ cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, drain_state, enabled, created_at, updated_at
+ ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			r.ID, r.ModelID, r.ProviderID, r.UpstreamModel, r.Priority, r.Weight, r.Zone,
-			r.CostSpecJSON, r.PluginID, r.PluginConfigJSON, r.AllowLossyFailover, r.Enabled, s.nowParam(now), s.nowParam(now))
+			r.CostSpecJSON, r.PluginID, r.PluginConfigJSON, r.AllowLossyFailover, string(r.DrainState), r.Enabled, s.nowParam(now), s.nowParam(now))
 		if err != nil {
 			return domain.ModelRoute{}, classifyDBErr(err)
 		}
@@ -110,22 +113,27 @@ func (s *Store) DeleteRoute(ctx context.Context, id string) error {
 func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, error) {
 	q := s.rebind(`
 		SELECT id, model_id, provider_id, upstream_model, priority, weight, zone,
-		       cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, enabled, created_at, updated_at, cost_revision
+		       cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, drain_state, enabled, created_at, updated_at, cost_revision
 		FROM model_routes WHERE id = ?
 	`)
 	var (
-		r      domain.ModelRoute
-		ca, ua any
+		r          domain.ModelRoute
+		drainState string
+		ca, ua     any
 	)
 	err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)).Scan(
 		&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
-		&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &r.Enabled, &ca, &ua, &r.CostRevision,
+		&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &ca, &ua, &r.CostRevision,
 	)
 	if err == sql.ErrNoRows {
 		return domain.ModelRoute{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return domain.ModelRoute{}, err
+	}
+	r.DrainState = domain.RouteDrainState(drainState)
+	if r.DrainState == "" {
+		r.DrainState = domain.RouteDrainActive
 	}
 	r.CreatedAt = parseSQLTime(ca)
 	r.UpdatedAt = parseSQLTime(ua)
@@ -135,7 +143,7 @@ func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, err
 func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeSecrets bool) ([]domain.RouteWithProvider, error) {
 	q := s.rebind(`
 		SELECT r.id, r.model_id, r.provider_id, r.upstream_model, r.priority, r.weight, r.zone,
-		       r.cost_spec_json, r.plugin_id, r.plugin_config_json, r.allow_lossy_failover, r.enabled, r.created_at, r.updated_at, r.cost_revision,
+		       r.cost_spec_json, r.plugin_id, r.plugin_config_json, r.allow_lossy_failover, r.drain_state, r.enabled, r.created_at, r.updated_at, r.cost_revision,
 		       p.id, p.name, p.protocol_type, p.base_url, p.api_key_enc, p.extra_headers_json,
 		       p.egress_mode, p.proxy_id, p.timeout_ms, p.max_concurrency, p.health_status,
 		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at
@@ -155,6 +163,7 @@ func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeS
 		var (
 			r             domain.ModelRoute
 			p             domain.Provider
+			drainState    string
 			rca, rua      any
 			protoType     string
 			keyEnc        string
@@ -165,12 +174,16 @@ func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeS
 		)
 		if err := rows.Scan(
 			&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
-			&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &r.Enabled, &rca, &rua, &r.CostRevision,
+			&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &rca, &rua, &r.CostRevision,
 			&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
 			&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
 			&pcu, &p.LastError, &p.Enabled, &pca, &pua,
 		); err != nil {
 			return nil, err
+		}
+		r.DrainState = domain.RouteDrainState(drainState)
+		if r.DrainState == "" {
+			r.DrainState = domain.RouteDrainActive
 		}
 		r.CreatedAt = parseSQLTime(rca)
 		r.UpdatedAt = parseSQLTime(rua)

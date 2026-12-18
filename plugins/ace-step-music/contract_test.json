@@ -1,0 +1,41 @@
+{
+  "provider_base_url": "https://org--rm-ace-demo-web-app.modal.run",
+  "provider_api_key": "wk-contract.ws-secret",
+  "upstream_model": "ace-step-1.5",
+  "endpoint": "/v1/audio/music",
+  "request": {
+    "prompt": "Warm cinematic lo-fi electric piano, soft vinyl texture",
+    "instrumental": true,
+    "duration": 15,
+    "audio_format": "mp3"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/music",
+      "status": 202,
+      "body": "{\"id\":\"ace_0123456789abcdef01234567\",\"status\":\"queued\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/music/ace_0123456789abcdef01234567",
+      "status": 200,
+      "body": "{\"id\":\"ace_0123456789abcdef01234567\",\"status\":\"running\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/music/ace_0123456789abcdef01234567",
+      "status": 200,
+      "body": "{\"id\":\"ace_0123456789abcdef01234567\",\"status\":\"completed\",\"audio_format\":\"mp3\",\"mime_type\":\"audio/mpeg\",\"duration_seconds\":15,\"observation\":{\"gpu_elapsed_sec\":6.4}}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/cancel",
+      "status": 200,
+      "body": "{\"id\":\"ace_0123456789abcdef01234567\",\"status\":\"cancelled\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "calls",
+  "test_cancel": true
+}

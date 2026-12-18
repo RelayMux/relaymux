@@ -14,6 +14,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/brand"
 	"github.com/RelayMux/relaymux/internal/catalog"
+	"github.com/RelayMux/relaymux/internal/compute"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/guardrails"
@@ -46,6 +47,7 @@ type serverOptions struct {
 	holdConfig        ledger.HoldConfig
 	guardrailsHook    guardrails.Hook
 	multimodalOpts    []multimodal.Option
+	computeOpts       []compute.Option
 	proxyProbeURL     string
 	registerMaxReq    int
 	registerWindow    time.Duration
@@ -63,6 +65,13 @@ func WithProxyProbeURLForTest(url string) Option {
 func WithMultimodalOptions(opts ...multimodal.Option) Option {
 	return func(o *serverOptions) {
 		o.multimodalOpts = append(o.multimodalOpts, opts...)
+	}
+}
+
+// WithComputeOptions configures the optional M8 managed compute control plane.
+func WithComputeOptions(opts ...compute.Option) Option {
+	return func(o *serverOptions) {
+		o.computeOpts = append(o.computeOpts, opts...)
 	}
 }
 
@@ -129,6 +138,7 @@ type Server struct {
 	media             *media.Service
 	plugins           *pluginrt.Runtime
 	multimodal        *multimodal.Service
+	compute           *compute.Service
 	backup            *ops.BackupService
 	guardrails        *guardrails.Evaluator
 	webFS             fs.FS
@@ -210,8 +220,17 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.router = router.New(full)
 		s.ledger = ledger.NewService(full, so.holdConfig)
 		s.multimodal = multimodal.NewService(full, pool, s.catalog, s.router, s.ledger, s.media, s.plugins, logger, so.multimodalOpts...)
+		s.compute = compute.NewService(full, pool, s.catalog, logger, so.computeOpts...)
 		s.backup = ops.NewBackupService(full, pool, logger)
 		s.seedBuiltinPlugins(context.Background())
+		s.seedBuiltinComputeArtifacts(context.Background())
+		if s.compute.Enabled() {
+			if n, recErr := s.compute.RecoverOnBoot(context.Background()); recErr != nil {
+				logger.Warn("compute boot recovery failed", "error", recErr)
+			} else if n > 0 {
+				logger.Info("marked interrupted compute jobs for reconciliation", "count", n)
+			}
+		}
 	}
 	s.registerRoutes()
 	return s, nil
@@ -246,6 +265,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /v1/videos", s.handleVideosCreate)
 		s.mux.HandleFunc("POST /v1/audio/speech", s.handleAudioSpeech)
 		s.mux.HandleFunc("POST /v1/audio/transcriptions", s.handleAudioTranscriptions)
+		s.mux.HandleFunc("POST /v1/audio/music", s.handleAudioMusic)
 		s.mux.HandleFunc("GET /v1/tasks", s.handleListTasks)
 		s.mux.HandleFunc("GET /v1/tasks/{id}", s.handleGetTask)
 		s.mux.HandleFunc("POST /v1/tasks/{id}/cancel", s.handleCancelTask)
@@ -261,6 +281,7 @@ func (s *Server) registerRoutes() {
 		s.registerCommerceRoutes()
 		s.registerM5Routes()
 		s.registerM6SessionRoutes()
+		s.registerM8ComputeRoutes()
 		// Minimal M1 Admin CRUD (session cookie + admin role + CSRF on mutations).
 		s.mux.HandleFunc("GET /api/v1/admin/proxies", s.requireAdmin(s.handleAdminListProxies))
 		s.mux.HandleFunc("POST /api/v1/admin/proxies", s.requireAdmin(s.handleAdminCreateProxy))

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/api"
+	"github.com/RelayMux/relaymux/internal/compute"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/store"
@@ -49,6 +50,11 @@ type serverConfig struct {
 	BrandSeedJSON          string
 	EgressAllowCIDR        string
 	Env                    string
+	ComputeEnabled         bool
+	ComputeModalRunner     string
+	ComputeModalBin        string
+	ComputePythonBin       string
+	ComputeRunnerSHA256    string
 	ShutdownTimeout        time.Duration
 	ShutdownTimeoutClamped bool
 }
@@ -88,6 +94,11 @@ func parseArgs(args []string) (serverConfig, error) {
 		BrandSeedJSON:          os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
 		EgressAllowCIDR:        os.Getenv("RELAYMUX_EGRESS_ALLOW_CIDRS"),
 		Env:                    envName,
+		ComputeEnabled:         strings.EqualFold(strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")), "true") || strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")) == "1",
+		ComputeModalRunner:     strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_RUNNER")),
+		ComputeModalBin:        strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_BIN")),
+		ComputePythonBin:       strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_PYTHON_BIN")),
+		ComputeRunnerSHA256:    strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256")),
 		ShutdownTimeout:        shutdownTimeout,
 		ShutdownTimeoutClamped: shutdownClamped,
 	}
@@ -220,6 +231,17 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 		srvOpts = append(srvOpts, api.WithEgressOptions(egress.Options{
 			SSRF: egress.SSRFPolicy{AllowedCIDRs: prefixes},
 		}))
+	}
+	if cfg.ComputeEnabled {
+		srvOpts = append(srvOpts, api.WithComputeOptions(
+			compute.WithEnabled(true),
+			compute.WithDrivers(compute.NewModalDriver(compute.ModalDriverConfig{
+				RunnerPath:           cfg.ComputeModalRunner,
+				ModalBin:             cfg.ComputeModalBin,
+				PythonBin:            cfg.ComputePythonBin,
+				ExpectedRunnerSHA256: cfg.ComputeRunnerSHA256,
+			})),
+		))
 	}
 
 	handler, err := api.NewServer(st, distFS, version, logger, srvOpts...)

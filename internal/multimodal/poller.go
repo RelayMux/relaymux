@@ -164,7 +164,12 @@ func (s *Service) submitClaimedTask(
 			return domain.AsyncTask{}, err
 		}
 	case "completed":
-		if err := s.finalizeCompleted(ctx, task, bundle, cand.Route.UpstreamModel, payload, subRes.Result, subRes.Usage); err != nil {
+		result, stageErr := s.stagePendingMedia(ctx, task, cand.Provider, egressOpts, subRes.Result, subRes.PendingMedia)
+		if stageErr != nil {
+			_ = s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", http.StatusBadGateway)
+			return s.store.GetAsyncTask(ctx, task.ID, false)
+		}
+		if err := s.finalizeCompleted(ctx, task, bundle, cand.Route.UpstreamModel, payload, result, subRes.Usage); err != nil {
 			return domain.AsyncTask{}, err
 		}
 	default:
@@ -239,7 +244,12 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 		}
 		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(delayMs)*time.Millisecond))
 	case "completed":
-		_ = s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), pollRes.Result, pollRes.Usage)
+		result, stageErr := s.stagePendingMedia(ctx, task, prov, egressOpts, pollRes.Result, pollRes.PendingMedia)
+		if stageErr != nil {
+			_ = s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", http.StatusBadGateway)
+			return
+		}
+		_ = s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), result, pollRes.Usage)
 	default:
 		code := pollRes.ErrorCode
 		if code == "" {

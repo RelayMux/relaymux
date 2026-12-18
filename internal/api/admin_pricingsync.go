@@ -117,7 +117,7 @@ func (s *Server) handleAdminPricingSyncApply(w http.ResponseWriter, r *http.Requ
 		}
 		candidate := route
 		candidate.CostSpecJSON = upd.CostSpecJSON
-		if err := pc.check(candidate, false); err != nil {
+		if err := pc.ValidateRoute(candidate, false); err != nil {
 			priceError(w, err)
 			return
 		}

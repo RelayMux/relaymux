@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 
@@ -13,49 +12,10 @@ import (
 	"github.com/RelayMux/relaymux/internal/router"
 )
 
-type priceContext struct {
-	cfg    domain.CommerceSettings
-	fx     domain.FXQuote
-	retail pricing.Book
-}
+type priceContext = pricing.PriceContext
 
 func (s *Server) prices(ctx context.Context, m domain.Model) (priceContext, error) {
-	var p priceContext
-	var err error
-	p.retail, err = pricing.Retail(m)
-	if err != nil {
-		return p, err
-	}
-	p.cfg, err = s.fullStore.CommerceSettings(ctx)
-	if err != nil {
-		return p, err
-	}
-	if p.cfg.Revision != 0 {
-		p.fx, err = s.fullStore.LatestFX(ctx)
-		if errors.Is(err, domain.ErrNotFound) {
-			err = nil
-		}
-	}
-	return p, err
-}
-
-func (p priceContext) purchase(r domain.ModelRoute) (pricing.Purchase, error) {
-	return pricing.Procurement(r.CostSpecJSON, p.cfg.BaseCurrency, p.fx)
-}
-
-func (p priceContext) check(r domain.ModelRoute, legacy bool) error {
-	if r.CostSpecJSON == "{}" && legacy {
-		return nil
-	}
-	cost, err := p.purchase(r)
-	if err != nil {
-		return err
-	}
-	err = cost.Guard(p.retail, p.cfg.MarginFloorBPS)
-	if errors.Is(err, domain.ErrMarginInversion) && r.AllowLossyFailover {
-		return nil
-	}
-	return err
+	return pricing.LoadPriceContext(ctx, s.fullStore, m)
 }
 
 func (s *Server) evaluator(p priceContext) router.MarginEvaluator {
@@ -64,9 +24,9 @@ func (s *Server) evaluator(p priceContext) router.MarginEvaluator {
 			s.logger.Warn("legacy route has unknown cost", "route_id", c.Route.ID)
 			return router.MarginDecision{}
 		}
-		cost, err := p.purchase(c.Route)
+		cost, err := p.Purchase(c.Route)
 		if err == nil {
-			err = cost.Guard(p.retail, p.cfg.MarginFloorBPS)
+			err = cost.Guard(p.Retail, p.Cfg.MarginFloorBPS)
 		}
 		if err == nil {
 			return router.MarginDecision{}
@@ -99,47 +59,14 @@ func (s *Server) publishRoute(r *http.Request, route domain.ModelRoute, update b
 	if err != nil {
 		return route, err
 	}
-	p, err := s.prices(r.Context(), m)
-	if err != nil {
-		return route, err
-	}
-	if err = p.check(route, false); err != nil {
+	if err = pricing.ValidateRouteForPublish(r.Context(), s.fullStore, m, route); err != nil {
 		return route, err
 	}
 	return s.fullStore.PublishRoute(r.Context(), route, adminActor(r), update)
 }
 
 func (s *Server) validateRetail(ctx context.Context, m domain.Model) error {
-	p, err := s.prices(ctx, m)
-	if err != nil {
-		return err
-	}
-	if m.Enabled && m.BillingMode != domain.BillingItems {
-		allFree := true
-		for _, item := range p.retail.Items {
-			if *item.Tiers[0].Price != 0 {
-				allFree = false
-			}
-		}
-		if allFree {
-			return fmt.Errorf("%w: use explicit zero-price items for free service", domain.ErrInvalidConfig)
-		}
-	}
-	if !m.Enabled {
-		return nil
-	}
-	routes, err := s.fullStore.ListRoutesForModel(ctx, m.ID, false)
-	if err != nil {
-		return err
-	}
-	for _, row := range routes {
-		if row.Route.Enabled {
-			if err = p.check(row.Route, true); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return pricing.ValidateRetailModel(ctx, s.fullStore, m)
 }
 
 func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
@@ -167,16 +94,16 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if body.Retail != nil {
-			p.retail = *body.Retail
+			p.Retail = *body.Retail
 		}
 		if _, ok := body.Usage[pricing.Calls]; !ok {
 			body.Usage[pricing.Calls] = 1
 		}
 	}
 	results := []map[string]any{}
-	payload := map[string]any{"base_currency": p.cfg.BaseCurrency, "retail_revision": m.RetailRevision}
+	payload := map[string]any{"base_currency": p.Cfg.BaseCurrency, "retail_revision": m.RetailRevision}
 	if body.Usage != nil {
-		q, err := p.retail.RetailQuoteWithOptions(body.Usage, body.Options)
+		q, err := p.Retail.RetailQuoteWithOptions(body.Usage, body.Options)
 		if err != nil {
 			priceError(w, err)
 			return
@@ -184,12 +111,12 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 		payload["quote"] = q
 	}
 	if len(body.Cost) > 0 {
-		cost, err := pricing.Procurement(string(body.Cost), p.cfg.BaseCurrency, p.fx)
+		cost, err := pricing.Procurement(string(body.Cost), p.Cfg.BaseCurrency, p.FX)
 		if err != nil {
 			priceError(w, err)
 			return
 		}
-		result, err := cost.CompareWithOptions(p.retail, body.Usage, body.Options, p.cfg.MarginFloorBPS)
+		result, err := cost.CompareWithOptions(p.Retail, body.Usage, body.Options, p.Cfg.MarginFloorBPS)
 		if err != nil && !errors.Is(err, domain.ErrMarginInversion) {
 			priceError(w, err)
 			return
@@ -205,17 +132,17 @@ func (s *Server) handlePricePreview(w http.ResponseWriter, r *http.Request) {
 			route := row.Route
 			status := "ok"
 			info := map[string]any{"route_id": route.ID, "override": route.AllowLossyFailover, "cost_revision": route.CostRevision}
-			cost, err := p.purchase(route)
+			cost, err := p.Purchase(route)
 			if err != nil {
 				status = "cost_unknown"
 			} else {
-				if err = cost.Guard(p.retail, p.cfg.MarginFloorBPS); errors.Is(err, domain.ErrMarginInversion) {
+				if err = cost.Guard(p.Retail, p.Cfg.MarginFloorBPS); errors.Is(err, domain.ErrMarginInversion) {
 					status = "margin_inversion"
 				} else if err != nil {
 					status = "incompatible"
 				}
 				if body.Usage != nil {
-					result, err := cost.CompareWithOptions(p.retail, body.Usage, body.Options, p.cfg.MarginFloorBPS)
+					result, err := cost.CompareWithOptions(p.Retail, body.Usage, body.Options, p.Cfg.MarginFloorBPS)
 					if err != nil && !errors.Is(err, domain.ErrMarginInversion) {
 						priceError(w, err)
 						return
@@ -242,7 +169,7 @@ func (s *Server) startAttempt(ctx context.Context, reqID string, attempt int, r 
 	d := dispatchPrice{book: selectedBook, options: opts, attempt: attempt}
 	a := domain.SupplierAttempt{RequestID: reqID, Attempt: attempt, RouteID: r.ID, ProviderID: r.ProviderID, Revision: r.CostRevision, Snapshot: r.CostSpecJSON}
 	if r.CostSpecJSON != "{}" {
-		cost, err := p.purchase(r)
+		cost, err := p.Purchase(r)
 		if err != nil {
 			return d, err
 		}

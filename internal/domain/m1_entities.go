@@ -201,22 +201,31 @@ type Model struct {
 	UpdatedAt            time.Time       `json:"updated_at"`
 }
 
+type RouteDrainState string
+
+const (
+	RouteDrainActive   RouteDrainState = "active"
+	RouteDrainDraining RouteDrainState = "draining"
+	RouteDrainDrained  RouteDrainState = "drained"
+)
+
 type ModelRoute struct {
-	ID                 string    `json:"id"`
-	ModelID            string    `json:"model_id"`
-	ProviderID         string    `json:"provider_id"`
-	UpstreamModel      string    `json:"upstream_model"`
-	Priority           int       `json:"priority"`
-	Weight             int       `json:"weight"`
-	Zone               string    `json:"zone"`
-	CostRevision       int64     `json:"cost_revision"`
-	CostSpecJSON       string    `json:"cost_spec_json"`
-	PluginID           string    `json:"plugin_id"`
-	PluginConfigJSON   string    `json:"plugin_config_json"`
-	AllowLossyFailover bool      `json:"allow_lossy_failover"`
-	Enabled            bool      `json:"enabled"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	ID                 string          `json:"id"`
+	ModelID            string          `json:"model_id"`
+	ProviderID         string          `json:"provider_id"`
+	UpstreamModel      string          `json:"upstream_model"`
+	Priority           int             `json:"priority"`
+	Weight             int             `json:"weight"`
+	Zone               string          `json:"zone"`
+	CostRevision       int64           `json:"cost_revision"`
+	CostSpecJSON       string          `json:"cost_spec_json"`
+	PluginID           string          `json:"plugin_id"`
+	PluginConfigJSON   string          `json:"plugin_config_json"`
+	AllowLossyFailover bool            `json:"allow_lossy_failover"`
+	DrainState         RouteDrainState `json:"drain_state"`
+	Enabled            bool            `json:"enabled"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
 }
 
 type RouteWithProvider struct {

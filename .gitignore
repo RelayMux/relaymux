@@ -12,6 +12,8 @@
 *.sqlite
 coverage.*
 
+__pycache__/
+
 # Frontend dependencies & generated outputs
 /web/node_modules/
 /web/dist/*

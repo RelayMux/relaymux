@@ -12,6 +12,7 @@ export type AdminSection =
   | "users"
   | "billing"
   | "plugins"
+  | "compute"
   | "guardrails"
   | "ops"
   | "settings";
@@ -26,6 +27,7 @@ const SECTION_KEYS: Record<AdminSection, { title: AdminMessageKey; subtitle: Adm
   users: { title: "usersTiers", subtitle: "sectionSubtitleUsers" },
   billing: { title: "billingOps", subtitle: "sectionSubtitleBilling" },
   plugins: { title: "pluginsTasks", subtitle: "sectionSubtitlePlugins" },
+  compute: { title: "managedCompute", subtitle: "sectionSubtitleCompute" },
   guardrails: { title: "guardrails", subtitle: "sectionSubtitleGuardrails" },
   ops: { title: "opsAudit", subtitle: "sectionSubtitleOps" },
   settings: { title: "settings", subtitle: "sectionSubtitleSettings" },

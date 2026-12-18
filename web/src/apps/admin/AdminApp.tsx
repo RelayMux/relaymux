@@ -22,6 +22,7 @@ import { fetchSession, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath, resolveNestedTab, resolveSubSection } from "@/lib/router";
 import { BillingOpsView } from "./BillingOpsView";
+import { ComputeView } from "./ComputeView";
 import { DashboardView } from "./DashboardView";
 import { GuardrailsView } from "./GuardrailsView";
 import { useStableAdminText } from "./adminStableText";
@@ -46,6 +47,7 @@ const ADMIN_SECTIONS = [
   "users",
   "billing",
   "plugins",
+  "compute",
   "guardrails",
   "ops",
   "settings",
@@ -159,6 +161,7 @@ export default function AdminApp({
     { id: "users", label: ta("usersTiers"), icon: <Users className="h-4 w-4" />, group: ta("groupCommerce") },
     { id: "billing", label: ta("billingOps"), icon: <CreditCard className="h-4 w-4" />, group: ta("groupCommerce") },
     { id: "plugins", label: ta("pluginsTasks"), icon: <Cpu className="h-4 w-4" />, group: ta("groupRuntime") },
+    { id: "compute", label: ta("managedCompute"), icon: <Server className="h-4 w-4" />, group: ta("groupRuntime") },
     { id: "guardrails", label: ta("guardrails"), icon: <ShieldCheck className="h-4 w-4" />, group: ta("groupRuntime") },
     { id: "ops", label: ta("opsAudit"), icon: <Database className="h-4 w-4" />, group: ta("groupRuntime") },
     { id: "settings", label: ta("settings"), icon: <Settings className="h-4 w-4" />, group: ta("groupSystem") },
@@ -269,6 +272,8 @@ export default function AdminApp({
         <BillingOpsView />
       ) : section === "plugins" ? (
         <PluginsTasksView />
+      ) : section === "compute" ? (
+        <ComputeView />
       ) : section === "guardrails" ? (
         <GuardrailsView />
       ) : section === "ops" ? (

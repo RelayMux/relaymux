@@ -1,0 +1,316 @@
+package compute
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+func findPythonForTest(t *testing.T) string {
+	t.Helper()
+	for _, cand := range []string{"python3", "python"} {
+		if p, err := exec.LookPath(cand); err == nil {
+			// Verify it actually runs (Windows Store stub exits non-zero on --version).
+			if out, runErr := exec.Command(p, "--version").CombinedOutput(); runErr == nil && strings.Contains(strings.ToLower(string(out)), "python 3") {
+				return p
+			}
+		}
+	}
+	t.Skip("python 3 interpreter not available in PATH")
+	return ""
+}
+
+func repoRunnerPath(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("..", "..", "scripts", "compute", "relaymux-modal-runner.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("runner script missing at %s: %v", p, err)
+	}
+	return p
+}
+
+func TestModalRunnerProxyFailClosedZeroDirectConnectAndAllowlist(t *testing.T) {
+	py := findPythonForTest(t)
+	runner := repoRunnerPath(t)
+
+	// Local TCP canary server representing a remote endpoint: MUST receive 0 connections on bad/missing proxy.
+	canaryLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = canaryLn.Close() }()
+	var canaryHits atomic.Int32
+	go func() {
+		for {
+			conn, aErr := canaryLn.Accept()
+			if aErr != nil {
+				return
+			}
+			canaryHits.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	canaryHost, canaryPortStr, _ := net.SplitHostPort(canaryLn.Addr().String())
+	canaryPort := 0
+	for _, ch := range canaryPortStr {
+		canaryPort = canaryPort*10 + int(ch-'0')
+	}
+
+	// Find a guaranteed closed local port to simulate a dead/unreachable proxy.
+	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadProxyAddr := deadLn.Addr().String()
+	_ = deadLn.Close()
+
+	runRaw := func(payload map[string]any) (int, runnerResponse) {
+		b, _ := json.Marshal(payload)
+		cmd := exec.Command(py, runner)
+		cmd.Stdin = bytes.NewReader(b)
+		out, runErr := cmd.CombinedOutput()
+		var resp runnerResponse
+		_ = json.Unmarshal(bytes.TrimSpace(out), &resp)
+		code := 0
+		if runErr != nil {
+			code = 1
+		}
+		return code, resp
+	}
+
+	// 1. Missing proxy under proxy_required -> fail closed, 0 canary connections.
+	rc, resp := runRaw(map[string]any{
+		"action":             "verify_connection",
+		"modal_token_id":     "ak-test-12345678",
+		"modal_token_secret": "as-secret-12345678",
+		"egress_mode":        "proxy_required",
+		"proxy_url":          "",
+		"proxy_probe_host":   canaryHost,
+		"proxy_probe_port":   canaryPort,
+	})
+	if rc == 0 || resp.OK {
+		t.Fatalf("expected failure for missing proxy under proxy_required, got rc=%d resp=%+v", rc, resp)
+	}
+
+	// 2. Disallowed https:// proxy scheme under proxy_required -> fail closed, 0 canary connections.
+	rc, resp = runRaw(map[string]any{
+		"action":             "verify_connection",
+		"modal_token_id":     "ak-test-12345678",
+		"modal_token_secret": "as-secret-12345678",
+		"egress_mode":        "proxy_required",
+		"proxy_url":          "https://user:pass@" + deadProxyAddr,
+		"proxy_probe_host":   canaryHost,
+		"proxy_probe_port":   canaryPort,
+	})
+	if rc == 0 || resp.OK || strings.Contains(resp.Error, "pass") {
+		t.Fatalf("expected scrubbed failure for https proxy, got rc=%d resp=%+v", rc, resp)
+	}
+
+	// 3. Unreachable dead proxy under proxy_required -> fail closed, 0 canary connections.
+	rc, resp = runRaw(map[string]any{
+		"action":             "verify_connection",
+		"modal_token_id":     "ak-test-12345678",
+		"modal_token_secret": "as-secret-12345678",
+		"egress_mode":        "proxy_required",
+		"proxy_url":          "socks5h://u:supersecretpw@" + deadProxyAddr,
+		"proxy_probe_host":   canaryHost,
+		"proxy_probe_port":   canaryPort,
+	})
+	if rc == 0 || resp.OK || strings.Contains(resp.Error, "supersecretpw") {
+		t.Fatalf("expected scrubbed failure for unreachable proxy, got rc=%d resp=%+v", rc, resp)
+	}
+
+	// Assert ZERO direct connections ever touched the canary target!
+	if canaryHits.Load() != 0 {
+		t.Fatalf("FAIL-CLOSED VIOLATION: canary target received %d direct connections", canaryHits.Load())
+	}
+
+	// 4. Command allowlist rejects arbitrary/unknown actions and shell injection in app_name.
+	for _, badAction := range []string{"exec", "shell", "eval", "run_python", ""} {
+		rc, resp = runRaw(map[string]any{
+			"action":             badAction,
+			"modal_token_id":     "ak-test-12345678",
+			"modal_token_secret": "as-secret-12345678",
+		})
+		if rc == 0 || resp.OK || !strings.Contains(strings.ToLower(resp.Error), "allowlist") {
+			t.Fatalf("expected allowlist rejection for action %q, got rc=%d resp=%+v", badAction, rc, resp)
+		}
+	}
+	rc, resp = runRaw(map[string]any{
+		"action":             "stop",
+		"app_name":           "evil;rm -rf /",
+		"modal_token_id":     "ak-test-12345678",
+		"modal_token_secret": "as-secret-12345678",
+		"egress_mode":        "direct",
+		"modal_bin":          py, // any existing file passes binary check before app_name validation
+	})
+	if rc == 0 || resp.OK || !strings.Contains(resp.Error, "invalid modal app_name") {
+		t.Fatalf("expected shell-injection app_name rejection, got rc=%d resp=%+v", rc, resp)
+	}
+
+	// 5. Artifact SHA-256 tamper & path traversal rejected.
+	tmpDir := t.TempDir()
+	artFile := filepath.Join(tmpDir, "worker.py")
+	if err := os.WriteFile(artFile, []byte("print('trusted')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc, resp = runRaw(map[string]any{
+		"action":             "deploy",
+		"app_name":           "rm-valid-app",
+		"artifact_dir":       tmpDir,
+		"artifact_file":      "worker.py",
+		"expected_sha256":    strings.Repeat("0", 64),
+		"modal_token_id":     "ak-test-12345678",
+		"modal_token_secret": "as-secret-12345678",
+		"egress_mode":        "direct",
+		"modal_bin":          py,
+	})
+	if rc == 0 || resp.OK || !strings.Contains(resp.Error, "sha256 mismatch") {
+		t.Fatalf("expected sha256 mismatch rejection, got rc=%d resp=%+v", rc, resp)
+	}
+	rc, resp = runRaw(map[string]any{
+		"action":             "deploy",
+		"app_name":           "rm-valid-app",
+		"artifact_dir":       tmpDir,
+		"artifact_file":      "../escape.py",
+		"expected_sha256":    strings.Repeat("a", 64),
+		"modal_token_id":     "ak-test-12345678",
+		"modal_token_secret": "as-secret-12345678",
+		"egress_mode":        "direct",
+		"modal_bin":          py,
+	})
+	if rc == 0 || resp.OK || !strings.Contains(resp.Error, "outside trusted artifact_dir") {
+		t.Fatalf("expected path traversal rejection, got rc=%d resp=%+v", rc, resp)
+	}
+}
+
+func TestModalDriverMockCLIRoundTripAndSecretScrub(t *testing.T) {
+	py := findPythonForTest(t)
+	runner := repoRunnerPath(t)
+	tmpDir := t.TempDir()
+
+	// Create a cross-platform mock modal CLI executable (Python script invoked via wrapper).
+	mockPy := filepath.Join(tmpDir, "mock_modal.py")
+	mockCode := `import json, os, sys
+args = sys.argv[1:]
+if args[:3] == ["app", "list", "--json"]:
+    print(json.dumps([{"description": "rm-ace-demo", "app_id": "ap-12345", "state": "deployed"}]))
+elif args[:3] == ["workspace", "proxy-tokens", "create"]:
+    if "rm-no-auth-edge" in args:
+        sys.exit(1)
+    print(json.dumps({"Modal-Key": "wk-mockkey123456", "Modal-Secret": "ws-mocksecret789012"}))
+elif args[:3] == ["workspace", "proxy-tokens", "allow"]:
+    sys.exit(0)
+elif args[:2] == ["secret", "create"]:
+    assert not any(arg.startswith("HF_TOKEN=") for arg in args)
+    if "--from-dotenv" in args:
+        with open(args[args.index("--from-dotenv") + 1]) as ref:
+            assert ref.read().strip() == "HF_TOKEN=${RELAYMUX_JOB_HF_TOKEN}"
+        assert os.environ["RELAYMUX_JOB_HF_TOKEN"] == "hf_mock_test_value"
+    print("created secret with token " + os.environ.get("MODAL_TOKEN_SECRET", ""))
+elif args[:1] == ["run"]:
+    assert args[1].endswith("::download_weights")
+elif args[:1] == ["deploy"]:
+    if os.environ["RELAYMUX_APP_NAME"] == "rm-no-url":
+        sys.exit(0)
+    assert os.environ["RELAYMUX_PROXY_AUTH"] == "true"
+    with open(args[1], "rb") as source:
+        compile(source.read(), args[1], "exec")
+    print("Created web function web_app => https://org--rm-ace-demo-web-app.modal.run")
+elif args[:2] == ["app", "stop"]:
+    print("Stopped app rm-ace-demo")
+else:
+    sys.stderr.write("unexpected args: " + str(args))
+    sys.exit(2)
+`
+	if err := os.WriteFile(mockPy, []byte(mockCode), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mockBin string
+	if runtime.GOOS == "windows" {
+		mockBin = filepath.Join(tmpDir, "modal.cmd")
+		bat := "@echo off\r\n\"" + py + "\" \"" + mockPy + "\" %*\r\n"
+		if err := os.WriteFile(mockBin, []byte(bat), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		mockBin = filepath.Join(tmpDir, "modal")
+		sh := "#!/bin/sh\nexec \"" + py + "\" \"" + mockPy + "\" \"$@\"\n"
+		if err := os.WriteFile(mockBin, []byte(sh), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	drv := NewModalDriver(ModalDriverConfig{
+		PythonBin:      py,
+		RunnerPath:     runner,
+		ModalBin:       mockBin,
+		CommandTimeout: 30 * time.Second,
+	})
+	dctx := DriverContext{
+		Connection: domain.ComputeConnection{
+			ID:             "ccn_1",
+			Name:           "modal-mock",
+			Driver:         domain.ComputeDriverModal,
+			CredentialJSON: `{"token_id":"ak-mock-id-9999","token_secret":"as-mock-secret-8888","hf_token":"hf_mock_test_value"}`,
+			EgressMode:     domain.EgressDirect,
+			Enabled:        true,
+		},
+		Secrets: []string{"ak-mock-id-9999", "as-mock-secret-8888", "hf_mock_test_value"},
+	}
+
+	ctx := context.Background()
+	vRes, err := drv.VerifyConnection(ctx, dctx)
+	if err != nil || !strings.Contains(vRes.Summary, "1 apps") {
+		t.Fatalf("VerifyConnection failed: res=%+v err=%v", vRes, err)
+	}
+
+	dep := domain.ComputeDeployment{ID: "cdp_1", Slug: "ace", AppName: "rm-ace-demo", Revision: 1}
+	art := BuiltinArtifacts()[0]
+	dRes, err := drv.Deploy(ctx, dctx, DeploySpec{JobID: "cjb_1", Deployment: dep, Artifact: art})
+	if err != nil {
+		t.Fatalf("Deploy failed: %v", err)
+	}
+	if dRes.BaseURL != "https://org--rm-ace-demo-web-app.modal.run" || dRes.InferenceSecret != "wk-mockkey123456.ws-mocksecret789012" {
+		t.Fatalf("unexpected deploy result: %+v", dRes)
+	}
+	if strings.Contains(dRes.Logs, "as-mock-secret-8888") || strings.Contains(dRes.Logs, "ws-mocksecret789012") {
+		t.Fatalf("modal deploy logs leaked secret: %s", dRes.Logs)
+	}
+
+	missing := dep
+	missing.AppName = "rm-no-url"
+	if _, err := drv.Deploy(ctx, dctx, DeploySpec{Deployment: missing, Artifact: art}); !errors.Is(err, ErrUncertainOutcome) {
+		t.Errorf("successful deploy without endpoint must require reconciliation, got %v", err)
+	}
+	unauth := dep
+	unauth.AppName = "rm-no-auth"
+	if _, err := drv.Deploy(ctx, dctx, DeploySpec{Deployment: unauth, Artifact: art}); err == nil || !strings.Contains(err.Error(), "proxy token") {
+		t.Errorf("deployment must fail when proxy token creation fails, got %v", err)
+	}
+
+	oRes, err := drv.Observe(ctx, dctx, dep)
+	if err != nil || oRes.State != RemoteStateRunning || oRes.RemoteAppID != "ap-12345" {
+		t.Fatalf("Observe failed: res=%+v err=%v", oRes, err)
+	}
+
+	sRes, err := drv.Stop(ctx, dctx, dep)
+	if err != nil || !sRes.Stopped {
+		t.Fatalf("Stop failed: res=%+v err=%v", sRes, err)
+	}
+}

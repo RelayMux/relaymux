@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -30,13 +32,15 @@ const (
 
 // StageURLRequest describes an upstream vendor media URL to stage into private S3/R2 custody.
 type StageURLRequest struct {
-	TaskID       string
-	UserID       string
-	SourceURL    string
-	ContentType  string
-	FilenameHint string
-	EgressOpts   egress.RequestOptions
-	MaxBytes     int64
+	TaskID        string
+	UserID        string
+	SourceURL     string
+	ContentType   string
+	FilenameHint  string
+	AuthHeader    string
+	AllowedOrigin string
+	EgressOpts    egress.RequestOptions
+	MaxBytes      int64
 }
 
 // StageBytesRequest describes in-memory media bytes (e.g. b64_json image or TTS audio) to stage.
@@ -138,7 +142,19 @@ func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (Staged
 	if err != nil {
 		return StagedAsset{}, fmt.Errorf("%w: invalid source media url", domain.ErrInvalidConfig)
 	}
-	resp, err := s.egress.Do(httpReq, req.EgressOpts)
+	egressOpts := req.EgressOpts
+	if authHeader := strings.TrimSpace(req.AuthHeader); authHeader != "" {
+		if strings.TrimSpace(req.AllowedOrigin) == "" || !sameOriginURL(req.SourceURL, req.AllowedOrigin) {
+			return StagedAsset{}, fmt.Errorf("%w: protected media download refused across origins", domain.ErrEgressBlocked)
+		}
+		httpReq.Header.Set("Authorization", authHeader)
+		egressOpts.ExtraSecrets = append([]string{}, egressOpts.ExtraSecrets...)
+		egressOpts.ExtraSecrets = append(egressOpts.ExtraSecrets, authHeader)
+		if tok := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer ")); tok != "" && tok != authHeader {
+			egressOpts.ExtraSecrets = append(egressOpts.ExtraSecrets, tok)
+		}
+	}
+	resp, err := s.egress.Do(httpReq, egressOpts)
 	if err != nil {
 		return StagedAsset{}, err
 	}
@@ -424,4 +440,23 @@ func mustForceAttachment(ct string) bool {
 		strings.Contains(ct, "svg") ||
 		strings.Contains(ct, "javascript") ||
 		strings.Contains(ct, "xml")
+}
+
+func sameOriginURL(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return canonicalOrigin(ua) == canonicalOrigin(ub)
+}
+
+func canonicalOrigin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" || (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		return scheme + "://" + host
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }

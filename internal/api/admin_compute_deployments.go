@@ -1,0 +1,212 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/RelayMux/relaymux/internal/compute"
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+func (s *Server) handleAdminListComputeDeployments(w http.ResponseWriter, r *http.Request) {
+	items, err := s.fullStore.ListComputeDeployments(r.Context())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (s *Server) handleAdminGetComputeDeployment(w http.ResponseWriter, r *http.Request) {
+	dep, err := s.fullStore.GetComputeDeployment(r.Context(), r.PathValue("id"), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	revs, err := s.fullStore.ListComputeRevisions(r.Context(), dep.ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	jobs, err := s.fullStore.ListComputeJobs(r.Context(), dep.ID, 30)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deployment": dep,
+		"revisions":  revs,
+		"jobs":       jobs,
+	})
+}
+
+func (s *Server) handleAdminCreateComputeDeployment(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Slug         string `json:"slug"`
+		ConnectionID string `json:"connection_id"`
+		ArtifactID   string `json:"artifact_id"`
+		AppName      string `json:"app_name"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid deployment payload", "")
+		return
+	}
+	conn, err := s.fullStore.GetComputeConnection(r.Context(), body.ConnectionID, false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	art, err := s.fullStore.GetComputeArtifact(r.Context(), body.ArtifactID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	if art.Driver != conn.Driver {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "artifact driver does not match connection driver", "")
+		return
+	}
+	appName := strings.TrimSpace(body.AppName)
+	if appName == "" {
+		appName = "rm-" + strings.ToLower(strings.TrimSpace(body.Slug))
+	}
+	created, err := s.fullStore.CreateComputeDeployment(r.Context(), adminActor(r), domain.ComputeDeployment{
+		Slug:         body.Slug,
+		ConnectionID: conn.ID,
+		ArtifactID:   art.ID,
+		Driver:       conn.Driver,
+		AppName:      appName,
+	})
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleAdminDeployCompute(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	var body struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	_ = decodeJSONBody(r, &body)
+	idemKey := strings.TrimSpace(body.IdempotencyKey)
+	if idemKey == "" {
+		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	}
+	job, dep, err := s.compute.Deploy(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
+	if err != nil {
+		if errors.Is(err, domain.ErrReconcileRequired) {
+			writeJSON(w, http.StatusConflict, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			return
+		}
+		if errors.Is(err, compute.ErrUncertainOutcome) {
+			writeJSON(w, http.StatusAccepted, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			return
+		}
+		if job.ID != "" {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": job.ErrorMessage})
+			return
+		}
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job, "deployment": dep})
+}
+
+func (s *Server) handleAdminReconcileCompute(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	var body struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	_ = decodeJSONBody(r, &body)
+	idemKey := strings.TrimSpace(body.IdempotencyKey)
+	if idemKey == "" {
+		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	}
+	job, dep, err := s.compute.Reconcile(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
+	if err != nil {
+		if job.ID != "" {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			return
+		}
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job, "deployment": dep})
+}
+
+func (s *Server) handleAdminHealthCompute(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	dep, err := s.compute.HealthCheck(r.Context(), adminActor(r), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployment": dep})
+}
+
+func (s *Server) handleAdminPublishCompute(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	var req compute.PublishRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid publish payload", "")
+		return
+	}
+	res, err := s.compute.Publish(r.Context(), adminActor(r), r.PathValue("id"), req)
+	if err != nil {
+		priceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAdminWithdrawCompute(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	dep, err := s.compute.Withdraw(r.Context(), adminActor(r), r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployment": dep})
+}
+
+func (s *Server) handleAdminDrainStopCompute(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	var body struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	_ = decodeJSONBody(r, &body)
+	idemKey := strings.TrimSpace(body.IdempotencyKey)
+	if idemKey == "" {
+		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	}
+	job, dep, err := s.compute.DrainAndStop(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
+	if err != nil {
+		if job.ID != "" {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			return
+		}
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job, "deployment": dep})
+}

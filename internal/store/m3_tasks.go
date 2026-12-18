@@ -81,6 +81,26 @@ func (s *Store) AdmitAsyncTask(ctx context.Context, req AdmitTaskRequest) (domai
 		return domain.AsyncTask{}, domain.Hold{}, err
 	}
 
+	// Shared transactional drain fence: lock the target route row before creating holds or tasks.
+	// Serializes directly with BeginRouteDrain so a pre-selected request can never admit onto a draining route.
+	routeLockQ := s.rebind(`SELECT enabled, drain_state FROM model_routes WHERE id = ?`)
+	if s.driver == DriverPostgres {
+		routeLockQ += ` FOR UPDATE`
+	}
+	var (
+		routeEnabled    bool
+		routeDrainState string
+	)
+	if err := tx.QueryRowContext(ctx, routeLockQ, task.RouteID).Scan(&routeEnabled, &routeDrainState); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.AsyncTask{}, domain.Hold{}, domain.ErrNoRoutes
+		}
+		return domain.AsyncTask{}, domain.Hold{}, err
+	}
+	if !routeEnabled || domain.RouteDrainState(routeDrainState) != domain.RouteDrainActive {
+		return domain.AsyncTask{}, domain.Hold{}, domain.ErrRouteDraining
+	}
+
 	// Enforce DB-backed active async task concurrency limit (honoring bypass_rate_limits).
 	if !req.BypassRateLimits && req.MaxAsyncTasks > 0 {
 		var activeCount int

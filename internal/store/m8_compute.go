@@ -1,0 +1,406 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+// CreateComputeConnection persists a new operator platform connection with AES-GCM encrypted credentials and audit entry.
+func (s *Store) CreateComputeConnection(ctx context.Context, actor domain.Actor, c domain.ComputeConnection) (domain.ComputeConnection, error) {
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Name == "" || (c.Driver != domain.ComputeDriverModal && c.Driver != domain.ComputeDriverFake) {
+		return domain.ComputeConnection{}, fmt.Errorf("%w: valid name and driver are required", domain.ErrInvalidConfig)
+	}
+	if c.EgressMode == "" {
+		c.EgressMode = domain.EgressDirect
+	}
+	if c.EgressMode != domain.EgressDirect && c.EgressMode != domain.EgressProxyRequired {
+		return domain.ComputeConnection{}, fmt.Errorf("%w: invalid egress_mode", domain.ErrInvalidConfig)
+	}
+	if c.ID == "" {
+		c.ID = newID("ccn")
+	}
+	if strings.TrimSpace(c.MetadataJSON) == "" {
+		c.MetadataJSON = "{}"
+	}
+	if strings.TrimSpace(c.Status) == "" {
+		c.Status = "unverified"
+	}
+	credEnc, err := s.encryptSecret(c.CredentialJSON)
+	if err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	now := time.Now().UTC()
+	nowVal := s.nowParam(now)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, s.rebind(`
+		INSERT INTO compute_connections (
+			id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
+			status, last_verified_at, last_error, enabled, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)
+	`), c.ID, c.Name, string(c.Driver), credEnc, string(c.EgressMode), nullableString(c.ProxyID),
+		c.MetadataJSON, c.Status, c.Enabled, nowVal, nowVal); err != nil {
+		return domain.ComputeConnection{}, classifyDBErr(err)
+	}
+	if err := s.audit(ctx, tx, actor, "compute.connection.create", c.ID, map[string]any{
+		"name": c.Name, "driver": c.Driver, "egress_mode": c.EgressMode, "has_credentials": credEnc != "",
+	}); err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	return s.GetComputeConnection(ctx, c.ID, false)
+}
+
+// UpdateComputeConnection updates connection fields, preserving existing encrypted credentials if CredentialJSON is empty.
+func (s *Store) UpdateComputeConnection(ctx context.Context, actor domain.Actor, c domain.ComputeConnection) (domain.ComputeConnection, error) {
+	prev, err := s.GetComputeConnection(ctx, c.ID, true)
+	if err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Name == "" {
+		c.Name = prev.Name
+	}
+	if c.EgressMode == "" {
+		c.EgressMode = prev.EgressMode
+	}
+	if c.EgressMode != domain.EgressDirect && c.EgressMode != domain.EgressProxyRequired {
+		return domain.ComputeConnection{}, fmt.Errorf("%w: invalid egress_mode", domain.ErrInvalidConfig)
+	}
+	if strings.TrimSpace(c.MetadataJSON) == "" {
+		c.MetadataJSON = prev.MetadataJSON
+	}
+	rawCred := c.CredentialJSON
+	rotated := strings.TrimSpace(rawCred) != ""
+	if !rotated {
+		rawCred = prev.CredentialJSON
+	}
+	credEnc, err := s.encryptSecret(rawCred)
+	if err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, s.rebind(`
+		UPDATE compute_connections
+		SET name = ?, credential_enc = ?, egress_mode = ?, proxy_id = ?, metadata_json = ?, enabled = ?, updated_at = ?
+		WHERE id = ?
+	`), c.Name, credEnc, string(c.EgressMode), nullableString(c.ProxyID), c.MetadataJSON, c.Enabled, s.nowParam(now), c.ID); err != nil {
+		return domain.ComputeConnection{}, classifyDBErr(err)
+	}
+	if err := s.audit(ctx, tx, actor, "compute.connection.update", c.ID, map[string]any{
+		"name": c.Name, "egress_mode": c.EgressMode, "credentials_rotated": rotated, "enabled": c.Enabled,
+	}); err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.ComputeConnection{}, err
+	}
+	return s.GetComputeConnection(ctx, c.ID, false)
+}
+
+// RecordComputeConnectionStatus records a verification outcome and writes an audit event.
+func (s *Store) RecordComputeConnectionStatus(ctx context.Context, actor domain.Actor, id, status, lastErr string, verifiedAt *time.Time) error {
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, s.rebind(`
+		UPDATE compute_connections
+		SET status = ?, last_error = ?, last_verified_at = COALESCE(?, last_verified_at), updated_at = ?
+		WHERE id = ?
+	`), strings.TrimSpace(status), lastErr, s.nullableTimeParam(verifiedAt), s.nowParam(now), strings.TrimSpace(id))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.ErrNotFound
+	}
+	if err := s.audit(ctx, tx, actor, "compute.connection.verify", id, map[string]any{"status": status}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteComputeConnection removes an unused platform connection with an audit log entry.
+func (s *Store) DeleteComputeConnection(ctx context.Context, actor domain.Actor, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM compute_connections WHERE id = ?`), strings.TrimSpace(id))
+	if err != nil {
+		return classifyDBErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.ErrNotFound
+	}
+	if err := s.audit(ctx, tx, actor, "compute.connection.delete", id, map[string]any{}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetComputeConnection fetches a connection; plaintext credentials are decrypted only when includeSecret is true.
+func (s *Store) GetComputeConnection(ctx context.Context, id string, includeSecret bool) (domain.ComputeConnection, error) {
+	row := s.db.QueryRowContext(ctx, s.rebind(`
+		SELECT id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
+		       status, last_verified_at, last_error, enabled, created_at, updated_at
+		FROM compute_connections WHERE id = ?
+	`), strings.TrimSpace(id))
+	return s.scanComputeConnection(row, includeSecret)
+}
+
+// ListComputeConnections lists all connections without decrypting secrets.
+func (s *Store) ListComputeConnections(ctx context.Context) ([]domain.ComputeConnection, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
+		       status, last_verified_at, last_error, enabled, created_at, updated_at
+		FROM compute_connections ORDER BY created_at DESC, id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []domain.ComputeConnection{}
+	for rows.Next() {
+		item, err := s.scanComputeConnection(rows, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// UpsertComputeArtifact seeds or updates a trusted versioned deployment artifact definition.
+func (s *Store) UpsertComputeArtifact(ctx context.Context, a domain.ComputeArtifact) (domain.ComputeArtifact, error) {
+	a.ID = strings.TrimSpace(a.ID)
+	a.Name = strings.TrimSpace(a.Name)
+	a.Version = strings.TrimSpace(a.Version)
+	a.ArtifactSHA256 = strings.TrimSpace(a.ArtifactSHA256)
+	if a.ID == "" || a.Name == "" || a.Version == "" || a.ArtifactSHA256 == "" {
+		return domain.ComputeArtifact{}, fmt.Errorf("%w: artifact id, name, version, and sha256 are required", domain.ErrInvalidConfig)
+	}
+	if strings.TrimSpace(a.RuntimeSpecJSON) == "" {
+		a.RuntimeSpecJSON = "{}"
+	}
+	now := s.nowParam(time.Now().UTC())
+	_, err := s.db.ExecContext(ctx, s.rebind(`
+		INSERT INTO compute_artifacts (
+			id, name, version, driver, modality, protocol_plugin_id, runtime_spec_json, artifact_sha256, enabled, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = excluded.name,
+			version = excluded.version,
+			driver = excluded.driver,
+			modality = excluded.modality,
+			protocol_plugin_id = excluded.protocol_plugin_id,
+			runtime_spec_json = excluded.runtime_spec_json,
+			artifact_sha256 = excluded.artifact_sha256,
+			enabled = excluded.enabled,
+			updated_at = excluded.updated_at
+	`), a.ID, a.Name, a.Version, string(a.Driver), string(a.Modality), a.ProtocolPluginID, a.RuntimeSpecJSON, a.ArtifactSHA256, a.Enabled, now, now)
+	if err != nil {
+		return domain.ComputeArtifact{}, classifyDBErr(err)
+	}
+	return s.GetComputeArtifact(ctx, a.ID)
+}
+
+// GetComputeArtifact returns a single trusted artifact.
+func (s *Store) GetComputeArtifact(ctx context.Context, id string) (domain.ComputeArtifact, error) {
+	row := s.db.QueryRowContext(ctx, s.rebind(`
+		SELECT id, name, version, driver, modality, protocol_plugin_id, runtime_spec_json, artifact_sha256, enabled, created_at, updated_at
+		FROM compute_artifacts WHERE id = ?
+	`), strings.TrimSpace(id))
+	return scanComputeArtifact(row)
+}
+
+// ListComputeArtifacts lists trusted deployment artifacts.
+func (s *Store) ListComputeArtifacts(ctx context.Context) ([]domain.ComputeArtifact, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, version, driver, modality, protocol_plugin_id, runtime_spec_json, artifact_sha256, enabled, created_at, updated_at
+		FROM compute_artifacts ORDER BY name ASC, version DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []domain.ComputeArtifact{}
+	for rows.Next() {
+		item, err := scanComputeArtifact(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// BeginRouteDrain executes the transactional drain fence: locks the route row, marks it disabled/draining
+// (leaving provider and credentials intact for polling existing tasks), and counts active tasks atomically.
+func (s *Store) BeginRouteDrain(ctx context.Context, actor domain.Actor, routeID string) (domain.RouteDrainSnapshot, error) {
+	routeID = strings.TrimSpace(routeID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.RouteDrainSnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	lockQ := s.rebind(`SELECT id FROM model_routes WHERE id = ?`)
+	if s.driver == DriverPostgres {
+		lockQ += ` FOR UPDATE`
+	}
+	var lockedID string
+	if err := tx.QueryRowContext(ctx, lockQ, routeID).Scan(&lockedID); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.RouteDrainSnapshot{}, domain.ErrNotFound
+		}
+		return domain.RouteDrainSnapshot{}, err
+	}
+
+	nowVal := s.nowParam(time.Now().UTC())
+	if _, err := tx.ExecContext(ctx, s.rebind(`
+		UPDATE model_routes SET enabled = ?, drain_state = 'draining', updated_at = ? WHERE id = ?
+	`), false, nowVal, routeID); err != nil {
+		return domain.RouteDrainSnapshot{}, err
+	}
+
+	var (
+		active     int
+		maxTimeout any
+	)
+	if err := tx.QueryRowContext(ctx, s.rebind(`
+		SELECT COUNT(*), MAX(timeout_at) FROM async_tasks
+		WHERE route_id = ? AND status IN ('queued', 'submitting', 'in_progress')
+	`), routeID).Scan(&active, &maxTimeout); err != nil {
+		return domain.RouteDrainSnapshot{}, err
+	}
+
+	if err := s.audit(ctx, tx, actor, "route.drain.begin", routeID, map[string]any{"active_tasks": active}); err != nil {
+		return domain.RouteDrainSnapshot{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.RouteDrainSnapshot{}, err
+	}
+	return domain.RouteDrainSnapshot{
+		RouteID:        routeID,
+		ActiveTasks:    active,
+		MaxTaskTimeout: parseNullableSQLTime(maxTimeout),
+	}, nil
+}
+
+// CountActiveRouteTasks returns the number of non-terminal async tasks pinned to a route.
+func (s *Store) CountActiveRouteTasks(ctx context.Context, routeID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, s.rebind(`
+		SELECT COUNT(*) FROM async_tasks
+		WHERE route_id = ? AND status IN ('queued', 'submitting', 'in_progress')
+	`), strings.TrimSpace(routeID)).Scan(&n)
+	return n, err
+}
+
+// CompleteRouteDrain transitions a draining route into its final drained state.
+func (s *Store) CompleteRouteDrain(ctx context.Context, actor domain.Actor, routeID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, s.rebind(`
+		UPDATE model_routes SET enabled = ?, drain_state = 'drained', updated_at = ? WHERE id = ?
+	`), false, s.nowParam(time.Now().UTC()), strings.TrimSpace(routeID))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.ErrNotFound
+	}
+	if err := s.audit(ctx, tx, actor, "route.drain.complete", routeID, map[string]any{}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) scanComputeConnection(sc rowScanner, includeSecret bool) (domain.ComputeConnection, error) {
+	var (
+		c                   domain.ComputeConnection
+		drv, credEnc, eMode string
+		proxyID             sql.NullString
+		lastVer, ca, ua     any
+	)
+	if err := sc.Scan(
+		&c.ID, &c.Name, &drv, &credEnc, &eMode, &proxyID, &c.MetadataJSON,
+		&c.Status, &lastVer, &c.LastError, &c.Enabled, &ca, &ua,
+	); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ComputeConnection{}, domain.ErrNotFound
+		}
+		return domain.ComputeConnection{}, err
+	}
+	c.Driver = domain.ComputeDriverType(drv)
+	c.EgressMode = domain.EgressMode(eMode)
+	c.HasCredentials = credEnc != ""
+	if includeSecret && credEnc != "" {
+		plain, err := s.decryptSecret(credEnc)
+		if err != nil {
+			return domain.ComputeConnection{}, err
+		}
+		c.CredentialJSON = plain
+	}
+	if proxyID.Valid && proxyID.String != "" {
+		v := proxyID.String
+		c.ProxyID = &v
+	}
+	c.LastVerifiedAt = parseNullableSQLTime(lastVer)
+	c.CreatedAt = parseSQLTime(ca)
+	c.UpdatedAt = parseSQLTime(ua)
+	return c, nil
+}
+
+func scanComputeArtifact(sc rowScanner) (domain.ComputeArtifact, error) {
+	var (
+		a        domain.ComputeArtifact
+		drv, mod string
+		ca, ua   any
+	)
+	if err := sc.Scan(
+		&a.ID, &a.Name, &a.Version, &drv, &mod, &a.ProtocolPluginID,
+		&a.RuntimeSpecJSON, &a.ArtifactSHA256, &a.Enabled, &ca, &ua,
+	); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ComputeArtifact{}, domain.ErrNotFound
+		}
+		return domain.ComputeArtifact{}, err
+	}
+	a.Driver = domain.ComputeDriverType(drv)
+	a.Modality = domain.Modality(mod)
+	a.CreatedAt = parseSQLTime(ca)
+	a.UpdatedAt = parseSQLTime(ua)
+	return a, nil
+}

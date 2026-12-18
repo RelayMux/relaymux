@@ -198,7 +198,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 
 	// 6. Dynamic pre-hold calculation & atomic CAS Hold (lock matched request spec on admission).
 	reqOpts := pricing.ExtractRequestOptions(canonReq.RawBodyMap)
-	book, err := prices.retail.Select(reqOpts)
+	book, err := prices.Retail.Select(reqOpts)
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return

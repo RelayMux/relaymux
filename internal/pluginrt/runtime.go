@@ -308,6 +308,30 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 			if pollRes.Status != "in_progress" {
 				finalResult = pollRes.Result
 				finalUsageRaw = pollRes.Usage
+				for _, pm := range pollRes.PendingMedia {
+					staged, sErr := stager(ctx, StageMediaInput{
+						URL:          pm.URL,
+						ContentType:  pm.ContentType,
+						FilenameHint: pm.FilenameHint,
+						AuthMode:     pm.AuthMode,
+					}, execCtx.EgressOpts)
+					if sErr != nil {
+						return fail("pending_media stage failed: " + sErr.Error())
+					}
+					if finalResult == nil {
+						finalResult = map[string]any{}
+					}
+					key := strings.TrimSpace(pm.ResultKey)
+					if key == "" {
+						key = "media"
+					}
+					finalResult[key] = map[string]any{
+						"asset_id":     staged.AssetID,
+						"url":          staged.URL,
+						"content_type": staged.ContentType,
+						"size_bytes":   staged.SizeBytes,
+					}
+				}
 				break
 			}
 		}

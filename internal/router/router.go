@@ -172,7 +172,8 @@ func (r *Router) SelectCandidates(ctx context.Context, req SelectRequest) ([]Can
 
 	var enabled []domain.RouteWithProvider
 	for _, rp := range allRoutes {
-		if rp.Route.Enabled && rp.Provider.Enabled {
+		if rp.Route.Enabled && rp.Provider.Enabled &&
+			(rp.Route.DrainState == "" || rp.Route.DrainState == domain.RouteDrainActive) {
 			enabled = append(enabled, rp)
 		}
 	}

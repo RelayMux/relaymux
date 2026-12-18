@@ -32,6 +32,10 @@ func (s *Server) handleAudioTranscriptions(w http.ResponseWriter, r *http.Reques
 	s.handleMultimodalSubmit(w, r, domain.ModalityAudio, "/v1/audio/transcriptions", false)
 }
 
+func (s *Server) handleAudioMusic(w http.ResponseWriter, r *http.Request) {
+	s.handleMultimodalSubmit(w, r, domain.ModalityAudio, "/v1/audio/music", true)
+}
+
 func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, expectedModality domain.Modality, endpoint string, defaultAsync bool) {
 	reqID := newRequestID()
 

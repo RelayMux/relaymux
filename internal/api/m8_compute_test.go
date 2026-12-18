@@ -1,0 +1,319 @@
+package api
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/auth"
+	"github.com/RelayMux/relaymux/internal/compute"
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/store"
+)
+
+func TestM8ComputeDisabledNoRunnerStartsAndServesCleanly(t *testing.T) {
+	// Default server with ZERO compute options, ZERO Runner binary, ZERO Modal CLI, ZERO credentials.
+	srv, _ := openM1TestServer(t)
+	ctx := t.Context()
+
+	adminPass := rand.Text() + "A1!"
+	admin, err := srv.AuthService().CreateUser(ctx, "norunner-admin@example.test", adminPass, domain.RoleAdmin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, adminTok, adminSess, err := srv.AuthService().Login(ctx, admin.Email, adminPass, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. /health and /api/v1/public/models respond 200 cleanly.
+	for _, path := range []string{"/health", "/api/v1/public/models"} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, body=%s", path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. Admin compute status reports enabled=false cleanly.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/compute/status", nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminTok})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET compute/status = %d body=%s", w.Code, w.Body.String())
+	}
+	var stResp struct {
+		Enabled bool `json:"enabled"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &stResp)
+	if stResp.Enabled {
+		t.Fatal("expected compute enabled=false by default without Runner/credentials")
+	}
+
+	// 3. Attempting a compute deploy action when disabled returns 503 compute_disabled.
+	postReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/compute/deployments/cdp_none/deploy", strings.NewReader(`{}`))
+	postReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminTok})
+	postReq.Header.Set(auth.CSRFHeaderName, adminSess.CSRFToken)
+	w2 := httptest.NewRecorder()
+	srv.ServeHTTP(w2, postReq)
+	if w2.Code != http.StatusServiceUnavailable || !strings.Contains(w2.Body.String(), "compute_disabled") {
+		t.Fatalf("expected 503 compute_disabled, got %d body=%s", w2.Code, w2.Body.String())
+	}
+}
+
+func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrainStop(t *testing.T) {
+	ctx := t.Context()
+
+	// 1. Mock S3 server for white-label audio media custody.
+	var (
+		s3Mu      sync.Mutex
+		s3Objects = map[string][]byte{}
+	)
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		switch r.Method {
+		case http.MethodPut:
+			body, _ := io.ReadAll(r.Body)
+			s3Mu.Lock()
+			s3Objects[key] = body
+			s3Mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			s3Mu.Lock()
+			data, ok := s3Objects[key]
+			s3Mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write(data)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer s3Srv.Close()
+
+	// 2. Mock ACE-Step 1.5 two-tier Modal worker (CPU /health, 202 submit, poll, protected same-origin /content).
+	const modalBearer = "wk-ace-e2e.ws-secret-e2e"
+	audioBytes := bytes.Repeat([]byte("MP3FRAME"), 8192) // 64 KiB synthetic music output
+	workerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+modalBearer {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/health":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"status":"ok","model":"ace-step-1.5","gpu_awakened":false}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/audio/music":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"id":"ace_0123456789abcdef01234567","status":"queued"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/audio/music/ace_0123456789abcdef01234567":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"ace_0123456789abcdef01234567","status":"completed","audio_format":"mp3","mime_type":"audio/mpeg","duration_seconds":15,"observation":{"gpu_elapsed_sec":5.8}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/audio/music/ace_0123456789abcdef01234567/content":
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write(audioBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer workerSrv.Close()
+
+	fakeDrv := compute.NewFakeDriver(workerSrv.URL, modalBearer)
+
+	st, err := store.Open(ctx, store.Config{
+		Driver:    store.DriverSQLite,
+		DSN:       ":memory:",
+		SecretKey: "test-m8-closed-loop-secret-key-32b",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	srv, err := NewServer(st, nil, "test-m8", nil,
+		WithEgressOptions(egress.Options{
+			SSRF: egress.SSRFPolicy{AllowedCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}},
+		}),
+		WithComputeOptions(
+			compute.WithEnabled(true),
+			compute.WithDrivers(fakeDrv),
+			compute.WithDrainTiming(2*time.Second, 20*time.Millisecond),
+		),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	adminPass := rand.Text() + "A1!"
+	admin, err := srv.AuthService().CreateUser(ctx, "m8-admin@example.test", adminPass, domain.RoleAdmin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, adminTok, adminSess, err := srv.AuthService().Login(ctx, admin.Email, adminPass, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := domain.Actor{UserID: admin.ID, IP: "127.0.0.1"}
+
+	if _, err := st.SaveCommerceSettings(ctx, actor, domain.CommerceSettings{BaseCurrency: domain.Currency("USD"), MarginFloorBPS: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveMediaS3Settings(ctx, actor, domain.S3Config{
+		Enabled: true, Endpoint: s3Srv.URL, Bucket: "rm-audio", Region: "us-east-1",
+		AccessKeyID: "ak-m8", SecretAccessKey: "sk-m8", ForcePathStyle: true,
+		SignedURLTTLSec: 900, RetentionDays: 7, MaxStageBytes: 8 * 1024 * 1024,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register fake-driver artifact pointing to the REAL embedded `ace-step-music` Goja plugin!
+	fakeArt, err := st.UpsertComputeArtifact(ctx, domain.ComputeArtifact{
+		ID: "art-fake-ace-step-1-5", Name: "ACE-Step 1.5 (Fake)", Version: "1.5.0",
+		Driver: domain.ComputeDriverFake, Modality: domain.ModalityAudio,
+		ProtocolPluginID: "ace-step-music", RuntimeSpecJSON: `{"gpu":"L4"}`,
+		ArtifactSHA256: strings.Repeat("a", 64), Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	adminCall := func(method, url string, body any, want int) []byte {
+		t.Helper()
+		var rBody io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rBody = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, url, rBody)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminTok})
+		req.Header.Set(auth.CSRFHeaderName, adminSess.CSRFToken)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s = %d want=%d body=%s", method, url, w.Code, want, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+
+	// Step A: Admin creates connection, verifies, creates deployment, deploys, runs CPU health, and publishes.
+	var conn domain.ComputeConnection
+	_ = json.Unmarshal(adminCall(http.MethodPost, "/api/v1/admin/compute/connections", map[string]any{
+		"name":            "fake-modal-e2e",
+		"driver":          "fake",
+		"credential_json": `{"token_id":"ak-e2e-cred","token_secret":"as-e2e-cred"}`,
+		"egress_mode":     "direct",
+	}, http.StatusCreated), &conn)
+
+	adminCall(http.MethodPost, "/api/v1/admin/compute/connections/"+conn.ID+"/verify", map[string]any{}, http.StatusOK)
+
+	var dep domain.ComputeDeployment
+	_ = json.Unmarshal(adminCall(http.MethodPost, "/api/v1/admin/compute/deployments", map[string]any{
+		"slug": "ace-step-1-5", "connection_id": conn.ID, "artifact_id": fakeArt.ID, "app_name": "rm-ace-e2e",
+	}, http.StatusCreated), &dep)
+
+	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "e2e-dep-1"}, http.StatusOK)
+	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/health", map[string]any{}, http.StatusOK)
+	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/publish", map[string]any{
+		"model_id":              "ace-step-1.5",
+		"display_name":          "ACE-Step 1.5 Music",
+		"billing_mode":          "per_call",
+		"fixed_micro":           200_000,
+		"cost_spec_json":        `{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":50000}]}]}`,
+		"visible_in_storefront": true,
+	}, http.StatusOK)
+
+	// Step B: Customer invokes POST /v1/audio/music using virtual API key.
+	cust, err := srv.AuthService().CreateUser(ctx, "music-cust@example.test", rand.Text()+"U1!", domain.RoleUser, 1_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, apiKeySecret, err := srv.AuthService().CreateAPIKey(ctx, cust.ID, "music-key", []string{"*"}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	musicReq := httptest.NewRequest(http.MethodPost, "/v1/audio/music", strings.NewReader(`{"model":"ace-step-1.5","prompt":"Warm lo-fi piano","instrumental":true,"duration":15,"audio_format":"mp3"}`))
+	musicReq.Header.Set("Authorization", "Bearer "+apiKeySecret)
+	musicReq.Header.Set("Content-Type", "application/json")
+	musicW := httptest.NewRecorder()
+	srv.ServeHTTP(musicW, musicReq)
+	if musicW.Code != http.StatusAccepted {
+		t.Fatalf("POST /v1/audio/music = %d body=%s", musicW.Code, musicW.Body.String())
+	}
+	var queuedTask struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(musicW.Body.Bytes(), &queuedTask)
+
+	// Step C: Poller drives queued -> in_progress -> completed + Go-side protected same-origin audio streaming!
+	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
+		t.Fatalf("poller submit pass: %v", err)
+	}
+	_, _ = st.SQLDB().ExecContext(ctx, `UPDATE async_tasks SET next_poll_at = ?, lease_until = NULL WHERE id = ?`,
+		time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano), queuedTask.ID)
+	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
+		t.Fatalf("poller poll+stage pass: %v", err)
+	}
+
+	// Step D: Customer fetches task result -> white-label signed /v1/media/{id} URL, zero secret/vendor leak!
+	taskReq := httptest.NewRequest(http.MethodGet, "/v1/tasks/"+queuedTask.ID, nil)
+	taskReq.Header.Set("Authorization", "Bearer "+apiKeySecret)
+	taskW := httptest.NewRecorder()
+	srv.ServeHTTP(taskW, taskReq)
+	if taskW.Code != http.StatusOK {
+		t.Fatalf("GET /v1/tasks = %d body=%s", taskW.Code, taskW.Body.String())
+	}
+	rawTask := taskW.Body.String()
+	for _, secret := range []string{modalBearer, "ak-e2e-cred", "as-e2e-cred", workerSrv.URL} {
+		if strings.Contains(rawTask, secret) {
+			t.Fatalf("customer task response leaked %q: %s", secret, rawTask)
+		}
+	}
+	var taskView struct {
+		Status string `json:"status"`
+		Result struct {
+			Audio struct {
+				URL       string `json:"url"`
+				SizeBytes int64  `json:"size_bytes"`
+			} `json:"audio"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(rawTask), &taskView)
+	if taskView.Status != "completed" || !strings.HasPrefix(taskView.Result.Audio.URL, "/v1/media/") || taskView.Result.Audio.SizeBytes != int64(len(audioBytes)) {
+		t.Fatalf("unexpected completed music task view: %s", rawTask)
+	}
+
+	// Step E: Customer downloads the white-label signed media URL and receives exact audio bytes.
+	mediaW := httptest.NewRecorder()
+	srv.ServeHTTP(mediaW, httptest.NewRequest(http.MethodGet, taskView.Result.Audio.URL, nil))
+	if mediaW.Code != http.StatusOK || !bytes.Equal(mediaW.Body.Bytes(), audioBytes) {
+		t.Fatalf("GET signed media = %d len=%d want=%d", mediaW.Code, mediaW.Body.Len(), len(audioBytes))
+	}
+
+	// Step F: Exact int64 fixed-price settlement (200_000 micro deducted, 0 held).
+	custAfter, _ := st.GetUserByID(ctx, cust.ID)
+	if custAfter.BalanceMicro != 800_000 || custAfter.HeldMicro != 0 {
+		t.Fatalf("expected exact int64 balance=800000 held=0, got balance=%d held=%d", custAfter.BalanceMicro, custAfter.HeldMicro)
+	}
+
+	// Step G: Admin executes Drain & Stop cleanly.
+	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "e2e-stop-1"}, http.StatusOK)
+	finalDep, _ := st.GetComputeDeployment(ctx, dep.ID, false)
+	if finalDep.LifecycleState != domain.ComputeStateStopped {
+		t.Fatalf("expected stopped deployment, got %s", finalDep.LifecycleState)
+	}
+}

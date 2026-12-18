@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/store"
+	"github.com/RelayMux/relaymux/plugins"
 )
 
 func loginAdminHelper(t *testing.T, srv *Server) ([]*http.Cookie, string) {
@@ -66,7 +68,7 @@ func TestAdminPluginsSeedCRUDImmutableVersionAndContractTest(t *testing.T) {
 	}
 	cookies, csrf := loginAdminHelper(t, srv)
 
-	// 1. All 4 builtin first-wave plugins are seeded automatically.
+	// 1. All embedded plugins are seeded automatically.
 	listRec := doAdminReq(t, srv, cookies, csrf, http.MethodGet, "/api/v1/admin/plugins", "")
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("list plugins = %d", listRec.Code)
@@ -74,9 +76,20 @@ func TestAdminPluginsSeedCRUDImmutableVersionAndContractTest(t *testing.T) {
 	var listed struct {
 		Data []domain.PluginBundle `json:"data"`
 	}
-	_ = json.Unmarshal(listRec.Body.Bytes(), &listed)
-	if len(listed.Data) != 4 {
-		t.Fatalf("expected 4 seeded builtin plugins, got %d", len(listed.Data))
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	builtins, err := plugins.ListBuiltin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Data) != len(builtins) {
+		t.Fatalf("expected %d seeded builtin plugins, got %d", len(builtins), len(listed.Data))
+	}
+	for _, builtin := range builtins {
+		if !slices.ContainsFunc(listed.Data, func(p domain.PluginBundle) bool { return p.ID == builtin.ID }) {
+			t.Errorf("missing seeded plugin %q", builtin.ID)
+		}
 	}
 
 	// 2. Builtin fal-video passes /test contract verification endpoint.

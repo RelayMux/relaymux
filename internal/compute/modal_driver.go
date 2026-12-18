@@ -1,0 +1,306 @@
+package compute
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
+
+// ModalDriverConfig configures the optional versioned Modal CLI Runner subprocess boundary.
+type ModalDriverConfig struct {
+	PythonBin            string
+	RunnerPath           string
+	ModalBin             string
+	ExpectedRunnerSHA256 string
+	CommandTimeout       time.Duration
+	ProxyProbeHost       string
+	ProxyProbePort       int
+}
+
+type modalCredPayload struct {
+	TokenID     string `json:"token_id"`
+	TokenSecret string `json:"token_secret"`
+	HFToken     string `json:"hf_token,omitempty"`
+}
+
+type modalArtifactRuntimeSpec struct {
+	ArtifactFile   string            `json:"artifact_file"`
+	PrewarmWeights bool              `json:"prewarm_weights,omitempty"`
+	DeployEnv      map[string]string `json:"deploy_env,omitempty"`
+}
+
+type runnerResponse struct {
+	Uncertain       bool   `json:"uncertain"`
+	OK              bool   `json:"ok"`
+	RunnerVersion   string `json:"runner_version"`
+	AppCount        int    `json:"app_count"`
+	State           string `json:"state"`
+	RemoteAppID     string `json:"remote_app_id"`
+	BaseURL         string `json:"base_url"`
+	InferenceBearer string `json:"inference_bearer"`
+	Stopped         bool   `json:"stopped"`
+	Logs            string `json:"logs"`
+	Error           string `json:"error"`
+}
+
+// ModalDriver executes allowlisted Modal deployment operations through the versioned Runner.
+type ModalDriver struct {
+	cfg ModalDriverConfig
+}
+
+func NewModalDriver(cfg ModalDriverConfig) *ModalDriver {
+	if strings.TrimSpace(cfg.PythonBin) == "" {
+		if p, err := exec.LookPath("python3"); err == nil {
+			cfg.PythonBin = p
+		} else {
+			cfg.PythonBin = "python"
+		}
+	}
+	if cfg.CommandTimeout <= 0 {
+		cfg.CommandTimeout = 20 * time.Minute
+	}
+	return &ModalDriver{cfg: cfg}
+}
+
+func (m *ModalDriver) Type() domain.ComputeDriverType { return domain.ComputeDriverModal }
+
+func (m *ModalDriver) Capabilities() domain.ComputeCapabilities {
+	return domain.ComputeCapabilities{
+		Driver:                domain.ComputeDriverModal,
+		VerifyConnection:      true,
+		Deploy:                true,
+		Observe:               true,
+		HealthCheck:           true,
+		Stop:                  true,
+		SupportsRollingUpdate: false,
+		RequiresRunner:        true,
+		RunnerAvailable:       m.runnerAvailable(),
+	}
+}
+
+func (m *ModalDriver) runnerAvailable() bool {
+	if strings.TrimSpace(m.cfg.RunnerPath) == "" {
+		return false
+	}
+	info, err := os.Stat(m.cfg.RunnerPath)
+	return err == nil && !info.IsDir()
+}
+
+func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) (VerifyResult, error) {
+	creds, err := parseModalCreds(dctx.Connection.CredentialJSON)
+	if err != nil {
+		return VerifyResult{}, err
+	}
+	req := m.baseRequest("verify_connection", creds, dctx)
+	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, false)
+	if err != nil {
+		return VerifyResult{Logs: resp.Logs}, err
+	}
+	return VerifyResult{
+		Summary: fmt.Sprintf("Modal connection verified (%d apps visible)", resp.AppCount),
+		Details: map[string]any{"app_count": resp.AppCount, "runner_version": resp.RunnerVersion},
+		Logs:    resp.Logs,
+	}, nil
+}
+
+func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec DeploySpec) (DeployResult, error) {
+	creds, err := parseModalCreds(dctx.Connection.CredentialJSON)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	var rtSpec modalArtifactRuntimeSpec
+	if err := json.Unmarshal([]byte(spec.Artifact.RuntimeSpecJSON), &rtSpec); err != nil || strings.TrimSpace(rtSpec.ArtifactFile) == "" {
+		return DeployResult{}, fmt.Errorf("%w: modal artifact missing runtime_spec_json.artifact_file", domain.ErrInvalidConfig)
+	}
+
+	req := m.baseRequest("deploy", creds, dctx)
+	req["app_name"] = spec.Deployment.AppName
+	if rtSpec.ArtifactFile != "ace_step_15.py" {
+		return DeployResult{}, fmt.Errorf("%w: unsupported Modal artifact", domain.ErrInvalidConfig)
+	}
+	dir, err := os.MkdirTemp("", "relaymux-modal-artifact-*")
+	if err != nil {
+		return DeployResult{}, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, rtSpec.ArtifactFile), aceStepSource(), 0600); err != nil {
+		return DeployResult{}, err
+	}
+	req["artifact_dir"] = dir
+	req["artifact_file"] = rtSpec.ArtifactFile
+	req["expected_sha256"] = spec.Artifact.ArtifactSHA256
+	req["prewarm_weights"] = rtSpec.PrewarmWeights
+	if len(rtSpec.DeployEnv) > 0 {
+		req["deploy_env"] = rtSpec.DeployEnv
+	}
+	if strings.TrimSpace(spec.Deployment.InferenceSecret) != "" {
+		req["inference_bearer"] = spec.Deployment.InferenceSecret
+	}
+
+	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, true)
+	if err != nil {
+		return DeployResult{RemoteAppID: resp.RemoteAppID, Logs: resp.Logs}, err
+	}
+	return DeployResult{
+		RemoteAppID:     resp.RemoteAppID,
+		BaseURL:         resp.BaseURL,
+		InferenceSecret: resp.InferenceBearer,
+		Logs:            resp.Logs,
+	}, nil
+}
+
+func (m *ModalDriver) Observe(ctx context.Context, dctx DriverContext, dep domain.ComputeDeployment) (ObserveResult, error) {
+	creds, err := parseModalCreds(dctx.Connection.CredentialJSON)
+	if err != nil {
+		return ObserveResult{State: RemoteStateUnknown}, err
+	}
+	req := m.baseRequest("inspect", creds, dctx)
+	req["app_name"] = dep.AppName
+	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, false)
+	if err != nil {
+		return ObserveResult{State: RemoteStateUnknown, Logs: resp.Logs}, err
+	}
+	state := RemoteState(strings.ToLower(strings.TrimSpace(resp.State)))
+	switch state {
+	case RemoteStateRunning, RemoteStateStopped, RemoteStateNotFound:
+	default:
+		state = RemoteStateUnknown
+	}
+	return ObserveResult{
+		State:       state,
+		RemoteAppID: resp.RemoteAppID,
+		BaseURL:     dep.BaseURL,
+		Logs:        resp.Logs,
+	}, nil
+}
+
+func (m *ModalDriver) Stop(ctx context.Context, dctx DriverContext, dep domain.ComputeDeployment) (StopResult, error) {
+	creds, err := parseModalCreds(dctx.Connection.CredentialJSON)
+	if err != nil {
+		return StopResult{}, err
+	}
+	req := m.baseRequest("stop", creds, dctx)
+	req["app_name"] = dep.AppName
+	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, true)
+	if err != nil {
+		return StopResult{Logs: resp.Logs}, err
+	}
+	return StopResult{Stopped: resp.Stopped, Logs: resp.Logs}, nil
+}
+
+func (m *ModalDriver) baseRequest(action string, creds modalCredPayload, dctx DriverContext) map[string]any {
+	req := map[string]any{
+		"action":             action,
+		"modal_bin":          m.cfg.ModalBin,
+		"modal_token_id":     creds.TokenID,
+		"modal_token_secret": creds.TokenSecret,
+		"hf_token":           creds.HFToken,
+		"egress_mode":        string(dctx.Connection.EgressMode),
+		"proxy_url":          dctx.ProxyURL,
+	}
+	if strings.TrimSpace(m.cfg.ProxyProbeHost) != "" {
+		req["proxy_probe_host"] = m.cfg.ProxyProbeHost
+	}
+	if m.cfg.ProxyProbePort > 0 {
+		req["proxy_probe_port"] = m.cfg.ProxyProbePort
+	}
+	return req
+}
+
+func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, secrets []string, mutating bool) (runnerResponse, error) {
+	if !m.runnerAvailable() {
+		return runnerResponse{}, fmt.Errorf("%w: modal runner script not configured or missing", domain.ErrInvalidConfig)
+	}
+	if expected := strings.ToLower(strings.TrimSpace(m.cfg.ExpectedRunnerSHA256)); expected != "" {
+		rawScript, err := os.ReadFile(m.cfg.RunnerPath)
+		if err != nil {
+			return runnerResponse{}, fmt.Errorf("read modal runner: %w", err)
+		}
+		sum := sha256.Sum256(rawScript)
+		if hex.EncodeToString(sum[:]) != expected {
+			return runnerResponse{}, fmt.Errorf("%w: modal runner sha256 verification failed", domain.ErrInvalidConfig)
+		}
+	}
+
+	reqBytes, err := json.Marshal(payload)
+	if err != nil {
+		return runnerResponse{}, err
+	}
+	runCtx, cancel := context.WithTimeout(ctx, m.cfg.CommandTimeout)
+	defer cancel()
+
+	runnerAbs, err := filepath.Abs(m.cfg.RunnerPath)
+	if err != nil {
+		return runnerResponse{}, err
+	}
+	cmd := exec.CommandContext(runCtx, m.cfg.PythonBin, runnerAbs)
+	cmd.Stdin = bytes.NewReader(reqBytes)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	runErr := cmd.Run()
+	var resp runnerResponse
+	outStr := strings.TrimSpace(stdout.String())
+	decodeErr := json.Unmarshal([]byte(outStr), &resp)
+	if resp.InferenceBearer != "" {
+		secrets = append(secrets, resp.InferenceBearer)
+	}
+	resp.Logs = scrubLog(resp.Logs, secrets...)
+	resp.Error = scrubLog(resp.Error, secrets...)
+
+	if runCtx.Err() != nil && mutating {
+		return resp, fmt.Errorf("%w: modal runner timed out: %v", ErrUncertainOutcome, runCtx.Err())
+	}
+	if decodeErr != nil {
+		err := fmt.Errorf("invalid runner response: %w (process error: %v)", decodeErr, runErr)
+		if mutating {
+			return runnerResponse{}, errors.Join(ErrUncertainOutcome, err)
+		}
+		return runnerResponse{}, err
+	}
+	if mutating && resp.Uncertain {
+		return resp, fmt.Errorf("%w: %s", ErrUncertainOutcome, resp.Error)
+	}
+	if runErr != nil {
+		if resp.Error != "" {
+			return resp, errors.New(resp.Error)
+		}
+		if mutating {
+			return resp, fmt.Errorf("%w: modal runner exited without structured status: %s", ErrUncertainOutcome, scrubLog(stderr.String(), secrets...))
+		}
+		return resp, fmt.Errorf("modal runner failed: %s", scrubLog(stderr.String(), secrets...))
+	}
+	if !resp.OK {
+		if resp.Error != "" {
+			return resp, errors.New(resp.Error)
+		}
+		return resp, errors.New("modal runner returned ok=false")
+	}
+	return resp, nil
+}
+
+func parseModalCreds(raw string) (modalCredPayload, error) {
+	var c modalCredPayload
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &c); err != nil {
+		return c, fmt.Errorf("%w: invalid modal connection credentials JSON", domain.ErrInvalidConfig)
+	}
+	c.TokenID = strings.TrimSpace(c.TokenID)
+	c.TokenSecret = strings.TrimSpace(c.TokenSecret)
+	c.HFToken = strings.TrimSpace(c.HFToken)
+	if c.TokenID == "" || c.TokenSecret == "" {
+		return c, fmt.Errorf("%w: modal token_id and token_secret are required", domain.ErrInvalidConfig)
+	}
+	return c, nil
+}
