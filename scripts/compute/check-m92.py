@@ -178,7 +178,15 @@ class Checks(unittest.TestCase):
                 self.assertEqual(result["status"], "completed")
                 self.assertEqual(graphs[-1]["2"]["inputs"]["text"], "mountain")
                 self.assertEqual(graphs[-1]["5"]["inputs"]["steps"], n)
-            self.assertEqual(len(graphs), 2)
+                second = body | {"request_id": "req_456"}
+                self.assertEqual(c.post(url, headers=infer, json=second).status_code, 202)
+                self.assertEqual(c.get(base + "/v1/image-jobs/req_456", headers=infer).json()["status"], "completed")
+                # SaveImage must execute again after the first downloaded file has been deleted.
+                first, later = copy.deepcopy(graphs[-2:])
+                self.assertNotEqual(first["7"]["inputs"].pop("filename_prefix"),
+                                    later["7"]["inputs"].pop("filename_prefix"))
+                self.assertEqual(first, later)
+            self.assertEqual(len(graphs), 4)
             self.assertEqual(c.delete(path, headers=auth).json()["state"], "absent")
 
     def test_unbuffered_stream(self):

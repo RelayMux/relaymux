@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -63,6 +64,9 @@ def mapped_graph(plan, values):
 
 
 async def generate(client, graph, output):
+    # SaveImage caches filenames after the file is collected. Invalidate only this
+    # output node once per accepted job, including across revisions on a shared Pod.
+    graph[output]["inputs"]["filename_prefix"] = "relaymux_" + secrets.token_hex(12)
     result = await client.post("/prompt", json={"prompt": graph})
     pid = result.raise_for_status().json()["prompt_id"]
     if not REQUEST.fullmatch(pid):
