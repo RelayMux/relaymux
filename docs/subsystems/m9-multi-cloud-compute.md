@@ -1,6 +1,6 @@
 # M9 实施记录 · 跨云模型部署与 GPU 资源管理
 
-**方案 B 已批准。M9.1 完成离线验证，跨云实机验收 A、B 待办。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
+**方案 B 已批准。M9.1 已验收，M9.2 离线通过。验收 A 付费方案待批，M9.3 未启动。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
 
 **目标是让运营人员只维护一份工作负载，部署时再选供应商和算力形态。** 首个验收场景是将同一版本的 ComfyUI 工作流分别部署到 Modal Serverless、Runpod Serverless 和 Runpod 整租 GPU（Pod）。切换部署时，调用方沿用原模型 ID、请求参数和结果格式。
 
@@ -61,7 +61,7 @@
 | 修订与切换 | 创建时用 `previous_deployment_id` 延续修订序列，每个修订有独立部署 ID。发布时显式指定 `replace_deployment_id`，在同一事务激活新路由并关闭旧路由准入。保留旧提供方、凭据、路由和插件快照。旧修订健康且尚未执行停机时，可反向发布切回。 |
 | 结算与幂等 | 客户端可传 `Idempotency-Key`，按虚拟密钥与接口隔离，与预扣同事务登记。同键同请求的异步重试复用任务，同键异参或同步重复请求返回冲突。未传键视为独立请求。ACE-Step 离线用例在途切换并替换为不兼容插件后，旧任务仍完成轮询和媒体托管，只扣 200000 微单位，冻结归零，再切回旧路由。 |
 | 停机与对账 | 修复前默认期限到达时仍有 1 项在途任务，30.003 秒时已调用停止且报告成功。修复后同条件调用停止 0 次，保留排空状态。异步任务、同步请求及流式请求均受保护。查询失败阻断停机。排空超时后待任务结束，用新操作键重试。远端超时或未确认进入 `needs_reconcile`，重启后先观察再决定后续动作。 |
-| 租约 | 整租修订通过 `lease_id` 绑定。申请前持久化操作意图，超时后按原标识对账。任何未结束的绑定均阻止退租。没有远端 ID 的整租草稿和失败部署，显式结束时只观察，不凭应用名停止服务。停服务、退租、删卷分别执行，采购成本单独记账。租约当前覆盖服务层与模拟驱动，真实适配器和资源管理界面在 M9.2 交付。 |
+| 租约 | 整租修订通过 `lease_id` 绑定。申请前持久化操作意图，超时后按原标识对账。任何未结束的绑定均阻止退租。没有远端 ID 的整租草稿和失败部署，显式结束时只观察，不凭应用名停止服务。停服务、退租、删卷分别执行，采购成本单独记账。M9.1 的租约测试覆盖服务层与模拟驱动。M9.2 的真实适配器和资源管理界面见第 7 节。 |
 
 **数据迁移与回退**　原 `0008` 不变。[SQLite](../../migrations/sqlite/0009_m9_workloads.sql) 在事务内重建约束涉及的表并复制原记录，[PostgreSQL](../../migrations/postgres/0009_m9_workloads.sql) 前向调整约束。逻辑蓝图按名称和版本唯一，允许同版本多个目标制品。新装和带 M8 数据升级均重复运行迁移，检查加密凭据、修订、在途任务、发布绑定与新驱动。SQLite 另查外键完整性。
 
@@ -96,3 +96,65 @@ pnpm run test:e2e
 ```
 
 双平台静态构建与 vet、25 个 Go 包及 Linux race、13 项 Modal 离线检查、前端八项检查通过。Playwright 26 项通过，覆盖中英文、明暗主题、桌面及移动端。Windows 工作区 `gofmt -l .` 列出 107 个仅有 CRLF 差异的文件。用 `core.autocrlf=false` 导出 Git 索引后，257 个 Go 文件的 `gofmt -l .` 输出为空。
+
+## 7. M9.2 实现与离线证据
+
+**2026-12-18 · M9.1 经人工验收 · 基线 `0432ac2` · 本地实现 `d91ec98`**。M9.2 离线通过。A 尚无新实机证据，M9.3 未启动。
+
+| 目标 | 受信任的部署路径 | 离线验证及实机待核对项 |
+| --- | --- | --- |
+| Modal Serverless | 按 [SDK 1.7.1](https://pypi.org/project/modal/1.7.1/) 和 [ASGI](https://modal.com/docs/sdk/py/latest/asgi_app) 实现[固定入口](../../internal/compute/adapters/modal_app.py)。沿用隔离 Runner，App 名由部署 ID 派生，部署前检查重名。强制 [Proxy Auth](https://modal.com/docs/guide/webhook-proxy-auth)，单个 L4 容器。 | SDK 离线加载、模拟 CLI、Runner 固定摘要、同名拒绝和原 13 个制品通过。按 [Web 请求时限](https://modal.com/docs/guide/webhook-timeouts) 控制流式请求时长。冷启动与边缘认证待实测。 |
+| Runpod Serverless | 按 [v2 OpenAPI](https://api.runpod.io/v2/openapi.json) 和 [负载均衡协议](https://docs.runpod.io/serverless/load-balancing/overview) 调用 `/v2/serverless`，`LOAD_BALANCER`，`ADA_24`，0–1 个 Worker，闲置 180 秒。 | 模拟账号、库存、分页、创建、观察和删除。独立推理密钥，校验管理资源和推理域名。地址不一致时返回未确认。真实权限、网络与冷启动待测。 |
+| Runpod Dedicated | [Pod](https://docs.runpod.io/pods/connect-to-a-pod) 使用 Secure RTX 4090、60 GB 临时盘、8000 端口 HTTPS 代理。租约控制密钥和各修订的推理密钥分开派生。 | 模拟重复租用、修订绑定、停服务、显式退租和采购账单。停服务保留 Pod。多修订使用同一个 Worker 的独立路径。真实租约、状态和最终账单待测。 |
+
+### 配置、工作流和管理端
+
+- [镜像定义](../../internal/compute/workloads/Dockerfile) 仅提供 `comfyui` 和 `vllm` 两个受控构建目标。由操作员校验构建来源、依赖、镜像拉取权限和许可后，将两个不可变的 `registry/repository@sha256:…` 引用分别写入 `RELAYMUX_COMFY_IMAGE` 与 `RELAYMUX_VLLM_IMAGE`。账号和推理凭据只经管理端录入。Modal 另设 `RELAYMUX_COMPUTE_MODAL_RUNNER`、`RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256`、`RELAYMUX_COMPUTE_MODAL_BIN`、`RELAYMUX_COMPUTE_PYTHON_BIN`。Runpod 选择明确的数据中心，Serverless 使用独立的调用密钥。缺镜像摘要、平台能力、必要凭据或已审权重时阻断。预检只能证明本地契约和可读远端条件，仍需确认实际拉取和启动。
+- [工作流编辑器](../../web/src/apps/admin/ComputeWorkloads.tsx) 接收 ComfyUI API JSON，配置字段映射、类型、上下限、默认值和输出节点。按[七种受信节点的契约](../../internal/domain/workflow.go)拒绝越界、缺失、断连、环、连线类型错误和未许可权重。复制 [SDXL Turbo](../../internal/compute/workloads/sdxl.json) 后可插入 ImageScale 生成 768 × 768 示例。共享环境依赖和版本由服务端固定。附加权重需预置到已审核镜像，`/opt/worker/checkpoints.json` 与 `RELAYMUX_COMFY_CHECKPOINTS` 同步登记文件名到 SHA-256 的映射。Worker 加载时校验 [SDXL](https://huggingface.co/stabilityai/sdxl-turbo/blob/main/sd_xl_turbo_1.0_fp16.safetensors) 或 [Qwen](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/model.safetensors) 权重。
+- 在管理端验证连接，预检后显式登记，整租另确认操作键和租约。创建部署时选择上个修订或独立实例，按需执行部署、对账、健康检查、未发布试跑。健康检查也可能启动 GPU。显式发布时确认同一模型的替换对象、成本和白名单。SDXL 隐藏且零售价，客户仅能提交映射参数。切回时在仍健康的原部署反向替换，保留旧任务轮询和结算，确认后再排空停止。已停止的服务不能直接切回。
+- [通用 Worker](../../internal/compute/workloads/relaymux_worker.py) 使用固定回环地址访问 [ComfyUI](https://docs.comfy.org/development/comfyui-server/comms_routes) 和 [vLLM 0.10.2](https://docs.vllm.ai/en/v0.10.2/serving/openai_compatible_server.html)。图片通过现有 Poller 和媒体托管返回，文本直接转发 SSE，最终 usage 由原账本结算。首批每个 Serverless 目标限单 Worker。图像结果、执行去重表和 Pod 修订注册驻留在 Worker 进程，重启可能中断任务。网关持久化操作意图和客户幂等记录，远端状态不明时须对账，禁止自动重发或重复结算。当前未验证 Worker 重启后的实机恢复能力。
+
+### 本轮复跑
+
+复用第 6 节的双平台 vet、`check-m91.py`、Modal 13 项检查、Linux race 和 `web` 八条命令。隔离 PostgreSQL 16.16 设置 `RELAYMUX_TEST_POSTGRES_DSN`，验证备份、升级与独立恢复。SQLite、PostgreSQL、25 个 Go 测试包、Linux race、双平台静态构建与前端八项通过。Playwright 26 项通过，含关闭 compute 时中英文、明暗、桌面和移动端工作流编辑。Windows 工作区 `gofmt -l .` 列出 107 个仅有 CRLF 差异的文件，按 LF 导出索引 269 个 Go 文件未格式化数为 0。
+
+```bash
+go test -count=1 -timeout=90s ./internal/compute ./internal/api -run 'TestM92|TestModalDriverMock'
+go test -count=1 -timeout=30s ./internal/compute -run TestM92Runpod
+uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python -I -B scripts/compute/check-m92.py
+RELAYMUX_M92_LIVE=0 python -I -B scripts/compute/probe-m92.py  # 预期拒绝，退出码 1
+```
+
+[四项 Worker 离线测试](../../scripts/compute/check-m92.py)覆盖 SDK 加载、共享环境、流式转发和实机探针。Python 与 Go 分别用本地 HTTP 对端等待首内容确认后才发送结束事件，检测整段缓存。管理端 API 测试覆盖预检不写入、重复登记、试跑、显式发布、拒绝整图覆盖、幂等派发、签名媒体取回和冻结清零。Runpod 负例先复现对账忽略返回地址异常，再验证异常时不返回凭据。未连接真实云账号，未上传镜像、下载权重或申请 GPU。本机无 `python:3.11-slim-bookworm` 基础镜像缓存，离线未构建 GPU 镜像，未运行真实 ComfyUI 或 vLLM 模型。
+
+## 8. 验收 A 付费申请 · 待单独批准
+
+**申请一次隔离测试，支出上限 5 美元，总计最多 80 GPU 分钟，单资源从创建起最多 20 分钟。** 仅在同一模型切换时短暂并行两个目标。开始前检查账号可见的实际报价、费用限额、镜像权限、配额和回收权限。单价超过下表保护价、无独立凭据、无可验证的预算控制或无法清理时均不启动。授权范围仅限测试账号和本次新建的资源。若需上传制品，须一并明确批准隔离镜像仓库及其可见性，禁止公开源码、凭据或测试数据。Git 不推送。
+
+| 顺序与测试 | GPU 和资源上限 | 报价参考 | 预算保护价 |
+| --- | --- | --- | --- |
+| Modal SDXL | L4 24 GB × 1，20 分钟 | [Modal](https://modal.com/pricing) $0.000206/秒 | $0.2472 |
+| Runpod Serverless SDXL | ADA_24，RTX 4090 24 GB × 1，20 分钟 | [Runpod](https://www.runpod.io/pricing) 参考 $1.34/小时 | $1.50/小时，即 $0.50 |
+| Runpod Secure Pod SDXL 与缩放工作流 | RTX 4090 24 GB × 1，共享一个 Pod，20 分钟 | [Runpod](https://www.runpod.io/pricing) 参考 $0.89/小时 | $1.50/小时，即 $0.50 |
+| Modal vLLM 普通文本与 SSE | L4 24 GB × 1，20 分钟 | [Modal](https://modal.com/pricing) $0.000206/秒 | $0.2472 |
+
+按参考价 GPU 约 $1.24，按保护价最多 $1.4944。余下 $3.5056 覆盖 CPU、内存、临时磁盘、镜像构建与存放、媒体和流量等。报价与计费粒度以启动时测试账户为准。每分钟复核用时和费用，按已发生费用与尚未出账的用量估算。累计预计达 $4 或单资源到第 15 分钟即停止新请求并开始清理，预留至少 5 分钟。禁止扩大规格、开第二个同类实例或自动重试。限时和预算是操作约束，供应商延迟计费仍可能造成尾款。Pod 使用 `RELAYMUX_POD_LIFETIME=20m` 添加平台定时停止保护，仍须显式退租。
+
+### 取证顺序
+
+1. 先在隔离环境构建和检查两个镜像，记录依赖、权重和镜像摘要，验证只读账号权限、调用密钥作用域、Runner 和出站策略。使用独立数据库、媒体桶前缀、测试白名单及新虚拟密钥。只在回环网关 `127.0.0.1:18979` 操作。测试会话和客户密钥由环境变量 `RELAYMUX_A_SESSION`、`RELAYMUX_A_KEY` 注入，禁止写入文件和日志。旧会话授权无效。
+2. 三个 SDXL 目标使用同一蓝图名称、版本、工作流、权重清单、模型 ID 及请求参数。逐个登记、部署、检查、试跑，人工显式发布。对每个活动目标单独执行一次[探针](../../scripts/compute/probe-m92.py)，传入登记时核对的摘要。下例仅在批准后使用。`TARGET` 依次为 `modal`、`lb`、`pod`。`RUN_ID` 取本次小写字母数字和短横线标识，同次重试不换键。保存部署、任务、蓝图和环境摘要、PNG 校验和、尺寸及目视检查结果。
+
+```bash
+RELAYMUX_M92_LIVE=1 python -I -B scripts/compute/probe-m92.py --approved-isolated-test \
+  --target "$TARGET" --run "$RUN_ID" --model "$MODEL" --blueprint "$BLUEPRINT"
+```
+
+3. 在相邻目标均可用时，另发在途任务，显式替换路由，核实旧任务媒体和结算、新任务归属，反向发布切回再恢复目标。探针单次测量时保持路由稳定。`resize` 目标另用缩放示例的模型和摘要，复用原 Pod，确认 768 × 768 PNG。`text` 目标用独立 vLLM 模型和摘要，核对普通文本、多个非空内容分片、首内容比结束事件早逾 20 毫秒、`[DONE]` 和最终 usage。探针不创建资源、不改路由、不代替人工切换和账本复核。
+4. 逐笔核对客户请求、白名单、零售价或文本扣费、重复请求、冻结归零及独立采购账单。任一条件失败或证据不全均保留 A 未通过，禁止开始 M9.3。
+
+### 成功或失败均执行的清理
+
+- 按本次运行清单逐一关闭测试准入、排空并确认任务和媒体落账。超时或结果不明先对账并告警，保留未确认状态和资源标识。禁止重复创建或把停机请求直接当作已回收。
+- 确认 Modal 应用停止、活跃容器归零，仅撤销本次创建的代理令牌及 Secret。核实 Runpod Endpoint 的 ID 与名称后删除并再次查询。逐个停掉 Pod 上的修订，确认无其他用户后显式终止本次 Pod，复查远端消失或已终止。全程不创建或删除持久卷。
+- 复核临时磁盘、容器、镜像仓库、测试媒体和令牌残留。只处理获批的本次测试对象。即时和 24 小时后复查资源清单、供应商账单和余额差额，记录未结费用。异常时停止后续测试并汇报，禁止改动既有资源或生产路由。
