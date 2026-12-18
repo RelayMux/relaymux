@@ -114,6 +114,25 @@ class Checks(unittest.TestCase):
             self.assertEqual(remote["settings"], app["settings"])
             self.assertEqual(app["settings"]["RM_CACHE_ROOT"], "/rm-volume")
 
+    def test_modal_platform_mount(self):
+        env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=encoded(self.graph),
+                   RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a" * 64,
+                   RM_VOLUME="verified-volume", RM_ENGINE="comfyui", RM_ARCHIVE="d"*64)
+        with patch.dict(os.environ, env):
+            app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+        with (patch.object(Path, "resolve", return_value=Path("/__modal/volumes/vo-fixture")) as resolve,
+              patch.object(os.path, "ismount", return_value=True) as mount,
+              patch.object(Path, "is_dir", return_value=True)):
+            self.assertEqual(app["modal_volume_root"](), resolve.return_value)
+            for invalid in ("/tmp/unchecked", "/__modal/volumes/vo-fixture/child", "/__modal/volumes"):
+                resolve.return_value = Path(invalid)
+                with self.assertRaises(ValueError):
+                    app["modal_volume_root"]()
+            resolve.return_value = Path("/__modal/volumes/vo-fixture")
+            mount.return_value = False
+            with self.assertRaises(ValueError):
+                app["modal_volume_root"]()
+
     def test_shared_engine(self):
         graphs = []
 

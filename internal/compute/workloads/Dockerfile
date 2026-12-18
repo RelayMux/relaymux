@@ -7,7 +7,7 @@ CMD ["python", "/opt/worker/relaymux_worker.py"]
 # This target only ships the worker and the reviewed recipes. One image serves
 # CPU preparation and both offline GPU runtimes. It contains no model weights.
 FROM worker AS prepared
-COPY prepared.py comfyui.lock vllm.lock ./
+COPY prepared.py activation.py comfyui.lock vllm.lock ./
 CMD ["python", "/opt/worker/prepared.py"]
 
 FROM worker AS base

@@ -16,8 +16,11 @@ import (
 //go:embed adapters/modal_app.py
 var modalSource []byte
 
+//go:embed workloads/activation.py
+var activationSource []byte
+
 // Deploy exactly the hashed source on both Windows and Linux.
-var portableModal = bytes.ReplaceAll(modalSource, []byte("\r\n"), []byte("\n"))
+var portableModal = bytes.ReplaceAll(bytes.Join([][]byte{modalSource, activationSource}, []byte("\n")), []byte("\r\n"), []byte("\n"))
 
 // A display name is not evidence of ownership. Reconciliation and stop must use
 // the same revision-specific name as deploy. Keep legacy Modal names unchanged.

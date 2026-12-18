@@ -246,6 +246,11 @@ elif args[:1] == ["deploy"]:
         import base64
         assert "@sha256:" in os.environ["RM_IMAGE"]
         assert os.environ["RM_PULL_SECRET"] == "pull-private"
+        import ast
+        with open(args[1], "rb") as script:
+            module = ast.parse(script.read())
+        names = [n.name for n in module.body if isinstance(n, ast.FunctionDef)]
+        assert names.count("activate_runtime") == 1 and names.count("modal_volume_root") == 1
         assert os.environ["RM_VOLUME"] == "verified-volume"
         assert os.environ["RM_ARCHIVE"] == "d" * 64
         assert json.loads(base64.b64decode(os.environ["RM_PLAN"]))["engine"] == "comfyui"

@@ -1,5 +1,6 @@
 """Fixed ASGI entrypoint. The image and the JSON plan come from the signed-off build."""
 import os
+from pathlib import Path
 
 import modal
 
@@ -17,12 +18,20 @@ pull = modal.Secret.from_name(pull_name, required_keys=["REGISTRY_USERNAME", "RE
 image = modal.Image.from_registry(settings["RM_IMAGE"], secret=pull).entrypoint([])
 
 
+def modal_volume_root():
+    # Volume v2 exposes a platform-owned symlink. Resolve once and pass the actual mount.
+    root = Path("/rm-volume").resolve(strict=True)
+    if (root != Path("/rm-volume") and root.parent != Path("/__modal/volumes")) or not root.is_dir() or not os.path.ismount(root):
+        raise ValueError("unexpected Modal volume mount")
+    return root
+
+
 @app.function(image=image, volumes=mounts, gpu="L4", timeout=300, startup_timeout=600, max_containers=1, scaledown_window=180)
 @modal.concurrent(max_inputs=8)
 @modal.asgi_app(requires_proxy_auth=True)
 def web():
     if os.environ.get("RM_ARCHIVE"):
-        from prepared import activate
-        activate()
+        # The pinned adapter bundle includes the same activation function as the worker image.
+        activate_runtime(modal_volume_root())
     from relaymux_worker import create_app
     return create_app()
