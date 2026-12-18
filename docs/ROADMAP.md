@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -19,7 +19,8 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M5 · Commercial Console UX, Full-Lifecycle Admin Ops & Self-Service Portal** | `Mod 0` `0006_m5_console.sql` + atomic settings/audit/session store + IP limiter + egress-safe proxy probe, `Mod 1` self-registration/password/TOTP, `Mod 7` 3-surface sub-routing + 5-group Admin cockpit + self-service Portal + white-label DTO firewall + full EN/ZH i18n & E2E closure | M4 | [subsystems/m5-console.md](subsystems/m5-console.md) | `163edd3` |
 | `[x]` | **M6 · Visual Ergonomics, Interactive Charts & Motion, Analytics & Developer Onboarding** | `Mod 0` zero-migration telemetry/redeem/ops store + `console_config` extension, `Mod 1` `SessionView`/session security + terminal `revoked` keys, `Mod 7` calibrated tokens/CJK typography + SVG charts/motion + Drawer/Modal CRUD + collapsible shell + 100% EN/ZH i18n + Marketplace/onboarding/multi-turn Playground + firewall/E2E closure | M5 | [subsystems/m6-polish.md](subsystems/m6-polish.md) | `4e50f0c` (`work/m6-polish`, awaiting merge review) |
 | `[ ]` | **M7 · Arco Design Pro frontend rebuild** | `Mod 7` Arco React components and Pro layouts for Admin, Portal and Docs; review against the existing Docker Desktop Mock dataset | M6 | [subsystems/m7-arco.md](subsystems/m7-arco.md) | In progress (`work/m7-arco`) |
-| `[x]` | **M8 · Managed Model Deployment & GPU Compute Control Plane** | `Mod 9 compute` (`internal/compute`, `L4`) + `L5` Admin/composition & `Mod 2/5` integration | Human spec approval; M3 async/Poller + unified catalog | [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md) | `6953da8` + `0d83879` (`work/m8-compute`, awaiting merge review) |
+| `[x]` | **M8 · Managed Model Deployment & GPU Compute Control Plane** | `Mod 9 compute` (`internal/compute`, `L4`) + `L5` Admin/composition & `Mod 2/5` integration | Human spec approval; M3 async/Poller + unified catalog | [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md) | `6953da8` + `0d83879` + `f344abf` (`work/m8-compute`, awaiting merge review) |
+| `[ ]` | **M9 · Multi-cloud workloads and GPU resources** | `Mod 9 compute` + Admin, catalog, routing and media tasks | M8, pending spec approval | [subsystems/m9-multi-cloud-compute.md](subsystems/m9-multi-cloud-compute.md) | Draft |
 
 ---
 
@@ -93,9 +94,17 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 
 ### `[x]` M8 · Managed Model Deployment & GPU Compute Control Plane
 
-- **Status**: Verified on 2026-12-18. The approved Modal run completed in 535.64s. Local regression and read-only Modal checks passed after Runner and reconciliation fixes. Spec: [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md).
 - The [Modal catalog extension](subsystems/m8-managed-compute.md#7-modal-catalog-extension) adds the full 13-blueprint deployment catalog and an isolated YuE2 reference transcription stage. Local checks passed. Paid verification remains limited to the original ACE-Step run.
 
+- **Status**: Verified on 2026-12-18. The approved Modal run completed in 535.64s. Local regression and read-only Modal checks passed after Runner and reconciliation fixes. Spec: [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md).
 - **Scope**: `Mod 9` `internal/compute` at `L4` (Admin/composition at `L5`) with one Modal driver and one existing Worker (ACE-Step 1.5 text-to-music, async via the existing Poller); Admin deploy → CPU-only health/verify → explicit publish into the same catalog → API-key call with exact billing → drain/stop. Keep deployment jobs separate from inference tasks, idempotent/reconciled, credentials operator-only/encrypted/audited, inference on existing `providers`/`models`/`model_routes`, and compute optional (the Modal path requires the versioned Modal CLI Runner; Modal inference uses the encrypted provider credential as `Authorization: Bearer wk.ws`).
 - **Pass Gate**: Gateway builds/runs with compute disabled and no Runner/credentials; fake-driver tests cover provider-neutral contract, duplicate/idempotent and restart/reconcile jobs, select→drain→admit fence, publish/failed-enable protection, no old-task interruption, fail-closed Go egress and zero-direct-connect Runner proxy, white-label/secret isolation, exact settlement/access; human-approved paid controlled Modal E2E before closure; existing Go/frontend/LOC/DAG/Playwright gates green.
 - **Non-Goals**: No other driver implementations (local GPU/RunPod/Kubernetes) or dates/parity promises; no automatic rolling upgrade/traffic switch or complex scheduling; no full Wanflux endpoint/UI migration; no parallel catalog, new mandatory meter, Wanflux runtime dependency, shared plaintext credentials/state keys, account impersonation, or Sub2API; no guarantee cancellation stops remote GPU work.
+
+### `[ ]` M9 · Multi-cloud workloads and GPU resources
+
+The [M9 implementation draft](subsystems/m9-multi-cloud-compute.md) is pending review. Workloads define their runtime, weights and API independently of the supplier. Deployment targets select Serverless or dedicated GPU capacity.
+
+- **First acceptance** requires the same ComfyUI workflow revision to run on the proposed Modal Serverless, Runpod Serverless and Runpod Pod targets. A second workflow must reuse the environment without driver changes. Verify vLLM separately.
+- **Migration acceptance** tracks each existing workload on each target. Preserve active M8 revisions, in-flight tasks, explicit publication, access limits and billing. Record offline and live evidence separately.
+- **Later review** covers automatic leasing and traffic shifts. This draft grants no authorization for paid validation or changes to live deployments.
