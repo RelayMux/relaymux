@@ -11,6 +11,7 @@ import (
 )
 
 func (s *Server) registerM8ComputeRoutes() {
+	s.registerWorkloads()
 	s.mux.HandleFunc("GET /api/v1/admin/compute/status", s.requireAdmin(s.handleAdminComputeStatus))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/connections", s.requireAdmin(s.handleAdminListComputeConnections))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/connections", s.requireAdmin(s.handleAdminCreateComputeConnection))

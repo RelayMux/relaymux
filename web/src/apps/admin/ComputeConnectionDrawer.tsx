@@ -63,11 +63,11 @@ export function ComputeConnectionDrawer({
     try {
       let credentialJSON = "";
       if (tokenId.trim() || tokenSecret.trim() || hfToken.trim()) {
-        const creds: Record<string, string> = {
+        const creds: Record<string, string> = driver === "runpod" ? { api_key: tokenId.trim(), inference_key: tokenSecret.trim() } : {
           token_id: tokenId.trim(),
           token_secret: tokenSecret.trim(),
         };
-        if (hfToken.trim()) creds.hf_token = hfToken.trim();
+        if (driver === "modal" && hfToken.trim()) creds.hf_token = hfToken.trim();
         credentialJSON = JSON.stringify(creds);
       }
       const payload = {
@@ -134,7 +134,7 @@ export function ComputeConnectionDrawer({
           label={ta("nameLabel")}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="modal-prod"
+          placeholder="gpu-prod"
           required
         />
 
@@ -142,41 +142,42 @@ export function ComputeConnectionDrawer({
           id="compute-conn-driver"
           label={ta("computeDriverLabel")}
           value={driver}
-          onChange={setDriver}
+          onChange={(next) => {setDriver(next); setTokenId(""); setTokenSecret(""); setHfToken("");}}
           disabled={Boolean(editing)}
         >
-          <SelectOption value="modal">Modal Serverless (modal)</SelectOption>
+          <SelectOption value="modal">Modal</SelectOption>
+          <SelectOption value="runpod">Runpod</SelectOption>
         </Select>
 
         <Input
           id="compute-conn-token-id"
-          label={ta("computeModalTokenId")}
+          label={ta(driver === "runpod" ? "rpControl" : "computeModalTokenId")}
           type="password"
           value={tokenId}
           onChange={(e) => setTokenId(e.target.value)}
-          placeholder={editing ? ta("blankKeepsHint") : "ak-..."}
+          placeholder={editing ? ta("blankKeepsHint") : ""}
           required={!editing}
         />
 
         <Input
           id="compute-conn-token-secret"
-          label={ta("computeModalTokenSecret")}
+          label={ta(driver === "runpod" ? "rpInference" : "computeModalTokenSecret")}
           type="password"
           value={tokenSecret}
           onChange={(e) => setTokenSecret(e.target.value)}
-          placeholder={editing ? ta("blankKeepsHint") : "as-..."}
-          required={!editing}
+          placeholder={editing ? ta("blankKeepsHint") : ""}
+          required={!editing && driver === "modal"}
         />
 
         <div className="space-y-1">
-          <Input
+          {driver === "modal" && <Input
             id="compute-conn-hf-token"
             label={ta("computeHfTokenOptional")}
             type="password"
             value={hfToken}
             onChange={(e) => setHfToken(e.target.value)}
             placeholder={ta("optional")}
-          />
+          />}
           <p className="text-[12px] text-arco-text-3">{ta("computeCredentialsHint")}</p>
         </div>
 

@@ -233,9 +233,21 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 		}))
 	}
 	if cfg.ComputeEnabled {
+		assets, err := compute.WithCheckpoints(os.Getenv("RELAYMUX_COMFY_CHECKPOINTS"))
+		if err != nil {
+			return fmt.Errorf("invalid reviewed checkpoint manifest: %w", err)
+		}
+		rp := compute.NewRunpodDriver()
+		if lifetime := os.Getenv("RELAYMUX_POD_LIFETIME"); lifetime != "" {
+			rp.PodLifetime, err = time.ParseDuration(lifetime)
+			if err != nil || rp.PodLifetime < time.Minute {
+				return fmt.Errorf("invalid RELAYMUX_POD_LIFETIME")
+			}
+		}
 		srvOpts = append(srvOpts, api.WithComputeOptions(
 			compute.WithEnabled(true),
-			compute.WithDrivers(compute.NewModalDriver(compute.ModalDriverConfig{
+			compute.WithWorkerImages(os.Getenv("RELAYMUX_COMFY_IMAGE"), os.Getenv("RELAYMUX_VLLM_IMAGE")),
+			assets, compute.WithDrivers(rp, compute.NewModalDriver(compute.ModalDriverConfig{
 				RunnerPath:           cfg.ComputeModalRunner,
 				ModalBin:             cfg.ComputeModalBin,
 				PythonBin:            cfg.ComputePythonBin,

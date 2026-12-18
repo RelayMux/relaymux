@@ -38,6 +38,13 @@ func (s *Service) DrainAndStop(ctx context.Context, actor domain.Actor, deployme
 	if err != nil {
 		return domain.ComputeJob{}, domain.ComputeDeployment{}, err
 	}
+	if dep.LeaseID != "" {
+		l, e := s.store.GetResourceLease(ctx, dep.LeaseID)
+		if e != nil {
+			return domain.ComputeJob{}, dep, e
+		}
+		dctx.Lease = &l
+	}
 	caps := drv.Capabilities()
 	if !caps.Stop || !caps.Observe {
 		return domain.ComputeJob{}, dep, domain.ErrUnsupportedAction

@@ -15,9 +15,13 @@ interface ArtifactSpec {
 
 export function artifactSpec(artifact?: ComputeArtifact): ArtifactSpec {
   if (!artifact) return {};
+  if (artifact.build) {
+    return { ...artifact.build.Blueprint.Policy, gpu: artifact.build.Target.GPU, scaledown_window_sec: 180 };
+  }
   return JSON.parse(artifact.runtime_spec_json) as ArtifactSpec;
 }
 
 export function deploymentSlug(artifact?: ComputeArtifact) {
+  if (artifact?.build) return artifact.name.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 28) + "-" + artifact.id.slice(-8);
   return artifact?.id.replace(/^art-modal-/, "").replace(/-v\d+$/, "") ?? "";
 }

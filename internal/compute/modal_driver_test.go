@@ -229,6 +229,10 @@ elif args[:1] == ["deploy"]:
     if os.environ["RELAYMUX_APP_NAME"] == "rm-no-url":
         sys.exit(0)
     assert os.environ["RELAYMUX_PROXY_AUTH"] == "true"
+    if args[1].endswith("relaymux_asgi.py"):
+        import base64
+        assert "@sha256:" in os.environ["RM_IMAGE"]
+        assert json.loads(base64.b64decode(os.environ["RM_PLAN"]))["engine"] == "comfyui"
     if args[1].endswith("minimax_h3.py"):
         tier = os.environ["RELAYMUX_H3_TIER"]
         assert os.environ["RELAYMUX_GPU"] == "RTX-PRO-6000"
@@ -301,6 +305,29 @@ else:
 		if _, err := drv.Deploy(ctx, dctx, DeploySpec{Deployment: dep, Artifact: other}); err != nil {
 			t.Fatalf("mock CLI %s: %v", other.ID, err)
 		}
+	}
+	src, err := os.ReadFile(runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv.cfg.ExpectedRunnerSHA256 = sourceHash(src)
+	target, _ := drv.Target(domain.Serverless, "auto")
+	target.Driver, target.Image, target.ConnectionID = drv.Type(), "ghcr.io/example/worker@sha256:"+strings.Repeat("a", 64), dctx.Connection.ID
+	flow := starter()
+	build, err := makeBuild(PlanRequest{Engine: "comfyui", Name: "lake", Version: "1", Workflow: &flow}, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = drv.Preflight(ctx, dctx, build); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = drv.Deploy(ctx, dctx, DeploySpec{Deployment: dep, Artifact: build.Artifact, Build: &build}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatal("remote name collision", err)
+	}
+	fresh := dep
+	fresh.AppName = "rm-unique-worker"
+	if _, err = drv.Deploy(ctx, dctx, DeploySpec{Deployment: fresh, Artifact: build.Artifact, Build: &build}); err != nil {
+		t.Fatal(err)
 	}
 	missing := dep
 	missing.AppName = "rm-no-url"

@@ -24,6 +24,9 @@ const (
 
 // DriverContext carries decrypted operator-only credentials and egress configuration for a single call.
 type DriverContext struct {
+	Lease       *domain.ResourceLease
+	Pool        *egress.Pool
+	workerKey   []byte
 	Connection  domain.ComputeConnection
 	ProxyRecord *domain.EgressProxy
 	ProxyURL    string

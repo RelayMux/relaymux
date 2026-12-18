@@ -83,7 +83,7 @@ export function ComputeArtifactsPanel({
                       <dt>{ta("computeIdle")}</dt>
                       <dd>{spec.scaledown_window_sec}s{spec.gpu_snapshot ? " · GPU Snapshot" : ""}</dd>
                       <dt>{ta("computeWeightsLabel")}</dt>
-                      <dd>{ta("computeModalWeights")}</dd>
+                      <dd>{artifact.build ? Object.keys(artifact.build.Blueprint.Weights).join(", ") : ta("computeModalWeights")}</dd>
                       <dt>{ta("computeColSha256")}</dt>
                       <dd>
                         <Typography.Text copyable={{ text: artifact.artifact_sha256 }}>

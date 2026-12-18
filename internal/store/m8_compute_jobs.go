@@ -258,7 +258,7 @@ func (s *Store) ClaimMutation(ctx context.Context, j domain.ComputeJob, d domain
 		return domain.ErrConflict
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_jobs WHERE deployment_id=? AND action IN ('deploy','stop') AND status IN ('running','needs_reconcile')`), d.ID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_jobs WHERE deployment_id=? AND ((action IN ('deploy','stop') AND status IN ('running','needs_reconcile')) OR (action='health_check' AND status='running'))`), d.ID).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {

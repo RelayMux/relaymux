@@ -217,6 +217,15 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		if endpoint, _ := parseJSONObject(cand.Route.PluginConfigJSON)["endpoint"].(string); endpoint != "" && endpoint != req.Endpoint {
 			continue
 		}
+		if pid == "workflow-image" {
+			var cfg struct{ Contract domain.Workflow }
+			if json.Unmarshal([]byte(cand.Route.PluginConfigJSON), &cfg) != nil || cfg.Contract.Validate() != nil {
+				return SubmitResponse{}, domain.ErrInvalidConfig
+			}
+			if err := cfg.Contract.CheckInputs(req.Payload); err != nil {
+				return SubmitResponse{}, err
+			}
+		}
 		eligible = append(eligible, eligibleCandidate{cand: cand, bundle: pb, manifest: m})
 	}
 	if len(eligible) == 0 {

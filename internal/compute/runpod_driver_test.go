@@ -1,0 +1,215 @@
+package compute
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
+)
+
+func TestM92RunpodLifecycle(t *testing.T) {
+	st, _, svc, _, _ := setupComputeTestEnv(t, NewFakeDriver("", ""))
+	ctx := t.Context()
+	a := domain.Actor{UserID: "operator"}
+	driver := NewRunpodDriver()
+	svc.registry.Register(driver)
+	pin := "ghcr.io/example/inference@sha256:" + strings.Repeat("b", 64)
+	WithWorkerImages(pin, pin)(svc)
+	conn, err := st.CreateComputeConnection(ctx, a, domain.ComputeConnection{Name: "test", Enabled: true, Driver: driver.Type(), CredentialJSON: `{"api_key":"test-management-credential","inference_key":"test-invocation-only"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := map[string]map[string]any{}
+	active := false
+	var creates, deletes int
+	driver.transport = func(req *http.Request, options egress.RequestOptions) (*http.Response, error) {
+		path := req.URL.Path
+		auth := req.Header.Get("Authorization")
+		var body map[string]any
+		if req.Body != nil && req.ContentLength > 0 {
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reply := func(status int, data any) (*http.Response, error) {
+			raw, _ := json.Marshal(data)
+			return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+		}
+		if req.URL.Scheme != "https" || options.Mode != domain.EgressDirect {
+			t.Fatal("transport")
+		}
+		if req.URL.Host == "abc123-8000.proxy.runpod.net" {
+			if strings.Contains(auth, "management") || !strings.HasPrefix(path, "/control/") || len(auth) != 71 {
+				t.Fatal("credential leak or invalid control URL")
+			}
+			switch req.Method {
+			case "PUT":
+				active = true
+				if body["plan"] == nil || body["secret"] == nil {
+					t.Fatal("missing plan")
+				}
+			case "DELETE":
+				active = false
+			}
+			state := "absent"
+			if active {
+				state = "active"
+			}
+			return reply(200, map[string]string{"revision": strings.TrimPrefix(path, "/control/"), "state": state})
+		}
+		if auth != "Bearer test-management-credential" || req.URL.Host != "api.runpod.io" {
+			t.Fatal("API credential boundary")
+		}
+		if path == "/v2/account" {
+			return reply(200, map[string]string{})
+		}
+		if path == "/v2/catalog/gpus" {
+			if req.URL.Query().Get("include") != "AVAILABILITY" {
+				t.Fatal("missing stock check")
+			}
+			return reply(200, map[string]any{"gpus": []any{map[string]any{"id": "NVIDIA GeForce RTX 4090", "pool": "ADA_24", "memory": 24, "secure": true, "dataCenters": []any{map[string]string{"id": "US-KS-2", "availability": "HIGH"}}}}})
+		}
+		if path == "/v2/billing/pods" {
+			return reply(200, json.RawMessage(`{"metadata":{"totals":{"totalAmount":0.0333339}}}`))
+		}
+		if path == "/v2/serverless" || path == "/v2/pods" {
+			if req.Method == "GET" {
+				return reply(200, json.RawMessage(`{"endpoints":[],"pods":[],"pagination":{"hasNextPage":false,"nextCursor":null}}`))
+			}
+			env := body["env"].(map[string]any)
+			if body["image"] != pin || body["args"] != nil || env["PORT_HEALTH"] != "8000" {
+				t.Fatal("unexpected config")
+			}
+			if path == "/v2/serverless" && (body["type"] != "LOAD_BALANCER" || env["RM_PLAN"] == nil || env["RM_CONTROL"] != nil) {
+				t.Fatal("wrong endpoint config")
+			}
+			if path == "/v2/pods" && (env["RM_PLAN"] != nil || env["RM_CONTROL"] == nil) {
+				t.Fatal("wrong pod config")
+			}
+			raw, _ := json.Marshal(body)
+			if bytes.Contains(raw, []byte("test-management")) || bytes.Contains(raw, []byte("test-invocation")) {
+				t.Fatal("credential in request body")
+			}
+			body["id"] = "abc123"
+			if path == "/v2/serverless" {
+				body["requestUrls"] = map[string]string{"base": "https://abc123.api.runpod.ai"}
+			}
+			body["status"] = "RUNNING"
+			resources[path+"/abc123"] = body
+			creates++
+			return reply(201, body)
+		}
+		r, ok := resources[path]
+		if !ok {
+			return reply(404, nil)
+		}
+		if req.Method == "DELETE" {
+			delete(resources, path)
+			deletes++
+			return reply(204, nil)
+		}
+		return reply(200, r)
+	}
+	flow := starter()
+	req := PlanRequest{Engine: "comfyui", Name: "lake", Version: "1", ConnectionID: conn.ID, Mode: domain.Serverless, Workflow: &flow, Region: "missing"}
+	if _, err = svc.Plan(ctx, a, req, true); !errors.Is(err, domain.ErrUnsupportedAction) || creates != 0 {
+		t.Fatal("stock guard", err)
+	}
+	req.Region = "US-KS-2"
+	base, _ := (&ModalDriver{}).Target(domain.Serverless, "auto")
+	base.Driver = "modal"
+	base.Image = pin
+	base.ConnectionID = "modal-account"
+	mb, err := makeBuild(req, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp, rt, _, _ := mb.Digests()
+	for _, mode := range []domain.ComputeMode{domain.Serverless, domain.Dedicated} {
+		req.Mode = mode
+		b, err := svc.Plan(ctx, a, req, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, y, _, _ := b.Digests()
+		if bp != x || rt != y {
+			t.Fatal("identity differs by target")
+		}
+		var lease domain.ResourceLease
+		if mode == domain.Dedicated {
+			lease, err = svc.AcquireLease(ctx, a, b.Artifact.ID, "rent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = svc.AcquireLease(ctx, a, b.Artifact.ID, "rent"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dep, err := st.CreateComputeDeployment(ctx, a, domain.ComputeDeployment{Driver: conn.Driver, AppName: string(mode), Slug: string(mode), ArtifactID: b.Artifact.ID, ConnectionID: conn.ID, LeaseID: lease.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, dep, err = svc.Deploy(ctx, a, dep.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !dep.HasInferenceSecret || dep.InferenceSecret != "" {
+			t.Fatal("inference credentials")
+		}
+		if mode == domain.Serverless {
+			_, dc, _, e := svc.resolveDriverContext(ctx, conn.ID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			r := resources["/v2/serverless/abc123"]
+			for _, base := range []string{"https://abc123.api.runpod.ai.bad.example", "https://other.api.runpod.ai", "http://abc123.api.runpod.ai", "https://abc123.api.runpod.ai/path"} {
+				r["requestUrls"] = map[string]string{"base": base}
+				if observed, e := driver.Observe(ctx, dc, dep); !errors.Is(e, ErrUncertainOutcome) || observed.InferenceSecret != "" {
+					t.Fatal("invalid endpoint accepted", e)
+				}
+			}
+			r["requestUrls"] = map[string]string{"base": "https://abc123.api.runpod.ai"}
+		}
+		_, dep, err = svc.Reconcile(ctx, a, dep.ID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, _, err := svc.DrainAndStop(ctx, a, dep.ID, "")
+		if err != nil || j.Status != domain.ComputeJobSucceeded {
+			t.Fatal("stop", err)
+		}
+		if mode == domain.Dedicated {
+			if deletes != 1 || active {
+				t.Fatal("stop released pod")
+			}
+			l, err := svc.OperateLease(ctx, a, lease.ID, "release")
+			if err != nil || l.State != "released" {
+				t.Fatal(err)
+			}
+			l, err = svc.OperateLease(ctx, a, lease.ID, "billing")
+			if err != nil || l.CostMicro != 33334 {
+				t.Fatal(err, l.CostMicro)
+			}
+		}
+	}
+	if creates != 2 || deletes != 2 || len(resources) > 0 {
+		t.Fatal("residual resources")
+	}
+}
+
+func TestM92RunpodManagementIDs(t *testing.T) {
+	r := rpResource{ID: "ep_abc123", Type: "LOAD_BALANCER"}
+	if _, err := endpointURL(r); err == nil {
+		t.Fatal("opaque ID accepted without a verified URL")
+	}
+	r.RequestURLs.Base = "https://abc123.api.runpod.ai/"
+	if base, err := endpointURL(r); err != nil || base != "https://abc123.api.runpod.ai" {
+		t.Fatal(base, err)
+	}
+}

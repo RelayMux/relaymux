@@ -27,7 +27,9 @@ function submit(ctx) {
     return failure("unsupported_endpoint");
   }
   var payload = { model: ctx.upstream_model };
-  fields.forEach(function(k) {
+  var keys = typeof fields === "function" ? fields(ctx) : fields;
+  if (typeof fields === "function" && ctx.request_id) payload.request_id = ctx.request_id;
+  keys.forEach(function(k) {
     if (ctx.request[k] !== undefined) payload[k] = ctx.request[k];
   });
   // Private volume handles belong to the worker. No user-provided upload destinations.

@@ -55,6 +55,8 @@ func WithDrainTiming(maxWait, pollInterval time.Duration) Option {
 
 // Service implements the Mod 9 (L4) managed compute control plane.
 type Service struct {
+	checkpoints  map[string]string
+	images       map[string]string
 	store        *store.Store
 	egress       *egress.Pool
 	catalog      *catalog.Service
@@ -323,6 +325,13 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 		return recJob, dep, errors.Join(domain.ErrReconcileRequired, err)
 	}
 
+	if dep.LeaseID != "" {
+		l, e := s.store.GetResourceLease(ctx, dep.LeaseID)
+		if e != nil {
+			return recJob, dep, e
+		}
+		dctx.Lease = &l
+	}
 	obs, obsErr := drv.Observe(ctx, dctx, dep)
 	if obs.InferenceSecret != "" {
 		dctx.Secrets = append(dctx.Secrets, obs.InferenceSecret)
@@ -401,7 +410,7 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 	return finalJob, updatedDep, err
 }
 
-// HealthCheck probes the deployment's CPU-only GET /health endpoint strictly via internal/egress (fail-closed).
+// HealthCheck verifies runtime readiness through the connection's fail-closed egress.
 func (s *Service) HealthCheck(ctx context.Context, actor domain.Actor, deploymentID string) (domain.ComputeDeployment, error) {
 	if !s.enabled {
 		return domain.ComputeDeployment{}, domain.ErrComputeDisabled
@@ -422,7 +431,11 @@ func (s *Service) HealthCheck(ctx context.Context, actor domain.Actor, deploymen
 		secrets = append(secrets, dep.InferenceSecret)
 	}
 
-	probeCtx, cancel := context.WithTimeout(ctx, defaultHealthTimeout)
+	wait := defaultHealthTimeout
+	if strings.HasPrefix(dep.ArtifactID, "build-") {
+		wait = 115 * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	healthURL := strings.TrimRight(dep.BaseURL, "/") + "/health"
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, healthURL, nil)
@@ -447,7 +460,16 @@ func (s *Service) HealthCheck(ctx context.Context, actor domain.Actor, deploymen
 		return domain.ComputeDeployment{}, doErr
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16<<10))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasPrefix(dep.ArtifactID, "build-") {
+		if err = s.verifyRuntime(ctx, dep, resp.Body); err != nil {
+			dep.HealthStatus = "unhealthy"
+			dep.LastError = "runtime identity mismatch"
+			_, saveErr := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.health.failed", dep)
+			return domain.ComputeDeployment{}, errors.Join(err, saveErr)
+		}
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16<<10))
+	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		dep.HealthStatus = "unhealthy"
@@ -480,6 +502,7 @@ func (s *Service) resolveDriverContext(ctx context.Context, connID string) (doma
 	}
 
 	dctx := DriverContext{
+		Pool: s.egress, workerKey: s.store.DeriveSubkey("compute/control/" + conn.ID),
 		Connection: conn,
 		Secrets:    extractCredentialSecrets(conn.CredentialJSON),
 	}

@@ -1,0 +1,130 @@
+{
+  "graph": {
+    "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "sd_xl_turbo_1.0_fp16.safetensors"
+      }
+    },
+    "2": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "a mountain lake",
+        "clip": [
+          "1",
+          1
+        ]
+      }
+    },
+    "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "",
+        "clip": [
+          "1",
+          1
+        ]
+      }
+    },
+    "4": {
+      "class_type": "EmptyLatentImage",
+      "inputs": {
+        "width": 512,
+        "height": 512,
+        "batch_size": 1
+      }
+    },
+    "5": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": [
+          "1",
+          0
+        ],
+        "positive": [
+          "2",
+          0
+        ],
+        "negative": [
+          "3",
+          0
+        ],
+        "latent_image": [
+          "4",
+          0
+        ],
+        "seed": 42,
+        "steps": 4,
+        "cfg": 1.5,
+        "sampler_name": "euler_ancestral",
+        "scheduler": "normal",
+        "denoise": 1
+      }
+    },
+    "6": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": [
+          "5",
+          0
+        ],
+        "vae": [
+          "1",
+          2
+        ]
+      }
+    },
+    "7": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "filename_prefix": "relaymux_out",
+        "images": [
+          "6",
+          0
+        ]
+      }
+    }
+  },
+  "fields": {
+    "prompt": {
+      "node": "2",
+      "param": "text",
+      "type": "string",
+      "min": 1,
+      "max": 2048
+    },
+    "negative_prompt": {
+      "node": "3",
+      "param": "text",
+      "type": "string",
+      "min": 0,
+      "max": 1024,
+      "default": ""
+    },
+    "width": {
+      "node": "4",
+      "param": "width",
+      "type": "integer",
+      "min": 256,
+      "max": 1024,
+      "default": 512
+    },
+    "height": {
+      "node": "4",
+      "param": "height",
+      "type": "integer",
+      "min": 256,
+      "max": 1024,
+      "default": 512
+    },
+    "seed": {
+      "node": "5",
+      "param": "seed",
+      "type": "integer",
+      "min": 0,
+      "max": 2147483647,
+      "default": 42
+    }
+  },
+  "output": "7"
+}

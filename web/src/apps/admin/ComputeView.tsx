@@ -35,6 +35,7 @@ import {
   ComputeCreateDeploymentDrawer,
   ComputePublishDrawer,
 } from "./ComputeDeployDrawer";
+import { ComputeWorkloads, TrialDrawer } from "./ComputeWorkloads";
 import { ComputeJobDrawer } from "./ComputeJobDrawer";
 import { useAdminText } from "./i18n";
 import type { AdminProxy } from "./types";
@@ -45,6 +46,7 @@ import type {
   ComputeJob,
   ComputeRevision,
   ComputeStatusResponse,
+  WorkloadInventory,
 } from "./types-compute";
 
 function lifecycleTone(state: string): SignalTone {
@@ -72,6 +74,8 @@ export function ComputeView() {
   const ta = useAdminText();
   const [status, setStatus] = useState<ComputeStatusResponse>({ enabled: false, capabilities: [] });
   const [connections, setConnections] = useState<ComputeConnection[]>([]);
+  const [inventory,setInventory]=useState<WorkloadInventory>();
+  const [trial,setTrial]=useState<ComputeDeployment>();
   const [artifacts, setArtifacts] = useState<ComputeArtifact[]>([]);
   const [deployments, setDeployments] = useState<ComputeDeployment[]>([]);
   const [jobs, setJobs] = useState<ComputeJob[]>([]);
@@ -90,17 +94,19 @@ export function ComputeView() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [stRes, cRes, aRes, dRes, jRes, pRes] = await Promise.all([
+      const [stRes, cRes, aRes, dRes, jRes, pRes, inv] = await Promise.all([
         apiRequest<ComputeStatusResponse>("/api/v1/admin/compute/status"),
         apiRequest<{ data: ComputeConnection[] }>("/api/v1/admin/compute/connections"),
         apiRequest<{ data: ComputeArtifact[] }>("/api/v1/admin/compute/artifacts"),
         apiRequest<{ data: ComputeDeployment[] }>("/api/v1/admin/compute/deployments"),
         apiRequest<{ data: ComputeJob[] }>("/api/v1/admin/compute/jobs?limit=50"),
         apiRequest<{ data: AdminProxy[] }>("/api/v1/admin/proxies"),
+        apiRequest<WorkloadInventory>("/api/v1/admin/compute/workloads"),
       ]);
       setStatus(stRes);
       setConnections(cRes.data ?? []);
-      setArtifacts(aRes.data ?? []);
+      setInventory(inv);
+      setArtifacts((aRes.data ?? []).map(a=>({...a,build:inv.builds[a.id]})));
       setDeployments(dRes.data ?? []);
       setJobs(jRes.data ?? []);
       setProxies(pRes.data ?? []);
@@ -233,6 +239,9 @@ export function ComputeView() {
               <Activity className="mr-1 h-3.5 w-3.5" />
               {ta("computeHealthBtn")}
             </Button>
+            {inventory?.builds[row.artifact_id] && (
+              <Button size="sm" disabled={busy || !status.enabled || row.lifecycle_state!=="healthy"} onClick={()=>setTrial(row)}>{ta("wlTrial")}</Button>
+            )}
             <Button
               size="sm"
               variant="primary"
@@ -245,7 +254,7 @@ export function ComputeView() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={busy || !status.enabled || !row.remote_app_id || row.lifecycle_state === "stopped"}
+              disabled={busy || !status.enabled || (!row.remote_app_id && !row.lease_id) || row.lifecycle_state === "stopped"}
               onClick={() => runJob(row, "drain-stop", ta("computeDrainStopBtn"))}
             >
               <Square className="mr-1 h-3.5 w-3.5" />
@@ -416,8 +425,13 @@ export function ComputeView() {
         <TabsList aria-label={ta("managedCompute")}>
           <TabsTrigger value="deployments">{ta("computeTabDeployments")}</TabsTrigger>
           <TabsTrigger value="connections">{ta("computeTabConnections")}</TabsTrigger>
+          <TabsTrigger value="workloads">{ta("wlTitle")}</TabsTrigger>
           <TabsTrigger value="jobs">{ta("computeTabJobsArtifacts")}</TabsTrigger>
         </TabsList>
+        <TabsContent value="workloads">
+          {inventory && <ComputeWorkloads inventory={inventory} enabled={status.enabled} connections={connections}
+            deployments={deployments} reload={loadAll} create={setCreateArtifactId}/>}
+        </TabsContent>
         <TabsContent value="deployments">
           {deployments.length ? (
             <DataTable columns={deploymentColumns} rows={deployments} rowKey={(r) => r.id} />
@@ -466,7 +480,10 @@ export function ComputeView() {
         }}
       />
 
+      {trial && <TrialDrawer deployment={trial} onClose={()=>{setTrial(undefined);void loadAll();}}/>}
       <ComputeCreateDeploymentDrawer
+        deployments={deployments}
+        inventory={inventory}
         open={createArtifactId !== null}
         initialArtifactId={createArtifactId}
         connections={connections}
@@ -479,6 +496,7 @@ export function ComputeView() {
       />
 
       <ComputePublishDrawer
+        deployments={deployments}
         deployment={publishTarget}
         artifact={artifacts.find((a) => a.id === publishTarget?.artifact_id)}
         onClose={() => setPublishTarget(null)}

@@ -147,6 +147,18 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		if json.Unmarshal([]byte(pluginConfig), &config) != nil || config == nil {
 			return PublishResult{}, fmt.Errorf("%w: plugin_config_json must be an object", domain.ErrInvalidConfig)
 		}
+		if artifact.ProtocolPluginID == "workflow-image" {
+			b, err := s.store.WorkloadBuild(ctx, artifact)
+			if err != nil {
+				return PublishResult{}, err
+			}
+			if upstreamModel != profile.ModelID {
+				return PublishResult{}, domain.ErrInvalidConfig
+			}
+			config = map[string]json.RawMessage{}
+			config["inputs"], _ = json.Marshal(b.Blueprint.Workflow["fields"])
+			config["contract"], _ = json.Marshal(b.Blueprint.Workflow)
+		}
 		config["endpoint"], _ = json.Marshal(profile.Endpoint)
 		raw, err := json.Marshal(config)
 		if err != nil {

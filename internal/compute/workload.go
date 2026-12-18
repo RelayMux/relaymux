@@ -59,6 +59,9 @@ func (s *Service) prepareDeployment(ctx context.Context, d domain.ComputeDeploym
 	if err != nil {
 		return spec, err
 	}
+	if err = s.checkImage(b); err != nil {
+		return spec, err
+	}
 	if err = checkBuild(ctx, dc, drv, b); err != nil {
 		return spec, err
 	}
@@ -112,6 +115,9 @@ func (s *Service) AcquireLease(ctx context.Context, a domain.Actor, artifactID, 
 	if err != nil {
 		return l, err
 	}
+	if err = s.checkImage(b); err != nil {
+		return l, err
+	}
 	ld, ok := drv.(LeaseDriver)
 	if !ok {
 		return l, domain.ErrUnsupportedAction
@@ -161,6 +167,19 @@ func (s *Service) OperateLease(ctx context.Context, a domain.Actor, id, action s
 	ld, ok := drv.(LeaseDriver)
 	if !ok {
 		return l, domain.ErrUnsupportedAction
+	}
+	if action == "billing" {
+		bills, ok := drv.(interface {
+			BilledMicro(context.Context, DriverContext, domain.ResourceLease) (int64, error)
+		})
+		if !ok {
+			return l, domain.ErrUnsupportedAction
+		}
+		l.CostMicro, err = bills.BilledMicro(ctx, dc, l)
+		if err != nil {
+			return l, err
+		}
+		return l, s.store.RecordLeaseBill(ctx, a, l)
 	}
 	if action == "observe" {
 		if l.PendingAction == "" {

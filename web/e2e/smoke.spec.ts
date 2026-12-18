@@ -415,7 +415,7 @@ async function signInViaUI(page: Page, email: string, password: string) {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`M9.1 disabled compute stays usable offline · ${theme}`, async ({ page }) => {
+  test(`M9.2 disabled compute and workflow editor stay usable offline · ${theme}`, async ({ page }) => {
     const errors = attachErrorCollector(page);
     const login = await page.request.post("/api/v1/auth/login", {
       data: { email: ADMIN_EMAIL, password: ADMIN_PASS },
@@ -424,13 +424,23 @@ for (const theme of ["light", "dark"]) {
     await page.goto(`/admin/compute?theme=${theme}`);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await expect(page.getByText("Compute Disabled", { exact: true })).toBeVisible();
+    await page.getByText("Workloads", { exact: true }).click();
+    await expect(page.locator("#wl-output")).toHaveValue("7");
+    await expect(page.locator("#wl-graph")).toHaveValue(/KSampler/);
+    await page.getByText("Copy resize workflow", { exact: true }).click();
+    await expect(page.locator("#wl-graph")).toHaveValue(/ImageScale/);
+    await expect(page.getByRole("button", { name: "Check compatibility" })).toBeDisabled();
+    await assertNoHorizontalOverflow(page);
     await page.getByText("Jobs & Artifacts", { exact: true }).click();
     await expect(page.getByText("ACE-Step 1.5 Text-to-Music", { exact: true })).toBeVisible();
     await assertNoHorizontalOverflow(page);
     await page.getByTestId("locale-toggle").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page.getByText("算力已禁用", { exact: true })).toBeVisible();
-    await page.getByText("平台连接", { exact: true }).click();
+    await page.getByText("工作负载", { exact: true }).click();
+    await expect(page.getByText("复制 SDXL Turbo", { exact: true })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.getByRole("tab", { name: "平台连接", exact: true }).click();
     await page.getByText("模型部署", { exact: true }).click();
     await page.reload();
     await page.getByText("任务与制品", { exact: true }).click();

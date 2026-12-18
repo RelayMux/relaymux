@@ -131,6 +131,7 @@ func (s *Service) submitClaimedTask(
 	}
 
 	subRes, err := s.plugins.Submit(ctx, bundle.ID, bundle.SourceJS, pluginrt.SubmitInput{
+		RequestID:     task.RequestID,
 		Request:       payload,
 		Model:         task.ModelID,
 		UpstreamModel: cand.Route.UpstreamModel,

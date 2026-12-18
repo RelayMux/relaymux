@@ -27,6 +27,7 @@ type ProviderConfig struct {
 
 // SubmitInput is passed to plugin.submit(ctx).
 type SubmitInput struct {
+	RequestID     string         `json:"request_id,omitempty"`
 	Request       map[string]any `json:"request"`
 	Model         string         `json:"model"`
 	UpstreamModel string         `json:"upstream_model"`

@@ -31,7 +31,54 @@ export interface ComputeConnection {
   updated_at: string;
 }
 
+export interface WorkloadBuild {
+  Blueprint: {
+    Name: string;
+    Version: string;
+    Policy: {
+      model_id: string;
+      endpoint_protocol: string;
+      access_mode: string;
+      commercial_use_allowed: boolean;
+    };
+    Workflow: Flow | null;
+    Weights: Record<string, string>;
+  };
+  Target: { ConnectionID: string; GPU: string; Region: string; Mode: string; image: string };
+  Runtime: {
+    Engine: string;
+    Version: string;
+    Dependencies: Record<string, string>;
+    Nodes?: Record<string, string>;
+  };
+}
+export interface Flow {
+  graph: Record<string, unknown>;
+  fields: Record<
+    string,
+    { node: string; param: string; type: string; min: number; max: number; default?: number | string }
+  >;
+  output: string;
+}
+export interface WorkloadInventory {
+  starter: Flow;
+  checkpoints: Record<string, string>;
+  runtimes: WorkloadBuild["Runtime"][];
+  ready: Record<string, boolean>;
+  leases: Array<{
+    ID: string;
+    RemoteID: string;
+    State: string;
+    PendingAction: string;
+    CostMicro: number;
+    VolumeID: string;
+    Target: WorkloadBuild["Target"];
+  }>;
+  builds: Record<string, WorkloadBuild>;
+}
+
 export interface ComputeArtifact {
+  build?: WorkloadBuild;
   id: string;
   name: string;
   version: string;
@@ -46,6 +93,7 @@ export interface ComputeArtifact {
 }
 
 export interface ComputeDeployment {
+  lease_id?: string;
   id: string;
   slug: string;
   connection_id: string;

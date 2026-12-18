@@ -114,13 +114,29 @@ func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec Deplo
 	if err != nil {
 		return DeployResult{}, err
 	}
-	bundle, err := trustedModalBundle(spec.Artifact)
+	var bundle modalBundle
+	if spec.Build != nil {
+		// A new revision must not replace a same-named app from outside this gateway.
+		obs, e := m.Observe(ctx, dctx, spec.Deployment)
+		if e != nil {
+			return DeployResult{}, e
+		}
+		if obs.State != RemoteStateNotFound {
+			return DeployResult{}, fmt.Errorf("%w: remote application name is occupied", domain.ErrConflict)
+		}
+		bundle, err = portableModalBundle(*spec.Build)
+	} else {
+		bundle, err = trustedModalBundle(spec.Artifact)
+	}
 	if err != nil {
 		return DeployResult{}, err
 	}
 	rtSpec := bundle.spec
+	if spec.Build != nil {
+		creds.HFToken = ""
+	}
 	req := m.baseRequest("deploy", creds, dctx)
-	req["app_name"] = spec.Deployment.AppName
+	req["app_name"] = modalRemoteName(spec.Deployment)
 	dir, err := os.MkdirTemp("", "relaymux-modal-artifact-*")
 	if err != nil {
 		return DeployResult{}, err
@@ -131,7 +147,7 @@ func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec Deplo
 	}
 	req["artifact_dir"] = dir
 	req["artifact_file"] = rtSpec.ArtifactFile
-	req["expected_sha256"] = spec.Artifact.ArtifactSHA256
+	req["expected_sha256"] = sourceHash(bundle.source)
 	req["prewarm_weights"] = rtSpec.PrewarmWeights
 	if len(rtSpec.DeployEnv) > 0 {
 		req["deploy_env"] = rtSpec.DeployEnv
@@ -158,7 +174,7 @@ func (m *ModalDriver) Observe(ctx context.Context, dctx DriverContext, dep domai
 		return ObserveResult{State: RemoteStateUnknown}, err
 	}
 	req := m.baseRequest("inspect", creds, dctx)
-	req["app_name"] = dep.AppName
+	req["app_name"] = modalRemoteName(dep)
 	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, false)
 	if err != nil {
 		return ObserveResult{State: RemoteStateUnknown, Logs: resp.Logs}, err
@@ -183,7 +199,7 @@ func (m *ModalDriver) Stop(ctx context.Context, dctx DriverContext, dep domain.C
 		return StopResult{}, err
 	}
 	req := m.baseRequest("stop", creds, dctx)
-	req["app_name"] = dep.AppName
+	req["app_name"] = modalRemoteName(dep)
 	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, true)
 	if err != nil {
 		return StopResult{Logs: resp.Logs}, err

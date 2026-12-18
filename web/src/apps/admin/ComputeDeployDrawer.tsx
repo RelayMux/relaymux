@@ -4,7 +4,7 @@ import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-c
 import { ApiError, apiRequest } from "@/lib/api";
 import { artifactSpec, deploymentSlug } from "./computeArtifact";
 import { useAdminText } from "./i18n";
-import type { ComputeArtifact, ComputeConnection, ComputeDeployment } from "./types-compute";
+import type { ComputeArtifact, ComputeConnection, ComputeDeployment, WorkloadInventory } from "./types-compute";
 
 const DEFAULT_COST_SPEC =
   '{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":50000}]}]}';
@@ -13,6 +13,7 @@ export function ComputeCreateDeploymentDrawer({
   open,
   connections,
   artifacts,
+  deployments, inventory,
   initialArtifactId,
   onClose,
   onCreated,
@@ -20,6 +21,8 @@ export function ComputeCreateDeploymentDrawer({
   open: boolean;
   connections: ComputeConnection[];
   artifacts: ComputeArtifact[];
+  deployments: ComputeDeployment[];
+  inventory?: WorkloadInventory;
   initialArtifactId: string | null;
   onClose: () => void;
   onCreated: () => Promise<void> | void;
@@ -29,6 +32,10 @@ export function ComputeCreateDeploymentDrawer({
   const [appName, setAppName] = useState("");
   const [connectionId, setConnectionId] = useState("");
   const [artifactId, setArtifactId] = useState("");
+  const [previous, setPrevious] = useState("");
+  const [lease, setLease] = useState("");
+  const target = artifacts.find((a) => a.id === artifactId)?.build?.Target;
+  const dedicated = target?.Mode === "dedicated";
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
@@ -39,7 +46,9 @@ export function ComputeCreateDeploymentDrawer({
     const initialSlug = deploymentSlug(artifact);
     setSlug(initialSlug);
     setAppName(initialSlug ? "rm-" + initialSlug : "");
-    setConnectionId(connections[0]?.id ?? "");
+    setLease("");
+    setPrevious("");
+    setConnectionId(artifact?.build?.Target.ConnectionID ?? connections.find(c => c.driver === artifact?.driver)?.id ?? "");
     setArtifactId(artifact?.id ?? "");
   }, [open, connections, artifacts, initialArtifactId]);
 
@@ -48,6 +57,9 @@ export function ComputeCreateDeploymentDrawer({
     const next = deploymentSlug(artifacts.find((a) => a.id === id));
     if (!slug || slug === previous) setSlug(next);
     if (!appName || appName === "rm-" + previous) setAppName("rm-" + next);
+    const a = artifacts.find((item) => item.id === id);
+    setConnectionId(a?.build?.Target.ConnectionID ?? connections.find(c => c.driver === a?.driver)?.id ?? "");
+    setLease("");
     setArtifactId(id);
   }
 
@@ -64,6 +76,8 @@ export function ComputeCreateDeploymentDrawer({
           app_name: appName.trim(),
           connection_id: connectionId,
           artifact_id: artifactId,
+          previous_deployment_id: previous,
+          lease_id: dedicated ? lease : "",
         },
       });
       await onCreated();
@@ -91,7 +105,7 @@ export function ComputeCreateDeploymentDrawer({
             form="compute-create-dep-form"
             variant="primary"
             loading={busy}
-            disabled={busy || !connectionId || !artifactId}
+            disabled={busy || !connectionId || !artifactId || (dedicated && !lease)}
           >
             {ta("save")}
           </Button>
@@ -141,15 +155,28 @@ export function ComputeCreateDeploymentDrawer({
           id="compute-dep-conn"
           label={ta("computeConnectionLabel")}
           value={connectionId}
+          disabled={Boolean(target)}
           onChange={setConnectionId}
         >
-          {connections.map((c) => (
+          {connections.filter(c => c.driver === artifacts.find(a => a.id === artifactId)?.driver).map((c) => (
             <SelectOption key={c.id} value={c.id}>
               {c.name} ({c.driver})
             </SelectOption>
           ))}
         </Select>
 
+        {dedicated && (
+          <Select id="compute-dep-lease" label={ta("wlLease")} value={lease} onChange={setLease}>
+            {inventory?.leases.filter(l => l.State === "active" && l.Target.ConnectionID === connectionId &&
+              l.Target.image === target?.image && l.Target.Region === target.Region).map(l => (
+              <SelectOption key={l.ID} value={l.ID}>{l.RemoteID}</SelectOption>
+            ))}
+          </Select>
+        )}
+        <Select id="compute-dep-prev" label={ta("wlPrevious")} value={previous} onChange={setPrevious}>
+          <SelectOption value="">{ta("wlIndependent")}</SelectOption>
+          {deployments.map(d => <SelectOption key={d.id} value={d.id}>{d.slug} · r{d.revision}</SelectOption>)}
+        </Select>
       </form>
     </Drawer>
   );
@@ -157,10 +184,12 @@ export function ComputeCreateDeploymentDrawer({
 
 export function ComputePublishDrawer({
   deployment,
+  deployments,
   artifact,
   onClose,
   onPublished,
 }: {
+  deployments: ComputeDeployment[];
   deployment: ComputeDeployment | null;
   artifact?: ComputeArtifact;
   onClose: () => void;
@@ -170,6 +199,7 @@ export function ComputePublishDrawer({
   const profile = artifactSpec(artifact);
   const restricted = profile.access_mode === "whitelist_only";
   const evaluation = profile.commercial_use_allowed === false;
+  const [replace, setReplace] = useState("");
   const [acceptCost, setAcceptCost] = useState(false);
   const [modelId, setModelId] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -188,6 +218,7 @@ export function ComputePublishDrawer({
     setCostSpec("");
     setVisible(!restricted);
     setAcceptCost(false);
+    setReplace("");
   }, [deployment, artifact, profile.model_id, restricted, evaluation]);
 
   async function handleSubmit(e: FormEvent) {
@@ -199,6 +230,7 @@ export function ComputePublishDrawer({
       await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(deployment.id)}/publish`, {
         method: "POST",
         body: {
+          replace_deployment_id: replace,
           model_id: modelId.trim(),
           display_name: displayName.trim(),
           upstream_model: profile.model_id,
@@ -254,10 +286,16 @@ export function ComputePublishDrawer({
           id="compute-pub-model-id"
           label={ta("computePublishModelId")}
           value={modelId}
-          onChange={(e) => setModelId(e.target.value)}
+          onChange={(e) => {setModelId(e.target.value); setReplace("");}}
           required
         />
 
+        <Select id="compute-replace" label={ta("wlReplace")} value={replace} onChange={setReplace}>
+          <SelectOption value="">{ta("wlNoReplace")}</SelectOption>
+          {deployments.filter(d => d.id !== deployment?.id && d.lifecycle_state === "published" &&
+            d.published_model_id === modelId.trim()).map(d =>
+              <SelectOption key={d.id} value={d.id}>{d.slug} · r{d.revision}</SelectOption>)}
+        </Select>
         <Input
           id="compute-pub-display"
           label={ta("computePublishDisplayName")}

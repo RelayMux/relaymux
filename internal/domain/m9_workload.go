@@ -46,6 +46,8 @@ type WorkloadBlueprint struct {
 }
 
 type DeploymentTarget struct {
+	AdapterDigest             string `json:"adapter_digest,omitempty"`
+	Image                     string `json:"image,omitempty"`
 	Driver                    ComputeDriverType
 	ConnectionID, Region, GPU string
 	Mode                      ComputeMode
