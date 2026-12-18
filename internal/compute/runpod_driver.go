@@ -167,6 +167,15 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 			return fmt.Errorf("%w: prepared volume unavailable", domain.ErrInvalidConfig)
 		}
 	}
+	// Check the rented Pod directly. The lease may have taken the last GPU.
+	if t.Mode == domain.Dedicated && dc.Lease != nil {
+		l := dc.Lease
+		if l.State != "active" || l.PendingAction != "" || l.RemoteID == "" || l.ConnectionID != dc.Connection.ID {
+			return domain.ErrConflict
+		}
+		_, err = d.ObserveLease(ctx, dc, *l)
+		return err
+	}
 	var catalog struct {
 		GPUs []struct {
 			ID, Pool, Availability string

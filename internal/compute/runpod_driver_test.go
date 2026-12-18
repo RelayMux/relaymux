@@ -38,6 +38,7 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 	var creates, deletes int
 	registryReady := false
 	volumeReady := false
+	stock := true
 	proofDir := t.TempDir()
 	archive := strings.Repeat("d", 64)
 	if prepared {
@@ -108,6 +109,9 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 			return reply(200, map[string]string{})
 		}
 		if path == "/v2/catalog/gpus" {
+			if !stock {
+				return reply(200, json.RawMessage(`{"gpus":[]}`))
+			}
 			if req.URL.Query().Get("include") != "AVAILABILITY" {
 				t.Fatal("missing stock check")
 			}
@@ -213,8 +217,12 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = svc.AcquireLease(ctx, a, b.Artifact.ID, "rent"); err != nil {
-				t.Fatal(err)
+			stock = false
+			if duplicate, err := svc.AcquireLease(ctx, a, b.Artifact.ID, "rent"); err != nil || duplicate.ID != lease.ID {
+				t.Fatal("replaying a completed lease needs no inventory", err)
+			}
+			if _, err := svc.AcquireLease(ctx, a, b.Artifact.ID, "another"); !errors.Is(err, domain.ErrUnsupportedAction) {
+				t.Fatal("new rental without stock", err)
 			}
 		}
 		dep, err := st.CreateComputeDeployment(ctx, a, domain.ComputeDeployment{Driver: conn.Driver, AppName: string(mode), Slug: string(mode), ArtifactID: b.Artifact.ID, ConnectionID: conn.ID, LeaseID: lease.ID})

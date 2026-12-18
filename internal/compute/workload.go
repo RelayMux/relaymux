@@ -62,19 +62,20 @@ func (s *Service) prepareDeployment(ctx context.Context, d domain.ComputeDeploym
 	if err = s.checkImage(b); err != nil {
 		return spec, err
 	}
-	if err = checkBuild(ctx, dc, drv, b); err != nil {
-		return spec, err
-	}
 	spec.Build = &b
 	if b.Target.Mode == domain.Dedicated {
 		l, err := s.store.GetResourceLease(ctx, d.LeaseID)
 		if err != nil {
 			return spec, err
 		}
-		if l.State != "active" || !reflect.DeepEqual(l.Target, b.Target) {
+		if l.State != "active" || l.PendingAction != "" || l.ConnectionID != d.ConnectionID || !reflect.DeepEqual(l.Target, b.Target) {
 			return spec, domain.ErrConflict
 		}
 		spec.Lease = &l
+		dc.Lease = &l
+	}
+	if err = checkBuild(ctx, dc, drv, b); err != nil {
+		return spec, err
 	}
 	return spec, nil
 }
@@ -122,14 +123,29 @@ func (s *Service) AcquireLease(ctx context.Context, a domain.Actor, artifactID, 
 	if !ok {
 		return l, domain.ErrUnsupportedAction
 	}
-	if err = checkBuild(ctx, dc, drv, b); err != nil {
-		return l, err
-	}
 	id, err := domain.ContentDigest([]string{dc.Connection.ID, strings.TrimSpace(key)})
 	if err != nil {
 		return l, err
 	}
 	l = domain.ResourceLease{ID: id, ConnectionID: dc.Connection.ID, Target: b.Target, PendingAction: "acquire", State: "acquiring"}
+	// A replay retrieves the original result even if renting the last GPU exhausted stock.
+	previous := func(old domain.ResourceLease) (domain.ResourceLease, error) {
+		if !reflect.DeepEqual(old.Target, l.Target) {
+			return l, domain.ErrConflict
+		}
+		if old.PendingAction != "" {
+			return old, domain.ErrReconcileRequired
+		}
+		return old, nil
+	}
+	if old, err := s.store.GetResourceLease(ctx, id); err == nil {
+		return previous(old)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return l, err
+	}
+	if err = checkBuild(ctx, dc, drv, b); err != nil {
+		return l, err
+	}
 	claimed, err := s.store.ClaimLeaseAction(ctx, a, l, l.PendingAction)
 	if err != nil {
 		return l, err
@@ -139,13 +155,7 @@ func (s *Service) AcquireLease(ctx context.Context, a domain.Actor, artifactID, 
 		if err != nil {
 			return l, err
 		}
-		if !reflect.DeepEqual(old.Target, l.Target) {
-			return l, domain.ErrConflict
-		}
-		if old.PendingAction != "" {
-			return old, domain.ErrReconcileRequired
-		}
-		return old, nil
+		return previous(old)
 	}
 	obs, err := ld.Acquire(ctx, dc, id, b.Target)
 	return s.confirmLease(ctx, a, l, obs, err)
