@@ -96,6 +96,8 @@ type ComputeArtifact struct {
 
 // ComputeDeployment represents a managed model deployment with stable identity and revisioning.
 type ComputeDeployment struct {
+	Series              string                 `json:"series,omitempty"`
+	LeaseID             string                 `json:"lease_id,omitempty"`
 	ID                  string                 `json:"id"`
 	Slug                string                 `json:"slug"`
 	ConnectionID        string                 `json:"connection_id"`

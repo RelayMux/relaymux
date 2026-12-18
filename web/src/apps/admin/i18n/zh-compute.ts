@@ -39,6 +39,7 @@ export const adminZhCompute: Record<AdminComputeKey, string> = {
   computeSlugLabel: "部署标识 (Slug)",
   computeAppNameLabel: "远端应用名",
   computeDeployBtn: "部署",
+  computeUnconfirmed: "操作尚未确认，请先对账。",
   computeReconcileBtn: "对账恢复",
   computeHealthBtn: "CPU 健康检查",
   computePublishBtn: "显式发布",

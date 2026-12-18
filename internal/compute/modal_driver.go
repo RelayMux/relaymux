@@ -303,3 +303,7 @@ func parseModalCreds(raw string) (modalCredPayload, error) {
 	}
 	return c, nil
 }
+
+func (m *ModalDriver) DeploymentTimeout() time.Duration {
+	return max(m.cfg.CommandTimeout, modalDeployTimeout)
+}

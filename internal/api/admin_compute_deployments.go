@@ -44,6 +44,8 @@ func (s *Server) handleAdminGetComputeDeployment(w http.ResponseWriter, r *http.
 func (s *Server) handleAdminCreateComputeDeployment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Slug         string `json:"slug"`
+		PreviousID   string `json:"previous_deployment_id"`
+		LeaseID      string `json:"lease_id"`
 		ConnectionID string `json:"connection_id"`
 		ArtifactID   string `json:"artifact_id"`
 		AppName      string `json:"app_name"`
@@ -70,7 +72,19 @@ func (s *Server) handleAdminCreateComputeDeployment(w http.ResponseWriter, r *ht
 	if appName == "" {
 		appName = "rm-" + strings.ToLower(strings.TrimSpace(body.Slug))
 	}
+	series, revision := "", 1
+	if body.PreviousID != "" {
+		prev, err := s.fullStore.GetComputeDeployment(r.Context(), body.PreviousID, false)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		series, revision = prev.Series, prev.Revision+1
+	}
 	created, err := s.fullStore.CreateComputeDeployment(r.Context(), adminActor(r), domain.ComputeDeployment{
+		Series:       series,
+		Revision:     revision,
+		LeaseID:      body.LeaseID,
 		Slug:         body.Slug,
 		ConnectionID: conn.ID,
 		ArtifactID:   art.ID,
@@ -133,7 +147,7 @@ func (s *Server) handleAdminReconcileCompute(w http.ResponseWriter, r *http.Requ
 	job, dep, err := s.compute.Reconcile(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
 	if err != nil {
 		if job.ID != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": job.ErrorMessage})
 			return
 		}
 		writeDomainError(w, "", err, "")
@@ -202,7 +216,14 @@ func (s *Server) handleAdminDrainStopCompute(w http.ResponseWriter, r *http.Requ
 	job, dep, err := s.compute.DrainAndStop(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
 	if err != nil {
 		if job.ID != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			status := http.StatusBadGateway
+			if errors.Is(err, compute.ErrUncertainOutcome) {
+				status = http.StatusAccepted
+			}
+			if errors.Is(err, domain.ErrReconcileRequired) || errors.Is(err, domain.ErrRouteDraining) || errors.Is(err, domain.ErrConflict) {
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, map[string]any{"job": job, "deployment": dep, "error": job.ErrorMessage})
 			return
 		}
 		writeDomainError(w, "", err, "")

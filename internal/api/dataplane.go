@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -214,7 +215,13 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
+	claim, err := store.NewRequestClaim(ac.Key.ID, r.URL.Path, r.Header.Get("Idempotency-Key"), rawBody)
+	if err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
 	holdRec, err := s.ledger.Hold(r.Context(), store.HoldRequest{
+		Claim:          claim,
 		RequestID:      reqID,
 		UserID:         ac.User.ID,
 		APIKeyID:       ac.Key.ID,
@@ -286,6 +293,26 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		}
 		upReq.Header = upHeaders
 
+		pinned, pinErr := s.fullStore.PinRouteCall(r.Context(), reqID, cand.Route.ID, time.Now().Add(timeout+time.Minute))
+		if pinErr != nil {
+			cancel()
+			releaseSlot()
+			if !errors.Is(pinErr, domain.ErrRouteDraining) {
+				s.logger.Error("route admission failed", "error", pinErr)
+			}
+			continue
+		}
+		if pinned {
+			releaseProvider := releaseSlot
+			releaseSlot = func() {
+				defer releaseProvider()
+				done, stop := context.WithTimeout(context.Background(), 5*time.Second)
+				defer stop()
+				if err := s.fullStore.UnpinRouteCall(done, reqID); err != nil {
+					s.logger.Error("route release failed", "error", err)
+				}
+			}
+		}
 		dispatch, err := s.startAttempt(r.Context(), reqID, idx+1, cand.Route, prices, book, reqOpts)
 		if err != nil {
 			cancel()

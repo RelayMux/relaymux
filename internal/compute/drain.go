@@ -24,16 +24,23 @@ func (s *Service) DrainAndStop(ctx context.Context, actor domain.Actor, deployme
 	if strings.TrimSpace(idempotencyKey) == "" {
 		idempotencyKey = fmt.Sprintf("stop:%s:rev%d", dep.ID, dep.Revision)
 	}
-	if existing, getErr := s.store.GetComputeJobByIdempotencyKey(ctx, idempotencyKey); getErr == nil {
-		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)
-		return existing, latestDep, nil
-	} else if !errors.Is(getErr, domain.ErrNotFound) {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, getErr
+	if job, found, err := s.priorMutation(ctx, dep, idempotencyKey, domain.ComputeActionStop); found || err != nil {
+		return job, dep, err
 	}
-
+	// An undeployed dedicated revision still reserves a lease. Retire its
+	// binding only after observing absence, never stop a service by name alone.
+	unusedBinding := dep.LeaseID != "" && dep.RemoteAppID == "" && dep.PublishedRouteID == nil &&
+		(dep.LifecycleState == domain.ComputeStateDraft || dep.LifecycleState == domain.ComputeStateFailed || dep.LifecycleState == domain.ComputeStateDraining)
+	if !unusedBinding && (dep.LifecycleState == domain.ComputeStateStopped || dep.LifecycleState == domain.ComputeStateDraft || dep.RemoteAppID == "") {
+		return domain.ComputeJob{}, dep, domain.ErrConflict
+	}
 	_, dctx, drv, err := s.resolveDriverContext(ctx, dep.ConnectionID)
 	if err != nil {
 		return domain.ComputeJob{}, domain.ComputeDeployment{}, err
+	}
+	caps := drv.Capabilities()
+	if !caps.Stop || !caps.Observe {
+		return domain.ComputeJob{}, dep, domain.ErrUnsupportedAction
 	}
 	if dep.InferenceSecret != "" {
 		dctx.Secrets = append(dctx.Secrets, dep.InferenceSecret)
@@ -52,94 +59,126 @@ func (s *Service) DrainAndStop(ctx context.Context, actor domain.Actor, deployme
 		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)
 		return job, latestDep, err
 	}
-	claimed, err := s.store.StartComputeJob(ctx, job.ID, s.nowFn().Add(defaultJobLease))
-	if err != nil || !claimed {
-		latestJob, _ := s.store.GetComputeJob(ctx, job.ID)
-		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)
-		return latestJob, latestDep, err
+	if err = s.store.ClaimMutation(ctx, job, dep, s.nowFn().Add(defaultJobLease)); err != nil {
+		finishErr := s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, "", "", "{}", "revision already changed or busy")
+		return job, dep, errors.Join(err, finishErr)
 	}
 
-	// Step 1: Enter draining state through the transactional route drain fence.
-	// Provider & encrypted credentials remain intact so Poller finishes active tasks without interruption.
-	var (
-		routeID       string
-		activeAtStart int
-		deadline      = s.nowFn().Add(s.drainMaxWait)
-	)
-	if dep.PublishedRouteID != nil && strings.TrimSpace(*dep.PublishedRouteID) != "" {
-		routeID = strings.TrimSpace(*dep.PublishedRouteID)
-		snap, drainErr := s.store.BeginRouteDrain(ctx, actor, routeID)
-		if drainErr != nil && !errors.Is(drainErr, domain.ErrNotFound) {
-			cleanErr := scrubLog(drainErr.Error(), dctx.Secrets...)
-			_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, dep.RemoteAppID, "", "{}", cleanErr)
-			return job, dep, drainErr
+	fail := func(cause error, uncertain bool) (domain.ComputeJob, domain.ComputeDeployment, error) {
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		msg := scrubLog(cause.Error(), dctx.Secrets...)
+		var writeErr error
+		if uncertain {
+			writeErr = s.store.MarkComputeJobNeedsReconcile(save, job.ID, dep.RemoteAppID, "", msg)
+			cause = fmt.Errorf("%w: %s", ErrUncertainOutcome, msg)
+		} else {
+			writeErr = s.store.FinishComputeJob(save, job.ID, domain.ComputeJobFailed, dep.RemoteAppID, "", "{}", msg)
+		}
+		final, readErr := s.store.GetComputeJob(save, job.ID)
+		return final, dep, errors.Join(cause, writeErr, readErr)
+	}
+	deadline := s.nowFn().Add(s.drainMaxWait)
+	routeID := ""
+	activeAtStart := 0
+	if dep.PublishedRouteID != nil {
+		routeID = *dep.PublishedRouteID
+		snap, err := s.store.BeginRouteDrain(ctx, actor, routeID)
+		if err != nil {
+			return fail(err, false)
 		}
 		activeAtStart = snap.ActiveTasks
-		if snap.MaxTaskTimeout != nil && snap.MaxTaskTimeout.Before(deadline) {
-			deadline = *snap.MaxTaskTimeout
-		}
 	}
-
 	dep.LifecycleState = domain.ComputeStateDraining
 	dep.DrainDeadlineAt = &deadline
-	if _, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.drain.start", dep); err != nil {
-		return job, dep, err
+	if _, err = s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.drain.start", dep); err != nil {
+		return fail(err, false)
 	}
-
-	// Step 2: Bounded wait until all admitted tasks on this route complete or hit the drain deadline.
 	remaining := activeAtStart
-	if routeID != "" && remaining > 0 {
+	if routeID != "" {
 		ticker := time.NewTicker(s.drainPoll)
 		defer ticker.Stop()
-		for remaining > 0 && s.nowFn().Before(deadline) {
+		for remaining > 0 {
+			if !s.nowFn().Before(deadline) {
+				return fail(fmt.Errorf("%w: %d calls still active", domain.ErrRouteDraining, remaining), false)
+			}
 			select {
 			case <-ctx.Done():
-				_ = s.store.MarkComputeJobNeedsReconcile(ctx, job.ID, dep.RemoteAppID, "", "drain interrupted before stop")
-				return job, dep, ctx.Err()
+				return fail(ctx.Err(), false)
 			case <-ticker.C:
-				cnt, cErr := s.store.CountActiveRouteTasks(ctx, routeID)
-				if cErr == nil {
-					remaining = cnt
+				remaining, err = s.store.CountActiveRouteTasks(ctx, routeID)
+				if err != nil {
+					return fail(err, false)
 				}
 			}
 		}
-		_ = s.store.CompleteRouteDrain(ctx, actor, routeID)
-	} else if routeID != "" {
-		_ = s.store.CompleteRouteDrain(ctx, actor, routeID)
-	}
-
-	// Step 3: Stop remote platform workload.
-	stopRes, stopErr := drv.Stop(ctx, dctx, dep)
-	cleanLog := scrubLog(stopRes.Logs, dctx.Secrets...)
-	if stopErr != nil {
-		cleanErr := scrubLog(stopErr.Error(), dctx.Secrets...)
-		if errors.Is(stopErr, ErrUncertainOutcome) || errors.Is(stopErr, context.DeadlineExceeded) {
-			_ = s.store.MarkComputeJobNeedsReconcile(ctx, job.ID, dep.RemoteAppID, cleanLog, cleanErr)
-			dep.LastError = cleanErr
-			updatedDep, _ := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.stop.unconfirmed", dep)
-			finalJob, _ := s.store.GetComputeJob(ctx, job.ID)
-			return finalJob, updatedDep, fmt.Errorf("%w: %s", ErrUncertainOutcome, cleanErr)
+		if err = s.store.CompleteRouteDrain(ctx, actor, routeID); err != nil {
+			return fail(err, false)
 		}
-		_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, dep.RemoteAppID, cleanLog, "{}", cleanErr)
-		dep.LastError = cleanErr
-		updatedDep, _ := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.stop.failed", dep)
-		finalJob, _ := s.store.GetComputeJob(ctx, job.ID)
-		return finalJob, updatedDep, stopErr
 	}
-
+	if err = ctx.Err(); err != nil {
+		return fail(err, false)
+	}
+	var cleanLog string
+	if !unusedBinding {
+		stopRes, stopErr := drv.Stop(ctx, dctx, dep)
+		cleanLog = scrubLog(stopRes.Logs, dctx.Secrets...)
+		if stopErr != nil {
+			return fail(stopErr, errors.Is(stopErr, ErrUncertainOutcome) || errors.Is(stopErr, context.DeadlineExceeded) || errors.Is(stopErr, context.Canceled))
+		}
+		if !stopRes.Stopped {
+			return fail(ErrUncertainOutcome, true)
+		}
+	}
+	// A successful command can merely acknowledge the request. Only observation
+	// distinguishes a completed stop from a running or unreachable resource.
+	observed, observeErr := drv.Observe(ctx, dctx, dep)
+	if observeErr != nil {
+		return fail(observeErr, true)
+	}
+	if observed.State != RemoteStateStopped && observed.State != RemoteStateNotFound {
+		return fail(ErrUncertainOutcome, true)
+	}
 	dep.LifecycleState = domain.ComputeStateStopped
 	dep.DrainDeadlineAt = nil
 	dep.LastError = ""
 	updatedDep, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.stop.succeeded", dep)
 	if err != nil {
-		return job, dep, err
+		return fail(err, true)
 	}
 	resBytes, _ := json.Marshal(map[string]any{
-		"stopped":               stopRes.Stopped,
+		"stopped":               true,
+		"stop_requested":        !unusedBinding,
 		"active_at_drain_start": activeAtStart,
 		"remaining_at_stop":     remaining,
 	})
-	_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resBytes), "")
-	finalJob, _ := s.store.GetComputeJob(ctx, job.ID)
-	return finalJob, updatedDep, nil
+	if err = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resBytes), ""); err != nil {
+		return fail(err, true)
+	}
+	finalJob, err := s.store.GetComputeJob(ctx, job.ID)
+	return finalJob, updatedDep, err
+}
+
+func (s *Service) priorMutation(ctx context.Context, d domain.ComputeDeployment, key string, action domain.ComputeJobAction) (domain.ComputeJob, bool, error) {
+	j, err := s.store.GetComputeJobByIdempotencyKey(ctx, strings.TrimSpace(key))
+	if err == nil {
+		if j.DeploymentID == nil || *j.DeploymentID != d.ID || j.Revision != d.Revision || j.Action != action {
+			return domain.ComputeJob{}, false, domain.ErrConflict
+		}
+		switch j.Status {
+		case domain.ComputeJobNeedsReconcile:
+			return j, true, domain.ErrReconcileRequired
+		case domain.ComputeJobFailed:
+			return j, true, fmt.Errorf("%w: prior action failed", domain.ErrConflict)
+		}
+		return j, true, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		return j, false, err
+	}
+	j, pending, err := s.store.FindUnconfirmedDeploymentJob(ctx, d.ID)
+	if err == nil && pending {
+		err = domain.ErrReconcileRequired
+	}
+	return j, false, err
 }

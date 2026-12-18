@@ -414,6 +414,32 @@ async function signInViaUI(page: Page, email: string, password: string) {
   }
 }
 
+for (const theme of ["light", "dark"]) {
+  test(`M9.1 disabled compute stays usable offline · ${theme}`, async ({ page }) => {
+    const errors = attachErrorCollector(page);
+    const login = await page.request.post("/api/v1/auth/login", {
+      data: { email: ADMIN_EMAIL, password: ADMIN_PASS },
+    });
+    expect(login.status()).toBe(200);
+    await page.goto(`/admin/compute?theme=${theme}`);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.getByText("Compute Disabled", { exact: true })).toBeVisible();
+    await page.getByText("Jobs & Artifacts", { exact: true }).click();
+    await expect(page.getByText("ACE-Step 1.5 Text-to-Music", { exact: true })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.getByTestId("locale-toggle").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(page.getByText("算力已禁用", { exact: true })).toBeVisible();
+    await page.getByText("平台连接", { exact: true }).click();
+    await page.getByText("模型部署", { exact: true }).click();
+    await page.reload();
+    await page.getByText("任务与制品", { exact: true }).click();
+    await expect(page.getByText("ACE-Step 1.5 Text-to-Music", { exact: true })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    expect(errors).toEqual([]);
+  });
+}
+
 test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
   test("backend /health and multi-host SSR white-label brand injection", async ({ baseURL }) => {
     await seedLiveBackend(baseURL!);

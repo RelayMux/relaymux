@@ -13,7 +13,7 @@ import (
 // CreateComputeConnection persists a new operator platform connection with AES-GCM encrypted credentials and audit entry.
 func (s *Store) CreateComputeConnection(ctx context.Context, actor domain.Actor, c domain.ComputeConnection) (domain.ComputeConnection, error) {
 	c.Name = strings.TrimSpace(c.Name)
-	if c.Name == "" || (c.Driver != domain.ComputeDriverModal && c.Driver != domain.ComputeDriverFake) {
+	if c.Name == "" || !c.Driver.Valid() {
 		return domain.ComputeConnection{}, fmt.Errorf("%w: valid name and driver are required", domain.ErrInvalidConfig)
 	}
 	if c.EgressMode == "" {
@@ -197,7 +197,7 @@ func (s *Store) ListComputeConnections(ctx context.Context) ([]domain.ComputeCon
 	return out, rows.Err()
 }
 
-// UpsertComputeArtifact seeds or updates a trusted versioned deployment artifact definition.
+// UpsertComputeArtifact seeds a legacy artifact without rewriting a released definition.
 func (s *Store) UpsertComputeArtifact(ctx context.Context, a domain.ComputeArtifact) (domain.ComputeArtifact, error) {
 	a.ID = strings.TrimSpace(a.ID)
 	a.Name = strings.TrimSpace(a.Name)
@@ -209,26 +209,40 @@ func (s *Store) UpsertComputeArtifact(ctx context.Context, a domain.ComputeArtif
 	if strings.TrimSpace(a.RuntimeSpecJSON) == "" {
 		a.RuntimeSpecJSON = "{}"
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ComputeArtifact{}, err
+	}
+	defer tx.Rollback()
+	if err = s.insertArtifact(ctx, tx, a); err != nil {
+		return domain.ComputeArtifact{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return domain.ComputeArtifact{}, err
+	}
+	return s.GetComputeArtifact(ctx, a.ID)
+}
+
+func (s *Store) insertArtifact(ctx context.Context, tx *sql.Tx, a domain.ComputeArtifact) error {
 	now := s.nowParam(time.Now().UTC())
-	_, err := s.db.ExecContext(ctx, s.rebind(`
+	_, err := tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO compute_artifacts (
 			id, name, version, driver, modality, protocol_plugin_id, runtime_spec_json, artifact_sha256, enabled, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			name = excluded.name,
-			version = excluded.version,
-			driver = excluded.driver,
-			modality = excluded.modality,
-			protocol_plugin_id = excluded.protocol_plugin_id,
-			runtime_spec_json = excluded.runtime_spec_json,
-			artifact_sha256 = excluded.artifact_sha256,
-			enabled = excluded.enabled,
-			updated_at = excluded.updated_at
+		ON CONFLICT(id) DO NOTHING
 	`), a.ID, a.Name, a.Version, string(a.Driver), string(a.Modality), a.ProtocolPluginID, a.RuntimeSpecJSON, a.ArtifactSHA256, a.Enabled, now, now)
 	if err != nil {
-		return domain.ComputeArtifact{}, classifyDBErr(err)
+		return classifyDBErr(err)
 	}
-	return s.GetComputeArtifact(ctx, a.ID)
+	var count int
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_artifacts WHERE id=? AND name=? AND version=? AND driver=? AND modality=? AND protocol_plugin_id=? AND runtime_spec_json=? AND artifact_sha256=?`), a.ID, a.Name, a.Version, a.Driver, a.Modality, a.ProtocolPluginID, a.RuntimeSpecJSON, a.ArtifactSHA256).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return domain.ErrConflict
+	}
+	return nil
 }
 
 // GetComputeArtifact returns a single trusted artifact.
@@ -295,9 +309,12 @@ func (s *Store) BeginRouteDrain(ctx context.Context, actor domain.Actor, routeID
 		maxTimeout any
 	)
 	if err := tx.QueryRowContext(ctx, s.rebind(`
-		SELECT COUNT(*), MAX(timeout_at) FROM async_tasks
-		WHERE route_id = ? AND status IN ('queued', 'submitting', 'in_progress')
-	`), routeID).Scan(&active, &maxTimeout); err != nil {
+		SELECT COUNT(*), MAX(timeout_at) FROM (
+			SELECT timeout_at FROM async_tasks WHERE route_id = ? AND status IN ('queued','submitting','in_progress')
+			UNION ALL
+			SELECT expires_at FROM compute_calls WHERE route_id=? AND expires_at>?
+		) AS in_flight
+	`), routeID, routeID, nowVal).Scan(&active, &maxTimeout); err != nil {
 		return domain.RouteDrainSnapshot{}, err
 	}
 
@@ -314,13 +331,13 @@ func (s *Store) BeginRouteDrain(ctx context.Context, actor domain.Actor, routeID
 	}, nil
 }
 
-// CountActiveRouteTasks returns the number of non-terminal async tasks pinned to a route.
+// CountActiveRouteTasks returns the number of active async and synchronous calls pinned to a route.
 func (s *Store) CountActiveRouteTasks(ctx context.Context, routeID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COUNT(*) FROM async_tasks
-		WHERE route_id = ? AND status IN ('queued', 'submitting', 'in_progress')
-	`), strings.TrimSpace(routeID)).Scan(&n)
+		SELECT (SELECT COUNT(*) FROM async_tasks WHERE route_id=? AND status IN ('queued','submitting','in_progress'))+
+		       (SELECT COUNT(*) FROM compute_calls WHERE route_id=? AND expires_at>?)
+	`), routeID, routeID, s.nowParam(time.Now())).Scan(&n)
 	return n, err
 }
 
@@ -333,8 +350,11 @@ func (s *Store) CompleteRouteDrain(ctx context.Context, actor domain.Actor, rout
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.ExecContext(ctx, s.rebind(`
-		UPDATE model_routes SET enabled = ?, drain_state = 'drained', updated_at = ? WHERE id = ?
-	`), false, s.nowParam(time.Now().UTC()), strings.TrimSpace(routeID))
+		UPDATE model_routes SET enabled = ?, drain_state = 'drained', updated_at = ?
+		WHERE id = ? AND drain_state='draining' AND NOT EXISTS (
+			SELECT 1 FROM async_tasks WHERE route_id=model_routes.id AND status IN ('queued','submitting','in_progress')
+		) AND NOT EXISTS (SELECT 1 FROM compute_calls WHERE route_id=model_routes.id AND expires_at>?)
+	`), false, s.nowParam(time.Now().UTC()), strings.TrimSpace(routeID), s.nowParam(time.Now()))
 	if err != nil {
 		return err
 	}

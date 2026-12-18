@@ -9,10 +9,12 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/pricing"
+	"github.com/RelayMux/relaymux/internal/store"
 )
 
 // PublishRequest describes the explicit operator publication parameters into the unified catalog.
 type PublishRequest struct {
+	ReplaceDeploymentID string             `json:"replace_deployment_id"`
 	ModelID             string             `json:"model_id"`
 	DisplayName         string             `json:"display_name"`
 	AccessMode          domain.AccessMode  `json:"access_mode"`
@@ -64,19 +66,15 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		return PublishResult{}, err
 	}
 
-	var profile modalArtifactRuntimeSpec
-	if artifact.Driver == domain.ComputeDriverModal {
-		bundle, err := trustedModalBundle(artifact)
-		if err != nil {
-			return PublishResult{}, err
-		}
-		profile = bundle.spec
-		if req.UpstreamModel == "" {
-			req.UpstreamModel = profile.ModelID
-		}
-		if profile.AccessMode == domain.AccessWhitelistOnly && req.AccessMode == "" {
-			req.AccessMode = domain.AccessWhitelistOnly
-		}
+	profile, err := s.publicationPolicy(ctx, dep, artifact)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	if req.UpstreamModel == "" {
+		req.UpstreamModel = profile.ModelID
+	}
+	if profile.AccessMode == domain.AccessWhitelistOnly && req.AccessMode == "" {
+		req.AccessMode = domain.AccessWhitelistOnly
 	}
 	modelID := strings.TrimSpace(req.ModelID)
 	if modelID == "" {
@@ -185,7 +183,9 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		return PublishResult{}, err
 	}
 
-	// Create or update the dedicated managed provider holding the encrypted inference credential (e.g. Modal wk.ws).
+	if pending, found, err := s.store.FindUnconfirmedDeploymentJob(ctx, dep.ID); err != nil || found {
+		return PublishResult{}, errors.Join(err, fmt.Errorf("%w: %s", domain.ErrReconcileRequired, pending.ID))
+	}
 	prov, err := s.upsertManagedProvider(ctx, dep, conn, profile)
 	if err != nil {
 		return PublishResult{}, err
@@ -201,49 +201,34 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		createdModel = true
 	}
 
-	// Publish or update the managed route.
 	candidateRoute.ProviderID = prov.ID
-	var savedRoute domain.ModelRoute
-	if dep.PublishedRouteID != nil && strings.TrimSpace(*dep.PublishedRouteID) != "" {
-		prevRoute, rErr := s.store.GetRoute(ctx, *dep.PublishedRouteID)
-		if rErr == nil && prevRoute.ModelID == targetModel.ID && prevRoute.ProviderID == prov.ID {
-			candidateRoute.ID = prevRoute.ID
-			candidateRoute.CostRevision = prevRoute.CostRevision
-			savedRoute, err = s.store.PublishRoute(ctx, candidateRoute, actor, true)
-		} else {
-			savedRoute, err = s.store.PublishRoute(ctx, candidateRoute, actor, false)
+	if dep.PublishedRouteID != nil {
+		prev, err := s.store.GetRoute(ctx, *dep.PublishedRouteID)
+		if err != nil {
+			return PublishResult{}, err
 		}
-	} else {
-		savedRoute, err = s.store.PublishRoute(ctx, candidateRoute, actor, false)
+		if prev.ModelID != targetModel.ID || prev.ProviderID != prov.ID || prev.UpstreamModel != candidateRoute.UpstreamModel || prev.PluginID != candidateRoute.PluginID || prev.PluginConfigJSON != candidateRoute.PluginConfigJSON {
+			return PublishResult{}, domain.ErrConflict
+		}
+		candidateRoute.ID = prev.ID
+		candidateRoute.CostRevision = prev.CostRevision
 	}
+	savedRoute, err := s.store.PublishRevision(ctx, candidateRoute, actor, store.RevisionBinding{
+		Deployment: dep, ReplaceID: req.ReplaceDeploymentID, RetailRevision: targetModel.RetailRevision,
+	})
 	if err != nil {
-		// Rollback newly created model so failed publication never leaves an exposed model behind.
 		if createdModel {
-			_ = s.store.DeleteModel(ctx, targetModel.ID)
+			err = errors.Join(err, s.store.DeleteUnusedModel(ctx, targetModel))
+		}
+		if dep.PublishedProviderID == nil {
+			err = errors.Join(err, s.store.DeleteProvider(ctx, prov.ID))
 		}
 		return PublishResult{}, err
 	}
-
-	provID := prov.ID
-	modID := targetModel.ID
-	rteID := savedRoute.ID
-	dep.PublishedProviderID = &provID
-	dep.PublishedModelID = &modID
-	dep.PublishedRouteID = &rteID
-	dep.LifecycleState = domain.ComputeStatePublished
-	dep.LastError = ""
-
-	updatedDep, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.publish", dep)
+	updatedDep, err := s.store.GetComputeDeployment(ctx, dep.ID, false)
 	if err != nil {
-		// Disable newly published route if recording deployment linkage fails.
-		savedRoute.Enabled = false
-		_, _ = s.store.PublishRoute(ctx, savedRoute, actor, true)
-		if createdModel {
-			_ = s.store.DeleteModel(ctx, targetModel.ID)
-		}
 		return PublishResult{}, err
 	}
-
 	return PublishResult{
 		Deployment: updatedDep,
 		Provider:   prov,
@@ -252,7 +237,7 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 	}, nil
 }
 
-func validateArtifactAccess(spec modalArtifactRuntimeSpec, m domain.Model) error {
+func validateArtifactAccess(spec domain.PublicationPolicy, m domain.Model) error {
 	if spec.AccessMode == domain.AccessWhitelistOnly && (m.AccessMode != domain.AccessWhitelistOnly || m.VisibleInStorefront) {
 		return fmt.Errorf("%w: artifact requires a hidden whitelist-only model", domain.ErrInvalidConfig)
 	}
@@ -297,7 +282,7 @@ func (s *Service) Withdraw(ctx context.Context, actor domain.Actor, deploymentID
 	return s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.withdraw", dep)
 }
 
-func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeDeployment, conn domain.ComputeConnection, profile modalArtifactRuntimeSpec) (domain.Provider, error) {
+func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeDeployment, conn domain.ComputeConnection, profile domain.PublicationPolicy) (domain.Provider, error) {
 	timeoutMs := 60000
 	if profile.Endpoint == "/v1/chat/completions" {
 		timeoutMs = max(timeoutMs, profile.TimeoutSec*1000)
@@ -305,16 +290,14 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 	provName := fmt.Sprintf("managed-%s-r%d", dep.Slug, dep.Revision)
 	if dep.PublishedProviderID != nil && strings.TrimSpace(*dep.PublishedProviderID) != "" {
 		prev, err := s.store.GetProvider(ctx, *dep.PublishedProviderID, true)
-		if err == nil {
-			prev.BaseURL = dep.BaseURL
-			if dep.InferenceSecret != "" {
-				prev.APIKey = dep.InferenceSecret
-			}
-			prev.EgressMode = conn.EgressMode
-			prev.ProxyID = conn.ProxyID
-			prev.Enabled = true
-			return s.store.UpdateProvider(ctx, prev, dep.InferenceSecret != "")
+		if err != nil {
+			return domain.Provider{}, err
 		}
+		if !prev.Enabled || prev.APIKey != dep.InferenceSecret || prev.BaseURL != dep.BaseURL {
+			return domain.Provider{}, domain.ErrConflict
+		}
+		prev.APIKey = ""
+		return prev, nil
 	}
 	return s.store.CreateProvider(ctx, domain.Provider{
 		Name:           provName,
@@ -327,4 +310,34 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 		MaxConcurrency: 10,
 		Enabled:        true,
 	})
+}
+
+// Revalidate every bound policy on generic Admin model edits as well as publication.
+// A withdrawn revision may be reactivated, so its restrictions still apply.
+func (s *Service) ValidateModel(ctx context.Context, m domain.Model) error {
+	ids, err := s.store.BoundArtifactIDs(ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		a, err := s.store.GetComputeArtifact(ctx, id)
+		if err != nil {
+			return err
+		}
+		b, err := s.store.WorkloadBuild(ctx, a)
+		policy := b.Blueprint.Policy
+		if errors.Is(err, domain.ErrNotFound) && !strings.HasPrefix(a.ID, "build-") {
+			policy, err = legacyPolicy(a)
+		}
+		if err != nil {
+			return err
+		}
+		if m.Modality != a.Modality {
+			return domain.ErrInvalidConfig
+		}
+		if err = validateArtifactAccess(policy, m); err != nil {
+			return err
+		}
+	}
+	return nil
 }

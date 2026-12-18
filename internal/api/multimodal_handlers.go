@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/multimodal"
 	"github.com/RelayMux/relaymux/internal/router"
+	"github.com/RelayMux/relaymux/internal/store"
 )
 
 const maxMultimodalBodyBytes = 32 << 20 // 32 MiB (supports audio uploads)
@@ -82,6 +84,11 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	}
 	defer lease.Release()
 
+	claim, err := store.NewRequestClaim(ac.Key.ID, endpoint, r.Header.Get("Idempotency-Key"), payload)
+	if err != nil {
+		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
+		return
+	}
 	webhookURL, _ := payload["webhook_url"].(string)
 	webhookSecret, _ := payload["webhook_secret"].(string)
 	preferAsync := defaultAsync
@@ -95,6 +102,7 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	zone := strings.TrimSpace(r.Header.Get("X-RelayMux-Zone"))
 
 	res, err := s.multimodal.Submit(r.Context(), multimodal.SubmitRequest{
+		Claim:         claim,
 		RequestID:     reqID,
 		Auth:          ac,
 		Model:         model,
@@ -106,11 +114,18 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 		WebhookSecret: webhookSecret,
 		PreferAsync:   preferAsync,
 	})
+	if errors.Is(err, domain.ErrConflict) && claim.Key != "" {
+		var prev domain.AsyncTask
+		prev, err = s.fullStore.PreviousTask(r.Context(), claim)
+		if err == nil {
+			reqID = prev.RequestID
+			res = multimodal.SubmitResponse{Async: true, Task: multimodal.SanitizeTask(prev)}
+		}
+	}
 	if err != nil {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
-
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 	if res.FundingSource != "" {
 		w.Header().Set("X-RelayMux-Funding-Source", res.FundingSource)

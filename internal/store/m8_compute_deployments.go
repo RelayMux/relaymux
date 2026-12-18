@@ -41,6 +41,23 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// A provider may update an existing service by name. Prevent another
+	// revision from claiming that name while it still serves old requests.
+	var connection string
+	q := "SELECT id FROM compute_connections WHERE id=?"
+	if s.driver == DriverPostgres {
+		q += " FOR UPDATE"
+	}
+	if err = tx.QueryRowContext(ctx, s.rebind(q), d.ConnectionID).Scan(&connection); err != nil {
+		return domain.ComputeDeployment{}, err
+	}
+	var duplicates int
+	if err = tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE connection_id=? AND app_name=? AND lifecycle_state<>'stopped'`), connection, d.AppName).Scan(&duplicates); err != nil {
+		return domain.ComputeDeployment{}, err
+	}
+	if duplicates != 0 {
+		return domain.ComputeDeployment{}, domain.ErrConflict
+	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO compute_deployments (
 			id, slug, connection_id, artifact_id, driver, revision, app_name, remote_app_id, base_url,
@@ -57,6 +74,12 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 		) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'created', ?, NULL)
 	`), newID("crv"), d.ID, d.Revision, d.ArtifactID, d.AppName, d.RemoteAppID, d.BaseURL, nowVal); err != nil {
 		return domain.ComputeDeployment{}, classifyDBErr(err)
+	}
+	if d.Series == "" {
+		d.Series = d.ID
+	}
+	if err := s.bindRevision(ctx, tx, d); err != nil {
+		return domain.ComputeDeployment{}, err
 	}
 	if err := s.audit(ctx, tx, actor, "compute.deployment.create", d.ID, map[string]any{
 		"slug": d.Slug, "driver": d.Driver, "artifact_id": d.ArtifactID, "app_name": d.AppName,
@@ -75,6 +98,18 @@ func (s *Store) UpdateComputeDeployment(ctx context.Context, actor domain.Actor,
 	if err != nil {
 		return domain.ComputeDeployment{}, err
 	}
+	if prev.LifecycleState == domain.ComputeStateStopped && d.LifecycleState != domain.ComputeStateStopped || prev.LifecycleState == domain.ComputeStateDraining && d.LifecycleState != domain.ComputeStateDraining && d.LifecycleState != domain.ComputeStateStopped {
+		return domain.ComputeDeployment{}, domain.ErrConflict
+	}
+	if prev.Revision != d.Revision || prev.ConnectionID != d.ConnectionID || prev.ArtifactID != d.ArtifactID || prev.AppName != d.AppName || prev.Driver != d.Driver {
+		return domain.ComputeDeployment{}, domain.ErrConflict
+	}
+	remoteChanged := d.RemoteAppID != prev.RemoteAppID && prev.RemoteAppID != prev.AppName
+	secretChanged := d.InferenceSecret != "" && prev.InferenceSecret != d.InferenceSecret
+	if prev.PublishedRouteID != nil && (d.PublishedRouteID == nil || *d.PublishedRouteID != *prev.PublishedRouteID ||
+		d.BaseURL != prev.BaseURL || remoteChanged || secretChanged) {
+		return domain.ComputeDeployment{}, domain.ErrConflict
+	}
 	rawSec := d.InferenceSecret
 	if rawSec == "" {
 		rawSec = prev.InferenceSecret
@@ -91,20 +126,24 @@ func (s *Store) UpdateComputeDeployment(ctx context.Context, actor domain.Actor,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, s.rebind(`
+	res, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE compute_deployments
 		SET revision = ?, remote_app_id = ?, base_url = ?, inference_secret_enc = ?,
 		    lifecycle_state = ?, drain_deadline_at = ?, health_status = ?, last_health_at = ?,
 		    published_provider_id = ?, published_model_id = ?, published_route_id = ?,
 		    last_error = ?, updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND lifecycle_state=? AND COALESCE(published_route_id,'')=COALESCE(?,'')
 	`), d.Revision, d.RemoteAppID, d.BaseURL, secEnc,
 		string(d.LifecycleState), s.nullableTimeParam(d.DrainDeadlineAt), d.HealthStatus, s.nullableTimeParam(d.LastHealthAt),
 		nullableString(d.PublishedProviderID), nullableString(d.PublishedModelID), nullableString(d.PublishedRouteID),
-		d.LastError, nowVal, d.ID); err != nil {
+		d.LastError, nowVal, d.ID, prev.LifecycleState, nullableString(prev.PublishedRouteID))
+	if err != nil {
 		return domain.ComputeDeployment{}, classifyDBErr(err)
 	}
 
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return domain.ComputeDeployment{}, domain.ErrConflict
+	}
 	var stoppedAt any
 	if d.LifecycleState == domain.ComputeStateStopped {
 		stoppedAt = nowVal
@@ -135,7 +174,9 @@ func (s *Store) GetComputeDeployment(ctx context.Context, id string, includeSecr
 	row := s.db.QueryRowContext(ctx, s.rebind(`
 		SELECT id, slug, connection_id, artifact_id, driver, revision, app_name, remote_app_id, base_url,
 		       inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
-		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at
+		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at,
+           (SELECT series FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),
+           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),'')
 		FROM compute_deployments WHERE id = ?
 	`), strings.TrimSpace(id))
 	return s.scanComputeDeployment(row, includeSecret)
@@ -146,7 +187,9 @@ func (s *Store) ListComputeDeployments(ctx context.Context) ([]domain.ComputeDep
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, slug, connection_id, artifact_id, driver, revision, app_name, remote_app_id, base_url,
 		       inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
-		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at
+		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at,
+           (SELECT series FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),
+           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),'')
 		FROM compute_deployments ORDER BY created_at DESC, id ASC
 	`)
 	if err != nil {
@@ -168,7 +211,9 @@ func (s *Store) ListComputeDeployments(ctx context.Context) ([]domain.ComputeDep
 func (s *Store) ListComputeRevisions(ctx context.Context, deploymentID string) ([]domain.ComputeRevision, error) {
 	rows, err := s.db.QueryContext(ctx, s.rebind(`
 		SELECT id, deployment_id, revision, artifact_id, app_name, remote_app_id, base_url, provider_id, route_id, state, created_at, stopped_at
-		FROM compute_revisions WHERE deployment_id = ? ORDER BY revision DESC
+		FROM compute_revisions WHERE deployment_id IN (
+            SELECT deployment_id FROM compute_revision_plans WHERE series=(SELECT series FROM compute_revision_plans WHERE deployment_id=?)
+        ) ORDER BY revision DESC
 	`), strings.TrimSpace(deploymentID))
 	if err != nil {
 		return nil, err
@@ -209,7 +254,7 @@ func (s *Store) scanComputeDeployment(sc rowScanner, includeSecret bool) (domain
 	if err := sc.Scan(
 		&d.ID, &d.Slug, &d.ConnectionID, &d.ArtifactID, &drv, &d.Revision, &d.AppName, &d.RemoteAppID, &d.BaseURL,
 		&secEnc, &state, &drainDL, &d.HealthStatus, &lastHealth,
-		&pubProvID, &pubModelID, &pubRouteID, &d.LastError, &ca, &ua,
+		&pubProvID, &pubModelID, &pubRouteID, &d.LastError, &ca, &ua, &d.Series, &d.LeaseID,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ComputeDeployment{}, domain.ErrNotFound

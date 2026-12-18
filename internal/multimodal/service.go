@@ -64,6 +64,7 @@ func SanitizeTask(t domain.AsyncTask) CustomerTaskView {
 
 // SubmitRequest describes a validated customer multimodal invocation.
 type SubmitRequest struct {
+	Claim         store.RequestClaim
 	RequestID     string
 	Auth          auth.AuthContext
 	Model         domain.Model
@@ -201,6 +202,10 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		if err != nil || !pb.Enabled {
 			continue
 		}
+		pb, err = s.store.RoutePlugin(ctx, cand.Route.ID, pid)
+		if err != nil {
+			return SubmitResponse{}, err
+		}
 		m, err := s.plugins.Manifest(ctx, pb.ID, pb.SourceJS)
 		if err != nil {
 			s.logger.Warn("skip invalid route plugin", "plugin_id", pid, "error", err)
@@ -262,6 +267,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 				TimeoutAt:     now.Add(time.Duration(timeoutSec) * time.Second),
 			},
 			Hold: store.HoldRequest{
+				Claim:          req.Claim,
 				RequestID:      req.RequestID,
 				UserID:         req.Auth.User.ID,
 				APIKeyID:       req.Auth.Key.ID,
@@ -358,7 +364,7 @@ func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin boo
 }
 
 func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) {
-	bundle, err := s.store.GetPlugin(ctx, task.PluginID)
+	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
 		return
 	}

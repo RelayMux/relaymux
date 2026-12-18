@@ -37,6 +37,7 @@ export const adminEnCompute = {
   computeSlugLabel: "Deployment Slug",
   computeAppNameLabel: "Remote App Name",
   computeDeployBtn: "Deploy",
+  computeUnconfirmed: "Outcome unconfirmed. Reconcile before retrying.",
   computeReconcileBtn: "Reconcile",
   computeHealthBtn: "CPU Health",
   computePublishBtn: "Publish",

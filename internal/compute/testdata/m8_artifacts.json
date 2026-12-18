@@ -1,0 +1,93 @@
+{
+  "art-modal-ace-step-1-5-v1": {
+    "modality": "audio",
+    "plugin": "ace-step-music",
+    "runtime": "81ff276444acfee440f832f6aca10d1b3e151c837a641deffa7a8278c440661c",
+    "sha256": "f084e37e6fe02e04c157fa473a515e7553b20c578d3e176a3356dbe830f76252",
+    "version": "1.5.0"
+  },
+  "art-modal-comfyui-workflow-starter-v1": {
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": "bbd2758c1d4c1ac71e8eeeb5ebeb305bfeeaff310e0b6f397bcb7e09c13223d1",
+    "sha256": "2d187778a57470df6671f944d7904c424c46d7e00fbb2779a3d33f80c3e0f854",
+    "version": "1.0.0"
+  },
+  "art-modal-flashvsr-video-v1": {
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": "a55e79ae258f95cdd87be77cfea5553775eb950c13d2ab82ca6527f537b092c6",
+    "sha256": "9e523a90d9a00d31f2bfecc21f8c5337e04c0caced6453a73dc0d34867535bf9",
+    "version": "1.0.0"
+  },
+  "art-modal-lokarts-cv-onnx-v1": {
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": "988f606093ad93b95e4a1fefdf8a5695b096e8810239c51ba7be2129b7cf0415",
+    "sha256": "881f91f97df18ef99e49978f236d107c06772d44c6457334be1da6954c2a3fc4",
+    "version": "1.0.0"
+  },
+  "art-modal-ming-image-design-layer-v1": {
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": "3e4cc12747fcff429106f38e150e48f2ed5321269ebdc34e8df10ab66a27cbce",
+    "sha256": "9f2ce74bea80bcddeed98ed42ddc5778f548f38c9a405eb2ce91da580cfd3858",
+    "version": "1.0.0"
+  },
+  "art-modal-minimax-h3-highspeed-v1": {
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": "bf2902554c218b32e4843de335a2de446bebed7e06dc45376d398f31b8b231ba",
+    "sha256": "54300bfe4c579082cb0dc0c732c33aebf87eca4e63995d798f9c9a24f78e6f0a",
+    "version": "1.0.0"
+  },
+  "art-modal-minimax-h3-lite-v1": {
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": "a98db367fe755c715cc7694fbd8131222c765ed99324d9d2e5392298fba3a287",
+    "sha256": "54300bfe4c579082cb0dc0c732c33aebf87eca4e63995d798f9c9a24f78e6f0a",
+    "version": "1.0.0"
+  },
+  "art-modal-minimax-h3-v1": {
+    "modality": "video",
+    "plugin": "managed-video",
+    "runtime": "e5899204e01c5837c3dd1046e9af2842d36228d866c62e9e60d2f997133bdf60",
+    "sha256": "54300bfe4c579082cb0dc0c732c33aebf87eca4e63995d798f9c9a24f78e6f0a",
+    "version": "1.0.0"
+  },
+  "art-modal-minimax-music-3-v1": {
+    "modality": "audio",
+    "plugin": "managed-music",
+    "runtime": "5511a4a298117ace293c04b561fc9ff89b459b3190a2959429f2b39aa806ea1b",
+    "sha256": "34c468a907da0600407d984300f6e2e9b5035f24829450fc95eb2628e9fb7e29",
+    "version": "1.0.0"
+  },
+  "art-modal-qwen-image-layered-v1": {
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": "75481373a5ab1e108772e14fbcb99945500a69dfd40742198c637de91d4003df",
+    "sha256": "9c76e7abbbd334ce1a20ba5db247c5ae6ab16047fdbaf26b312efa0ab3a56462",
+    "version": "1.0.0"
+  },
+  "art-modal-seedvr2-upscale-v1": {
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": "8083b9c4ee2fcf414e0b0a719b135186447f34388cf6037fff275564a2040f97",
+    "sha256": "c69a5632418f43b3f290e70f3ed7f79b9020d4ef1c1acd667c33c0a8f2f4d0e9",
+    "version": "1.0.0"
+  },
+  "art-modal-vllm-serverless-llm-v1": {
+    "modality": "llm",
+    "plugin": "",
+    "runtime": "f8560e8c53033fba2bcf1a22c166713e6c4b2ac6386c291b0f56409e8b215f1c",
+    "sha256": "5bb2613f94d5e36281e0505f781a24f692d23a788f461a557e0868ef0e1df253",
+    "version": "1.0.0"
+  },
+  "art-modal-yue2-v1": {
+    "modality": "audio",
+    "plugin": "managed-music",
+    "runtime": "7809444d5d111a701653bf6d81cd00511942bea182faf4dd62a22591ed1a738e",
+    "sha256": "bc46f2119316a6bac639c8a285074e3d7a45e71117a253011774c484d4a193c1",
+    "version": "1.0.0"
+  }
+}

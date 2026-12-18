@@ -248,6 +248,9 @@ func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrain
 
 	musicReq := httptest.NewRequest(http.MethodPost, "/v1/audio/music", strings.NewReader(`{"model":"ace-step-1.5","prompt":"Warm lo-fi piano","instrumental":true,"duration":15,"audio_format":"mp3"}`))
 	musicReq.Header.Set("Authorization", "Bearer "+apiKeySecret)
+	musicReq.Header.Set("Idempotency-Key", "same-music")
+	replay := musicReq.Clone(ctx)
+	replay.Body = io.NopCloser(strings.NewReader(`{"model":"ace-step-1.5","prompt":"Warm lo-fi piano","instrumental":true,"duration":15,"audio_format":"mp3"}`))
 	musicReq.Header.Set("Content-Type", "application/json")
 	musicW := httptest.NewRecorder()
 	srv.ServeHTTP(musicW, musicReq)
@@ -259,9 +262,44 @@ func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrain
 	}
 	_ = json.Unmarshal(musicW.Body.Bytes(), &queuedTask)
 
+	replayed := httptest.NewRecorder()
+	srv.ServeHTTP(replayed, replay)
+	var same struct {
+		ID string `json:"id"`
+	}
+	if replayed.Code != http.StatusAccepted || json.Unmarshal(replayed.Body.Bytes(), &same) != nil || same.ID != queuedTask.ID {
+		t.Fatalf("duplicate task: status=%d id=%q", replayed.Code, same.ID)
+	}
 	// Step C: Poller drives queued -> in_progress -> completed + Go-side protected same-origin audio streaming!
 	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
 		t.Fatalf("poller submit pass: %v", err)
+	}
+	old, err := st.GetComputeDeployment(ctx, dep.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := st.CreateComputeDeployment(ctx, domain.Actor{UserID: "test"}, domain.ComputeDeployment{Slug: "next", Series: old.Series, Revision: 2, AppName: "new-worker", RemoteAppID: "new-ref", Driver: old.Driver, ConnectionID: old.ConnectionID, ArtifactID: old.ArtifactID, BaseURL: "https://other.invalid", InferenceSecret: rand.Text(), LifecycleState: domain.ComputeStateHealthy, HealthStatus: "healthy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := compute.PublishRequest{ModelID: "ace-step-1.5", ReplaceDeploymentID: old.ID, CostSpecJSON: `{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":60000}]}]}`}
+	second, err := srv.compute.Publish(ctx, domain.Actor{UserID: "test"}, next.ID, replace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRoute, err := st.GetRoute(ctx, *old.PublishedRouteID)
+	if err != nil || oldRoute.Enabled || !second.Route.Enabled || second.Provider.ID == *old.PublishedProviderID {
+		t.Fatalf("revision overlap: %v", err)
+	}
+	// A subsequent plugin upgrade must not change the code polling the original revision.
+	plugin, err := st.GetPlugin(ctx, oldRoute.PluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin.Version = "test-next"
+	plugin.SourceJS = "throw new Error('new adapter is incompatible with the original job')"
+	if _, err = st.UpsertPlugin(ctx, domain.Actor{UserID: "test"}, plugin); err != nil {
+		t.Fatal(err)
 	}
 	_, _ = st.SQLDB().ExecContext(ctx, `UPDATE async_tasks SET next_poll_at = ?, lease_until = NULL WHERE id = ?`,
 		time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano), queuedTask.ID)
@@ -310,6 +348,15 @@ func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrain
 		t.Fatalf("expected exact int64 balance=800000 held=0, got balance=%d held=%d", custAfter.BalanceMicro, custAfter.HeldMicro)
 	}
 
+	replace.ReplaceDeploymentID = next.ID
+	rollback, err := srv.compute.Publish(ctx, domain.Actor{UserID: "test"}, old.ID, replace)
+	if err != nil || !rollback.Route.Enabled || rollback.Route.ID != oldRoute.ID {
+		t.Fatalf("rollback: %v", err)
+	}
+	after, err := st.GetRoute(ctx, second.Route.ID)
+	if err != nil || after.Enabled {
+		t.Fatal("replacement still enabled", err)
+	}
 	// Step G: Admin executes Drain & Stop cleanly.
 	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "e2e-stop-1"}, http.StatusOK)
 	finalDep, _ := st.GetComputeDeployment(ctx, dep.ID, false)

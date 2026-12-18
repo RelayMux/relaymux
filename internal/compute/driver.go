@@ -43,6 +43,8 @@ type DeploySpec struct {
 	JobID      string
 	Deployment domain.ComputeDeployment
 	Artifact   domain.ComputeArtifact
+	Build      *domain.WorkloadBuild
+	Lease      *domain.ResourceLease
 }
 
 // DeployResult captures a confirmed remote deployment endpoint and inference credential.

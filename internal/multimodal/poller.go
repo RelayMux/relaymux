@@ -79,7 +79,7 @@ func (s *Service) ProcessOnce(ctx context.Context) error {
 }
 
 func (s *Service) driveQueuedTask(ctx context.Context, task domain.AsyncTask) {
-	bundle, err := s.store.GetPlugin(ctx, task.PluginID)
+	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "plugin_missing", "bound plugin no longer available", http.StatusBadGateway)
 		return
@@ -187,7 +187,7 @@ func (s *Service) submitClaimedTask(
 }
 
 func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
-	bundle, err := s.store.GetPlugin(ctx, task.PluginID)
+	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "plugin_missing", "bound plugin no longer available", http.StatusBadGateway)
 		return

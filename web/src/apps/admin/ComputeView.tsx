@@ -129,6 +129,20 @@ export function ComputeView() {
     }
   }
 
+  function runJob(row: ComputeDeployment, action: "deploy" | "drain-stop" | "reconcile", label: string) {
+    return runAction(row.id, async () => {
+      const path = `/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/${action}`;
+      const { job } = await apiRequest<{ job: ComputeJob }>(path, {
+        method: "POST",
+        body: { idempotency_key: `${action}:${row.id}:r${row.revision}:${Date.now()}` },
+      });
+      if (job.status !== "succeeded") {
+        throw new ApiError(409, "unconfirmed", ta("computeUnconfirmed"));
+      }
+      return label;
+    });
+  }
+
   async function openInspect(dep: ComputeDeployment) {
     setInspectDep(dep);
     try {
@@ -187,16 +201,8 @@ export function ComputeView() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={busy || !status.enabled}
-              onClick={() =>
-                runAction(row.id, async () => {
-                  await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/deploy`, {
-                    method: "POST",
-                    body: { idempotency_key: `deploy:${row.id}:r${row.revision}:${Date.now()}` },
-                  });
-                  return ta("computeDeployBtn");
-                })
-              }
+              disabled={busy || !status.enabled || !["draft", "failed"].includes(row.lifecycle_state)}
+              onClick={() => runJob(row, "deploy", ta("computeDeployBtn"))}
             >
               <Play className="mr-1 h-3.5 w-3.5" />
               {ta("computeDeployBtn")}
@@ -205,15 +211,7 @@ export function ComputeView() {
               size="sm"
               variant="secondary"
               disabled={busy || !status.enabled}
-              onClick={() =>
-                runAction(row.id, async () => {
-                  await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/reconcile`, {
-                    method: "POST",
-                    body: {},
-                  });
-                  return ta("computeReconcileBtn");
-                })
-              }
+              onClick={() => runJob(row, "reconcile", ta("computeReconcileBtn"))}
             >
               <RotateCcw className="mr-1 h-3.5 w-3.5" />
               {ta("computeReconcileBtn")}
@@ -238,7 +236,7 @@ export function ComputeView() {
             <Button
               size="sm"
               variant="primary"
-              disabled={busy || !status.enabled || row.health_status !== "healthy"}
+              disabled={busy || !status.enabled || row.health_status !== "healthy" || !["healthy", "published"].includes(row.lifecycle_state)}
               onClick={() => setPublishTarget(row)}
             >
               <Upload className="mr-1 h-3.5 w-3.5" />
@@ -247,16 +245,8 @@ export function ComputeView() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={busy || !status.enabled}
-              onClick={() =>
-                runAction(row.id, async () => {
-                  await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/drain-stop`, {
-                    method: "POST",
-                    body: { idempotency_key: `stop:${row.id}:r${row.revision}:${Date.now()}` },
-                  });
-                  return ta("computeDrainStopBtn");
-                })
-              }
+              disabled={busy || !status.enabled || !row.remote_app_id || row.lifecycle_state === "stopped"}
+              onClick={() => runJob(row, "drain-stop", ta("computeDrainStopBtn"))}
             >
               <Square className="mr-1 h-3.5 w-3.5" />
               {ta("computeDrainStopBtn")}

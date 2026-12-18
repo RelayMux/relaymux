@@ -20,17 +20,13 @@ var embeddedArtifactsFS embed.FS
 const modalRoot = "artifacts/modal/"
 
 type modalArtifactRuntimeSpec struct {
-	TimeoutSec           int               `json:"timeout_sec"`
-	ArtifactFile         string            `json:"artifact_file"`
-	ModelID              string            `json:"model_id"`
-	GPU                  string            `json:"gpu"`
-	Snapshot             bool              `json:"gpu_snapshot"`
-	Scaledown            int               `json:"scaledown_window_sec"`
-	PrewarmWeights       bool              `json:"prewarm_weights"`
-	DeployEnv            map[string]string `json:"deploy_env"`
-	Endpoint             string            `json:"endpoint_protocol"`
-	AccessMode           domain.AccessMode `json:"access_mode"`
-	CommercialUseAllowed *bool             `json:"commercial_use_allowed"`
+	domain.PublicationPolicy
+	ArtifactFile   string            `json:"artifact_file"`
+	GPU            string            `json:"gpu"`
+	Snapshot       bool              `json:"gpu_snapshot"`
+	Scaledown      int               `json:"scaledown_window_sec"`
+	PrewarmWeights bool              `json:"prewarm_weights"`
+	DeployEnv      map[string]string `json:"deploy_env"`
 }
 
 type modalBundle struct {
@@ -124,4 +120,13 @@ func trustedModalBundle(a domain.ComputeArtifact) (modalBundle, error) {
 		}
 	}
 	return modalBundle{}, fmt.Errorf("%w: unrecognized or modified Modal artifact %q", domain.ErrInvalidConfig, a.ID)
+}
+
+// Only exact release-pinned legacy artifacts may bypass the portable build manifest.
+func legacyPolicy(a domain.ComputeArtifact) (domain.PublicationPolicy, error) {
+	if a.Driver == domain.ComputeDriverFake && strings.HasPrefix(a.ID, "art-fake-") {
+		return domain.PublicationPolicy{}, nil
+	}
+	b, err := trustedModalBundle(a)
+	return b.spec.PublicationPolicy, err
 }

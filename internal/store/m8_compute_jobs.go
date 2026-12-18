@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ func (s *Store) CreateOrGetComputeJob(ctx context.Context, job domain.ComputeJob
 		return domain.ComputeJob{}, false, fmt.Errorf("%w: idempotency_key, connection_id, and action are required", domain.ErrInvalidConfig)
 	}
 	if existing, err := s.GetComputeJobByIdempotencyKey(ctx, job.IdempotencyKey); err == nil {
-		return existing, false, nil
+		return sameComputeJob(existing, job)
 	} else if err != domain.ErrNotFound {
 		return domain.ComputeJob{}, false, err
 	}
@@ -45,7 +46,7 @@ func (s *Store) CreateOrGetComputeJob(ctx context.Context, job domain.ComputeJob
 	if err != nil {
 		// Handle concurrent duplicate idempotency_key race cleanly.
 		if existing, getErr := s.GetComputeJobByIdempotencyKey(ctx, job.IdempotencyKey); getErr == nil {
-			return existing, false, nil
+			return sameComputeJob(existing, job)
 		}
 		return domain.ComputeJob{}, false, classifyDBErr(err)
 	}
@@ -232,4 +233,43 @@ func nullableString(p *string) any {
 		return nil
 	}
 	return v
+}
+
+func sameComputeJob(prev, job domain.ComputeJob) (domain.ComputeJob, bool, error) {
+	if prev.ConnectionID != job.ConnectionID || prev.Action != job.Action || prev.Revision != job.Revision || !reflect.DeepEqual(prev.DeploymentID, job.DeploymentID) {
+		return domain.ComputeJob{}, false, domain.ErrConflict
+	}
+	return prev, false, nil
+}
+
+// Serialize claims per revision, including concurrent submissions with different keys.
+// The state comparison closes the gap between preflight and taking the lock.
+func (s *Store) ClaimMutation(ctx context.Context, j domain.ComputeJob, d domain.ComputeDeployment, until time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE compute_deployments SET lifecycle_state=lifecycle_state WHERE id=? AND revision=? AND lifecycle_state=? AND COALESCE(published_route_id,'')=COALESCE(?,'')`), d.ID, d.Revision, d.LifecycleState, nullableString(d.PublishedRouteID))
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return domain.ErrConflict
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_jobs WHERE deployment_id=? AND action IN ('deploy','stop') AND status IN ('running','needs_reconcile')`), d.ID).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return domain.ErrReconcileRequired
+	}
+	result, err = tx.ExecContext(ctx, s.rebind(`UPDATE compute_jobs SET status='running',attempts=attempts+1,lease_until=?,updated_at=? WHERE id=? AND deployment_id=? AND revision=? AND status='queued'`), s.nowParam(until), s.nowParam(time.Now()), j.ID, d.ID, d.Revision)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return domain.ErrConflict
+	}
+	return tx.Commit()
 }

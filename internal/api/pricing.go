@@ -66,6 +66,11 @@ func (s *Server) publishRoute(r *http.Request, route domain.ModelRoute, update b
 }
 
 func (s *Server) validateRetail(ctx context.Context, m domain.Model) error {
+	if s.compute != nil {
+		if err := s.compute.ValidateModel(ctx, m); err != nil {
+			return err
+		}
+	}
 	return pricing.ValidateRetailModel(ctx, s.fullStore, m)
 }
 

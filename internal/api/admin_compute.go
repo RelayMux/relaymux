@@ -79,6 +79,10 @@ func (s *Server) handleAdminCreateComputeConnection(w http.ResponseWriter, r *ht
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid compute connection payload", "")
 		return
 	}
+	if s.compute == nil || !s.compute.SupportsDriver(body.Driver) {
+		writeDomainError(w, "", domain.ErrUnsupportedAction, "")
+		return
+	}
 	enabled := true
 	if body.Enabled != nil {
 		enabled = *body.Enabled

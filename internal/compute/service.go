@@ -168,19 +168,11 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 		idempotencyKey = fmt.Sprintf("deploy:%s:rev%d", dep.ID, dep.Revision)
 	}
 
-	// Idempotent duplicate lookup before checking unconfirmed state so duplicate caller retries return the same job.
-	if existing, getErr := s.store.GetComputeJobByIdempotencyKey(ctx, idempotencyKey); getErr == nil {
-		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)
-		return existing, latestDep, nil
-	} else if !errors.Is(getErr, domain.ErrNotFound) {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, getErr
+	if job, found, err := s.priorMutation(ctx, dep, idempotencyKey, domain.ComputeActionDeploy); found || err != nil {
+		return job, dep, err
 	}
-
-	// Refuse blind retry while an earlier remote action is unconfirmed.
-	if unconfirmed, hasUnconfirmed, err := s.store.FindUnconfirmedDeploymentJob(ctx, dep.ID); err != nil {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, err
-	} else if hasUnconfirmed {
-		return unconfirmed, dep, fmt.Errorf("%w: job %s (%s) must be reconciled first", domain.ErrReconcileRequired, unconfirmed.ID, unconfirmed.Status)
+	if dep.PublishedRouteID != nil || dep.LifecycleState != domain.ComputeStateDraft && dep.LifecycleState != domain.ComputeStateFailed {
+		return domain.ComputeJob{}, dep, domain.ErrConflict
 	}
 
 	artifact, err := s.store.GetComputeArtifact(ctx, dep.ArtifactID)
@@ -198,6 +190,10 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 		dctx.Secrets = append(dctx.Secrets, dep.InferenceSecret)
 	}
 
+	spec, err := s.prepareDeployment(ctx, dep, artifact, dctx, drv)
+	if err != nil {
+		return domain.ComputeJob{}, dep, err
+	}
 	depID := dep.ID
 	job, created, err := s.store.CreateOrGetComputeJob(ctx, domain.ComputeJob{
 		DeploymentID:   &depID,
@@ -213,14 +209,12 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 	}
 
 	lease := defaultJobLease
-	if artifact.Driver == domain.ComputeDriverModal {
-		lease = modalDeployTimeout + 5*time.Minute
+	if timed, ok := drv.(interface{ DeploymentTimeout() time.Duration }); ok {
+		lease = max(lease, timed.DeploymentTimeout()+5*time.Minute)
 	}
-	claimed, err := s.store.StartComputeJob(ctx, job.ID, s.nowFn().Add(lease))
-	if err != nil || !claimed {
-		latestJob, _ := s.store.GetComputeJob(ctx, job.ID)
-		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)
-		return latestJob, latestDep, err
+	if err = s.store.ClaimMutation(ctx, job, dep, s.nowFn().Add(lease)); err != nil {
+		finishErr := s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, "", "", "{}", "revision already changed or busy")
+		return job, dep, errors.Join(err, finishErr)
 	}
 
 	dep.LifecycleState = domain.ComputeStateDeploying
@@ -229,7 +223,9 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 		return job, dep, err
 	}
 
-	res, deployErr := drv.Deploy(ctx, dctx, DeploySpec{JobID: job.ID, Deployment: dep, Artifact: artifact})
+	spec.JobID = job.ID
+	spec.Deployment = dep
+	res, deployErr := drv.Deploy(ctx, dctx, spec)
 	if res.InferenceSecret != "" {
 		dctx.Secrets = append(dctx.Secrets, res.InferenceSecret)
 	}
@@ -275,9 +271,11 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 		return job, dep, err
 	}
 	resJSON, _ := json.Marshal(map[string]any{"remote_app_id": dep.RemoteAppID, "base_url": dep.BaseURL})
-	_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resJSON), "")
-	finalJob, _ := s.store.GetComputeJob(ctx, job.ID)
-	return finalJob, updatedDep, nil
+	if err = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
+		return job, updatedDep, errors.Join(ErrUncertainOutcome, err)
+	}
+	finalJob, err := s.store.GetComputeJob(ctx, job.ID)
+	return finalJob, updatedDep, err
 }
 
 // Reconcile queries actual remote platform state to safely resolve unconfirmed/crashed jobs before any retry.
@@ -337,6 +335,13 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 		return recJob, latestDep, obsErr
 	}
 
+	// A lease reservation with no recorded remote service cannot establish
+	// ownership of a live application that happens to have the same name.
+	if unconfirmed.Action == domain.ComputeActionStop && dep.LeaseID != "" && dep.RemoteAppID == "" && obs.State == RemoteStateRunning {
+		obs.State = RemoteStateUnknown
+	}
+	var resolution domain.ComputeJobStatus
+	var reason string
 	switch obs.State {
 	case RemoteStateRunning:
 		if strings.TrimSpace(obs.RemoteAppID) != "" {
@@ -353,20 +358,17 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 			dep.HealthStatus = "pending"
 		}
 		dep.LastError = ""
-		if hasUnconfirmed {
-			if unconfirmed.Action == domain.ComputeActionStop {
-				_ = s.store.FinishComputeJob(ctx, unconfirmed.ID, domain.ComputeJobFailed, dep.RemoteAppID, unconfirmed.SanitizedLog, `{"reconciled_state":"running"}`, "remote target still running after stop")
-			} else {
-				_ = s.store.FinishComputeJob(ctx, unconfirmed.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, unconfirmed.SanitizedLog, `{"reconciled_state":"running"}`, "")
-			}
+		resolution = domain.ComputeJobSucceeded
+		if unconfirmed.Action == domain.ComputeActionStop {
+			resolution = domain.ComputeJobFailed
+			reason = "remote target still running after stop"
 		}
 	case RemoteStateStopped, RemoteStateNotFound:
-		if hasUnconfirmed {
-			if unconfirmed.Action == domain.ComputeActionStop {
-				_ = s.store.FinishComputeJob(ctx, unconfirmed.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, unconfirmed.SanitizedLog, `{"reconciled_state":"stopped"}`, "")
-			} else {
-				_ = s.store.FinishComputeJob(ctx, unconfirmed.ID, domain.ComputeJobFailed, dep.RemoteAppID, unconfirmed.SanitizedLog, `{"reconciled_state":"not_found"}`, "remote deployment not running after reconciliation")
-			}
+		resolution = domain.ComputeJobFailed
+		reason = "remote deployment not running after reconciliation"
+		if unconfirmed.Action == domain.ComputeActionStop {
+			resolution = domain.ComputeJobSucceeded
+			reason = ""
 		}
 		if dep.LifecycleState == domain.ComputeStateStopped || dep.LifecycleState == domain.ComputeStateDraining || (hasUnconfirmed && unconfirmed.Action == domain.ComputeActionStop) {
 			dep.LifecycleState = domain.ComputeStateStopped
@@ -387,9 +389,16 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 		return recJob, dep, err
 	}
 	resJSON, _ := json.Marshal(map[string]any{"state": obs.State, "remote_app_id": updatedDep.RemoteAppID, "base_url": updatedDep.BaseURL})
-	_ = s.store.FinishComputeJob(ctx, recJob.ID, domain.ComputeJobSucceeded, updatedDep.RemoteAppID, cleanLog, string(resJSON), "")
-	finalJob, _ := s.store.GetComputeJob(ctx, recJob.ID)
-	return finalJob, updatedDep, nil
+	if hasUnconfirmed {
+		if err = s.store.FinishComputeJob(ctx, unconfirmed.ID, resolution, updatedDep.RemoteAppID, unconfirmed.SanitizedLog, string(resJSON), reason); err != nil {
+			return recJob, updatedDep, err
+		}
+	}
+	if err = s.store.FinishComputeJob(ctx, recJob.ID, domain.ComputeJobSucceeded, updatedDep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
+		return recJob, updatedDep, err
+	}
+	finalJob, err := s.store.GetComputeJob(ctx, recJob.ID)
+	return finalJob, updatedDep, err
 }
 
 // HealthCheck probes the deployment's CPU-only GET /health endpoint strictly via internal/egress (fail-closed).

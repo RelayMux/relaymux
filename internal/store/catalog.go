@@ -57,6 +57,13 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 }
 
 func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKey bool) (domain.Provider, error) {
+	var managed int
+	if err := s.db.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE published_provider_id=?`), p.ID).Scan(&managed); err != nil {
+		return domain.Provider{}, err
+	}
+	if managed != 0 {
+		return domain.Provider{}, domain.ErrConflict
+	}
 	existing, err := s.GetProvider(ctx, p.ID, true)
 	if err != nil {
 		return domain.Provider{}, err
@@ -107,7 +114,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 }
 
 func (s *Store) DeleteProvider(ctx context.Context, id string) error {
-	q := s.rebind(`DELETE FROM providers WHERE id = ?`)
+	q := s.rebind(`DELETE FROM providers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_provider_id=providers.id)`)
 	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(id))
 	if err != nil {
 		return classifyDBErr(err)
@@ -319,7 +326,7 @@ func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Mode
 }
 
 func (s *Store) DeleteModel(ctx context.Context, id string) error {
-	q := s.rebind(`DELETE FROM models WHERE id = ?`)
+	q := s.rebind(`DELETE FROM models WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_model_id=models.id)`)
 	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(id))
 	if err != nil {
 		return err

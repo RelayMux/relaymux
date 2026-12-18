@@ -19,6 +19,14 @@ func (s *Store) UpdateRoute(ctx context.Context, r domain.ModelRoute) (domain.Mo
 }
 
 func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.Actor, update bool) (domain.ModelRoute, error) {
+	return s.publishRoute(ctx, r, a, update, nil)
+}
+
+func (s *Store) PublishRevision(ctx context.Context, r domain.ModelRoute, a domain.Actor, binding RevisionBinding) (domain.ModelRoute, error) {
+	return s.publishRoute(ctx, r, a, r.ID != "", &binding)
+}
+
+func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.Actor, update bool, binding *RevisionBinding) (domain.ModelRoute, error) {
 	if update {
 		prev, err := s.GetRoute(ctx, r.ID)
 		if err != nil {
@@ -62,6 +70,15 @@ func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 		return domain.ModelRoute{}, err
 	}
 	defer tx.Rollback()
+	if binding == nil {
+		var managed int
+		if err = tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE published_provider_id=?`), r.ProviderID).Scan(&managed); err != nil {
+			return domain.ModelRoute{}, err
+		}
+		if managed > 0 {
+			return domain.ModelRoute{}, domain.ErrConflict
+		}
+	}
 	if update {
 		result, err := tx.ExecContext(ctx, s.rebind(`UPDATE model_routes
    SET cost_revision=cost_revision+1, upstream_model=?, priority=?, weight=?, zone=?, cost_spec_json=?,
@@ -89,6 +106,11 @@ func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 			return domain.ModelRoute{}, classifyDBErr(err)
 		}
 	}
+	if binding != nil {
+		if err = s.activateRevision(ctx, tx, a, r, *binding); err != nil {
+			return domain.ModelRoute{}, err
+		}
+	}
 	if err = s.audit(ctx, tx, a, "route.publish", r.ID, map[string]any{"model_id": r.ModelID, "allow_lossy_failover": r.AllowLossyFailover, "cost_revision": r.CostRevision + 1}); err != nil {
 		return domain.ModelRoute{}, err
 	}
@@ -99,7 +121,7 @@ func (s *Store) PublishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 }
 
 func (s *Store) DeleteRoute(ctx context.Context, id string) error {
-	q := s.rebind(`DELETE FROM model_routes WHERE id = ?`)
+	q := s.rebind(`DELETE FROM model_routes WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_route_id=model_routes.id)`)
 	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(id))
 	if err != nil {
 		return err
