@@ -106,7 +106,12 @@ class Checks(unittest.TestCase):
         with patch.dict(os.environ, env):
             app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
             self.assertEqual(set(app["mounts"]), {"/rm-volume"})
-            self.assertNotIn("RM_VOLUME", app["settings"])
+            # Modal imports this file again in the container with only the function settings.
+            with patch.dict(os.environ, app["settings"], clear=True):
+                remote = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+            self.assertEqual(set(remote["mounts"]), set(app["mounts"]))
+            self.assertIsNone(remote["pull"])
+            self.assertEqual(remote["settings"], app["settings"])
             self.assertEqual(app["settings"]["RM_CACHE_ROOT"], "/rm-volume")
 
     def test_shared_engine(self):

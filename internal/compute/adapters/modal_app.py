@@ -7,7 +7,8 @@ settings = {key: os.environ[key] for key in ("RELAYMUX_APP_NAME", "RM_IMAGE", "R
 mounts = {}
 if volume := os.environ.get("RM_VOLUME"):
     mounts["/rm-volume"] = modal.Volume.from_name(volume, create_if_missing=False).read_only()
-    settings.update(RM_CACHE_ROOT="/rm-volume", RM_ENGINE=os.environ["RM_ENGINE"],
+    # The container re-imports this module to hydrate the same read-only volume dependency.
+    settings.update(RM_VOLUME=volume, RM_CACHE_ROOT="/rm-volume", RM_ENGINE=os.environ["RM_ENGINE"],
                     RM_ARCHIVE=os.environ["RM_ARCHIVE"])
 app = modal.App(settings["RELAYMUX_APP_NAME"], secrets=[modal.Secret.from_dict(settings)])
 # Resolve the reference only at image pull time. Never attach registry credentials to the function.
