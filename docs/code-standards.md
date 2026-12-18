@@ -24,9 +24,10 @@ Rules promoted from [LESSONS.md](../LESSONS.md) and foundational architectural i
   - **`L1` (`identity`)**: `auth`, `brand`, `ratelimit` — may import `L0` and acyclic `L1` peers only. Must NOT import `L2`–`L5`.
   - **`L2` (`catalog`)**: `catalog`, `router`, `pricingsync` — may import `L0` and acyclic `L2` peers only. Must NOT import `L1` or `L3`–`L5`.
   - **`L3` (`commerce`)**: `ledger`, `pricing`, `subscription`, `payment` — may import `L0`–`L2` and acyclic `L3` peers only. Must NOT import `L4`–`L5`.
-  - **`L4` (`runtime & safety`)**: `protocol`, `multimodal`, `media`, `pluginrt`, `guardrails` — may import `L0`–`L3` and acyclic `L4` peers only. Must NOT import `L5`.
+  - **`L4` (`runtime & safety`)**: `protocol`, `multimodal`, `media`, `pluginrt`, `guardrails`, and planned M8 `compute` — may import `L0`–`L3` and acyclic `L4` peers only. Must NOT import `L5`.
   - **`L5` (`composition & edge`)**: `api` (and `cmd/*`) — may import `L0`–`L4`.
   - **Test-only package**: `archtest` (contains `_test.go` architectural ratchets only; never imported by production code).
+  - **Planned `compute` package**: `internal/compute` is reserved at `L4` for M8 (spec pending approval; not yet present). Registering it in `internal/archtest/ratchet_test.go` is an M8 implementation step; Admin/HTTP publication and composition stay at `L5`, and `compute` never imports `api`.
 - **Enforcement**: `TestInternalPackageDAG` in `internal/archtest/ratchet_test.go` statically parses all non-test `.go` imports via `go/parser`, rejecting unknown top-level `internal/*` packages, upward/cross-peer violations, and import cycles.
 
 ---
@@ -62,6 +63,13 @@ RelayMux maintains **100% original copyright ownership** to support dual licensi
   - Represent every balance, hold, charge, cost, and debt using exact **`int64` fixed-point micro-units** — never raw binary floats for ledger mutations.
   - All balance holds, settlements, and releases must be atomic CAS transitions with idempotency keys, backed by `user_debts` for post-stream overdraft reconciliation.
   - Negative-margin routes must be surfaced and blocked by the Margin Guard before activation unless explicitly exempted via audited `allow_lossy_failover`.
+- **Managed Compute & Deployment Runner Safety (`internal/compute/`, planned M8)**:
+  - Keep GPU workloads on target platforms (including local GPUs) outside the gateway request process; deployment jobs/state/credentials stay separate from customer inference task queues/Poller, billing meters, and human-maintained catalog configuration.
+  - Deployment credentials/platform connections are operator-only, encrypted at rest, audited, and isolated from customer/provider inference call credentials; never expose deployment credentials or orchestration logs to customers/public/portal responses.
+  - Go-side outbound health probes, inference, and media custody reuse `internal/egress` with Fail-Closed behavior and no silent downgrade. Any isolated subprocess Runner has its own transport and must enforce an independent bound restricted/Fail-Closed proxy and network policy; acceptance proves a bad or missing proxy sends zero direct bytes. Local GPU private-network access only via explicitly administrator-authorized deployment targets; never weaken global SSRF defaults.
+  - Isolated Runners are versioned trusted artifacts executing only explicit allowlisted operations/contracts — never arbitrary operator-supplied Python/shell/commands. Disabling optional compute features requires no Runner or deployment credentials. No runtime dependency on Wanflux, shared-file plaintext credentials/state keys, account impersonation, or Sub2API.
+  - Explicit publication into unified `providers`/`models`/`model_routes` reuses existing price/access/margin validation (shared policy; no `compute`→`api` reverse import) and never auto-sells on remote deploy success; failed publication leaves models unpublished.
+  - Drain/offline must coordinate with new task admission through a shared transactional fence (route selection and admission must share the fence, not rely on a zero active-task count) and retain old provider credentials for polling old tasks until bounded drain completes. Cancellation promises only existing gateway task semantics and never claims remote GPU work is guaranteed stopped.
 - **Brand SSR Security (`internal/api/`, `internal/brand/`)**:
   - Validate and sanitize tenant CSS tokens (such as `--brand-accent`) against a strict allowlist regex before injecting `<style id="brand-tokens">`.
   - Escape `<`, `>`, `&`, and `</script` sequences when serializing `window.__BRAND__` into inline `<script>` tags.

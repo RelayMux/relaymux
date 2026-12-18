@@ -1,10 +1,10 @@
 # RelayMux — Agent Entry Index
 
-RelayMux is a Model-First, white-label-ready commercial AI gateway in Go (single `CGO_ENABLED=0` binary) + React 19 + TypeScript.
+RelayMux is a Model-First, white-label-ready commercial AI gateway and a control plane for deploying and selling self-hosted models across GPU platforms in Go (single static `CGO_ENABLED=0` gateway binary) + React 19 + TypeScript.
 
 ## Mandatory Reading (Read Before Editing)
 
-- Architecture constitution (9-module DAG): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Architecture constitution (10-module DAG): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Full-lifecycle roadmap & pass gates: [docs/ROADMAP.md](docs/ROADMAP.md)
 - Arco Design Pro visual constitution & native tokens: [docs/DESIGN.md](docs/DESIGN.md)
 - Engineering standards, LOC/DAG & Clean-Room rules: [docs/code-standards.md](docs/code-standards.md)
@@ -14,10 +14,10 @@ RelayMux is a Model-First, white-label-ready commercial AI gateway in Go (single
 
 ## Non-Negotiable Redlines
 
-1. **9-Module DAG & Unified Catalog**: Enforce strict `L0(domain/store/egress/ops) ← L1(auth/brand/ratelimit) & L2(catalog/router/pricingsync) ← L3(ledger/pricing/subscription/payment) ← L4(protocol/multimodal/media/pluginrt/guardrails) ← L5(api/web)` DAG; keep one unified Model-First `models`/`model_routes` registry for all modalities (never split LLM/multimodal tables or add `switch (vendor)` in core).
+1. **10-Module DAG & Unified Catalog**: Enforce strict `L0(domain/store/egress/ops) ← L1(auth/brand/ratelimit) & L2(catalog/router/pricingsync) ← L3(ledger/pricing/subscription/payment) ← L4(protocol/multimodal/media/pluginrt/guardrails/compute) ← L5(api/web)` DAG; `internal/compute` is planned for M8 (L4, Admin/composition at L5) and registering it in `internal/archtest/ratchet_test.go` is an M8 implementation step. Keep one unified Model-First `models`/`model_routes` registry for all modalities (never split LLM/multimodal tables or add `switch (vendor)` in core).
 2. **Financial & Access Isolation**: Keep `access_tiers` physically separate from `subscription_plans` (`whitelist_only` explicitly ignores bare `"*"`); represent all money/credits in exact `int64` fixed-point micro-units with atomic CAS `Hold/Settle/Release` and `user_debts`.
 3. **Clean-Room Copyright Redline**: Never copy, paste, or line-rename third-party GPL/AGPL source code (e.g. New API) or add GPL/AGPL deps; distill public docs/issues/quirks into behavior specs and Golden tests only, writing 100% original code from vendor docs, MIT/Apache-2.0 patterns, or first-party `Wanflux` experience.
-4. **Permanent Non-Goals**: Never embed heavy GPU `compute` orchestration, concrete payment SDKs (live strictly in private `paymux`), Sub2API auth/group coupling, or runtime data-plane LLM calls (`cmd/adapter-cli` is build-time only).
+4. **Permanent Non-Goals**: No concrete payment SDKs in `relaymux` (live strictly in private `paymux`), no Sub2API auth/group coupling, and no LLM-assisted gateway decision logic at runtime (routing/protocol translation stays deterministic, normal customer requests may still forward to LLM models, and `cmd/adapter-cli` is build-time only). Managed compute (planned Mod 9 `compute`, M8; see [docs/subsystems/m8-managed-compute.md](docs/subsystems/m8-managed-compute.md)) keeps GPU workloads on target platforms outside the gateway request process, isolates operator-only encrypted/audited deployment credentials from inference call credentials, enforces fail-closed egress/proxy policy, is optional (the M8 Modal deployment path needs the versioned allowlisted Runner only when enabled), never depends on Wanflux at runtime or reuses its shared plaintext credential/state files, account impersonation or Sub2API, and never leaks deployment credentials/logs to users.
 5. **LOC, Arco Design & White-Label Ratchets**: Keep non-generated production files `<= 600 LOC` and isolate `web/src/apps/{docs,portal}` from `admin` and supplier/cost terms. Arco Design Pro is the only visual system: use native Arco component styles and tokens through `@/components/ui`. Remove the former RelayMux palette/tokens, former default brand blues, and page-level CSS that restyles components. Page styling is limited to layout and content structure; never override Arco internals in business pages. Explicit per-host accents use Arco theming; the default uses Arco’s own palette. Keep the component whitelist and ESLint visual checks (no raw page colors, gradients, UI emojis, Inter/serif, or Radix).
 6. **Milestone SOP & Merge Governance**: Every session reads `AGENTS.md` + `ARCHITECTURE.md` + `ROADMAP.md` → draft 1–2 page `docs/subsystems/<milestone>.md` for human sign-off before coding → implement & verify empirically (falsify bugs first, look for harm first) → check off `ROADMAP.md` & record commit → retire session. **No unattended auto-merge to `main` during M0–M2**; `.github/CODEOWNERS` redlines require human approval.
 
