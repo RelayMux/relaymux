@@ -140,7 +140,14 @@ func TestModalRunnerProxyFailClosedZeroDirectConnectAndAllowlist(t *testing.T) {
 		t.Fatalf("FAIL-CLOSED VIOLATION: canary target received %d direct connections", canaryHits.Load())
 	}
 
-	// 4. Command allowlist rejects arbitrary/unknown actions and shell injection in app_name.
+	// 4. A locale-specific parent process must not corrupt UTF-8 requests or errors.
+	t.Setenv("PYTHONIOENCODING", "gbk")
+	rc, resp = runRaw(map[string]any{"action": "校验✓"})
+	if rc == 0 || resp.OK || !strings.Contains(resp.Error, "校验✓") {
+		t.Fatalf("expected UTF-8 allowlist error, got rc=%d resp=%+v", rc, resp)
+	}
+
+	// Command allowlist rejects arbitrary/unknown actions and shell injection in app_name.
 	for _, badAction := range []string{"exec", "shell", "eval", "run_python", ""} {
 		rc, resp = runRaw(map[string]any{
 			"action":             badAction,
@@ -200,6 +207,8 @@ func TestModalRunnerProxyFailClosedZeroDirectConnectAndAllowlist(t *testing.T) {
 }
 
 func TestModalDriverMockCLIRoundTripAndSecretScrub(t *testing.T) {
+	// The CLI emits Unicode even when the runner inherits a legacy pipe encoding.
+	t.Setenv("PYTHONIOENCODING", "gbk")
 	py := findPythonForTest(t)
 	runner := repoRunnerPath(t)
 	tmpDir := t.TempDir()
@@ -246,7 +255,7 @@ elif args[:1] == ["deploy"]:
         assert os.environ["RELAYMUX_SCALEDOWN_WINDOW"] == {"pro":"120","highspeed":"90","lite":"60"}[tier]
     with open(args[1], "rb") as source:
         compile(source.read(), args[1], "exec")
-    print("Created web function web_app => https://org--rm-ace-demo-web-app.modal.run")
+    print("✓ Created web function web_app => https://org--rm-ace-demo-web-app.modal.run")
 elif args[:2] == ["app", "stop"]:
     print("Stopped app rm-ace-demo")
 else:
@@ -303,6 +312,9 @@ else:
 	}
 	if dRes.BaseURL != "https://org--rm-ace-demo-web-app.modal.run" || dRes.InferenceSecret != "wk-mockkey123456.ws-mocksecret789012" {
 		t.Fatalf("unexpected deploy result: %+v", dRes)
+	}
+	if !strings.Contains(dRes.Logs, "✓ Created web function") {
+		t.Fatal("missing UTF-8 deployment log")
 	}
 	if strings.Contains(dRes.Logs, "as-mock-secret-8888") || strings.Contains(dRes.Logs, "ws-mocksecret789012") {
 		t.Fatalf("modal deploy logs leaked secret: %s", dRes.Logs)

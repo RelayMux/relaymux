@@ -30,7 +30,7 @@ import tempfile
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-RUNNER_VERSION = "1.2.0"
+RUNNER_VERSION = "1.2.1"
 ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"})
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -417,7 +417,8 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
 def main() -> int:
     secrets: list[str] = []
     try:
-        raw = sys.stdin.read()
+        # The Go driver sends UTF-8 JSON, independent of the host console locale.
+        raw = sys.stdin.buffer.read().decode("utf-8")
         req = json.loads(raw or "{}")
         if isinstance(req, dict):
             for k in ("modal_token_id", "modal_token_secret", "hf_token", "proxy_url", "inference_bearer"):
@@ -425,17 +426,20 @@ def main() -> int:
                 if v:
                     secrets.append(v)
         result = execute(req)
-        sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
-        return 0
+        status = 0
     except Exception as exc:
-        err_payload = {
+        status = 1
+        result = {
             "ok": False,
             "uncertain": isinstance(exc, (subprocess.TimeoutExpired, UnconfirmedMutation)),
             "runner_version": RUNNER_VERSION,
             "error": scrub(str(exc), secrets),
         }
-        sys.stdout.write(json.dumps(err_payload, ensure_ascii=False) + "\n")
-        return 1
+
+    # A failed response after a remote mutation must never become a definitive
+    # deployment failure. No valid reply makes the driver require reconciliation.
+    sys.stdout.buffer.write((json.dumps(result) + "\n").encode("utf-8"))
+    return status
 
 
 if __name__ == "__main__":
