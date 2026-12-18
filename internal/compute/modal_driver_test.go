@@ -210,6 +210,8 @@ func TestModalDriverMockCLIRoundTripAndSecretScrub(t *testing.T) {
 args = sys.argv[1:]
 if args[:3] == ["app", "list", "--json"]:
     print(json.dumps([{"description": "rm-ace-demo", "app_id": "ap-12345", "state": "deployed"}]))
+elif args[:3] == ["volume", "list", "--json"]:
+    print(json.dumps([{"Name":"verified-volume"}]))
 elif args[:3] == ["secret", "list", "--json"]:
     print(json.dumps([{"Name":"pull-private"},{"Name":"other-secret-do-not-log"}]))
 elif args[:3] == ["workspace", "proxy-tokens", "create"]:
@@ -235,6 +237,8 @@ elif args[:1] == ["deploy"]:
         import base64
         assert "@sha256:" in os.environ["RM_IMAGE"]
         assert os.environ["RM_PULL_SECRET"] == "pull-private"
+        assert os.environ["RM_VOLUME"] == "verified-volume"
+        assert os.environ["RM_ARCHIVE"] == "d" * 64
         assert json.loads(base64.b64decode(os.environ["RM_PLAN"]))["engine"] == "comfyui"
     if args[1].endswith("minimax_h3.py"):
         tier = os.environ["RELAYMUX_H3_TIER"]
@@ -329,6 +333,11 @@ else:
 	if res, e := drv.VerifyConnection(ctx, dctx); e != nil || strings.Contains(res.Logs, "other-secret-do-not-log") {
 		t.Fatal("unexpected registry response", e)
 	}
+	build.Target.Prepared = &domain.PreparedAssets{Engine: "comfyui", Volume: "missing-volume", Archive: strings.Repeat("d", 64), WeightBytes: 6938081905}
+	if err = drv.Preflight(ctx, dctx, build); err == nil {
+		t.Fatal("missing volume accepted")
+	}
+	build.Target.Prepared.Volume = "verified-volume"
 	if err = drv.Preflight(ctx, dctx, build); err != nil {
 		t.Fatal(err)
 	}

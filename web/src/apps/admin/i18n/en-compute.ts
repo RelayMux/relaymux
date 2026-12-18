@@ -14,6 +14,8 @@ export const adminEnCompute = {
   wlFields: "Published inputs and node mappings · JSON",
   wlOutput: "Output node ID",
   wlVersion: "Blueprint version",
+  wlPreparation: "Prepare and verify files on a cloud CPU first. Verification lasts 15 minutes. Connection ID",
+  wlPrepared: "Verified volume, model size and runtime archive digest",
   wlTarget: "Deployment target",
   wlMode: "Capacity",
   wlRegion: "Data center",

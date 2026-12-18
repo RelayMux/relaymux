@@ -8,6 +8,7 @@ import type {
   ComputeConnection,
   ComputeDeployment,
   Flow,
+  WorkloadBuild,
   WorkloadInventory,
 } from "./types-compute";
 
@@ -18,6 +19,7 @@ type Plan = {
   blueprint: string;
   runtime: string;
   build: string;
+  target: WorkloadBuild["Target"];
   artifact: ComputeArtifact;
   registered: boolean;
 };
@@ -266,6 +268,11 @@ export function ComputeWorkloads({
                 onChange={(e) => setRegion(e.target.value)}
               />
               <p className="text-[13px] text-arco-text-2">{ta("wlPolicy")}</p>
+              {inventory.preparation_required && (
+                <p className="break-all text-[13px] text-arco-text-2">
+                  {ta("wlPreparation")} · {conn}
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <Button disabled={busy || !enabled || !account || !region} onClick={() => preflight(false)}>
                   {ta("wlCheck")}
@@ -289,6 +296,13 @@ export function ComputeWorkloads({
                   <p>
                     {ta("computeArtifactLabel")} · {checked.build}
                   </p>
+                  {checked.target?.prepared && (
+                    <p>
+                      {ta("wlPrepared")} · {checked.target.prepared.volume} ·{" "}
+                      {(checked.target.prepared.weight_bytes / 2 ** 30).toFixed(2)} GiB ·{" "}
+                      {checked.target.prepared.archive}
+                    </p>
+                  )}
                   {checked.registered && (
                     <Button onClick={() => create(checked.artifact.id)}>{ta("computeNewDeployment")}</Button>
                   )}

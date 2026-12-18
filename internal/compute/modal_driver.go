@@ -44,6 +44,7 @@ type runnerResponse struct {
 	OK               bool   `json:"ok"`
 	RunnerVersion    string `json:"runner_version"`
 	AppCount         int    `json:"app_count"`
+	VolumeVerified   bool   `json:"volume_verified"`
 	RegistryVerified bool   `json:"registry_verified"`
 	State            string `json:"state"`
 	RemoteAppID      string `json:"remote_app_id"`
@@ -95,6 +96,10 @@ func (m *ModalDriver) runnerAvailable() bool {
 }
 
 func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) (VerifyResult, error) {
+	return m.verifyAssets(ctx, dctx, nil)
+}
+
+func (m *ModalDriver) verifyAssets(ctx context.Context, dctx DriverContext, p *domain.PreparedAssets) (VerifyResult, error) {
 	creds, err := parseModalCreds(dctx.Connection.CredentialJSON)
 	if err != nil {
 		return VerifyResult{}, err
@@ -103,9 +108,15 @@ func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) 
 	if creds.RegistrySecret != "" {
 		req["registry_secret"] = creds.RegistrySecret
 	}
+	if p != nil {
+		req["prepared_volume"] = p.Volume
+	}
 	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, false)
 	if err != nil {
 		return VerifyResult{Logs: resp.Logs}, err
+	}
+	if p != nil && !resp.VolumeVerified {
+		return VerifyResult{}, fmt.Errorf("%w: prepared volume not verified by runner", domain.ErrInvalidConfig)
 	}
 	if creds.RegistrySecret != "" && !resp.RegistryVerified {
 		return VerifyResult{}, fmt.Errorf("%w: private registry was not verified by runner", domain.ErrInvalidConfig)

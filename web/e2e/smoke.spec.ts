@@ -415,6 +415,50 @@ async function signInViaUI(page: Page, email: string, password: string) {
 }
 
 for (const theme of ["light", "dark"]) {
+  test(`M9.2 prepared asset receipt UI with a simulated CPU result · ${theme}`, async ({ page }) => {
+    const errors = attachErrorCollector(page);
+    const login = await page.request.post("/api/v1/auth/login", {
+      data: { email: ADMIN_EMAIL, password: ADMIN_PASS },
+    });
+    expect(login.status()).toBe(200);
+    for (const part of ["status", "connections", "workloads"]) {
+      await page.route("**/api/v1/admin/compute/" + part, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        if (part === "status") json.enabled = true;
+        if (part === "connections") {
+          json.data = [{ id: "offline-connection", driver: "modal", name: "CPU fixture", enabled: true }];
+        }
+        if (part === "workloads") json.preparation_required = true;
+        await route.fulfill({ response, json });
+      });
+    }
+    await page.route("**/api/v1/admin/compute/workloads/preflight", async (route) => {
+      expect(route.request().postDataJSON()).not.toHaveProperty("volume");
+      await route.fulfill({
+        json: {
+          target: { prepared: { volume: "test-volume", archive: "b".repeat(64), weight_bytes: 6938081905 } },
+          blueprint: "a".repeat(64),
+          runtime: "c".repeat(64),
+          build: "d".repeat(64),
+          registered: false,
+        },
+      });
+    });
+    await page.goto(`/admin/compute?theme=${theme}`);
+    await page.getByText("Workloads", { exact: true }).click();
+    await chooseSelectOption(page, page.locator("#wl-account"), /CPU fixture/);
+    await expect(page.getByText(/Verification lasts 15 minutes.*offline-connection/)).toBeVisible();
+    await page.getByRole("button", { name: "Check compatibility" }).click();
+    await expect(page.getByText(/Verified volume.*test-volume.*6.46 GiB/)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.getByTestId("locale-toggle").click();
+    await page.getByText("工作负载", { exact: true }).click();
+    await expect(page.getByText(/校验结果有效期 15 分钟/)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    expect(errors).toEqual([]);
+  });
+
   test(`M9.2 disabled compute and workflow editor stay usable offline · ${theme}`, async ({ page }) => {
     const errors = attachErrorCollector(page);
     const login = await page.request.post("/api/v1/auth/login", {

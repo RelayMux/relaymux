@@ -46,7 +46,7 @@ func (m *ModalDriver) Preflight(ctx context.Context, dc DriverContext, b domain.
 	if _, err := os.Stat(m.cfg.RunnerPath); err != nil {
 		return domain.ErrUnsupportedAction
 	}
-	_, err := m.VerifyConnection(ctx, dc)
+	_, err := m.verifyAssets(ctx, dc, t.Prepared)
 	return err
 }
 
@@ -55,7 +55,13 @@ func portableModalBundle(b domain.WorkloadBuild) (modalBundle, error) {
 	if err != nil {
 		return modalBundle{}, err
 	}
-	return modalBundle{source: portableModal, spec: modalArtifactRuntimeSpec{ArtifactFile: "relaymux_asgi.py", DeployEnv: map[string]string{"RM_IMAGE": b.Target.Image, "RM_PLAN": encoded}}}, nil
+	env := map[string]string{"RM_IMAGE": b.Target.Image, "RM_PLAN": encoded}
+	if p := b.Target.Prepared; p != nil {
+		env["RM_VOLUME"] = p.Volume
+		env["RM_ARCHIVE"] = p.Archive
+		env["RM_ENGINE"] = p.Engine
+	}
+	return modalBundle{source: portableModal, spec: modalArtifactRuntimeSpec{ArtifactFile: "relaymux_asgi.py", DeployEnv: env}}, nil
 }
 
 func sourceHash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }

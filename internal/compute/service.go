@@ -55,6 +55,7 @@ func WithDrainTiming(maxWait, pollInterval time.Duration) Option {
 
 // Service implements the Mod 9 (L4) managed compute control plane.
 type Service struct {
+	preparedDir  string
 	checkpoints  map[string]string
 	images       map[string]string
 	store        *store.Store

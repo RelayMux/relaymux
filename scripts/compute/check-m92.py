@@ -79,6 +79,19 @@ class Checks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "wrong target"):
                 probe(args)
 
+    def test_modal_cpu_registration(self):
+        import modal
+        stage = runpy.run_path(str(ROOT.parents[1] / "scripts/compute/prepare-m92.py"))["modal_stage"]
+        args = Namespace(run="offline-1", volume="test-volume", registry="pull-private",
+                         image="ghcr.io/example/worker@sha256:" + "a"*64, engine="comfyui")
+        for args.archive in ("", "c"*64):
+            with (patch.object(modal.Volume, "hydrate", return_value=None),
+                  patch.object(modal.Secret, "hydrate", return_value=None),
+                  patch.object(modal.App, "run", side_effect=RuntimeError("stop before cloud")) as run):
+                with self.assertRaisesRegex(RuntimeError, "stop before cloud"):
+                    stage(args)
+                run.assert_called_once_with(detach=False)
+
     def test_modal_sdk(self):
         env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=encoded(self.graph),
                    RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a" * 64)
@@ -88,6 +101,13 @@ class Checks(unittest.TestCase):
             self.assertEqual(app["app"].name, "rm-offline")
             self.assertIsNotNone(app["pull"])
             self.assertNotIn("RM_PULL_SECRET", app["settings"])
+            self.assertFalse(app["mounts"])
+        env.update(RM_VOLUME="verified-volume", RM_ENGINE="comfyui", RM_ARCHIVE="d"*64)
+        with patch.dict(os.environ, env):
+            app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+            self.assertEqual(set(app["mounts"]), {"/rm-volume"})
+            self.assertNotIn("RM_VOLUME", app["settings"])
+            self.assertEqual(app["settings"]["RM_CACHE_ROOT"], "/rm-volume")
 
     def test_shared_engine(self):
         graphs = []

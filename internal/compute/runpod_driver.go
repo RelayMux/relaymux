@@ -158,6 +158,15 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 	if _, err = d.VerifyConnection(ctx, dc); err != nil {
 		return err
 	}
+	if p := t.Prepared; p != nil {
+		if !rpID.MatchString(p.Volume) {
+			return domain.ErrInvalidConfig
+		}
+		var v struct{ ID string }
+		if err = d.call(ctx, dc, "GET", "global-volumes/"+p.Volume, k.API, nil, &v); err != nil || v.ID != p.Volume {
+			return fmt.Errorf("%w: prepared volume unavailable", domain.ErrInvalidConfig)
+		}
+	}
 	var catalog struct {
 		GPUs []struct {
 			ID, Pool, Availability string
@@ -261,6 +270,19 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 	body := map[string]any{"name": name, "image": t.Image, "disk": 60, "env": env, "ports": []string{"8000/http"}, "dataCenterIds": []string{t.Region}}
 	if k.Registry != "" {
 		body["registry"] = k.Registry
+	}
+	if p := t.Prepared; p != nil {
+		if t.Validate() != nil || !rpID.MatchString(p.Volume) {
+			return r, domain.ErrInvalidConfig
+		}
+		mount := map[string]string{"volumeId": p.Volume}
+		if kind == "pods" {
+			mount["path"] = "/runpod-volume"
+		}
+		body["mounts"] = map[string]any{"global": []any{mount}}
+		env["RM_ARCHIVE"] = p.Archive
+		env["RM_ENGINE"] = p.Engine
+		env["RM_CACHE_ROOT"] = "/runpod-volume"
 	}
 	if kind == "pods" {
 		body["cloud"] = "SECURE"

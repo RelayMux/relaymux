@@ -246,6 +246,7 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 		}
 		srvOpts = append(srvOpts, api.WithComputeOptions(
 			compute.WithEnabled(true),
+			compute.WithPreparedDir(os.Getenv("RELAYMUX_PREPARED_DIR")),
 			compute.WithWorkerImages(os.Getenv("RELAYMUX_COMFY_IMAGE"), os.Getenv("RELAYMUX_VLLM_IMAGE")),
 			assets, compute.WithDrivers(rp, compute.NewModalDriver(compute.ModalDriverConfig{
 				RunnerPath:           cfg.ComputeModalRunner,

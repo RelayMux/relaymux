@@ -79,7 +79,7 @@ func runtimeFor(engine string) domain.Runtime {
 }
 
 func (s *Service) Profiles() map[string]any {
-	return map[string]any{"starter": starter(), "checkpoints": s.approvedWeights(), "runtimes": []domain.Runtime{runtimeFor("comfyui"), runtimeFor("vllm")}, "ready": map[string]bool{"comfyui": imagePin.MatchString(s.images["comfyui"]), "vllm": imagePin.MatchString(s.images["vllm"])}}
+	return map[string]any{"preparation_required": s.preparedDir != "", "starter": starter(), "checkpoints": s.approvedWeights(), "runtimes": []domain.Runtime{runtimeFor("comfyui"), runtimeFor("vllm")}, "ready": map[string]bool{"comfyui": imagePin.MatchString(s.images["comfyui"]), "vllm": imagePin.MatchString(s.images["vllm"])}}
 }
 
 func makeBuild(req PlanRequest, t domain.DeploymentTarget) (domain.WorkloadBuild, error) {
@@ -176,6 +176,9 @@ func (s *Service) Plan(ctx context.Context, a domain.Actor, req PlanRequest, sav
 	if err != nil {
 		return b, err
 	}
+	if err = s.attachPrepared(&b); err != nil {
+		return b, err
+	}
 	if err = checkBuild(ctx, dc, drv, b); err != nil {
 		return b, err
 	}
@@ -202,6 +205,15 @@ func (s *Service) approvedWeights() map[string]string {
 }
 
 func (s *Service) checkImage(b domain.WorkloadBuild) error {
+	if b.Target.Image != "" {
+		proof, err := s.verifiedAssets(b)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(proof, b.Target.Prepared) {
+			return fmt.Errorf("%w: prepared assets changed, register a new revision", domain.ErrInvalidConfig)
+		}
+	}
 	if b.Target.Image != "" {
 		if !reflect.DeepEqual(b.Runtime, runtimeFor(b.Runtime.Engine)) {
 			return fmt.Errorf("%w: runtime drift", domain.ErrInvalidConfig)

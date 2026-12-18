@@ -16,6 +16,8 @@ export const adminZhCompute: Record<AdminComputeKey, string> = {
   wlFields: "发布参数与节点映射 · JSON",
   wlOutput: "输出节点 ID",
   wlVersion: "蓝图版本",
+  wlPreparation: "请先用云端 CPU 准备并校验文件。校验结果有效期 15 分钟。连接 ID",
+  wlPrepared: "已校验卷、权重大小和运行环境摘要",
   wlTarget: "部署目标",
   wlMode: "算力形态",
   wlRegion: "数据中心",

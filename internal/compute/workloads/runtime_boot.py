@@ -18,6 +18,12 @@ CHECKSUMS = {
 
 
 def prepare(engine):
+    if os.environ.get("RM_ARCHIVE"):
+        # activate() already checked every file and linked the fixed model paths.
+        from prepared import FILES
+        if CHECKSUMS[engine] != {k: v[0] for k, v in FILES[engine].items() if k.endswith(".safetensors")}:
+            raise ValueError("cache manifest drift")
+        return
     extra = Path("/opt/worker/checkpoints.json")
     if engine == "comfyui" and extra.exists():
         for name, digest in json.loads(extra.read_text()).items():
@@ -27,7 +33,8 @@ def prepare(engine):
     from huggingface_hub import hf_hub_download, snapshot_download
     if engine == "comfyui":
         folder = Path("/opt/ComfyUI/models/checkpoints")
-        hf_hub_download("stabilityai/sdxl-turbo", filename=CHECKPOINT, local_dir=folder, token=False)
+        hf_hub_download("stabilityai/sdxl-turbo", revision="71153311d3dbb46851df1931d3ca6e939de83304",
+                        filename=CHECKPOINT, local_dir=folder, token=False)
     elif engine == "vllm":
         folder = Path("/opt/model")
         snapshot_download("Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775",

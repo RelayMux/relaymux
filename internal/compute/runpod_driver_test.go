@@ -6,14 +6,22 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 )
 
 func TestM92RunpodLifecycle(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { runpodLifecycle(t, false) })
+	t.Run("prepared", func(t *testing.T) { runpodLifecycle(t, true) })
+}
+
+func runpodLifecycle(t *testing.T, prepared bool) {
 	st, _, svc, _, _ := setupComputeTestEnv(t, NewFakeDriver("", ""))
 	ctx := t.Context()
 	a := domain.Actor{UserID: "operator"}
@@ -29,6 +37,17 @@ func TestM92RunpodLifecycle(t *testing.T) {
 	active := false
 	var creates, deletes int
 	registryReady := false
+	volumeReady := false
+	proofDir := t.TempDir()
+	archive := strings.Repeat("d", 64)
+	if prepared {
+		WithPreparedDir(proofDir)(svc)
+		proof := preparationReceipt{ConnectionID: conn.ID, Image: pin, Weights: defaultWeights(), VerifiedAt: time.Now().Unix(), PreparedAssets: domain.PreparedAssets{Engine: "comfyui", Volume: "gsb_models", Archive: archive, WeightBytes: 6938081905}}
+		raw, _ := json.Marshal(proof)
+		if err = os.WriteFile(filepath.Join(proofDir, conn.ID+"-comfyui.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	driver.transport = func(req *http.Request, options egress.RequestOptions) (*http.Response, error) {
 		path := req.URL.Path
 		auth := req.Header.Get("Authorization")
@@ -76,6 +95,15 @@ func TestM92RunpodLifecycle(t *testing.T) {
 			}
 			return reply(200, map[string]string{"id": "pull-123"})
 		}
+		if path == "/v2/global-volumes/gsb_models" {
+			if !prepared || req.Method != "GET" {
+				t.Fatal("unexpected volume access")
+			}
+			if !volumeReady {
+				return reply(404, nil)
+			}
+			return reply(200, map[string]string{"id": "gsb_models"})
+		}
 		if path == "/v2/account" {
 			return reply(200, map[string]string{})
 		}
@@ -93,6 +121,14 @@ func TestM92RunpodLifecycle(t *testing.T) {
 				return reply(200, json.RawMessage(`{"endpoints":[],"pods":[],"pagination":{"hasNextPage":false,"nextCursor":null}}`))
 			}
 			env := body["env"].(map[string]any)
+			if prepared {
+				mount := body["mounts"].(map[string]any)["global"].([]any)[0].(map[string]any)
+				if mount["volumeId"] != "gsb_models" || env["RM_ENGINE"] != "comfyui" || env["RM_CACHE_ROOT"] != "/runpod-volume" || env["RM_ARCHIVE"] != archive || path == "/v2/pods" && mount["path"] != "/runpod-volume" || path == "/v2/serverless" && mount["path"] != nil {
+					t.Fatal("wrong prepared mount")
+				}
+			} else if body["mounts"] != nil || env["RM_ARCHIVE"] != nil {
+				t.Fatal("implicit volume")
+			}
 			if body["registry"] != "pull-123" || body["image"] != pin || body["args"] != nil || env["PORT_HEALTH"] != "8000" {
 				t.Fatal("unexpected config")
 			}
@@ -133,6 +169,12 @@ func TestM92RunpodLifecycle(t *testing.T) {
 		t.Fatal("private registry preflight was skipped")
 	}
 	registryReady = true
+	if prepared {
+		if _, err = svc.Plan(ctx, a, req, true); err == nil || creates != 0 {
+			t.Fatal("volume not checked")
+		}
+		volumeReady = true
+	}
 	req.Region = "missing"
 	if _, err = svc.Plan(ctx, a, req, true); !errors.Is(err, domain.ErrUnsupportedAction) || creates != 0 {
 		t.Fatal("stock guard", err)
@@ -159,6 +201,14 @@ func TestM92RunpodLifecycle(t *testing.T) {
 		}
 		var lease domain.ResourceLease
 		if mode == domain.Dedicated {
+			if prepared {
+				volumeReady = false
+				n := creates
+				if _, err = svc.AcquireLease(ctx, a, b.Artifact.ID, "rent"); err == nil || creates != n {
+					t.Fatal("disappeared volume ignored")
+				}
+				volumeReady = true
+			}
 			lease, err = svc.AcquireLease(ctx, a, b.Artifact.ID, "rent")
 			if err != nil {
 				t.Fatal(err)

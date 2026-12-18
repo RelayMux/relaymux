@@ -44,7 +44,14 @@ export interface WorkloadBuild {
     Workflow: Flow | null;
     Weights: Record<string, string>;
   };
-  Target: { ConnectionID: string; GPU: string; Region: string; Mode: string; image: string };
+  Target: {
+    ConnectionID: string;
+    GPU: string;
+    Region: string;
+    Mode: string;
+    image: string;
+    prepared?: { volume: string; archive: string; weight_bytes: number };
+  };
   Runtime: {
     Engine: string;
     Version: string;
@@ -65,6 +72,7 @@ export interface WorkloadInventory {
   checkpoints: Record<string, string>;
   runtimes: WorkloadBuild["Runtime"][];
   ready: Record<string, boolean>;
+  preparation_required?: boolean;
   leases: Array<{
     ID: string;
     RemoteID: string;

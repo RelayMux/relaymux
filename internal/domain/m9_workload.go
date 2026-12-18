@@ -45,9 +45,19 @@ type WorkloadBlueprint struct {
 	Policy                    PublicationPolicy
 }
 
+// PreparedAssets binds operator-verified, immutable files to a platform build.
+// The verification timestamp is intentionally excluded from revision identity.
+type PreparedAssets struct {
+	Engine      string `json:"engine"`
+	Volume      string `json:"volume"`
+	Archive     string `json:"archive"`
+	WeightBytes int64  `json:"weight_bytes"`
+}
+
 type DeploymentTarget struct {
-	AdapterDigest             string `json:"adapter_digest,omitempty"`
-	Image                     string `json:"image,omitempty"`
+	Prepared                  *PreparedAssets `json:"prepared,omitempty"`
+	AdapterDigest             string          `json:"adapter_digest,omitempty"`
+	Image                     string          `json:"image,omitempty"`
 	Driver                    ComputeDriverType
 	ConnectionID, Region, GPU string
 	Mode                      ComputeMode
@@ -106,6 +116,9 @@ var digestHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func (d ComputeDriverType) Valid() bool { return len(d) <= 64 && computeName.MatchString(string(d)) }
 
 func (t DeploymentTarget) Validate() error {
+	if p := t.Prepared; p != nil && (!computeName.MatchString(p.Engine) || !computeName.MatchString(p.Volume) || !digestHex.MatchString(p.Archive) || p.WeightBytes <= 0 || t.Image == "") {
+		return fmt.Errorf("%w: invalid prepared assets", ErrInvalidConfig)
+	}
 	if !t.Driver.Valid() || !computeName.MatchString(t.ConnectionID) || !computeName.MatchString(t.Region) || !computeName.MatchString(t.GPU) || t.VRAMMiB <= 0 || (t.Mode != Dedicated && t.Mode != Serverless) {
 		return fmt.Errorf("%w: invalid deployment target", ErrInvalidConfig)
 	}
@@ -118,6 +131,9 @@ func (b WorkloadBuild) Validate() error {
 	w, r, t, a := b.Blueprint, b.Runtime, b.Target, b.Artifact
 	if err := t.Validate(); err != nil {
 		return err
+	}
+	if t.Prepared != nil && t.Prepared.Engine != r.Engine {
+		return fmt.Errorf("%w: prepared engine mismatch", ErrInvalidConfig)
 	}
 	if !computeName.MatchString(w.Name) || !computeName.MatchString(w.Version) || !computeName.MatchString(w.EntryPoint) ||
 		!computeName.MatchString(r.Engine) || !computeName.MatchString(r.Version) || len(w.Inputs) == 0 || len(w.Outputs) == 0 ||

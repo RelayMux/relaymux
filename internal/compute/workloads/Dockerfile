@@ -1,9 +1,17 @@
-FROM python:3.11-slim-bookworm AS base
-RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 libgomp1 ffmpeg && rm -rf /var/lib/apt/lists/*
+FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS worker
 WORKDIR /opt/worker
 ENV PYTHONPATH=/opt/worker PYTHONUNBUFFERED=1 PORT=8000 PORT_HEALTH=8000
 COPY runtime_boot.py relaymux_worker.py ./
 CMD ["python", "/opt/worker/relaymux_worker.py"]
+
+# This target only ships the worker and the reviewed recipes. One image serves
+# CPU preparation and both offline GPU runtimes. It contains no model weights.
+FROM worker AS prepared
+COPY prepared.py comfyui.lock vllm.lock ./
+CMD ["python", "/opt/worker/prepared.py"]
+
+FROM worker AS base
+RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 libgomp1 ffmpeg && rm -rf /var/lib/apt/lists/*
 
 FROM base AS comfyui
 ENV RM_ENGINE=comfyui

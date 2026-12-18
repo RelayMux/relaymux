@@ -75,6 +75,8 @@ def main():
         )
         subprocess.run([sys.executable, "-I", "-B", "scripts/compute/check-workloads.py"],
                        cwd=ROOT, check=True, timeout=30)
+        subprocess.run([sys.executable, "-I", "-B", "scripts/compute/check-prepared.py"],
+                       cwd=ROOT, check=True, timeout=30)
         subprocess.run(["go", "test", "-count=1", "-timeout=180s", "./..."],
                        cwd=ROOT, check=True, env=env, timeout=420)
     finally:
