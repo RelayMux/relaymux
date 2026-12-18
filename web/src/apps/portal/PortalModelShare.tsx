@@ -252,7 +252,6 @@ export function PortalModelShare({ currency }: { currency: string }) {
               rowKey={(r) => r.model_id}
               emptyMessage={t("portal.noUsage")}
               framed={false}
-              enableColumnToggle
               pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
             />
           </div>

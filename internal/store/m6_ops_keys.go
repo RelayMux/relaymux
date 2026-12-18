@@ -25,30 +25,34 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	}
 	now := time.Now().UTC()
 	allowedJSON := marshalStringSlice(k.AllowedModels, []string{"*"})
+	ciphertext := ""
+	if strings.TrimSpace(k.RawSecret) != "" {
+		var encErr error
+		ciphertext, encErr = s.encryptSecret(k.RawSecret)
+		if encErr != nil {
+			return domain.APIKey{}, fmt.Errorf("encrypt api key secret: %w", encErr)
+		}
+	}
 	q := s.rebind(`
-		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, key_ciphertext, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
 	`)
-	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, allowedJSON,
+	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON,
 		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.APIKey{}, classifyDBErr(err)
 	}
 	return s.GetAPIKeyByHash(ctx, k.KeyHash)
 }
 
+const apiKeySelectCols = `id, user_id, name, key_prefix, key_hash, CASE WHEN key_ciphertext <> '' THEN 1 ELSE 0 END, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at`
+
 func (s *Store) GetAPIKeyByID(ctx context.Context, id string) (domain.APIKey, error) {
-	q := s.rebind(`
-		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
-		FROM api_keys WHERE id = ?
-	`)
+	q := s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE id = ?`)
 	return scanAPIKey(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
 }
 
 func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (domain.APIKey, error) {
-	q := s.rebind(`
-		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
-		FROM api_keys WHERE key_hash = ?
-	`)
+	q := s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE key_hash = ?`)
 	return scanAPIKey(s.db.QueryRowContext(ctx, q, keyHash))
 }
 
@@ -58,10 +62,10 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey
 		err  error
 	)
 	if strings.TrimSpace(userID) != "" {
-		q := s.rebind(`SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`)
+		q := s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`)
 		rows, err = s.db.QueryContext(ctx, q, strings.TrimSpace(userID))
 	} else {
-		rows, err = s.db.QueryContext(ctx, `SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at FROM api_keys ORDER BY created_at DESC`)
+		rows, err = s.db.QueryContext(ctx, `SELECT `+apiKeySelectCols+` FROM api_keys ORDER BY created_at DESC`)
 	}
 	if err != nil {
 		return nil, err
@@ -102,7 +106,7 @@ func (s *Store) UpdateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 
 func (s *Store) RevokeAPIKey(ctx context.Context, id string) error {
 	now := time.Now().UTC()
-	q := s.rebind(`UPDATE api_keys SET status = 'revoked', updated_at = ? WHERE id = ?`)
+	q := s.rebind(`UPDATE api_keys SET status = 'revoked', key_ciphertext = '', updated_at = ? WHERE id = ?`)
 	res, err := s.db.ExecContext(ctx, q, s.nowParam(now), strings.TrimSpace(id))
 	if err != nil {
 		return err
@@ -111,6 +115,35 @@ func (s *Store) RevokeAPIKey(ctx context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// GetOwnedAPIKeySecret decrypts and returns the raw API key for the owning user.
+// Revoked keys return ErrConflict; legacy keys created without ciphertext return ErrNotFound.
+func (s *Store) GetOwnedAPIKeySecret(ctx context.Context, userID, keyID string) (string, error) {
+	userID = strings.TrimSpace(userID)
+	keyID = strings.TrimSpace(keyID)
+	if userID == "" || keyID == "" {
+		return "", domain.ErrNotFound
+	}
+	q := s.rebind(`SELECT status, key_ciphertext FROM api_keys WHERE id = ? AND user_id = ?`)
+	var status, ciphertext string
+	if err := s.db.QueryRowContext(ctx, q, keyID, userID).Scan(&status, &ciphertext); err != nil {
+		if err == sql.ErrNoRows {
+			return "", domain.ErrNotFound
+		}
+		return "", err
+	}
+	if status == domain.APIKeyStatusRevoked {
+		return "", fmt.Errorf("%w: revoked API key secret is unavailable", domain.ErrConflict)
+	}
+	if strings.TrimSpace(ciphertext) == "" {
+		return "", fmt.Errorf("%w: API key secret was not stored", domain.ErrNotFound)
+	}
+	plain, err := s.decryptSecret(ciphertext)
+	if err != nil {
+		return "", fmt.Errorf("decrypt api key secret: %w", err)
+	}
+	return plain, nil
 }
 
 func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
@@ -122,19 +155,21 @@ func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
 func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
 	var (
 		k           domain.APIKey
+		hasCipher   int
 		allowedJSON string
 		rpm, conc   sql.NullInt64
 		budget      sql.NullInt64
 		ea, lu      any
 		ca, ua      any
 	)
-	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &allowedJSON, &rpm, &conc, &budget, &k.HeldMicro, &k.SpentMicro, &k.Status, &ea, &lu, &ca, &ua)
+	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &hasCipher, &allowedJSON, &rpm, &conc, &budget, &k.HeldMicro, &k.SpentMicro, &k.Status, &ea, &lu, &ca, &ua)
 	if err == sql.ErrNoRows {
 		return domain.APIKey{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return domain.APIKey{}, err
 	}
+	k.Copyable = hasCipher == 1 && k.Status != domain.APIKeyStatusRevoked
 	k.AllowedModels = unmarshalStringSlice(allowedJSON, []string{"*"})
 	if rpm.Valid {
 		v := int(rpm.Int64)
@@ -164,14 +199,10 @@ func normalizeAPIKeyTransitionStatus(raw string) (string, error) {
 }
 
 func (s *Store) getAPIKeyForUpdateTx(ctx context.Context, tx *sql.Tx, id, ownerUserID string) (domain.APIKey, error) {
-	q := s.rebind(`
-		SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
-		FROM api_keys WHERE id = ?`)
+	q := s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE id = ?`)
 	args := []any{strings.TrimSpace(id)}
 	if ownerUserID != "" {
-		q = s.rebind(`
-			SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at
-			FROM api_keys WHERE id = ? AND user_id = ?`)
+		q = s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE id = ? AND user_id = ?`)
 		args = append(args, ownerUserID)
 	}
 	if s.driver == DriverPostgres {

@@ -27,4 +27,12 @@ export const adminZhCatalog: Record<AdminCatalogKey, string> = {
   catalogTaskIdPlaceholder: "精确任务 ID",
   catalogTaskDuration: "耗时",
   catalogTasksLoadFailed: "加载任务失败",
+  catalogColModel: "模型",
+  catalogColRetailPricing: "零售定价",
+  catalogColRouting: "路由策略",
+  catalogColAccess: "访问模式",
+  catalogManageRoutes: "管理路由",
+  catalogModelCount: "共 {count} 个模型",
+  catalogRoutesDrawerSubtitle: "管理已挂载的供应商路由、毛利守卫与实时健康探测。",
+  catalogProviderUpstream: "供应商 / 上游模型",
 };

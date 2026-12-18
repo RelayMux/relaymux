@@ -1,39 +1,45 @@
-import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Check, Copy, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
   DataTable,
   Drawer,
   Input,
+  ModelScopePicker,
+  ModelScopeSummary,
   StatusDot,
+  Tooltip,
+  useToast,
   type ColumnDef,
+  type ModelScopeOption,
 } from "@/components/ui";
 import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
-import { useOnboardingText } from "@/i18n/onboarding";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
 import { PortalMintedKeyDialog } from "./PortalMintedKeyDialog";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
-import type { PortalApiKey, PortalKeyStatusResult } from "./types";
+import type { PortalApiKey, PortalKeyStatusResult, PortalPublicModel } from "./types";
 
 export function PortalKeysSection({
   keys,
+  models,
   currency,
   onReload,
 }: {
   keys: PortalApiKey[];
+  models: PortalPublicModel[];
   currency: string;
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
-  const onboardingTx = useOnboardingText();
+  const { pushToast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
-  const [modelsRaw, setModelsRaw] = useState("*");
+  const [allowedModels, setAllowedModels] = useState<string[]>(["*"]);
   const [budgetInput, setBudgetInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
   const [mintedSecret, setMintedSecret] = useState<string | null>(null);
@@ -42,11 +48,29 @@ export function PortalKeysSection({
   const [errorMsg, setErrorMsg] = useState("");
   const [tableError, setTableError] = useState("");
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [copyingId, setCopyingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
   const [editingKey, setEditingKey] = useState<PortalApiKey | null>(null);
   const effectiveKeys = keys.map((key) =>
     statusOverrides[key.id] ? { ...key, status: statusOverrides[key.id] } : key,
   );
+  const modelOptions = useMemo<ModelScopeOption[]>(
+    () =>
+      models.map((m) => ({
+        id: m.id,
+        displayName: m.display_name,
+        modality: m.modality,
+      })),
+    [models],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setStatusOverrides((prev) => {
@@ -72,7 +96,6 @@ export function PortalKeysSection({
     setErrorMsg("");
     setBusy(true);
     try {
-      const allowedModels = modelsRaw.split(",").map((s) => s.trim()).filter(Boolean);
       const budgetMicro = budgetInput.trim() !== "" ? Math.round(Number(budgetInput) * 1_000_000) : null;
       const rpmLimit = rpmInput.trim() !== "" ? Number(rpmInput) : null;
       const res = await apiRequest<{ key: PortalApiKey; secret: string }>("/api/v1/portal/keys", {
@@ -87,6 +110,7 @@ export function PortalKeysSection({
       setMintedSecret(res.secret);
       setCreateOpen(false);
       setName("");
+      setAllowedModels(["*"]);
       setBudgetInput("");
       setRpmInput("");
       try {
@@ -135,6 +159,34 @@ export function PortalKeysSection({
     }
   }
 
+  async function handleCopySecret(key: PortalApiKey) {
+    if (key.status === "revoked" || !key.copyable || copyingId !== null) return;
+    setTableError("");
+    setCopyingId(key.id);
+    try {
+      const res = await apiRequest<{ id: string; secret: string }>(
+        `/api/v1/portal/keys/${encodeURIComponent(key.id)}/secret`,
+      );
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(res.secret);
+          setCopiedId(key.id);
+          pushToast({ title: t("common.copied"), tone: "healthy" });
+          if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 2000);
+          return;
+        } catch {
+          // Fall back to the selectable dialog when clipboard permissions block automatic write.
+        }
+      }
+      setMintedSecret(res.secret);
+    } catch (err) {
+      setTableError(err instanceof ApiError ? err.message : t("portal.copyKeyFailed"));
+    } finally {
+      setCopyingId(null);
+    }
+  }
+
   const columns: ColumnDef<PortalApiKey>[] = [
     {
       key: "name",
@@ -148,14 +200,64 @@ export function PortalKeysSection({
       header: t("portal.colKeyPrefix"),
       sortable: true,
       sortValue: (r) => r.key_prefix,
-      cell: (r) => <span className="text-arco-text-2 tabular-mono">{r.key_prefix}...</span>,
+      cell: (r) => {
+        const displayName = r.name || t("portal.untitled");
+        const isRevoked = r.status === "revoked";
+        const isCopied = copiedId === r.id;
+        return (
+          <div className="inline-flex items-center gap-1.5">
+            <span className="text-arco-text-2 tabular-mono">{r.key_prefix}...</span>
+            {!isRevoked ? (
+              r.copyable ? (
+                <Tooltip content={isCopied ? t("common.copied") : t("portal.copyKeyBtn")}>
+                  <span className="inline-flex">
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      disabled={copyingId === r.id}
+                      onClick={() => void handleCopySecret(r)}
+                      aria-label={`${t("portal.copyKeyBtn")} ${displayName}`}
+                      title={isCopied ? t("common.copied") : t("portal.copyKeyBtn")}
+                      data-testid="portal-key-copy"
+                      className="h-6 w-6"
+                    >
+                      {isCopied ? (
+                        <Check className="h-3.5 w-3.5 text-arco-success-6" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-arco-text-3" />
+                      )}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : (
+                <Tooltip content={t("portal.copyKeyLegacyTip")}>
+                  <span className="inline-flex">
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      disabled
+                      aria-label={t("portal.copyKeyLegacyTip")}
+                      data-testid="portal-key-copy-disabled"
+                      className="h-6 w-6 opacity-50"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-arco-text-3" />
+                    </Button>
+                  </span>
+                </Tooltip>
+              )
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: "scopes",
       header: t("portal.keyModels"),
       sortable: true,
       sortValue: (r) => r.allowed_models.join(","),
-      cell: (r) => <span className="text-[12px] text-arco-text-2 tabular-mono">{r.allowed_models.join(",")}</span>,
+      cell: (r) => <ModelScopeSummary patterns={r.allowed_models} />,
     },
     {
       key: "budget",
@@ -178,16 +280,10 @@ export function PortalKeysSection({
     {
       key: "status",
       header: t("common.status"),
-      sortable: true,
-      sortValue: (r) => statusLabel(r.status, tx),
       align: "right",
       cell: (r) => {
         const tone = r.status === "active" ? "healthy" : r.status === "disabled" ? "warning" : "neutral";
-        return (
-          <Badge tone={tone} className="text-[12px]">
-            <StatusDot tone={tone} label={statusLabel(r.status, tx)} />
-          </Badge>
-        );
+        return <StatusDot tone={tone} label={statusLabel(r.status, tx)} />;
       },
     },
     {
@@ -247,7 +343,6 @@ export function PortalKeysSection({
     <div className="space-y-4">
       <PageHeader
         title={t("portal.apiKeys")}
-        subtitle={onboardingTx("onboardingStep1Desc")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge className="text-[12px]">
@@ -280,13 +375,13 @@ export function PortalKeysSection({
         rows={effectiveKeys}
         rowKey={(r) => r.id}
         emptyMessage={t("portal.noKeysYet")}
-        enableColumnToggle
         pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
       />
 
       {createOpen && !mintedSecret ? (
         <Drawer
           open
+          width={560}
           onOpenChange={(open) => {
             if (!open && !busy) {
               setCreateOpen(false);
@@ -327,13 +422,13 @@ export function PortalKeysSection({
               placeholder="prod-gateway"
               required
             />
-            <Input
+            <ModelScopePicker
               id="portal-key-models"
               label={t("portal.keyModels")}
-              value={modelsRaw}
-              onChange={(e) => setModelsRaw(e.target.value)}
-              placeholder={t("portal.keyModelsPlaceholder")}
-              className="tabular-mono"
+              models={modelOptions}
+              value={allowedModels}
+              onChange={setAllowedModels}
+              disabled={busy}
             />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
@@ -375,6 +470,7 @@ export function PortalKeysSection({
         <PortalEditKeyModal
           key={editingKey.id}
           keyItem={editingKey}
+          models={models}
           currency={currency}
           onClose={() => setEditingKey(null)}
           onSaved={onReload}

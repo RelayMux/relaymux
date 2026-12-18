@@ -1,9 +1,9 @@
-import { ArrowRight, Plus, ShieldCheck } from "lucide-react";
+import { Activity, ArrowRight, KeyRound, Plus, ShieldCheck, TrendingUp, Wallet } from "lucide-react";
 import {
   Badge,
   Button,
   DataTable,
-  MetricStrip,
+  KpiCard,
   Panel,
   PanelHeader,
   StatusDot,
@@ -89,16 +89,10 @@ export function PortalOverviewSection({
     {
       key: "status",
       header: t("common.status"),
-      sortable: true,
-      sortValue: (r) => statusLabel(r.status, tx),
       align: "right",
       cell: (r) => {
         const tone = r.status === "active" ? "healthy" : "neutral";
-        return (
-          <Badge tone={tone} className="text-[12px]">
-            <StatusDot tone={tone} label={statusLabel(r.status, tx)} />
-          </Badge>
-        );
+        return <StatusDot tone={tone} label={statusLabel(r.status, tx)} />;
       },
     },
   ];
@@ -107,7 +101,6 @@ export function PortalOverviewSection({
     <div className="space-y-4">
       <PageHeader
         title={t("portal.overview")}
-        subtitle={tx("surface.overviewSubtitle")}
         actions={
           <Button variant="primary" onClick={() => onNavigateSection("keys")}>
             <Plus className="h-4 w-4" />
@@ -118,43 +111,49 @@ export function PortalOverviewSection({
 
       <PortalAnnouncementsBanner />
 
-      <MetricStrip
-        items={[
-          {
-            label: t("portal.walletBalance"),
-            value: (
-              <span data-testid="portal-wallet-balance">
-                {formatMicroAmount(overview?.balance_micro ?? 0, currency)}
-              </span>
-            ),
-            meta: (
-              <>
-                {t("portal.held")}{" "}
-                <span className="tabular-mono">{formatMicroAmount(heldMicro, currency)}</span>
-                {debtMicro > 0 ? (
-                  <>
-                    {" · "}
-                    {t("portal.debt")}{" "}
-                    <span className="tabular-mono">{formatMicroAmount(debtMicro, currency)}</span>
-                  </>
-                ) : null}
-              </>
-            ),
-          },
-          {
-            label: t("portal.todaySpend"),
-            value: formatMicroAmount(overview?.today_spend_micro ?? 0, currency),
-          },
-          {
-            label: t("portal.chartTotal"),
-            value: formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency),
-          },
-          {
-            label: t("portal.activeKeys"),
-            value: activeKeys.length.toLocaleString(),
-          },
-        ]}
-      />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiCard
+          icon={<Wallet className="h-4 w-4" />}
+          iconTone="accent"
+          label={t("portal.walletBalance")}
+          value={
+            <span data-testid="portal-wallet-balance">
+              {formatMicroAmount(overview?.balance_micro ?? 0, currency)}
+            </span>
+          }
+          meta={
+            <>
+              {t("portal.held")}{" "}
+              <span className="tabular-nums">{formatMicroAmount(heldMicro, currency)}</span>
+              {debtMicro > 0 ? (
+                <>
+                  {" · "}
+                  {t("portal.debt")}{" "}
+                  <span className="tabular-nums">{formatMicroAmount(debtMicro, currency)}</span>
+                </>
+              ) : null}
+            </>
+          }
+        />
+        <KpiCard
+          icon={<Activity className="h-4 w-4" />}
+          iconTone="healthy"
+          label={t("portal.todaySpend")}
+          value={formatMicroAmount(overview?.today_spend_micro ?? 0, currency)}
+        />
+        <KpiCard
+          icon={<TrendingUp className="h-4 w-4" />}
+          iconTone="accent"
+          label={t("portal.chartTotal")}
+          value={formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency)}
+        />
+        <KpiCard
+          icon={<KeyRound className="h-4 w-4" />}
+          iconTone="neutral"
+          label={t("portal.activeKeys")}
+          value={activeKeys.length.toLocaleString()}
+        />
+      </div>
 
       <Panel className="min-w-0" bodyPadding="default">
         <div className="flex flex-col gap-4">
@@ -250,7 +249,6 @@ export function PortalOverviewSection({
           rowKey={(r) => r.id}
           emptyMessage={t("portal.noActiveKeys")}
           framed={false}
-          enableColumnToggle
           pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
         />
       </Panel>

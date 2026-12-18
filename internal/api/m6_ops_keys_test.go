@@ -99,6 +99,70 @@ func TestM6KeyStatusPortalPauseEditResumeAuthAndRevoked(t *testing.T) {
 	if err != nil || final.Status != domain.APIKeyStatusRevoked || final.Name != "edited-paused" {
 		t.Fatalf("final revoked key mismatch: %+v err=%v", final, err)
 	}
+	if final.Copyable {
+		t.Fatalf("revoked key must not remain copyable")
+	}
+	m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys/"+key.ID+"/secret", "", ownerTok, "", http.StatusConflict)
+}
+
+func TestPortalKeySecretCopyOwnershipAndNoLeak(t *testing.T) {
+	ctx := t.Context()
+	srv, st := openM6APITestServer(t)
+	owner, ownerTok, ownerCSRF := m6APIUser(t, srv, "secret-owner@example.test", domain.RoleUser)
+	_, otherTok, _ := m6APIUser(t, srv, "secret-other@example.test", domain.RoleUser)
+
+	mintedRec := m6APICall(t, srv, http.MethodPost, "/api/v1/portal/keys", `{"name":"copyable-key","allowed_models":["*"]}`, ownerTok, ownerCSRF, http.StatusCreated)
+	var minted struct {
+		Secret string        `json:"secret"`
+		Key    domain.APIKey `json:"key"`
+	}
+	if err := json.Unmarshal(mintedRec.Body.Bytes(), &minted); err != nil {
+		t.Fatalf("decode minted key: %v", err)
+	}
+	if minted.Secret == "" || !minted.Key.Copyable {
+		t.Fatalf("expected newly minted key to be copyable: %+v", minted)
+	}
+
+	// List endpoint must never leak raw secret or ciphertext.
+	listRec := m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys", "", ownerTok, "", http.StatusOK)
+	if strings.Contains(listRec.Body.String(), minted.Secret) || strings.Contains(listRec.Body.String(), "key_ciphertext") {
+		t.Fatalf("portal keys list leaked raw secret or ciphertext: %s", listRec.Body.String())
+	}
+
+	// Owner can retrieve exact raw secret with Cache-Control: no-store.
+	secRec := m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys/"+minted.Key.ID+"/secret", "", ownerTok, "", http.StatusOK)
+	if cc := secRec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("secret Cache-Control = %q, want no-store", cc)
+	}
+	var secPayload map[string]string
+	if err := json.Unmarshal(secRec.Body.Bytes(), &secPayload); err != nil || secPayload["secret"] != minted.Secret || secPayload["id"] != minted.Key.ID {
+		t.Fatalf("secret payload mismatch: got=%s want=%s err=%v", secRec.Body.String(), minted.Secret, err)
+	}
+
+	// Other user and anonymous requests are denied.
+	m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys/"+minted.Key.ID+"/secret", "", otherTok, "", http.StatusNotFound)
+	m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys/"+minted.Key.ID+"/secret", "", "", "", http.StatusUnauthorized)
+
+	// Legacy keys without ciphertext report copyable=false and return 404 on /secret.
+	legacy, err := st.CreateAPIKey(ctx, domain.APIKey{
+		UserID:        owner.ID,
+		Name:          "legacy-no-ciphertext",
+		KeyPrefix:     "sk-rm-legacy",
+		KeyHash:       "legacy-hash-unique-001",
+		AllowedModels: []string{"*"},
+		Status:        domain.APIKeyStatusActive,
+	})
+	if err != nil {
+		t.Fatalf("create legacy key: %v", err)
+	}
+	if legacy.Copyable {
+		t.Fatalf("legacy key without RawSecret must not be copyable")
+	}
+	m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys/"+legacy.ID+"/secret", "", ownerTok, "", http.StatusNotFound)
+
+	// Revoking wipes ciphertext and blocks future secret retrieval.
+	m6APICall(t, srv, http.MethodDelete, "/api/v1/portal/keys/"+minted.Key.ID, "", ownerTok, ownerCSRF, http.StatusOK)
+	m6APICall(t, srv, http.MethodGet, "/api/v1/portal/keys/"+minted.Key.ID+"/secret", "", ownerTok, "", http.StatusConflict)
 }
 
 func TestM6KeyStatusAdminAuditCSRFAndRevoked(t *testing.T) {

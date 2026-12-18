@@ -284,8 +284,8 @@ export function AppShell({
 
   return (
     <>
-      <ConsoleLayout className="rm-shell min-h-screen w-full bg-arco-bg-1 text-arco-text-1">
-        <ConsoleHeader className="sticky top-0 z-30 flex h-[60px] items-center justify-between gap-3 border-b border-arco-border-2 bg-arco-bg-2 px-4 py-2.5">
+      <ConsoleLayout className="rm-shell min-h-screen w-full text-arco-text-1">
+        <ConsoleHeader className="rm-shell-header sticky top-0 z-30 flex h-[60px] items-center justify-between gap-3 px-5 py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {isMobile ? (
               <ConsoleIconButton
@@ -321,7 +321,7 @@ export function AppShell({
 
           <div className="flex shrink-0 items-center gap-2">
             {isWide ? (
-              <div className="w-[220px]">
+              <div className="rm-header-search w-[264px]">
                 <ConsoleSearchInput
                   testId="command-palette-trigger"
                   aria-label={searchLabel}
@@ -376,11 +376,14 @@ export function AppShell({
           {!isMobile ? (
             <ConsoleSider
               collapsed={sidebarCollapsed}
+              className="bg-transparent"
               style={{
                 position: "sticky",
                 top: 60,
                 alignSelf: "flex-start",
                 height: "calc(100vh - 60px)",
+                backgroundColor: "transparent",
+                boxShadow: "none",
               }}
               ariaLabel={consoleLabel}
               testId="desktop-sidebar"
@@ -446,8 +449,8 @@ export function AppShell({
             </ConsoleSider>
           ) : null}
 
-          <ConsoleContent className="flex min-w-0 flex-1 flex-col bg-arco-bg-1">
-            <div className="flex w-full flex-wrap items-start justify-between gap-2 px-5 pt-4">
+          <ConsoleContent className="flex min-w-0 flex-1 flex-col bg-arco-bg-2 md:rounded-tl-[12px] md:border-t md:border-l md:border-arco-border-2">
+            <div className="flex w-full flex-wrap items-start justify-between gap-2 px-6 pt-4">
               <div className="flex h-6 min-w-0 items-center">
                 <ConsoleBreadcrumb items={[breadcrumbRoot, breadcrumbCurrent]} className="h-6" />
               </div>

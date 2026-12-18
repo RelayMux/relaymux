@@ -1,4 +1,4 @@
-import { Download } from "lucide-react";
+import { Download, PiggyBank, Receipt, TrendingUp, Wallet } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DonutShareChart,
@@ -10,7 +10,7 @@ import {
   Badge,
   Button,
   DataTable,
-  MetricStrip,
+  KpiCard,
   Panel,
   PanelHeader,
   SkeletonBar,
@@ -18,6 +18,7 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { apiRequest, formatMicroAmount } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
@@ -205,10 +206,20 @@ export function MarginAnalyticsView({
   ];
 
   const alertColumns: ColumnDef<MarginRouteAlert>[] = [
-    { key: "model", header: ta("modelLabel"), mono: true, cell: (r) => <span className="font-medium text-arco-text-1">{r.model_id}</span> },
-    { key: "route", header: ta("routeIdLabel"), mono: true, cell: (r) => <span className="text-arco-text-2">{r.route_id}</span> },
+    { key: "model", header: ta("modelLabel"), cell: (r) => <span className="font-medium text-arco-text-1">{r.model_id}</span> },
+    { key: "route", header: ta("routeIdLabel"), cell: (r) => <span className="text-arco-text-2">{r.route_id}</span> },
     { key: "provider", header: ta("providerLabel"), cell: (r) => r.provider_name },
-    { key: "status", header: ta("statusCol"), align: "right", cell: (r) => <Badge tone={r.status === "margin_inversion" ? "danger" : "warning"}>{adminEnumLabel(ta, r.status)}</Badge> },
+    {
+      key: "status",
+      header: ta("statusCol"),
+      align: "right",
+      cell: (r) => (
+        <StatusDot
+          tone={r.status === "margin_inversion" ? "danger" : "warning"}
+          label={adminEnumLabel(ta, r.status)}
+        />
+      ),
+    },
     {
       key: "lossy",
       header: ta("lossyOverride"),
@@ -218,7 +229,7 @@ export function MarginAnalyticsView({
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="analytics"
         actions={
@@ -230,66 +241,89 @@ export function MarginAnalyticsView({
       />
 
       {loading && !data ? (
-        <Panel className="p-5">
-          <div className="space-y-3">
-            <SkeletonBar className="h-6 w-1/3" />
-            <SkeletonBar className="h-32 w-full" />
-          </div>
-        </Panel>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="rounded-arco-large bg-arco-fill-1 p-4">
+              <SkeletonBar className="h-4 w-1/2" />
+              <SkeletonBar className="mt-3 h-7 w-2/3" />
+            </div>
+          ))}
+        </div>
       ) : (
         <>
-          <Panel className="min-w-0 p-4">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-arco-text-2">
-                <span>
-                  {ta("analyticsBaseCurrency")}{" "}
-                  <span className="font-mono font-medium tabular-nums text-arco-text-1">
-                    {currency || ta("analyticsUnconfigured")}
-                  </span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-arco-text-2">
+              <span>
+                {ta("analyticsBaseCurrency")}{" "}
+                <span className="font-medium tabular-nums text-arco-text-1">
+                  {currency || ta("analyticsUnconfigured")}
                 </span>
-                <span>
-                  {ta("analyticsFloor")}{" "}
-                  <span className="font-mono font-medium tabular-nums text-arco-text-1">
-                    {((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%
-                  </span>
+              </span>
+              <span>
+                {ta("analyticsFloor")}{" "}
+                <span className="font-medium tabular-nums text-arco-text-1">
+                  {((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%
                 </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[7, 30, 90].map((d) => (
-                  <Button
-                    key={d}
-                    size="sm"
-                    variant={days === d ? "primary" : "secondary"}
-                    aria-pressed={days === d}
-                    onClick={() => setDays(d)}
-                  >
-                    {ta("dayShort").replace("{d}", String(d))}
-                  </Button>
-                ))}
-              </div>
+              </span>
             </div>
-          </Panel>
+            <div
+              role="group"
+              aria-label={ta("logsDays")}
+              className="inline-flex h-8 items-center rounded-arco-medium bg-arco-fill-2 p-0.5"
+            >
+              {[7, 30, 90].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={days === d}
+                  onClick={() => setDays(d)}
+                  className={cn(
+                    "h-7 cursor-pointer rounded-arco-small border-0 px-3 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-arco-primary-6",
+                    days === d
+                      ? "bg-arco-bg-2 font-medium text-arco-text-1"
+                      : "bg-transparent text-arco-text-2 hover:text-arco-text-1",
+                  )}
+                >
+                  {ta("dayShort").replace("{d}", String(d))}
+                </button>
+              ))}
+            </div>
+          </div>
 
-          <Panel className="min-w-0">
-            <PanelHeader title={ta("moduleOverview")} />
-            <MetricStrip
-              framed={false}
-              items={[
-                { label: ta("analyticsGrossRevenue"), value: formatMicroAmount(data?.gross_revenue_micro ?? 0, currency) },
-                { label: ta("analyticsUpstreamCost"), value: formatMicroAmount(data?.upstream_cost_micro ?? 0, currency) },
-                { label: ta("analyticsNetProfit"), value: formatMicroAmount(data?.net_profit_micro ?? 0, currency), tone: "accent" },
-                { label: ta("analyticsBlendedMargin"), value: `${((data?.blended_margin_bps ?? 0) / 100).toFixed(1)}%`, tone: "healthy" },
-                { label: ta("analyticsGuardBlocks"), value: String(data?.margin_guard_blocks ?? 0), tone: "warning" },
-              ]}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <KpiCard
+              icon={<Wallet className="h-4 w-4" />}
+              iconTone="accent"
+              label={ta("analyticsGrossRevenue")}
+              value={formatMicroAmount(data?.gross_revenue_micro ?? 0, currency)}
             />
-          </Panel>
+            <KpiCard
+              icon={<Receipt className="h-4 w-4" />}
+              iconTone="neutral"
+              label={ta("analyticsUpstreamCost")}
+              value={formatMicroAmount(data?.upstream_cost_micro ?? 0, currency)}
+            />
+            <KpiCard
+              icon={<PiggyBank className="h-4 w-4" />}
+              iconTone={(data?.net_profit_micro ?? 0) >= 0 ? "healthy" : "danger"}
+              label={ta("analyticsNetProfit")}
+              value={formatMicroAmount(data?.net_profit_micro ?? 0, currency)}
+            />
+            <KpiCard
+              icon={<TrendingUp className="h-4 w-4" />}
+              iconTone={(data?.margin_guard_blocks ?? 0) > 0 ? "warning" : "healthy"}
+              label={ta("analyticsBlendedMargin")}
+              value={`${((data?.blended_margin_bps ?? 0) / 100).toFixed(1)}%`}
+              meta={`${ta("analyticsGuardBlocks")}: ${data?.margin_guard_blocks ?? 0}`}
+            />
+          </div>
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
             <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <MarginTrendChart daily={daily} currency={currency} days={days} hint={ta("analyticsSelectHint")} />
 
             <Panel className="min-w-0">

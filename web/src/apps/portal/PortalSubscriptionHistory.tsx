@@ -49,8 +49,6 @@ export function PortalSubscriptionHistory({
     {
       key: "plan",
       header: t("portal.billingSubPlan"),
-      sortable: true,
-      sortValue: (r) => r.plan_name || r.plan_id,
       cell: (r) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-medium text-arco-text-1">{r.plan_name || r.plan_id}</span>
@@ -64,8 +62,6 @@ export function PortalSubscriptionHistory({
     {
       key: "status",
       header: t("portal.billingSubStatus"),
-      sortable: true,
-      sortValue: (r) => statusLabel(r.status, tx),
       cell: (r) => (
         <Badge tone={subStatusTone(r.status)} className="text-[12px]">
           {statusLabel(r.status, tx)}
@@ -76,8 +72,6 @@ export function PortalSubscriptionHistory({
       key: "quota",
       header: t("portal.billingSubQuota"),
       mono: true,
-      sortable: true,
-      sortValue: (r) => r.quota_5h_micro ?? -1,
       align: "right",
       cell: (r) =>
         `${r.quota_5h_micro ? formatMicroAmount(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? formatMicroAmount(r.quota_7d_micro, currency) : "--"
@@ -108,8 +102,6 @@ export function PortalSubscriptionHistory({
     {
       key: "wallet",
       header: t("portal.billingSubWallet"),
-      sortable: true,
-      sortValue: (r) => (r.wallet_opt_in ? t("portal.billingSubEnabled") : t("portal.billingSubDisabled")),
       align: "right",
       cell: (r) => (
         <Badge tone={r.wallet_opt_in ? "accent" : "neutral"} className="text-[12px]">
@@ -145,7 +137,6 @@ export function PortalSubscriptionHistory({
           rowKey={(r) => r.id}
           emptyMessage={t("portal.billingSubsEmpty")}
           framed={false}
-          enableColumnToggle
           pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
         />
       )}

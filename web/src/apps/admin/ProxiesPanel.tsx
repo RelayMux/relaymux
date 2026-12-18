@@ -219,7 +219,6 @@ export function ProxiesPanel({
           rowKey={(r) => r.id}
           emptyMessage={ta("proxiesEmpty")}
           framed={false}
-          enableColumnToggle
           onResetFilters={resetFilters}
           hasActiveFilters={hasActiveFilters}
         />

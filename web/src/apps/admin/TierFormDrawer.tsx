@@ -1,26 +1,28 @@
 import { ShieldCheck } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
-import { Button, Drawer, Input } from "@/components/ui";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Button, Drawer, Input, ModelScopePicker, type ModelScopeOption } from "@/components/ui";
 import { Checkbox } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useCommerceText } from "./commerceI18n";
-import type { AdminAccessTier } from "./types";
+import type { AdminAccessTier, AdminModel } from "./types";
 
 export function TierFormDrawer({
   open,
   tier,
+  models,
   onClose,
   onSaved,
 }: {
   open: boolean;
   tier: AdminAccessTier | null;
+  models: AdminModel[];
   onClose: () => void;
   onSaved: (message: string) => Promise<void> | void;
 }) {
   const ta = useCommerceText();
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
-  const [models, setModels] = useState("*");
+  const [allowedModels, setAllowedModels] = useState<string[]>(["*"]);
   const [rpm, setRpm] = useState("120");
   const [concurrency, setConcurrency] = useState("10");
   const [asyncTasks, setAsyncTasks] = useState("5");
@@ -28,6 +30,16 @@ export function TierFormDrawer({
   const [sortOrder, setSortOrder] = useState("0");
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+  const modelOptions = useMemo<ModelScopeOption[]>(
+    () =>
+      models.map((m) => ({
+        id: m.id,
+        displayName: m.display_name,
+        modality: m.modality,
+        accessMode: m.access_mode,
+      })),
+    [models],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -36,7 +48,7 @@ export function TierFormDrawer({
     if (tier) {
       setSlug(tier.slug);
       setName(tier.name);
-      setModels(tier.allowed_models.join(","));
+      setAllowedModels(tier.allowed_models.length ? tier.allowed_models : ["*"]);
       setRpm(String(tier.rpm_limit));
       setConcurrency(String(tier.max_concurrency));
       setAsyncTasks(String(tier.max_async_tasks));
@@ -45,7 +57,7 @@ export function TierFormDrawer({
     } else {
       setSlug("");
       setName("");
-      setModels("*");
+      setAllowedModels(["*"]);
       setRpm("120");
       setConcurrency("10");
       setAsyncTasks("5");
@@ -66,14 +78,10 @@ export function TierFormDrawer({
     setErrMsg("");
     setSaving(true);
     try {
-      const allowed = models
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean);
       const body = {
         slug: slug.trim(),
         name: name.trim(),
-        allowed_models: allowed.length ? allowed : ["*"],
+        allowed_models: allowedModels.length ? allowedModels : ["*"],
         rpm_limit: Number(rpm || 60),
         max_concurrency: Number(concurrency || 5),
         max_async_tasks: Number(asyncTasks || 0),
@@ -102,6 +110,7 @@ export function TierFormDrawer({
   return (
     <Drawer
       open={open}
+      width={560}
       onOpenChange={handleOpenChange}
       title={tier ? ta("tierUpdateBtn") : ta("tierCreateBtn")}
       subtitle={ta("commerceTierCreateDesc")}
@@ -149,14 +158,14 @@ export function TierFormDrawer({
           placeholder={ta("displayNamePlaceholder")}
           required
         />
-        <Input
+        <ModelScopePicker
           id="tier-models"
           label={ta("allowedModelsLabel")}
-          value={models}
-          onChange={(e) => setModels(e.target.value)}
-          placeholder={ta("commerceTierModelsPlaceholder")}
-          className="tabular-mono"
-          containerClassName="sm:col-span-2"
+          models={modelOptions}
+          value={allowedModels}
+          onChange={setAllowedModels}
+          disabled={saving}
+          className="sm:col-span-2"
         />
         <Input
           id="tier-rpm"

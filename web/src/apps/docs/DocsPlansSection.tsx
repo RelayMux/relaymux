@@ -90,12 +90,10 @@ export function DocsPlansSection({
             <DocsTitle>
               {t("docs.publicStatusTitle")}
             </DocsTitle>
-            <Badge tone={healthy ? "healthy" : "warning"} className="text-[12px]">
-              <StatusDot
-                tone={healthy ? "healthy" : "warning"}
-                label={healthy ? t("docs.statusOperational") : t("docs.statusDegraded")}
-              />
-            </Badge>
+            <StatusDot
+              tone={healthy ? "healthy" : "warning"}
+              label={healthy ? t("docs.statusOperational") : t("docs.statusDegraded")}
+            />
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[12px] text-arco-text-3">
             {status?.version ? (

@@ -3,6 +3,7 @@ import type { ButtonProps as ArcoButtonProps } from "@arco-design/web-react";
 import type {
   ButtonHTMLAttributes,
   MouseEvent as ReactMouseEvent,
+  Ref,
 } from "react";
 import { cn } from "@/lib/cn";
 import "./button.css";
@@ -11,6 +12,7 @@ type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
 type ButtonSize = "sm" | "default" | "lg" | "icon";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<unknown>;
   variant?: ButtonVariant | null;
   size?: ButtonSize | null;
   loading?: boolean;
@@ -36,6 +38,7 @@ const SIZE_MAP: Record<ButtonSize, NonNullable<ArcoButtonProps["size"]>> = {
 };
 
 export function Button({
+  ref,
   className,
   variant,
   size,
@@ -68,6 +71,7 @@ export function Button({
   return (
     <ArcoButton
       {...props}
+      ref={ref as never}
       htmlType={type}
       type={variantProps.type}
       status={variantProps.status}

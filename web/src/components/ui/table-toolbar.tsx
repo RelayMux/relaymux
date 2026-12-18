@@ -62,16 +62,9 @@ export function TableToolbar({
         : options[0];
 
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 px-4 py-3", className)}>
-      <div className="flex flex-wrap items-center gap-2">
-        {toggleColumns.length > 0 ? (
-          <TableColumnsMenu
-            columns={columns ?? []}
-            onToggleColumn={onToggleColumn}
-            label={text.columns}
-            lockedLabel={t("table.keepOneColumn")}
-          />
-        ) : null}
+    <div className={cn("flex flex-wrap items-center justify-between gap-2 px-4 py-2.5", className)}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {toolbarRight}
         {onResetFilters ? (
           <Button
             size="sm"
@@ -86,10 +79,10 @@ export function TableToolbar({
         ) : null}
       </div>
 
-      {showPageSize || toolbarRight ? (
-        <div className="flex flex-wrap items-center gap-2">
+      {showPageSize || toggleColumns.length > 0 ? (
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {showPageSize ? (
-            <div className="inline-flex items-center gap-1.5 text-[12px] text-arco-text-2">
+            <div className="inline-flex items-center gap-1.5 text-[12px] text-arco-text-3">
               <span>{text.rowsPerPage}</span>
               <Select
                 aria-label={text.rowsPerPage}
@@ -97,12 +90,19 @@ export function TableToolbar({
                 value={currentSize}
                 options={options.map((option) => ({ label: String(option), value: option }))}
                 onChange={(value) => onPageSizeChange?.(Number(value))}
-                style={{ width: 76 }}
+                style={{ width: 72 }}
                 data-testid="table-page-size"
               />
             </div>
           ) : null}
-          {toolbarRight}
+          {toggleColumns.length > 0 ? (
+            <TableColumnsMenu
+              columns={columns ?? []}
+              onToggleColumn={onToggleColumn}
+              label={text.columns}
+              lockedLabel={t("table.keepOneColumn")}
+            />
+          ) : null}
         </div>
       ) : null}
     </div>

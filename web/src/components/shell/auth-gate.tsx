@@ -78,7 +78,7 @@ export function AuthGate({
   }
 
   return (
-    <div className="flex min-h-screen w-full bg-arco-bg-1 text-arco-text-1">
+    <div className="flex min-h-screen w-full text-arco-text-1">
       <aside
         className="hidden w-[40%] max-w-[520px] min-w-[380px] shrink-0 flex-col justify-between border-r border-arco-border-2 bg-arco-bg-2 p-10 lg:flex"
         aria-label={brand.brandName}
@@ -152,8 +152,8 @@ export function AuthGate({
           </div>
         </header>
 
-        <main className="flex flex-1 items-center justify-center px-4 py-6">
-          <ConsoleCard bordered className="w-full max-w-[408px]">
+        <main className="flex w-full flex-1 items-center justify-center px-4 py-6">
+          <ConsoleCard bordered={false} className="w-full max-w-[408px] rounded-arco-medium">
             <div className="mb-5 flex items-start gap-3">
               <span
                 aria-hidden="true"

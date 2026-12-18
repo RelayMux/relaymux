@@ -6,6 +6,7 @@ import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useI18n, type Locale } from "@/i18n";
 import { getRuntimeBrand, type ThemeMode } from "@/lib/brand";
 import { useTheme } from "@/lib/theme";
+import "./controls.css";
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ARCO_LOCALES: Record<Locale, typeof enUS> = {

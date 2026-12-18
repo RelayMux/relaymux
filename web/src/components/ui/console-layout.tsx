@@ -200,6 +200,7 @@ export function ConsoleNavMenu({
       collapse={collapsed}
       selectedKeys={[activeId]}
       aria-label={ariaLabel}
+      className="rm-sider-menu"
       onClickMenuItem={(key) => onSelect(key)}
       onKeyDown={handleMenuKeyDown}
     >

@@ -1,6 +1,6 @@
 import { CalendarDays, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
-import { Button, Input, Panel } from "@/components/ui";
+import { Button, DateRangePicker, Input, Panel } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { UsageTimeFilter } from "@/components/ui/usage-time-filter";
 import { useI18n } from "@/i18n";
@@ -71,70 +71,63 @@ export function PortalUsageFilters({
           </Button>
           {calendarOpen ? (
             <div id="portal-usage-calendar-panel" className="mt-3 space-y-2">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:max-w-2xl">
-                <Input
-                  id="portal-usage-date-from"
-                  type="date"
-                  label={tu("portalUsage.dateFromUtc")}
-                  data-testid="portal-usage-date-from"
-                  value={dateFrom}
-                  onChange={(e) => onDateOnlyChange(e.target.value, dateTo)}
-                  className="tabular-mono"
-                  containerClassName="min-w-0"
-                />
-                <Input
-                  id="portal-usage-date-to"
-                  type="date"
-                  label={tu("portalUsage.dateToUtc")}
-                  data-testid="portal-usage-date-to"
-                  value={dateTo}
-                  onChange={(e) => onDateOnlyChange(dateFrom, e.target.value)}
-                  className="tabular-mono"
-                  containerClassName="min-w-0"
-                />
-              </div>
+              <DateRangePicker
+                from={dateFrom}
+                to={dateTo}
+                onChange={({ from, to }) => onDateOnlyChange(from, to)}
+                startPlaceholder={tu("portalUsage.dateFromUtc")}
+                endPlaceholder={tu("portalUsage.dateToUtc")}
+                startTestId="portal-usage-date-from"
+                endTestId="portal-usage-date-to"
+              />
               <p className="text-[12px] text-arco-text-3">{tu("portalUsage.dateOnlyHint")}</p>
             </div>
           ) : null}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Select
-            id="portal-usage-status"
-            label={t("portal.usageStatus")}
-            value={status}
-            onChange={(value) => onStatusChange(String(value))}
-            className="w-full min-w-0"
-          >
-            <SelectOption value="all">{t("portal.usageAll")}</SelectOption>
-            <SelectOption value="ok">{t("portal.usageOk")}</SelectOption>
-            <SelectOption value="error">{t("portal.usageErrors")}</SelectOption>
-          </Select>
-          <Select
-            id="portal-usage-key"
-            label={t("portal.usageApiKey")}
-            value={apiKeyId || ALL_API_KEYS}
-            onChange={(value) =>
-              onApiKeyChange(String(value) === ALL_API_KEYS ? "" : String(value))
-            }
-            className="w-full min-w-0"
-          >
-            <SelectOption value={ALL_API_KEYS}>{t("common.all")}</SelectOption>
-            {keys.map((key) => (
-              <SelectOption key={key.id} value={key.id}>
-                {`${key.name} (${key.key_prefix})`}
-              </SelectOption>
-            ))}
-          </Select>
-          <Input
-            id="portal-usage-model"
-            label={t("portal.usageModel")}
-            value={model}
-            onChange={(e) => onModelChange(e.target.value)}
-            placeholder={t("portal.usageModelPlaceholder")}
-            className="tabular-mono"
-            containerClassName="min-w-0"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-[140px] shrink-0">
+            <Select
+              id="portal-usage-status"
+              aria-label={t("portal.usageStatus")}
+              value={status}
+              onChange={(value) => onStatusChange(String(value))}
+              className="w-full min-w-0"
+            >
+              <SelectOption value="all">{t("portal.usageAll")}</SelectOption>
+              <SelectOption value="ok">{t("portal.usageOk")}</SelectOption>
+              <SelectOption value="error">{t("portal.usageErrors")}</SelectOption>
+            </Select>
+          </div>
+          <div className="w-[200px] shrink-0">
+            <Select
+              id="portal-usage-key"
+              aria-label={t("portal.usageApiKey")}
+              value={apiKeyId || ALL_API_KEYS}
+              onChange={(value) =>
+                onApiKeyChange(String(value) === ALL_API_KEYS ? "" : String(value))
+              }
+              className="w-full min-w-0"
+            >
+              <SelectOption value={ALL_API_KEYS}>{t("common.all")}</SelectOption>
+              {keys.map((key) => (
+                <SelectOption key={key.id} value={key.id}>
+                  {`${key.name} (${key.key_prefix})`}
+                </SelectOption>
+              ))}
+            </Select>
+          </div>
+          <div className="w-[220px] shrink-0">
+            <Input
+              id="portal-usage-model"
+              aria-label={t("portal.usageModel")}
+              value={model}
+              onChange={(e) => onModelChange(e.target.value)}
+              placeholder={t("portal.usageModelPlaceholder")}
+              className="text-[13px]"
+              containerClassName="min-w-0"
+            />
+          </div>
         </div>
       </div>
     </Panel>

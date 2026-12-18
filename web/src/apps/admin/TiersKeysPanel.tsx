@@ -5,6 +5,7 @@ import {
   Button,
   CodeBlock,
   DataTable,
+  ModelScopeSummary,
   Panel,
   PanelHeader,
   type ColumnDef,
@@ -15,18 +16,20 @@ import { adminEnumLabel } from "./adminEnums";
 import { useCommerceText } from "./commerceI18n";
 import { TierAssignModal } from "./TierAssignModal";
 import { TierFormDrawer } from "./TierFormDrawer";
-import type { AdminAccessTier, AdminApiKey, AdminUser } from "./types";
+import type { AdminAccessTier, AdminApiKey, AdminModel, AdminUser } from "./types";
 
 export function TiersKeysPanel({
   tiers,
   users,
   keys,
+  models,
   currency,
   onReload,
 }: {
   tiers: AdminAccessTier[];
   users: AdminUser[];
   keys: AdminApiKey[];
+  models: AdminModel[];
   currency: string;
   onReload: () => Promise<void>;
 }) {
@@ -167,12 +170,7 @@ export function TiersKeysPanel({
     {
       key: "models",
       header: ta("allowedModelsLabel"),
-      mono: true,
-      cell: (r) => (
-        <span className="text-[12px] text-arco-text-2">
-          {r.allowed_models.join(", ")}
-        </span>
-      ),
+      cell: (r) => <ModelScopeSummary patterns={r.allowed_models} />,
     },
     {
       key: "rpm",
@@ -413,6 +411,7 @@ export function TiersKeysPanel({
       <TierFormDrawer
         open={tierDrawerOpen}
         tier={editTier}
+        models={models}
         onClose={closeTierDrawer}
         onSaved={handleTierSaved}
       />
@@ -426,6 +425,7 @@ export function TiersKeysPanel({
       <AdminKeyIssueModal
         open={keyModalOpen}
         users={users}
+        models={models}
         currency={currency}
         onClose={closeKeyModal}
         onIssued={handleKeyIssued}

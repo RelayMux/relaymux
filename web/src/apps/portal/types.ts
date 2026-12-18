@@ -66,6 +66,7 @@ export interface PortalApiKey {
   held_micro: number;
   spent_micro: number;
   status: string;
+  copyable?: boolean;
   expires_at?: string | null;
   last_used_at: string | null;
   created_at: string;

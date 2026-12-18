@@ -134,7 +134,7 @@ export function ModelTelemetryView({
     <div
       data-testid="admin-model-telemetry"
       aria-busy={loading}
-      className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6"
+      className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6"
     >
       <AdminPageHeader
         section="telemetry"
@@ -181,8 +181,8 @@ export function ModelTelemetryView({
         <div
           className={
             loading
-              ? "pointer-events-none space-y-6 opacity-60 transition-opacity"
-              : "space-y-6 transition-opacity"
+              ? "pointer-events-none space-y-4 opacity-60 transition-opacity"
+              : "space-y-4 transition-opacity"
           }
         >
           <ModelTelemetrySummary data={data} ta={ta} />
@@ -201,7 +201,7 @@ export function ModelTelemetryView({
             </Panel>
           )}
 
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Panel className="min-w-0">
               <PanelHeader
                 title={ta("telemetryTopModelsTitle")}

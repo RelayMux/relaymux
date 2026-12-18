@@ -65,7 +65,7 @@ export function ModelTelemetrySummary({
         />
       </Panel>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel className="min-w-0">
           <PanelHeader title={ta("telemetryCacheTitle")} />
           <MetricStrip

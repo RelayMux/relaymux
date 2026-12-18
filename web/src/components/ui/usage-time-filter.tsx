@@ -195,7 +195,7 @@ export function UsageTimeFilter({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-3 rounded-arco-medium border border-arco-border-2 bg-arco-fill-1 px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 rounded-arco-medium bg-arco-fill-1 px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
           <span id={presetsLabelId} className="shrink-0 text-[12px] font-medium text-arco-text-2">
             {u("usage.filterPresets")}
@@ -216,6 +216,7 @@ export function UsageTimeFilter({
                   key={days}
                   size="sm"
                   variant={active ? "primary" : "secondary"}
+                  className="h-7 px-2.5 text-[12px]"
                   aria-pressed={active}
                   data-testid={`${prefix}-preset-${days}`}
                   onClick={() => applyPreset(days)}
@@ -242,6 +243,7 @@ export function UsageTimeFilter({
                   key={bucket}
                   size="sm"
                   variant={active ? "primary" : "secondary"}
+                  className="h-7 px-2.5 text-[12px]"
                   aria-pressed={active}
                   data-testid={`${prefix}-bucket-${bucket}`}
                   onClick={() => applyBucket(bucket)}

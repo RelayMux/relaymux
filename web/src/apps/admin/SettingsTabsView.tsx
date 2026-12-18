@@ -105,7 +105,7 @@ export function SettingsTabsView({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader section="settings" />
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>

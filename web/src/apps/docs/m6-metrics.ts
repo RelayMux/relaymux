@@ -16,7 +16,10 @@ export function formatHealthRate(successRateBps: number | null | undefined): str
 
 export function formatLatency(avgLatencyMs: number | null | undefined): string {
   if (avgLatencyMs == null || !Number.isFinite(avgLatencyMs)) return "—";
-  return `${Math.round(avgLatencyMs)} ms`;
+  const ms = Math.round(avgLatencyMs);
+  if (ms >= 60_000) return `${(ms / 60_000).toFixed(1).replace(/\.0$/, "")} min`;
+  if (ms >= 1_000) return `${(ms / 1_000).toFixed(1).replace(/\.0$/, "")} s`;
+  return `${ms} ms`;
 }
 
 export function formatThroughput(avgTps: number | null | undefined): string {

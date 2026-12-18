@@ -1,6 +1,5 @@
 import type { IPieChartSpec } from "@visactor/vchart";
 import { useState, type PointerEvent } from "react";
-import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import {
@@ -162,8 +161,8 @@ export function DonutShareChart({
     ],
     categoryField: "id",
     valueField: "value",
-    outerRadius: 0.86,
-    innerRadius: 0.62,
+    outerRadius: 0.88,
+    innerRadius: 0.72,
     padding: 0,
     background: "transparent",
     color: {
@@ -217,8 +216,8 @@ export function DonutShareChart({
   };
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-4", className)}>
-      <div className="relative h-36 w-36 shrink-0">
+    <div className={cn("flex flex-wrap items-center justify-center gap-5", className)}>
+      <div className="relative h-32 w-32 shrink-0">
         <div
           role="img"
           aria-label={centerLabel ?? t("charts.shareAria")}
@@ -230,10 +229,10 @@ export function DonutShareChart({
             style={{ width: "100%", height: "100%" }}
           />
         </div>
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-5 text-center">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
           {activeSlice ? (
             <>
-              <span className="max-w-full truncate text-[12px] text-arco-text-2">
+              <span className="max-w-full truncate text-[12px] text-arco-text-3">
                 {activeSlice.label}
               </span>
               <span className="font-mono text-[14px] font-semibold tabular-nums text-arco-text-1">
@@ -246,26 +245,25 @@ export function DonutShareChart({
           ) : (
             <>
               {centerLabel ? (
-                <span className="max-w-full truncate text-[12px] text-arco-text-2">
+                <span className="max-w-full truncate text-[12px] text-arco-text-3">
                   {centerLabel}
                 </span>
               ) : null}
-              <span className="font-mono text-[14px] font-semibold tabular-nums text-arco-text-1">
+              <span className="font-mono text-[15px] font-semibold tabular-nums text-arco-text-1">
                 {formatValue(total)}
               </span>
             </>
           )}
         </div>
       </div>
-      <div className="flex min-w-[168px] flex-1 flex-col gap-1">
+      <div className="flex min-w-[200px] flex-1 flex-col gap-1">
         {chartSlices.map((slice) => {
           const active = activeId === slice.id;
           const selected = selectedId === slice.id;
           return (
-            <Button
+            <button
               key={slice.id}
-              size="sm"
-              variant={active ? "secondary" : "ghost"}
+              type="button"
               aria-pressed={selected}
               onPointerEnter={(event) =>
                 handleButtonPointerEnter(event, slice.id)
@@ -278,24 +276,28 @@ export function DonutShareChart({
                 setHoverId((prev) => (prev === slice.id ? null : prev))
               }
               onClick={() => toggleSlice(slice.id)}
-              className="w-full"
+              className={cn(
+                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-arco-medium border-0 px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arco-primary-6",
+                active ? "bg-arco-fill-2" : "bg-transparent hover:bg-arco-fill-1",
+              )}
             >
-              <span className="flex w-full min-w-0 items-center justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: chartToneColor(slice.tone) }}
-                  />
-                  <span className="truncate text-[12px] text-arco-text-1">
-                    {slice.label}
-                  </span>
-                </span>
-                <span className="shrink-0 font-mono text-[12px] tabular-nums text-arco-text-2">
-                  {slice.formattedValue} · {slice.percentText}
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-[2px]"
+                  style={{ backgroundColor: chartToneColor(slice.tone) }}
+                />
+                <span className="truncate text-[13px] text-arco-text-2">
+                  {slice.label}
                 </span>
               </span>
-            </Button>
+              <span className="shrink-0 font-mono text-[13px] font-medium tabular-nums text-arco-text-1">
+                {slice.formattedValue}
+                <span className="ml-2 font-normal text-[12px] text-arco-text-3">
+                  {slice.percentText}
+                </span>
+              </span>
+            </button>
           );
         })}
       </div>

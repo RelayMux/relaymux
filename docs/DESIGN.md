@@ -1,27 +1,40 @@
 # Design System: RelayMux
 
-M7 uses [Arco Design Pro 2.0](https://github.com/arco-design/arco-design-pro), the [Figma community design resource](https://www.figma.com/design/polpdxPGyLsqxgs40KR54y/Arco-Design-Pro-2.0-%E8%AE%BE%E8%AE%A1%E8%B5%84%E6%BA%90--Community-?node-id=236-30024) and the official [Arco React component reference](https://github.com/arco-design/arco-design-skill/tree/main/skills/arco-design). See the [M7 scope and acceptance plan](subsystems/m7-arco.md).
+RelayMux adopts **Arco Design Pro 2.0** tuned to ByteDance's modern cloud console aesthetic (modeled after Volcengine Ark): high visual restraint, two-tone shell separation, crisp bordered `32px` single-row controls, neutral dark KPI typography, uncluttered tables, and calm VChart visualizations. All visual rules below are **globally encoded** in `web/src/styles/index.css`, `web/src/components/ui/controls.css`, and shared `web/src/components/ui/*` + `web/src/components/charts/*` primitives so every existing and future page inherits them automatically.
 
-## 1. Surfaces and layout
+References: [Arco Design Pro 2.0](https://github.com/arco-design/arco-design-pro), [Figma community design resource](https://www.figma.com/design/polpdxPGyLsqxgs40KR54y/Arco-Design-Pro-2.0-%E8%AE%BE%E8%AE%A1%E8%B5%84%E6%BA%90--Community-?node-id=236-30024), [Arco React component reference](https://github.com/arco-design/arco-design-skill/tree/main/skills/arco-design), and [M7 scope and acceptance plan](subsystems/m7-arco.md).
 
-- **Admin:** an application header with workspace controls; a grouped, collapsible sidebar; the current path and one page heading in the content. Place the main action by the heading, filter controls immediately before results, and row actions beside their row. Keep the table, filter and pager together. Render create/edit and inspect flows in Arco drawers or modals.
-- **Portal:** use the same navigation and form patterns, with customer vocabulary and without operator data. Keep balance, usage, setup and recent account actions easy to find. New API keys are one-time reveal dialogs with a labeled copy control and a manual fallback.
-- **Docs:** a distinct public header with visible page navigation at narrow widths. Give the catalog a single work area with its filters, view and unit switches, results, and pager together. Use one top-level Console entry and group API actions with the relevant documentation. Preserve the runtime brand and attribution.
-- **Dashboard and telemetry:** group request counts, token traffic, cache, latency and throughput by task. Use Arco tabs to switch metrics with incompatible scales, and links to drill into matching request rows.
+## 1. Global visual architecture (Encoded in Shared Layer)
 
-## 2. Token and type rules
+- **CSS Cascade Layer Order (`web/src/styles/index.css`)**: Always keep `@layer theme, base, arco, components, utilities, relaymux-base;`. `@layer arco` MUST precede `@layer utilities` so Tailwind layout utilities on Arco components work reliably without inline-style hacks.
+- **Two-Tone Shell & Surface Hierarchy (`AppShell`, `controls.css`, `ProCard`, `Panel`)**:
+  - **Outer chrome (Topbar + Sidebar)**: soft cool-grey `--color-fill-1` (`#F7F8FA` light) / `--color-bg-1` (`#17171A` dark); sidebar menu items are transparent with a crisp `--color-bg-2` rounded active pill.
+  - **Main Workspace**: crisp `--color-bg-2` (`#FFFFFF` light / `#232324` dark) rounded content sheet (`rounded-tl-[12px]`, subtle hairline edge) separating navigation chrome from data.
+  - **Content Blocks**: KPI/summary clusters use borderless tinted sub-surfaces (`bg-arco-fill-1`, `rounded-arco-large` = `8px`); charts, forms, and tables use clean `--color-bg-2` cards with `8px` radius and subtle `1px solid var(--color-border-1)`. Never nest bordered cards inside bordered cards.
+- **Crisp Bordered Form Controls (`controls.css`)**: Inputs, selects, textareas, and date pickers use `--color-bg-2` background with a clean `1px solid var(--color-border-2)` hairline border and `4px` radius (`--border-radius-medium`)—never sea-of-grey borderless blocks. Segmented toggles use a compact `--color-fill-2` track with a crisp `--color-bg-2` active thumb.
 
-- Use Arco's light and dark neutral backgrounds, component fills, interaction states and radii. Divide sections through spacing and surface changes; avoid framing a card inside another card.
-- Use Arco primitives, semantic variables, and component tokens directly. The shipped Arco CSS defines values, states, and radii. Layout utilities may reference those variables by name. Explicit validated per-host accents use Arco’s theming API; the default leaves the standard primary palette intact. Portals use the same theme and locale as the main surface.
-- Use the local sans stack with CJK fallback. Maintain an obvious distinction between a page heading, section title and body. Use tabular figures and monospace only where numbers, IDs, secrets or code need it. Keep the application self-contained; no font CDN.
+## 2. Information density, typography & color restraint
 
-## 3. Component boundary
+- **Neutral Dark KPI Discipline (`KpiCard`, `MetricStrip`)**: Large KPI values (`24px`, `font-weight: 600`, tabular numerals) ALWAYS render in neutral `--color-text-1` (`#1D2129` light). Never color large KPI figures with rainbow green/blue/orange palettes. Pair hero KPI cards with soft tinted `36px` rounded icon badges (`KpiCard`) and concise comparative subtitles (e.g. 24h vs 7d) as visual anchors; keep operational health as a compact status pill beside the header rather than occupying hero KPI space.
+- **Single-Row `32px` Filter Bars & Native Date Ranges**: Place primary time presets (segmented control), key status/search controls, native Arco `<DateRangePicker />` (never raw browser `<input type="date">` controls), and refresh/reset actions on one compact `32px`-aligned toolbar row. Collapse secondary filter fields behind a toggleable "Filters" strip (auto-expanded when any secondary filter is active) so tables stay immediately visible above the fold.
+- **Clean Hierarchy without Line Clutter (`PanelHeader`, `PageHeader`)**: Separate card titles from bodies through spacing (`px-5 pt-4 pb-1`), not full-width divider lines. Omit verbose explanatory subtitles below page headings when the heading and breadcrumb are self-evident.
+- **Type & Readability**: Self-contained local sans stack with CJK fallback + `antialiased` smoothing; JetBrains Mono + `tabular-nums` strictly for numbers, IDs, endpoints, secrets, and code; no font CDN; minimum label size `12px`.
 
-- Use `@arco-design/web-react` in `web/src/components/ui/`. Business pages and shells use those shared components rather than importing external UI kits. Arco Table, Pagination, Card, Tabs, Menu, Drawer, Modal, Input, Select, Checkbox, Skeleton and Empty are the implementation, not a second visual theme over the previous toolkit.
-- Use native semantic elements for links and structural markup where appropriate. Keep page styling to structure and layout. Do not override Arco component styles from business pages or rebuild buttons, dropdowns, focus traps, and overlays with page-level CSS. Preserve key labels, keyboard traversal, close behavior and focus restoration.
-- Render charts with VChart React components and its official Arco theme. Keep chart data, keyboard readout, tooltips, readable axes, and reduced-motion behavior. Distinct units get distinct plots. Do not implement chart marks or axes in application SVG.
-- Keep a safe scroll container around tables on narrow screens. Navigation moves into an accessible drawer; the document itself must not scroll horizontally. States are labeled, not communicated by color alone.
+## 3. Tables & Charts discipline
 
-## 4. Enforced constraints
+- **Product-Grade Tables (`DataTable`, `controls.css`)**:
+  - `40px` soft `--color-fill-1` headers (`13px`, medium), `48px` comfortable rows (`padding: 12px 16px`), horizontal hairline rules only.
+  - **Typography rhythm over raw database dumps**: Render primary identifiers (e.g. model name) in crisp sans-serif Medium with secondary IDs tucked beneath in muted `12px` text; use `tabular-nums` sans-serif for numbers/amounts instead of setting entire tables in monospace. Use calm status dots (`StatusDot`) instead of heavy solid color blocks.
+  - **Auto-hide empty/small table chrome**: Place row counts on the left and compact page-size + column toggles on the right; omit instructional boilerplate ("Click a row for detail", "Sort applies to current page"). Hide toolbar chrome on empty tables, omit column toggles on compact `<= 6`-column tables, and only mark high-value numeric/time columns as sortable.
+  - Keep a safe scroll container on narrow screens only when rows exist (`scroll` omitted on empty tables to prevent phantom scrollbars).
+- **Calm VChart Visualizations (`chart-tones.ts`, `trend-spec.ts`, `InteractiveTrendChart`, `DonutShareChart`)**:
+  - Render via `@visactor/react-vchart` with its official Arco theme; distinct units get distinct plots.
+  - **Dimensional low-clutter styling**: smooth `2px` lines (`curveType: "monotone"`) with a subtle vertical linear area fill (`16% -> 0%` opacity) on the primary series only, hide resting point markers (reveal on hover), soft horizontal dashed gridlines only, integer-friendly Y-axis ticks on count/empty series, slim donut rings (`innerRadius: 0.72`).
+  - **Harmonious palette**: primary brand blue (`--primary-6`) paired with soft cyan (`--cyan-6`) and warm amber (`--orange-5`)—avoid clashing saturated blue + neon green.
+  - **Clean legends**: borderless inline swatch + `12px` muted label (never heavy grey button pills); compact segmented mode switch.
 
-No business-level hardcoded colors, gradients, glowing shadows, UI emojis, Inter or serif fonts. Maintain the Docs/Portal/Admin import and data firewalls, including the distinction between customer-facing prices and operator-only procurement information. Production releases still require the repository verification gates. For M7 local acceptance, use the dev preview and defer packaging until visual sign-off.
+## 4. Surfaces, component boundary & enforced constraints
+
+- **Surfaces**: Admin (operator telemetry, logs, catalog, billing, ops), Portal (customer-only vocabulary, one-time API key reveal with copy fallback), Docs (public catalog, quickstart, plans, runtime brand & attribution).
+- **Component Boundary**: Centralize `@arco-design/web-react` imports in `web/src/components/ui/` (including native primitive re-exports via `web/src/components/ui/arco.tsx` and global theme overrides in `web/src/components/ui/controls.css`). Business pages under `web/src/apps/*` must compose through `@/components/ui` and must never target `.arco-*` selectors or hardcode colors.
+- **Enforced Mechanical Ratchets**: ESLint (`no-hardcoded-colors`, `no-banned-visuals`, `no-legacy-relaymux-tokens`, `no-raw-third-party-primitives`, physical `docs`/`portal`/`admin` import firewall), `check-arco-ratchet.mjs`, `check:loc` (`<= 600 LOC`), `check:i18n`, and `check:whitelabel`. No gradients, heavy shadows, UI emojis, or non-Arco UI kits.

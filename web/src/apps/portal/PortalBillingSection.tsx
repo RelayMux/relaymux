@@ -100,18 +100,11 @@ export function PortalBillingSection({
       key: "id",
       header: t("portal.orderId"),
       mono: true,
-      sortable: true,
-      sortValue: (r) => r.id,
       cell: (r) => <span className="font-medium text-arco-text-1">{r.id}</span>,
     },
     {
       key: "kind",
       header: t("portal.orderType"),
-      sortable: true,
-      sortValue: (r) =>
-        r.kind === "plan"
-          ? `${t("portal.orderPlan")} (${r.plan_id ?? ""})`
-          : t("portal.orderTopup"),
       cell: (r) => (
         <Badge className="text-[12px]">
           {r.kind === "plan"
@@ -132,8 +125,6 @@ export function PortalBillingSection({
     {
       key: "status",
       header: t("portal.orderStatus"),
-      sortable: true,
-      sortValue: (r) => statusLabel(r.status, tx),
       align: "right",
       cell: (r) => (
         <Badge
@@ -254,7 +245,7 @@ export function PortalBillingSection({
                   variant={topupAmount === String(amount) ? "primary" : "secondary"}
                   aria-pressed={topupAmount === String(amount)}
                   onClick={() => setTopupAmount(String(amount))}
-                  className="tabular-mono"
+                  className="h-7 px-3 text-[12px] tabular-mono"
                 >
                   {amount}
                 </Button>
@@ -345,7 +336,6 @@ export function PortalBillingSection({
           rowKey={(r) => r.id}
           emptyMessage={t("portal.ordersEmpty")}
           framed={false}
-          enableColumnToggle
           pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
         />
       </Panel>

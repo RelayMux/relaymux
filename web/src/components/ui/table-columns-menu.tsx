@@ -165,7 +165,8 @@ export function TableColumnsMenu({
         <Button
           id={triggerId}
           size="sm"
-          variant="secondary"
+          variant="ghost"
+          className="h-7 px-2 text-[12px] text-arco-text-2"
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}

@@ -1,10 +1,10 @@
-@layer theme, base, components, utilities, arco, relaymux-base;
+@layer theme, base, arco, components, utilities, relaymux-base;
 
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
-@import "tailwindcss/utilities.css" layer(utilities);
 @import "@arco-design/web-react/dist/css/arco.css" layer(arco);
+@import "tailwindcss/utilities.css" layer(utilities);
 @import "./motion.css";
 
 @theme inline {
@@ -92,6 +92,9 @@
   body {
     background-color: var(--color-fill-1);
     color: var(--color-text-1);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   body[arco-theme="dark"] {

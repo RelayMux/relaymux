@@ -344,7 +344,7 @@ export function ProvidersView() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="providers"
         actions={
@@ -428,10 +428,8 @@ export function ProvidersView() {
             rowKey={(r) => r.id}
             emptyMessage={ta("providersEmpty")}
             framed={false}
-            enableColumnToggle
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
-            toolbarRight={<span className="text-[12px] text-arco-text-3">{tc("catalogProbeBatchHint")}</span>}
           />
         </div>
       </Panel>

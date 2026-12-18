@@ -21,13 +21,14 @@ import { adminEnumLabel } from "./adminEnums";
 import { useCommerceText } from "./commerceI18n";
 import { TiersKeysPanel } from "./TiersKeysPanel";
 import { UserDetailDrawer } from "./UserDetailDrawer";
-import type { AdminAccessTier, AdminApiKey, AdminUser } from "./types";
+import type { AdminAccessTier, AdminApiKey, AdminModel, AdminUser } from "./types";
 
 export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   const ta = useCommerceText();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [tiers, setTiers] = useState<AdminAccessTier[]>([]);
   const [keys, setKeys] = useState<AdminApiKey[]>([]);
+  const [models, setModels] = useState<AdminModel[]>([]);
   const [currency, setCurrency] = useState("");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
@@ -44,15 +45,17 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [uRes, tRes, kRes, sRes] = await Promise.all([
+      const [uRes, tRes, kRes, mRes, sRes] = await Promise.all([
         apiRequest<{ data: AdminUser[] }>("/api/v1/admin/users"),
         apiRequest<{ data: AdminAccessTier[] }>("/api/v1/admin/tiers"),
         apiRequest<{ data: AdminApiKey[] }>("/api/v1/admin/keys"),
+        apiRequest<{ data: AdminModel[] }>("/api/v1/admin/models"),
         apiRequest<{ settings: { base_currency: string } }>("/api/v1/admin/settings"),
       ]);
       setUsers(uRes.data ?? []);
       setTiers(tRes.data ?? []);
       setKeys(kRes.data ?? []);
+      setModels(mRes.data ?? []);
       setCurrency(sRes.settings?.base_currency || "");
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("commerceLoadFailed"));
@@ -184,7 +187,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader section="users" />
       {msg ? (
         <div
@@ -210,7 +213,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
           <TabsTrigger value="tiers">{ta("usersTabTiers")}</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="users" className="space-y-6">
+        <TabsContent value="users" className="space-y-4">
           <Panel>
             <PanelHeader
               title={ta("usersPanelTitle")}
@@ -276,6 +279,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
             tiers={tiers}
             users={users}
             keys={keys}
+            models={models}
             currency={currency}
             onReload={load}
           />

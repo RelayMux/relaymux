@@ -11,12 +11,12 @@ export interface TrendSeries {
 
 const TONE_COLOR: Record<ChartTone, string> = {
   accent: "rgb(var(--primary-6))",
-  healthy: "rgb(var(--success-6))",
-  warning: "rgb(var(--warning-6))",
+  healthy: "rgb(var(--cyan-6))",
+  warning: "rgb(var(--orange-6))",
   danger: "rgb(var(--danger-6))",
-  // Native Arco purple stays distinct from the primary series and keeps
-  // graphic contrast above 3:1 on both light and dark surfaces.
-  secondary: "rgb(var(--purple-6))",
+  // Volcengine/Arco calibrated secondary amber keeps series visually balanced
+  // alongside primary blue without clashing neon hues.
+  secondary: "rgb(var(--orange-5))",
 };
 
 export function chartToneColor(tone: ChartTone | undefined): string {

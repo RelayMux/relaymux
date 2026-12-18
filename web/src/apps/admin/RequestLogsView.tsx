@@ -1,16 +1,14 @@
-import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Button,
+  Alert,
   DataTable,
   MetricStrip,
   Pagination,
-  Panel,
   SkeletonBar,
+  Typography,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { formatUsageDuration } from "@/lib/usage-trend";
-import { AdminPageHeader } from "./AdminPageHeader";
 import { useStableAdminText } from "./adminStableText";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import { RequestLogsFilters } from "./RequestLogsFilters";
@@ -150,40 +148,49 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       : "--";
 
   return (
-    <div data-testid="admin-request-logs" className="mx-5 mt-4 mb-6 min-w-0">
-      <Panel
-        data-testid="logs-query-workspace"
-        style={{ borderRadius: "var(--border-radius-medium)" }}
-        className="min-w-0 overflow-hidden"
-      >
-        <div className="px-4">
-          <AdminPageHeader
-            section="logs"
-            actions={
-              <Button variant="secondary" loading={loading} onClick={() => void load()}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>{ta("refresh")}</span>
-              </Button>
-            }
-          />
-        </div>
+    <div data-testid="admin-request-logs" className="min-w-0 space-y-4 px-6 pt-3 pb-6">
+      <div data-testid="logs-query-workspace" className="min-w-0 space-y-4">
+        <Typography.Title
+          heading={5}
+          aria-level={1}
+          style={{ margin: 0 }}
+          className="text-[20px] leading-[1.4] font-semibold text-arco-text-1"
+        >
+          {ta("requestLogs")}
+        </Typography.Title>
 
-        {errMsg ? (
-          <div className="px-4 pb-3">
-            <div
-              role="alert"
-              className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
-            >
-              <span className="break-words">{errMsg}</span>
-            </div>
-          </div>
-        ) : null}
+        {errMsg ? <Alert type="error" content={errMsg} /> : null}
 
-        <div className="space-y-4 px-4 pb-4">
+        <RequestLogsFilters
+          ta={ta}
+          range={range}
+          onDays={applyDays}
+          onDateFrom={(value) => updateRange({ dateFrom: value })}
+          onDateTo={(value) => updateRange({ dateTo: value })}
+          onTimeFrom={(value) => updateRange({ timeFrom: value })}
+          onTimeTo={(value) => updateRange({ timeTo: value })}
+          onClearRange={clearRange}
+          status={status}
+          onStatusChange={(value) => applyFilter(setStatus, value)}
+          userId={userId}
+          onUserIdChange={(value) => applyFilter(setUserId, value)}
+          modelId={modelId}
+          onModelIdChange={(value) => applyFilter(setModelId, value)}
+          providerId={providerId}
+          onProviderIdChange={(value) => applyFilter(setProviderId, value)}
+          errorCode={errorCode}
+          onErrorCodeChange={(value) => applyFilter(setErrorCode, value)}
+          loading={loading}
+          hasActiveFilters={hasActiveFilters}
+          onRefresh={() => void load()}
+          onReset={resetFilters}
+        />
+
+        <div className="rounded-arco-large bg-arco-fill-1 px-5 py-3.5">
           <MetricStrip
             compact
             framed={false}
-            className="grid-cols-2 p-0 sm:grid-cols-2 md:grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 [&>*:nth-child(3)]:col-span-2 sm:[&>*:nth-child(3)]:col-span-1"
+            className="p-0"
             items={[
               { label: ta("logsRequests"), value: (summary?.requests ?? 0).toLocaleString() },
               {
@@ -198,7 +205,6 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
               {
                 label: ta("logsCharge"),
                 value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
-                tone: "accent",
               },
               {
                 label: ta("logsAvgTotalDuration"),
@@ -206,32 +212,12 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
               },
             ]}
           />
-
-          <RequestLogsFilters
-            ta={ta}
-            range={range}
-            onDays={applyDays}
-            onDateFrom={(value) => updateRange({ dateFrom: value })}
-            onDateTo={(value) => updateRange({ dateTo: value })}
-            onTimeFrom={(value) => updateRange({ timeFrom: value })}
-            onTimeTo={(value) => updateRange({ timeTo: value })}
-            onClearRange={clearRange}
-            status={status}
-            onStatusChange={(value) => applyFilter(setStatus, value)}
-            userId={userId}
-            onUserIdChange={(value) => applyFilter(setUserId, value)}
-            modelId={modelId}
-            onModelIdChange={(value) => applyFilter(setModelId, value)}
-            providerId={providerId}
-            onProviderIdChange={(value) => applyFilter(setProviderId, value)}
-            errorCode={errorCode}
-            onErrorCodeChange={(value) => applyFilter(setErrorCode, value)}
-          />
         </div>
 
-        <div role="separator" aria-hidden="true" className="border-t border-arco-border-2" />
-
-        <section aria-label={ta("logsTableTitle")} className="min-w-0">
+        <section
+          aria-label={ta("logsTableTitle")}
+          className="min-w-0 overflow-hidden rounded-arco-large border border-arco-border-1 bg-arco-bg-2"
+        >
           {loading && !data ? (
             <div className="space-y-3 p-4">
               <SkeletonBar className="h-8 w-1/3" />
@@ -252,15 +238,12 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
                 setLimit(size);
                 setOffset(0);
               }}
-              onResetFilters={resetFilters}
-              hasActiveFilters={hasActiveFilters}
               toolbarRight={
-                <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-arco-text-3">
-                  <span>
-                    <span className="font-mono tabular-nums">{(data?.total ?? 0).toLocaleString()}</span>{" "}
-                    {ta("logsRecordsHint")}
-                  </span>
-                  <span>{ta("tableSortScopeHint")}</span>
+                <span className="text-[12px] text-arco-text-3">
+                  <span className="font-medium tabular-nums text-arco-text-2">
+                    {(data?.total ?? 0).toLocaleString()}
+                  </span>{" "}
+                  {ta("logsRequests")}
                 </span>
               }
               framed={false}
@@ -273,7 +256,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
             onPageChange={(p) => setOffset((p - 1) * limit)}
           />
         </section>
-      </Panel>
+      </div>
 
       <RequestDetailDrawer
         requestId={selectedId}

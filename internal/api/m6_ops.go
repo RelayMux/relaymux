@@ -9,6 +9,7 @@ import (
 )
 
 func (s *Server) registerM6OpsRoutes() {
+	s.mux.HandleFunc("GET /api/v1/portal/keys/{id}/secret", s.requirePortalModule("keys", s.handlePortalGetKeySecret))
 	s.mux.HandleFunc("PUT /api/v1/portal/keys/{id}/status", s.requirePortalModule("keys", s.handlePortalUpdateKeyStatus))
 	s.mux.HandleFunc("PUT /api/v1/admin/keys/{id}/status", s.requireAdmin(s.handleAdminUpdateKeyStatus))
 	s.mux.HandleFunc("GET /api/v1/admin/redeem-codes", s.requireAdmin(s.handleAdminListRedeemCodes))
@@ -29,6 +30,20 @@ func decodeAPIKeyStatusRequest(w http.ResponseWriter, r *http.Request) (string, 
 		return "", false
 	}
 	return status, true
+}
+
+func (s *Server) handlePortalGetKeySecret(w http.ResponseWriter, r *http.Request) {
+	keyID := strings.TrimSpace(r.PathValue("id"))
+	secret, err := s.fullStore.GetOwnedAPIKeySecret(r.Context(), sessionUser(r.Context()).ID, keyID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{
+		"id":     keyID,
+		"secret": secret,
+	})
 }
 
 func (s *Server) handlePortalUpdateKeyStatus(w http.ResponseWriter, r *http.Request) {

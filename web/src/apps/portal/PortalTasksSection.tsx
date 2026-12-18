@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   DataTable,
+  DateRangePicker,
   Input,
   Panel,
   SkeletonBar,
@@ -216,11 +217,11 @@ export function PortalTasksSection() {
         </div>
       ) : null}
 
-      <Panel className="min-w-0" bodyPadding="default">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-[140px] shrink-0">
           <Select
             id="portal-tasks-status"
-            label={t("portal.tasksStatus")}
+            aria-label={t("portal.tasksStatus")}
             value={status}
             onChange={(value) => setStatus(String(value))}
             className="w-full min-w-0"
@@ -231,9 +232,11 @@ export function PortalTasksSection() {
               </SelectOption>
             ))}
           </Select>
+        </div>
+        <div className="w-[200px] shrink-0">
           <Input
             id="portal-task-id"
-            label={t("portal.taskId")}
+            aria-label={t("portal.taskId")}
             value={taskId}
             onChange={(e) => setTaskId(e.target.value)}
             placeholder={tx("surface.taskFilterIdPlaceholder")}
@@ -241,28 +244,20 @@ export function PortalTasksSection() {
             containerClassName="min-w-0"
             data-testid="portal-task-id"
           />
-          <Input
-            id="portal-task-from"
-            type="date"
-            label={tx("surface.taskFilterFrom")}
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className="tabular-mono"
-            containerClassName="min-w-0"
-            data-testid="portal-task-from"
-          />
-          <Input
-            id="portal-task-to"
-            type="date"
-            label={tx("surface.taskFilterTo")}
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className="tabular-mono"
-            containerClassName="min-w-0"
-            data-testid="portal-task-to"
-          />
         </div>
-      </Panel>
+        <DateRangePicker
+          from={dateFrom}
+          to={dateTo}
+          onChange={({ from, to }) => {
+            setDateFrom(from);
+            setDateTo(to);
+          }}
+          startPlaceholder={tx("surface.taskFilterFrom")}
+          endPlaceholder={tx("surface.taskFilterTo")}
+          startTestId="portal-task-from"
+          endTestId="portal-task-to"
+        />
+      </div>
 
       <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
         {loading && tasks.length === 0 ? (
@@ -278,13 +273,12 @@ export function PortalTasksSection() {
             onRowSelect={(row) => setSelectedId(row.id)}
             emptyMessage={t("portal.tasksEmpty")}
             framed={false}
-            enableColumnToggle
             pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
             toolbarRight={
               <span className="text-[12px] text-arco-text-3">
-                <span className="tabular-mono">{tasks.length.toLocaleString()}</span> {t("portal.records")}
+                <span className="tabular-nums">{tasks.length.toLocaleString()}</span> {t("portal.records")}
               </span>
             }
           />

@@ -236,6 +236,7 @@ func (s *Service) CreateAPIKeyWithOptions(ctx context.Context, in CreateAPIKeyIn
 		Name:           in.Name,
 		KeyPrefix:      prefix,
 		KeyHash:        hash,
+		RawSecret:      rawKey,
 		AllowedModels:  in.AllowedModels,
 		RPMLimit:       in.RPMLimit,
 		MaxConcurrency: in.MaxConcurrency,

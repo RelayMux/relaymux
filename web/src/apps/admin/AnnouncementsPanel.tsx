@@ -152,7 +152,6 @@ export function AnnouncementsPanel() {
                 rowKey={(r) => r.id}
                 emptyMessage={ta("annEmpty")}
                 framed={false}
-                enableColumnToggle
               />
             </div>
           </Panel>

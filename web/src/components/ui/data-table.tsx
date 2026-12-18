@@ -91,7 +91,9 @@ export function DataTable<T>({
   const localPagination =
     !isServerPaged && Boolean(enableColumnToggle || (pageSizeOptions && pageSizeOptions.length > 0));
   const showPageSize = localPagination || isServerPaged;
-  const showToolbar = Boolean(enableColumnToggle || showPageSize || onResetFilters || toolbarRight);
+  const hasToolbarControls = Boolean(enableColumnToggle || showPageSize || onResetFilters || toolbarRight);
+  const showToolbar =
+    hasToolbarControls && (rows.length > 0 || hasActiveFilters || Boolean(toolbarRight));
   const controlledSort = sort !== undefined;
   const activeSort = controlledSort ? sort : internalSort;
   const effectivePageSize = Math.max(
@@ -250,7 +252,7 @@ export function DataTable<T>({
           border={false}
           hover
           pagination={false}
-          scroll={{ x: "max-content", y: maxHeight }}
+          scroll={pageRows.length > 0 ? { x: "max-content", y: maxHeight } : undefined}
           onChange={handleTableChange}
           onRow={
             onRowSelect
@@ -277,7 +279,11 @@ export function DataTable<T>({
   if (framed) {
     return (
       <Card
-        className={cn("w-full min-w-0 max-w-full overflow-hidden", className)}
+        bordered
+        className={cn(
+          "w-full min-w-0 max-w-full overflow-hidden rounded-arco-large border-arco-border-1",
+          className,
+        )}
         bodyStyle={{ padding: 0 }}
       >
         {content}

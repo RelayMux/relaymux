@@ -1,8 +1,15 @@
-import { type FormEvent, useState } from "react";
-import { Button, Input, Modal, useToast } from "@/components/ui";
+import { type FormEvent, useMemo, useState } from "react";
+import {
+  Button,
+  Input,
+  Modal,
+  ModelScopePicker,
+  useToast,
+  type ModelScopeOption,
+} from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { ApiError, apiRequest } from "@/lib/api";
-import type { PortalApiKey } from "./types";
+import type { PortalApiKey, PortalPublicModel } from "./types";
 
 function toLocalDateTimeInput(iso?: string | null): string {
   if (!iso) return "";
@@ -21,11 +28,13 @@ function parseNullableInt(raw: string): number | null {
 
 export function PortalEditKeyModal({
   keyItem,
+  models,
   currency,
   onClose,
   onSaved,
 }: {
   keyItem: PortalApiKey;
+  models: PortalPublicModel[];
   currency: string;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -33,7 +42,18 @@ export function PortalEditKeyModal({
   const { t } = useI18n();
   const { pushToast } = useToast();
   const [name, setName] = useState(keyItem.name);
-  const [models, setModels] = useState(keyItem.allowed_models.join(","));
+  const [allowedModels, setAllowedModels] = useState<string[]>(
+    keyItem.allowed_models.length > 0 ? keyItem.allowed_models : ["*"],
+  );
+  const modelOptions = useMemo<ModelScopeOption[]>(
+    () =>
+      models.map((m) => ({
+        id: m.id,
+        displayName: m.display_name,
+        modality: m.modality,
+      })),
+    [models],
+  );
   const [rpm, setRpm] = useState(keyItem.rpm_limit !== null ? String(keyItem.rpm_limit) : "");
   const [conc, setConc] = useState(
     keyItem.max_concurrency !== null ? String(keyItem.max_concurrency) : "",
@@ -50,7 +70,6 @@ export function PortalEditKeyModal({
     setError("");
     setBusy(true);
     try {
-      const allowedModels = models.split(",").map((s) => s.trim()).filter(Boolean);
       const budgetMicro = budget.trim() !== "" ? Math.round(Number(budget) * 1_000_000) : null;
       const expiresDate = new Date(expires);
       const expiresAt =
@@ -86,6 +105,7 @@ export function PortalEditKeyModal({
       }}
       title={t("portal.editKeyTitle")}
       description={t("portal.editKeySubtitle")}
+      maxWidthClass="max-w-[580px]"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -111,13 +131,13 @@ export function PortalEditKeyModal({
           onChange={(e) => setName(e.target.value)}
           required
         />
-        <Input
+        <ModelScopePicker
           id="portal-edit-key-models"
           label={t("portal.keyModels")}
-          value={models}
-          onChange={(e) => setModels(e.target.value)}
-          placeholder={t("portal.keyModelsPlaceholder")}
-          className="tabular-mono"
+          models={modelOptions}
+          value={allowedModels}
+          onChange={setAllowedModels}
+          disabled={busy}
         />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Input

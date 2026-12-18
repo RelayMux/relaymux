@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   DataTable,
+  DateRangePicker,
   Input,
   Panel,
   PanelHeader,
@@ -254,7 +255,7 @@ export function PluginsTasksView() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="plugins"
         actions={
@@ -306,7 +307,6 @@ export function PluginsTasksView() {
             rowKey={(r) => r.id}
             emptyMessage={ta("pluginsEmpty")}
             framed={false}
-            enableColumnToggle
           />
         </div>
       </Panel>
@@ -322,44 +322,44 @@ export function PluginsTasksView() {
           }
         />
         <div className="space-y-4 p-4 md:p-5">
-          <div className="grid grid-cols-1 gap-3 border-b border-arco-border-2 pb-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Select
-              id="admin-task-status"
-              label={ta("logsStatus")}
-              value={statusFilter}
-              onChange={setStatusFilter}
-            >
-              <SelectOption value="">{ta("tasksAllStates")}</SelectOption>
-              {Object.entries(TASK_STATUS_KEY).map(([value, key]) => (
-                <SelectOption key={value} value={value}>
-                  {ta(key)}
-                </SelectOption>
-              ))}
-            </Select>
-            <Input
-              id="admin-task-id"
-              label={tc("catalogTaskId")}
-              data-testid="admin-task-id"
-              value={taskId}
-              onChange={(e) => setTaskId(e.target.value)}
-              placeholder={tc("catalogTaskIdPlaceholder")}
-              className="tabular-mono"
-            />
-            <Input
-              id="admin-task-from"
-              type="date"
-              label={ta("logsDateFrom")}
-              data-testid="admin-task-from"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-            />
-            <Input
-              id="admin-task-to"
-              type="date"
-              label={ta("logsDateTo")}
-              data-testid="admin-task-to"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-[140px] shrink-0">
+              <Select
+                id="admin-task-status"
+                aria-label={ta("logsStatus")}
+                value={statusFilter}
+                onChange={setStatusFilter}
+              >
+                <SelectOption value="">{ta("tasksAllStates")}</SelectOption>
+                {Object.entries(TASK_STATUS_KEY).map(([value, key]) => (
+                  <SelectOption key={value} value={value}>
+                    {ta(key)}
+                  </SelectOption>
+                ))}
+              </Select>
+            </div>
+            <div className="w-[200px] shrink-0">
+              <Input
+                id="admin-task-id"
+                aria-label={tc("catalogTaskId")}
+                data-testid="admin-task-id"
+                value={taskId}
+                onChange={(e) => setTaskId(e.target.value)}
+                placeholder={tc("catalogTaskIdPlaceholder")}
+                className="tabular-mono"
+              />
+            </div>
+            <DateRangePicker
+              from={dateFrom}
+              to={dateTo}
+              onChange={({ from, to }) => {
+                setDateFrom(from);
+                setDateTo(to);
+              }}
+              startPlaceholder={ta("logsDateFrom")}
+              endPlaceholder={ta("logsDateTo")}
+              startTestId="admin-task-from"
+              endTestId="admin-task-to"
             />
           </div>
           <DataTable
@@ -374,7 +374,6 @@ export function PluginsTasksView() {
             pageSizeOptions={[20, 50, 100]}
             onResetFilters={resetTaskFilters}
             hasActiveFilters={hasActiveFilters}
-            toolbarRight={<span className="text-[12px] text-arco-text-3">{ta("tableSortScopeHint")}</span>}
             framed={false}
           />
         </div>

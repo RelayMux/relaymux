@@ -190,7 +190,7 @@ export function BillingOpsView() {
   ];
 
   return (
-    <div className="mx-auto w-full max-w-[1320px] space-y-6 p-4 md:p-6">
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader section="billing" />
       {msg ? (
         <div
@@ -218,7 +218,7 @@ export function BillingOpsView() {
           <TabsTrigger value="redeem">{ta("billingTabRedeem")}</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="plans" className="space-y-6">
+        <TabsContent value="plans" className="space-y-4">
           <Panel>
             <PanelHeader
               title={ta("subscriptionPlansTitle")}
@@ -252,7 +252,6 @@ export function BillingOpsView() {
                 rowKey={(r) => `${r.id}-${r.revision}`}
                 emptyMessage={ta("plansEmpty")}
                 framed={false}
-                enableColumnToggle
                 pageSizeOptions={[20, 50, 100]}
               />
             </div>

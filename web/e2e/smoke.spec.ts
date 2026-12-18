@@ -1103,13 +1103,20 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.getByTestId("telemetry-date-to")).toBeVisible();
 
     await openAdminSection("Models & Routes");
-    await expect(page.getByText("Lossy Override")).toBeVisible();
-    await page.getByTestId("open-simulator-btn").click();
+    await assertCreateCtaFlow(page, "create-model");
+    await page.getByTestId("manage-model-routes").first().click();
+    const routesDrawer = page.getByRole("dialog").first();
+    await expect(routesDrawer).toBeVisible();
+    await expect(routesDrawer.getByText("Lossy Override")).toBeVisible();
+    await routesDrawer.getByTestId("open-simulator-btn").click();
     await expect(page.getByTestId("price-simulator-panel")).toBeVisible();
     await page.getByTestId("run-simulation-btn").click();
     await expect(page.getByTestId("simulation-result")).toBeVisible();
-    await assertCreateCtaFlow(page, "create-model");
-    await assertCreateCtaFlow(page, "create-route");
+    await routesDrawer.getByTestId("create-route").click();
+    await expect(page.getByRole("dialog")).toHaveCount(2);
+    await page.getByRole("dialog").last().getByRole("button", { name: "Close drawer" }).click();
+    await routesDrawer.getByRole("button", { name: "Close drawer" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Providers & Egress");

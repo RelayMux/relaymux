@@ -141,6 +141,8 @@ type APIKey struct {
 	Name           string     `json:"name"`
 	KeyPrefix      string     `json:"key_prefix"`
 	KeyHash        string     `json:"-"`
+	RawSecret      string     `json:"-"`
+	Copyable       bool       `json:"copyable"`
 	AllowedModels  []string   `json:"allowed_models"`
 	RPMLimit       *int       `json:"rpm_limit"`
 	MaxConcurrency *int       `json:"max_concurrency"`

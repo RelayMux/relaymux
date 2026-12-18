@@ -1,20 +1,22 @@
 import { KeyRound } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
-import { Button, Input, Modal } from "@/components/ui";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Button, Input, Modal, ModelScopePicker, type ModelScopeOption } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useCommerceText } from "./commerceI18n";
-import type { AdminUser } from "./types";
+import type { AdminModel, AdminUser } from "./types";
 
 export function AdminKeyIssueModal({
   open,
   users,
+  models,
   currency,
   onClose,
   onIssued,
 }: {
   open: boolean;
   users: AdminUser[];
+  models: AdminModel[];
   currency: string;
   onClose: () => void;
   onIssued: (secret: string, message: string) => Promise<void> | void;
@@ -22,16 +24,26 @@ export function AdminKeyIssueModal({
   const ta = useCommerceText();
   const [userId, setUserId] = useState("");
   const [name, setName] = useState("");
-  const [models, setModels] = useState("*");
+  const [allowedModels, setAllowedModels] = useState<string[]>(["*"]);
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+  const modelOptions = useMemo<ModelScopeOption[]>(
+    () =>
+      models.map((m) => ({
+        id: m.id,
+        displayName: m.display_name,
+        modality: m.modality,
+        accessMode: m.access_mode,
+      })),
+    [models],
+  );
 
   useEffect(() => {
     if (!open) return;
     setUserId(users[0]?.id ?? "");
     setName("");
-    setModels("*");
+    setAllowedModels(["*"]);
     setBudget("");
     setErrMsg("");
     setBusy(false);
@@ -51,10 +63,6 @@ export function AdminKeyIssueModal({
     setErrMsg("");
     setBusy(true);
     try {
-      const allowed = models
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean);
       const budgetMicro = budget.trim()
         ? Math.round(Number(budget) * 1_000_000)
         : null;
@@ -63,7 +71,7 @@ export function AdminKeyIssueModal({
         body: {
           user_id: uid,
           name: name.trim() || ta("commerceKeyDefaultName"),
-          allowed_models: allowed.length ? allowed : ["*"],
+          allowed_models: allowedModels.length ? allowedModels : ["*"],
           budget_micro: budgetMicro,
         },
       });
@@ -130,14 +138,14 @@ export function AdminKeyIssueModal({
           placeholder={ta("commerceKeyNamePlaceholder")}
           required
         />
-        <Input
+        <ModelScopePicker
           id="admin-key-models"
           label={ta("allowedModelsLabel")}
-          value={models}
-          onChange={(e) => setModels(e.target.value)}
-          placeholder={ta("commerceTierModelsPlaceholder")}
-          className="tabular-mono"
-          containerClassName="sm:col-span-2"
+          models={modelOptions}
+          value={allowedModels}
+          onChange={setAllowedModels}
+          disabled={busy}
+          className="sm:col-span-2"
         />
         <Input
           id="admin-key-budget"

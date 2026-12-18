@@ -82,7 +82,7 @@ export function DocsCatalogSection({
     {
       key: "id",
       header: t("common.modelId"),
-      width: 308,
+      width: 244,
       sortable: true,
       sortValue: (row) => row.id,
       cell: (row) => {
@@ -139,7 +139,7 @@ export function DocsCatalogSection({
     {
       key: "modality",
       header: t("common.modality"),
-      width: 112,
+      width: 96,
       sortable: true,
       sortValue: (row) => row.modality,
       cell: (row) => <Badge className="text-[12px]">{row.modality}</Badge>,
@@ -147,7 +147,7 @@ export function DocsCatalogSection({
     {
       key: "endpoint",
       header: t("docs.endpoint"),
-      width: 238,
+      width: 168,
       sortable: true,
       sortValue: (row) => row.endpoint,
       cell: (row) => (
@@ -159,7 +159,7 @@ export function DocsCatalogSection({
     {
       key: "price",
       header: currency ? `${t("docs.price")} (${currency})` : t("docs.priceCredits"),
-      width: 212,
+      width: 164,
       sortable: true,
       sortValue: priceSortValue,
       align: "right",
@@ -170,7 +170,6 @@ export function DocsCatalogSection({
     {
       key: "capabilities",
       header: t("docs.capabilities"),
-      width: 336,
       sortable: true,
       sortValue: (row) => row.capabilities.map((cap) => tx(cap)).join(", "),
       cell: (row) => (

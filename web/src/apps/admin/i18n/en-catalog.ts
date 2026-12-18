@@ -25,6 +25,14 @@ export const adminEnCatalog = {
   catalogTaskIdPlaceholder: "Exact task ID",
   catalogTaskDuration: "Duration",
   catalogTasksLoadFailed: "Failed to load tasks",
+  catalogColModel: "Model",
+  catalogColRetailPricing: "Retail Pricing",
+  catalogColRouting: "Routing",
+  catalogColAccess: "Access",
+  catalogManageRoutes: "Routes",
+  catalogModelCount: "{count} models",
+  catalogRoutesDrawerSubtitle: "Manage attached provider routes, margin guardrails, and live health probes.",
+  catalogProviderUpstream: "Provider / Upstream",
 } as const;
 
 export type AdminCatalogKey = keyof typeof adminEnCatalog;

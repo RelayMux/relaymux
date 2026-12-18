@@ -199,12 +199,13 @@ export function DocsParagraph({
 }
 
 export function DocsCard({
+  bordered = true,
   className,
   children,
   ...rest
 }: ComponentProps<typeof Card>) {
   return (
-    <Card {...rest} className={cn("min-w-0", className)}>
+    <Card {...rest} bordered={bordered} className={cn("min-w-0 rounded-arco-large border-arco-border-1", className)}>
       {children}
     </Card>
   );
@@ -222,9 +223,9 @@ export function DocsWorkArea({
   return (
     <Card
       id={id}
-      bordered={false}
+      bordered
       bodyStyle={{ padding: 0 }}
-      className={cn("min-w-0 overflow-hidden", className)}
+      className={cn("min-w-0 overflow-hidden rounded-arco-large border-arco-border-1", className)}
     >
       {children}
     </Card>

@@ -7,17 +7,22 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import type { ISpec, ITooltipActual, TooltipHandlerParams } from "@visactor/vchart";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import {
   chartToneColor,
   formatCompactNumber,
-  resolvedChartToneColor,
   type TrendMode,
   type TrendSeries,
 } from "./chart-tones";
+import {
+  buildTrendSpec,
+  readEventIndex,
+  readTooltipIndex,
+  safeValue,
+  type TrendSpecInput,
+} from "./trend-spec";
 import {
   VChartPlot,
   type VChartPlotEvents,
@@ -43,77 +48,6 @@ export interface InteractiveTrendChartProps {
   selectButtonTestId?: string;
 }
 
-interface TrendDatum {
-  idx: number;
-  bucket: string;
-  series: string;
-  value: number | null;
-}
-
-function safeValue(item: TrendSeries, idx: number): number | null {
-  const raw = item.values[idx];
-  return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-}
-
-function readDatumIndex(value: unknown): number | null {
-  if (!value || typeof value !== "object") return null;
-  const idx = (value as { idx?: unknown }).idx;
-  return typeof idx === "number" && Number.isFinite(idx) ? Math.trunc(idx) : null;
-}
-
-function readDimensionInfoIndex(info: unknown): number | null {
-  if (!info || typeof info !== "object") return null;
-  const record = info as { data?: unknown; index?: unknown };
-  if (Array.isArray(record.data)) {
-    for (const entry of record.data) {
-      if (!entry || typeof entry !== "object") continue;
-      const datums = (entry as { datum?: unknown }).datum;
-      if (!Array.isArray(datums)) continue;
-      for (const datum of datums) {
-        const idx = readDatumIndex(datum);
-        if (idx !== null) return idx;
-      }
-    }
-  }
-  return typeof record.index === "number" && Number.isFinite(record.index)
-    ? Math.trunc(record.index)
-    : null;
-}
-
-function readEventIndex(params: unknown): number | null {
-  if (!params || typeof params !== "object") return null;
-  const record = params as { dimensionInfo?: unknown; datum?: unknown };
-  if (Array.isArray(record.dimensionInfo)) {
-    for (const info of record.dimensionInfo) {
-      const idx = readDimensionInfoIndex(info);
-      if (idx !== null) return idx;
-    }
-  }
-  return readDatumIndex(record.datum);
-}
-
-function readTooltipIndex(
-  actualTooltip: ITooltipActual | undefined,
-  params: TooltipHandlerParams | undefined,
-): number | null {
-  const fromParams = readEventIndex(params);
-  if (fromParams !== null) return fromParams;
-  if (!actualTooltip) return null;
-  for (const line of actualTooltip.content ?? []) {
-    const idx = readDatumIndex(line.datum);
-    if (idx !== null) return idx;
-  }
-  if (Array.isArray(actualTooltip.data)) {
-    for (const item of actualTooltip.data) {
-      const fromDimension = readDimensionInfoIndex(item);
-      if (fromDimension !== null) return fromDimension;
-      const direct = readDatumIndex(item);
-      if (direct !== null) return direct;
-    }
-  }
-  return null;
-}
-
 function useChartAppearanceRevision(): number {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -131,117 +65,6 @@ function useChartAppearanceRevision(): number {
     return () => observer.disconnect();
   }, []);
   return revision;
-}
-
-interface TrendSpecInput {
-  mode: TrendMode;
-  labels: string[];
-  visibleSeries: TrendSeries[];
-  formatValue?: (v: number) => string;
-}
-
-function resolveFontFamily(): string {
-  if (typeof window === "undefined" || !document.body) return "sans-serif";
-  return window.getComputedStyle(document.body).fontFamily || "sans-serif";
-}
-
-function buildTrendSpec({ mode, labels, visibleSeries, formatValue }: TrendSpecInput): ISpec {
-  const count = labels.length;
-  const bucketKeys = labels.map((_, idx) => String(idx));
-  const chartSeries: TrendSeries[] =
-    visibleSeries.length > 0
-      ? visibleSeries
-      : [{ key: "__empty", label: "", tone: "accent", values: labels.map(() => null) }];
-  const isLine = mode === "line";
-  const rows: TrendDatum[] = [];
-  for (const item of chartSeries) {
-    for (let idx = 0; idx < count; idx += 1) {
-      const value = safeValue(item, idx);
-      rows.push({ idx, bucket: String(idx), series: item.key, value });
-    }
-  }
-  const formatter = formatValue ?? formatCompactNumber;
-  const seriesKeys = chartSeries.map((item) => item.key);
-  const seriesColors = chartSeries.map((item) => resolvedChartToneColor(item.tone));
-  const spec = {
-    type: isLine ? "line" : "bar",
-    background: "transparent",
-    padding: { top: 16, right: 16, bottom: 4, left: 4 },
-    data: [{ id: "trend", values: rows }],
-    xField: mode === "bar" ? ["bucket", "series"] : "bucket",
-    yField: "value",
-    seriesField: "series",
-    stack: mode === "stacked",
-    invalidType: isLine ? "break" : "ignore",
-    color: { type: "ordinal", domain: seriesKeys, range: seriesColors },
-    ...(isLine
-      ? {
-          line: { style: { lineWidth: 2 } },
-          point: { visible: true, style: { size: 5 } },
-        }
-      : {
-          bar: { style: { cornerRadius: 2 } },
-          barMaxWidth: 40,
-          barGapInGroup: 2,
-        }),
-    axes: [
-      {
-        type: "band",
-        orient: "bottom",
-        domain: bucketKeys,
-        bandPadding: 0.2,
-        grid: { visible: false },
-        tick: { visible: false },
-        domainLine: { visible: true },
-        label: {
-          visible: true,
-          style: { fontSize: 12 },
-          formatMethod: (value: string | string[]) => {
-            const raw = Array.isArray(value) ? value[0] : value;
-            const idx = Number(raw);
-            return labels[idx] ?? String(raw ?? "");
-          },
-        },
-      },
-      {
-        type: "linear",
-        orient: "left",
-        zero: true,
-        nice: true,
-        tick: { visible: false },
-        domainLine: { visible: false },
-        grid: {
-          visible: true,
-          style: { lineDash: [3, 4], lineWidth: 1 },
-        },
-        label: {
-          visible: true,
-          style: { fontSize: 12 },
-          formatMethod: (value: string | string[]) => {
-            const raw = Array.isArray(value) ? value[0] : value;
-            const numeric = typeof raw === "number" ? raw : Number(raw);
-            return Number.isFinite(numeric) ? formatter(numeric) : String(raw ?? "");
-          },
-        },
-      },
-    ],
-    crosshair: {
-      xField: {
-        visible: true,
-        line: { type: "line", visible: true, style: { lineDash: [], lineWidth: 1 } },
-        label: { visible: false },
-      },
-    },
-    tooltip: {
-      visible: true,
-      activeType: "dimension",
-      confine: true,
-      enterable: false,
-    },
-    legends: { visible: false },
-    theme: { fontFamily: resolveFontFamily() },
-  };
-  return spec as unknown as ISpec;
 }
 
 function ReadoutContent({
@@ -493,42 +316,57 @@ export function InteractiveTrendChart({
   return (
     <div className={cn("w-full", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-4">
           {series.map((item) => {
             const visible = !hiddenKeys[item.key];
             return (
-              <Button
+              <button
                 key={item.key}
-                size="sm"
-                variant={visible ? "secondary" : "ghost"}
+                type="button"
                 aria-pressed={visible}
                 onClick={() => setHiddenKeys((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] leading-5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arco-primary-6",
+                  visible ? "text-arco-text-2 hover:text-arco-text-1" : "text-arco-text-4 opacity-60",
+                )}
               >
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 shrink-0 rounded-full"
+                  className="h-2 w-2 shrink-0 rounded-[2px]"
                   style={{
                     backgroundColor: visible ? chartToneColor(item.tone) : "var(--color-text-4)",
                   }}
                 />
                 <span className={visible ? undefined : "line-through"}>{item.label}</span>
-              </Button>
+              </button>
             );
           })}
         </div>
         {allowModeSwitch ? (
-          <div className="flex items-center gap-1" role="group" aria-label={t("charts.modeLabel")}>
-            {(["line", "bar", "stacked"] as TrendMode[]).map((item) => (
-              <Button
-                key={item}
-                size="sm"
-                variant={mode === item ? "secondary" : "ghost"}
-                aria-pressed={mode === item}
-                onClick={() => setMode(item)}
-              >
-                {modeText[item]}
-              </Button>
-            ))}
+          <div
+            className="inline-flex items-center rounded-arco-medium bg-arco-fill-2 p-0.5"
+            role="group"
+            aria-label={t("charts.modeLabel")}
+          >
+            {(["line", "bar", "stacked"] as TrendMode[]).map((item) => {
+              const active = mode === item;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMode(item)}
+                  className={cn(
+                    "cursor-pointer rounded-arco-small border-0 px-2.5 py-1 text-[12px] leading-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-arco-primary-6",
+                    active
+                      ? "bg-arco-bg-2 font-medium text-arco-text-1"
+                      : "bg-transparent text-arco-text-2 hover:text-arco-text-1",
+                  )}
+                >
+                  {modeText[item]}
+                </button>
+              );
+            })}
           </div>
         ) : null}
       </div>

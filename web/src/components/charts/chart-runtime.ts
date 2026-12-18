@@ -3,10 +3,10 @@ import { chartToneColor, type ChartTone } from "./chart-tones";
 
 const TONE_VAR: Record<ChartTone, string> = {
   accent: "--primary-6",
-  healthy: "--success-6",
-  warning: "--warning-6",
+  healthy: "--cyan-6",
+  warning: "--orange-6",
   danger: "--danger-6",
-  secondary: "--purple-6",
+  secondary: "--orange-5",
 };
 
 function readBodyVariable(variable: string): string {

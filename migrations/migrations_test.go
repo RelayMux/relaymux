@@ -12,6 +12,7 @@ var expectedMigrationVersions = []string{
 	"0004_settlement_recovery.sql",
 	"0005_m3_multimodal.sql",
 	"0006_m5_console.sql",
+	"0007_api_key_secret_ciphertext.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -61,6 +62,11 @@ func TestDialectMigrationParity(t *testing.T) {
 				if !strings.Contains(sqliteFiles[i].SQL, ddl) || !strings.Contains(postgresFiles[i].SQL, ddl) {
 					t.Fatalf("migration %q missing %q in one dialect", want, ddl)
 				}
+			}
+		}
+		if want == "0007_api_key_secret_ciphertext.sql" {
+			if !strings.Contains(sqliteFiles[i].SQL, "key_ciphertext") || !strings.Contains(postgresFiles[i].SQL, "key_ciphertext") {
+				t.Fatalf("migration %q missing key_ciphertext in one dialect", want)
 			}
 		}
 	}

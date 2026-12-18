@@ -16,7 +16,7 @@ export function BillingPlanGrid({ children }: { children: ReactNode }) {
 
 export function BillingPlanColumn({ children }: { children: ReactNode }) {
   return (
-    <Grid.Col xs={24} md={12} lg={8}>
+    <Grid.Col xs={24} sm={12} md={8}>
       {children}
     </Grid.Col>
   );
@@ -42,7 +42,8 @@ export function BillingPlanCard({
       data-testid={testId}
       title={title}
       extra={extra}
-      className="flex h-full min-w-0 flex-col"
+      bordered
+      className="flex h-full min-w-0 flex-col rounded-arco-large border-arco-border-1"
       bodyStyle={{ display: "flex", flexDirection: "column", flex: 1 }}
     >
       <Space direction="vertical" size="medium" className="w-full">

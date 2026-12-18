@@ -222,7 +222,7 @@ export default function PortalApp({
         </div>
       }
     >
-      <div className="mx-auto w-full max-w-[1320px] space-y-4 px-4 pb-6 pt-1 md:px-6 md:pb-8 md:pt-2">
+      <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
         {!moduleEnabled ? (
           <EmptyState title={t("portal.moduleDisabledTitle")} description={t("portal.moduleDisabledDesc")} />
         ) : section === "overview" ? (
@@ -255,7 +255,7 @@ export default function PortalApp({
         ) : section === "models" ? (
           <PortalModelsSection />
         ) : section === "keys" ? (
-          <PortalKeysSection keys={keys} currency={currency} onReload={loadWorkspace} />
+          <PortalKeysSection keys={keys} models={models} currency={currency} onReload={loadWorkspace} />
         ) : section === "usage" ? (
           <PortalUsageSection currency={currency} keys={keys} />
         ) : section === "tasks" ? (

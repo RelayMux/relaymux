@@ -217,7 +217,6 @@ export function GuardrailsRulesPanel() {
             rowKey={(r) => r.id}
             emptyMessage={ta("rulesEmpty")}
             framed={false}
-            enableColumnToggle
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
           />

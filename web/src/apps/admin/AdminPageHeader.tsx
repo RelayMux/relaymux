@@ -43,7 +43,6 @@ export function AdminPageHeader({
   return (
     <PageHeader
       title={ta(meta.title)}
-      subtitle={ta(meta.subtitle)}
       actions={actions}
     />
   );
