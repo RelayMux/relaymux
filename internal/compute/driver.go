@@ -24,6 +24,8 @@ const (
 
 // DriverContext carries decrypted operator-only credentials and egress configuration for a single call.
 type DriverContext struct {
+	restore     bool
+	Build       *domain.WorkloadBuild
 	Lease       *domain.ResourceLease
 	Pool        *egress.Pool
 	workerKey   []byte

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/ops"
 )
 
 // Preflight must use read-only observations and a trusted artifact allowlist.
@@ -30,6 +31,14 @@ func (s *Service) publicationPolicy(ctx context.Context, d domain.ComputeDeploym
 	}
 	if b.Target.ConnectionID != d.ConnectionID {
 		return domain.PublicationPolicy{}, domain.ErrInvalidConfig
+	}
+	if b.Target.Image != "" && !b.Target.Durable() && d.PublishedRouteID == nil {
+		return domain.PublicationPolicy{}, domain.ErrInvalidConfig
+	}
+	if b.Target.Durable() {
+		if _, err = ops.ExecutionStorage(ctx, s.store, s.egress, b.Target.DeliveryRoot); err != nil {
+			return domain.PublicationPolicy{}, err
+		}
 	}
 	return b.Blueprint.Policy, nil
 }
@@ -59,7 +68,7 @@ func (s *Service) prepareDeployment(ctx context.Context, d domain.ComputeDeploym
 	if err != nil {
 		return spec, err
 	}
-	if err = s.checkImage(b); err != nil {
+	if err = s.checkAllocation(ctx, b); err != nil {
 		return spec, err
 	}
 	spec.Build = &b
@@ -116,9 +125,6 @@ func (s *Service) AcquireLease(ctx context.Context, a domain.Actor, artifactID, 
 	if err != nil {
 		return l, err
 	}
-	if err = s.checkImage(b); err != nil {
-		return l, err
-	}
 	ld, ok := drv.(LeaseDriver)
 	if !ok {
 		return l, domain.ErrUnsupportedAction
@@ -141,6 +147,9 @@ func (s *Service) AcquireLease(ctx context.Context, a domain.Actor, artifactID, 
 	if old, err := s.store.GetResourceLease(ctx, id); err == nil {
 		return previous(old)
 	} else if !errors.Is(err, domain.ErrNotFound) {
+		return l, err
+	}
+	if err = s.checkAllocation(ctx, b); err != nil {
 		return l, err
 	}
 	if err = checkBuild(ctx, dc, drv, b); err != nil {
@@ -250,4 +259,18 @@ func (s *Service) SupportsDriver(driver domain.ComputeDriverType) bool {
 		}
 	}
 	return false
+}
+
+func (s *Service) checkAllocation(ctx context.Context, b domain.WorkloadBuild) error {
+	if err := s.checkImage(b); err != nil {
+		return err
+	}
+	if b.Target.Image != "" {
+		if !b.Target.Durable() {
+			return domain.ErrInvalidConfig
+		}
+		_, err := ops.ExecutionStorage(ctx, s.store, s.egress, b.Target.DeliveryRoot)
+		return err
+	}
+	return nil
 }

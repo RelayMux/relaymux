@@ -21,20 +21,15 @@ SOURCES = {
     "vllm": ("Qwen/Qwen2.5-0.5B-Instruct", "7ae557604adf67be50417f59c2c2f167def9a775"),
 }
 COMFY_REV = "51696e3fdcdfad657cb15854345fbcbbe70eef8d"
-FILES = {
-    "comfyui": {
-        "sd_xl_turbo_1.0_fp16.safetensors": ("e869ac7d6942cb327d68d5ed83a40447aadf20e0c3358d98b2cc9e270db0da26", 6938081905),
-    },
-    "vllm": {
-        "model.safetensors": ("fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe", 988097824),
-        "config.json": ("18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45", 659),
-        "generation_config.json": ("e558847a8b4402616f1273797b015104dc266fe4b520056fca88823ba8f8ebe6", 242),
-        "tokenizer.json": ("c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539", 7031645),
-        "tokenizer_config.json": ("5b5d4f65d0acd3b2d56a35b56d374a36cbc1c8fa5cf3b3febbbfabf22f359583", 7305),
-        "vocab.json": ("ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910", 2776833),
-        "merges.txt": ("599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3", 1671839),
-    },
-}
+FILES = json.loads((HERE / "files.json").read_bytes())
+
+
+def manifest(engine):
+    lock = (HERE / (engine + ".lock")).read_text(encoding="utf8").encode()
+    recipe = [FILES[engine], hashlib.sha256(lock).hexdigest(), COMFY_REV if engine == "comfyui" else ""]
+    return hashlib.sha256(json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 HEX = re.compile("[a-f0-9]{64}")
 MAX_ARCHIVE = 20 << 30
 
@@ -88,7 +83,7 @@ def populate(root, files, engine, *, verify_only=False):
     return downloaded
 
 
-def build_runtime(engine, stage):
+def install_runtime(engine, stage):
     """Build in private CPU scratch. Only the digest from this process is trusted."""
     libraries = stage / "libraries"
     subprocess.run([sys.executable, "-I", "-m", "pip", "--isolated", "install", "--no-cache-dir",
@@ -108,6 +103,11 @@ def build_runtime(engine, stage):
         with tarfile.open(src, "r:gz") as tree:
             tree.extractall(stage, filter="data")
         (stage / ("ComfyUI-" + COMFY_REV)).rename(stage / "ComfyUI")
+        src.unlink()
+
+
+def build_runtime(engine, stage):
+    install_runtime(engine, stage)
     with tarfile.open(stage / "runtime.tar", "w") as archive:
         for name in ("libraries", "ComfyUI"):
             if (stage / name).exists():
@@ -117,7 +117,7 @@ def build_runtime(engine, stage):
 
 def volume_root():
     root = Path(os.environ["RM_CACHE_ROOT"])
-    if str(root) not in ("/rm-volume", "/runpod-volume") or not root.is_dir() or root.is_symlink():
+    if str(root) not in ("/rm-volume", "/runpod-volume") or not root.is_dir() or root.is_symlink() or not os.path.ismount(root):
         raise ValueError("prepared volume is not mounted")
     return root
 
@@ -131,9 +131,35 @@ def archive_file(root, digest):
     return path
 
 
-def stage_cpu(root, engine, digest):
+BAKED = Path("/opt/runtime")
+
+
+def image_digest(engine, directory):
+    # Image layers are immutable. Hash the installed files too, before imports
+    # can create bytecode caches or the model paths are linked.
+    h = hashlib.sha256(manifest(engine).encode())
+    if not (directory / "libraries").is_dir() or (engine == "comfyui" and not (directory / "ComfyUI/main.py").is_file()):
+        raise ValueError("wrong runtime image")
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink() and not path.resolve(strict=True).is_relative_to(directory):
+            raise ValueError("external runtime link")
+        if path.is_file():
+            h.update(path.relative_to(directory).as_posix().encode() + bytes(1))
+            h.update(bytes.fromhex(checksum(path)))
+    return h.hexdigest()
+
+
+def stage_cpu(root, engine, digest, baked=False):
     files = FILES[engine]
     downloaded = populate(root, files, engine, verify_only=bool(digest))
+    data = {"manifest": manifest(engine), "engine": engine, "downloaded": downloaded,
+            "weights": {k: v[0] for k, v in files.items() if k.endswith(".safetensors")},
+            "weight_bytes": sum(v[1] for v in files.values())}
+    if baked:
+        actual = image_digest(engine, BAKED)
+        if digest and digest != actual:
+            raise ValueError("runtime image changed")
+        return dict(data, image_runtime=actual)
     if not digest:
         with tempfile.TemporaryDirectory() as directory:
             path = build_runtime(engine, Path(directory))
@@ -147,9 +173,7 @@ def stage_cpu(root, engine, digest):
     archive = archive_file(root, digest)
     if not archive.is_file() or archive.stat().st_size > MAX_ARCHIVE or checksum(archive) != digest:
         raise ValueError("runtime checksum mismatch")
-    return {"archive": digest, "engine": engine, "downloaded": downloaded,
-            "weights": {k: v[0] for k, v in files.items() if k.endswith(".safetensors")},
-            "weight_bytes": sum(v[1] for v in files.values())}
+    return dict(data, archive=digest)
 
 
 def unpack(root, digest, local):
@@ -198,7 +222,9 @@ def report_cpu():
     with http.server.HTTPServer(("0.0.0.0", 8000), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            data = stage_cpu(volume_root(), os.environ["RM_ENGINE"], os.environ.get("RM_ARCHIVE", ""))
+            baked = os.environ.get("RM_LAYOUT") == "image"
+            data = stage_cpu(volume_root(), os.environ["RM_ENGINE"],
+                             os.environ.get("RM_IMAGE_RUNTIME" if baked else "RM_ARCHIVE", ""), baked)
             result = {"state": "verified", "result": data}
         except Exception:
             result = {"state": "failed"}
@@ -210,6 +236,8 @@ if __name__ == "__main__":
     if "RM_CPU_TOKEN" in os.environ:
         report_cpu()
     else:
+        from readiness import start_health
+        start_health()
         activate()
         import uvicorn
         from relaymux_worker import create_app

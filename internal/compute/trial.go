@@ -38,13 +38,15 @@ func (s *Service) verifyRuntime(ctx context.Context, d domain.ComputeDeployment,
 }
 
 type TrialResult struct {
-	Text   string `json:"text,omitempty"`
-	PNG    string `json:"png,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
+	Pending bool   `json:"pending,omitempty"`
+	JobID   string `json:"job_id,omitempty"`
+	Text    string `json:"text,omitempty"`
+	PNG     string `json:"png,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
 }
 
-// Trial is operator-only inference against a healthy, unpublished revision.
+// Trial is operator-only inference against a verified, unpublished revision.
 // Use the same mutation lock as stop. Never store prompts or media in control-plane logs.
 func (s *Service) Trial(ctx context.Context, a domain.Actor, id, key string, inputs map[string]any) (TrialResult, error) {
 	var result TrialResult
@@ -58,16 +60,25 @@ func (s *Service) Trial(ctx context.Context, a domain.Actor, id, key string, inp
 	if err != nil {
 		return result, err
 	}
-	if d.LifecycleState != domain.ComputeStateHealthy || d.HealthStatus != "healthy" || d.InferenceSecret == "" {
+	if d.InferenceSecret == "" || d.PublishedRouteID != nil {
 		return result, domain.ErrDeploymentNotHealthy
 	}
 	b, err := s.buildFor(ctx, d)
 	if err != nil {
 		return result, err
 	}
-	_, dc, _, err := s.resolveDriverContext(ctx, d.ConnectionID)
+	ready := d.LifecycleState == domain.ComputeStateHealthy && d.HealthStatus == "healthy"
+	if !ready && !(b.Target.Durable() && d.LifecycleState == domain.ComputeStateDeployed && d.HealthStatus == "control_ready") {
+		return result, domain.ErrDeploymentNotHealthy
+	}
+	_, dc, drv, err := s.resolveDriverContext(ctx, d.ConnectionID)
 	if err != nil {
 		return result, err
+	}
+	if b.Target.Durable() {
+		if err = s.observeControl(ctx, d, dc, drv); err != nil {
+			return result, err
+		}
 	}
 	w := b.Blueprint
 	reqID, _ := domain.ContentDigest([]string{id, key})
@@ -90,6 +101,9 @@ func (s *Service) Trial(ctx context.Context, a domain.Actor, id, key string, inp
 	}
 	inputs["model"] = w.Policy.ModelID
 	job, created, err := s.store.CreateOrGetComputeJob(ctx, domain.ComputeJob{DeploymentID: &id, ConnectionID: d.ConnectionID, Revision: d.Revision, IdempotencyKey: "trial-" + reqID, Action: domain.ComputeActionHealthCheck})
+	if err == nil && b.Target.Durable() {
+		return s.durableTrial(ctx, a, d, b, dc, job, created, reqID, inputs)
+	}
 	if err != nil || !created {
 		return result, errors.Join(domain.ErrConflict, err)
 	}

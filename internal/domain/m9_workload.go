@@ -48,13 +48,18 @@ type WorkloadBlueprint struct {
 // PreparedAssets binds operator-verified, immutable files to a platform build.
 // The verification timestamp is intentionally excluded from revision identity.
 type PreparedAssets struct {
-	Engine      string `json:"engine"`
-	Volume      string `json:"volume"`
-	Archive     string `json:"archive"`
-	WeightBytes int64  `json:"weight_bytes"`
+	Account      string `json:"account,omitempty"`
+	Version      int    `json:"version,omitempty"`
+	ImageRuntime string `json:"image_runtime,omitempty"`
+	Manifest     string `json:"manifest,omitempty"`
+	Engine       string `json:"engine"`
+	Volume       string `json:"volume"`
+	Archive      string `json:"archive"`
+	WeightBytes  int64  `json:"weight_bytes"`
 }
 
 type DeploymentTarget struct {
+	DeliveryRoot              string          `json:"delivery_root,omitempty"`
 	Prepared                  *PreparedAssets `json:"prepared,omitempty"`
 	AdapterDigest             string          `json:"adapter_digest,omitempty"`
 	Image                     string          `json:"image,omitempty"`
@@ -68,11 +73,13 @@ type DeploymentTarget struct {
 // DeploymentConfig is a closed input contract. Commands, images, mounts,
 // environment variables and arbitrary Docker flags are not operator options.
 type DeploymentConfig struct {
-	Concurrency int  `json:"concurrency"`
-	MinWorkers  int  `json:"min_workers"`
-	MaxWorkers  int  `json:"max_workers"`
-	IdleSeconds int  `json:"idle_seconds"`
-	Snapshot    bool `json:"snapshot"`
+	SnapshotMode string `json:"snapshot_mode,omitempty"`
+	FlashBoot    string `json:"flashboot,omitempty"`
+	Concurrency  int    `json:"concurrency"`
+	MinWorkers   int    `json:"min_workers"`
+	MaxWorkers   int    `json:"max_workers"`
+	IdleSeconds  int    `json:"idle_seconds"`
+	Snapshot     bool   `json:"snapshot"`
 }
 
 func decodeDeploymentConfig(raw string) (DeploymentConfig, error) {
@@ -81,6 +88,10 @@ func decodeDeploymentConfig(raw string) (DeploymentConfig, error) {
 	decoder.DisallowUnknownFields()
 	if !json.Valid([]byte(raw)) || !strings.HasPrefix(strings.TrimSpace(raw), "{") || decoder.Decode(&c) != nil {
 		return c, fmt.Errorf("%w: invalid build configuration", ErrInvalidConfig)
+	}
+	if c.Snapshot && c.SnapshotMode != "" || c.SnapshotMode != "" && c.SnapshotMode != "off" && c.SnapshotMode != "cpu" && c.SnapshotMode != "gpu" ||
+		c.FlashBoot != "" && c.FlashBoot != "OFF" && c.FlashBoot != "FLASHBOOT" || c.FlashBoot != "" && (c.SnapshotMode != "" || c.Snapshot) {
+		return c, ErrInvalidConfig
 	}
 	if c.Concurrency < 0 || c.MinWorkers < 0 || c.MaxWorkers < c.MinWorkers || c.IdleSeconds < 0 {
 		return c, fmt.Errorf("%w: invalid capacity", ErrInvalidConfig)
@@ -116,7 +127,7 @@ var digestHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func (d ComputeDriverType) Valid() bool { return len(d) <= 64 && computeName.MatchString(string(d)) }
 
 func (t DeploymentTarget) Validate() error {
-	if p := t.Prepared; p != nil && (!computeName.MatchString(p.Engine) || !computeName.MatchString(p.Volume) || !digestHex.MatchString(p.Archive) || p.WeightBytes <= 0 || t.Image == "") {
+	if p := t.Prepared; p != nil && (!computeName.MatchString(p.Engine) || !computeName.MatchString(p.Volume) || !p.validRuntime(t) || p.WeightBytes <= 0 || t.Image == "") {
 		return fmt.Errorf("%w: invalid prepared assets", ErrInvalidConfig)
 	}
 	if !t.Driver.Valid() || !computeName.MatchString(t.ConnectionID) || !computeName.MatchString(t.Region) || !computeName.MatchString(t.GPU) || t.VRAMMiB <= 0 || (t.Mode != Dedicated && t.Mode != Serverless) {
@@ -150,7 +161,7 @@ func (b WorkloadBuild) Validate() error {
 	if !digestHex.MatchString(a.ArtifactSHA256) || !a.Enabled || a.Driver != t.Driver || a.Name != w.Name || a.Version != w.Version || a.Modality != w.Modality || a.ProtocolPluginID != w.PluginID {
 		return fmt.Errorf("%w: artifact identity mismatch", ErrInvalidConfig)
 	}
-	if _, err := decodeDeploymentConfig(a.RuntimeSpecJSON); err != nil {
+	if _, err := b.Config(); err != nil {
 		return err
 	}
 	for name, sum := range w.Weights {
@@ -181,4 +192,44 @@ func (b WorkloadBuild) Digests() (blueprint, runtime, build string, err error) {
 	}
 	build, err = ContentDigest([]any{blueprint, runtime, b.Target, b.Artifact.ArtifactSHA256, b.Artifact.RuntimeSpecJSON})
 	return
+}
+
+// Queue, boot, inference and custody share a single persisted deadline.
+const ExecutionSeconds = 1500
+
+func (t DeploymentTarget) Durable() bool {
+	return t.Prepared != nil && t.Prepared.Manifest != "" && t.DeliveryRoot != ""
+}
+
+func (b WorkloadBuild) Config() (DeploymentConfig, error) {
+	c, err := decodeDeploymentConfig(b.Artifact.RuntimeSpecJSON)
+	if err != nil {
+		return c, err
+	}
+	t := b.Target
+	if c.SnapshotMode != "" && (!t.Supports("memory-snapshot") || t.Mode != Serverless) || c.FlashBoot != "" && (!t.Supports("flashboot") || t.Mode != Serverless) {
+		return c, ErrInvalidConfig
+	}
+	if t.Durable() && (c.Concurrency != 1 || c.MinWorkers != 0 || c.MaxWorkers != 1 || c.IdleSeconds < 2 || c.IdleSeconds > 1800 || c.Snapshot ||
+		(t.Supports("memory-snapshot") && c.SnapshotMode == "") || (t.Supports("flashboot") && t.Mode == Serverless && c.FlashBoot == "")) {
+		return c, ErrInvalidConfig
+	}
+	return c, nil
+}
+
+func (p PreparedAssets) validRuntime(t DeploymentTarget) bool {
+	if p.Version == 0 {
+		return p.Manifest == "" && p.ImageRuntime == "" && digestHex.MatchString(p.Archive)
+	}
+	if p.Version != 2 || !digestHex.MatchString(p.Manifest) {
+		return false
+	}
+	if p.ImageRuntime != "" {
+		return t.Supports("image-runtime") && p.Archive == "" && digestHex.MatchString(p.ImageRuntime)
+	}
+	return digestHex.MatchString(p.Archive)
+}
+
+func (t DeploymentTarget) Supports(capability string) bool {
+	return slices.Contains(t.Capabilities, capability)
 }

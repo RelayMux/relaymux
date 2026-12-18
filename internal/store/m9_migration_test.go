@@ -169,6 +169,51 @@ func exerciseM9Schema(t *testing.T, driver Driver, dsn string, upgrade bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	exec(`INSERT INTO compute_blueprints(name,version,digest,definition) VALUES('fixture','1','bp','{}')`)
+	exec(`INSERT INTO compute_runtimes(digest,definition) VALUES('rt','{}')`)
+	exec(`INSERT INTO compute_builds(artifact_id,blueprint_digest,runtime_digest,build_digest,target_json) VALUES('new','bp','rt','build','{}')`)
+	d, err = st.GetComputeDeployment(ctx, d.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trial, _, err := st.CreateOrGetComputeJob(ctx, domain.ComputeJob{DeploymentID: &d.ID, ConnectionID: c.ID, Revision: d.Revision, Action: domain.ComputeActionHealthCheck, IdempotencyKey: "trial-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Execution{Request: "test", Deployment: d.ID, Revision: d.Revision, Artifact: "new", Owner: trial.ID, Digest: "payload", Deadline: time.Now().Unix() + 1500}
+	if err = st.ClaimTrial(ctx, a, trial, d, e); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.ClaimTrial(ctx, a, trial, d, e); err == nil {
+		t.Fatal("duplicate claim")
+	}
+	if err = st.MarkComputeJobNeedsReconcile(ctx, trial.ID, "", "", "lost ack"); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RecordExecution(ctx, e, "running", "execution", e.Deadline-300); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := st.PendingExecutions(ctx, d.ID); err != nil || len(items) != 1 || !items[0].Trial || items[0].Handle != "execution" {
+		t.Fatal(items, err)
+	}
+	if err = st.RecordExecution(ctx, e, "completed", "", e.Deadline-200); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RecordExecution(ctx, e, "unknown", "", e.Deadline-100); err != nil {
+		t.Fatal(err)
+	}
+	if item, err := st.Execution(ctx, e.Request); err != nil || item.Phase != "completed" || item.Heartbeat != e.Deadline-200 {
+		t.Fatal(item, err)
+	}
+	if err = st.FinishComputeJob(ctx, trial.ID, domain.ComputeJobSucceeded, "test", "", "{}", ""); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := st.PendingExecutions(ctx, d.ID); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+	if items, err := st.DueExecutions(ctx, time.Now().Add(26*time.Hour)); err != nil || len(items) != 1 {
+		t.Fatal(items, err)
+	}
 	model, err := st.UpsertModel(ctx, domain.Model{ID: "publish", Modality: domain.ModalityImage, Enabled: true})
 	if err != nil {
 		t.Fatal(err)

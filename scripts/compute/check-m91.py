@@ -42,15 +42,16 @@ def restore_probe(container):
         VALUES('probe','probe@example.invalid','unused',123456789);
     """)
     pg("pg_dump", "-U", "postgres", "-Fc", "-f", "/tmp/m8.dump", "before")
-    sql("before", migrations[8].read_text(encoding="utf-8"))
+    for migration in migrations[8:]:
+        sql("before", migration.read_text(encoding="utf-8"))
     pg("createdb", "-U", "postgres", "restored")
     pg("pg_restore", "-U", "postgres", "-e", "-d", "restored", "/tmp/m8.dump")
     for db, expected in [("before", "t"), ("restored", "f")]:
-        actual = sql(db, """SELECT driver, balance_micro, to_regclass('compute_builds') IS NOT NULL
+        actual = sql(db, """SELECT driver, balance_micro, to_regclass('compute_builds') IS NOT NULL AND to_regclass('compute_executions') IS NOT NULL
                             FROM compute_connections JOIN users USING(id) WHERE id='probe'""")
         if actual != f"modal|123456789|{expected}":
             raise RuntimeError(f"restore verification failed for {db}")
-    print("PostgreSQL 0008 backup, 0009 upgrade and independent restore passed", flush=True)
+    print("PostgreSQL 0008 backup, 0010 upgrade and independent restore passed", flush=True)
 
 
 def main():

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -39,6 +40,30 @@ func (s *Store) activateRevision(ctx context.Context, tx *sql.Tx, a domain.Actor
  AND NOT EXISTS (SELECT 1 FROM compute_jobs WHERE deployment_id=? AND status IN ('running','needs_reconcile') AND action IN ('stop','deploy'))`,
 		r.ID, r.ModelID, r.ProviderID, now, d.ID, d.Revision, r.ID, d.ID); err != nil {
 		return err
+	}
+	var raw string
+	err := tx.QueryRowContext(ctx, s.rebind(`SELECT target_json FROM compute_builds WHERE artifact_id=?`), d.ArtifactID).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		var t domain.DeploymentTarget
+		if json.Unmarshal([]byte(raw), &t) != nil {
+			return domain.ErrInvalidConfig
+		}
+		if t.Durable() {
+			var ok int
+			err = tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_executions x
+          JOIN compute_jobs j ON j.id=x.owner_id JOIN compute_deployments d ON d.id=x.deployment_id
+          JOIN compute_connections c ON c.id=d.connection_id
+          WHERE x.deployment_id=? AND d.artifact_id=? AND x.revision=d.revision AND x.artifact_id=d.artifact_id AND c.enabled=?
+          AND x.route_id='' AND x.phase='completed' AND j.status='succeeded' AND j.remote_ref=d.remote_app_id
+          AND NOT EXISTS (SELECT 1 FROM compute_jobs pending WHERE pending.deployment_id=d.id AND pending.idempotency_key LIKE 'trial-%'
+          AND pending.status IN ('running','needs_reconcile'))`), d.ID, d.ArtifactID, true).Scan(&ok)
+			if err != nil || ok == 0 {
+				return errors.Join(domain.ErrDeploymentNotHealthy, err)
+			}
+		}
 	}
 	if err := exec(`UPDATE compute_revisions SET provider_id=?,route_id=?,state='published' WHERE deployment_id=? AND revision=?`, r.ProviderID, r.ID, d.ID, d.Revision); err != nil {
 		return err

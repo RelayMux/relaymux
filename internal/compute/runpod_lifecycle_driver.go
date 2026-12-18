@@ -70,7 +70,7 @@ func (d *RunpodDriver) control(ctx context.Context, dc DriverContext, dep domain
 }
 
 func (d *RunpodDriver) Deploy(ctx context.Context, dc DriverContext, s DeploySpec) (DeployResult, error) {
-	if s.Build == nil {
+	if s.Build == nil || !s.Build.Target.Durable() {
 		return DeployResult{}, domain.ErrInvalidConfig
 	}
 	k, err := keys(dc)
@@ -91,11 +91,19 @@ func (d *RunpodDriver) Deploy(ctx context.Context, dc DriverContext, s DeploySpe
 		id := owner(dc, dep.ID)
 		return DeployResult{BaseURL: podBase(s.Lease.RemoteID) + "/r/" + id, RemoteAppID: id, InferenceSecret: secret}, nil
 	}
-	r, err := d.create(ctx, dc, "serverless", dep.ID, s.Build.Target, map[string]string{"RM_PLAN": enc})
+	cfg, err := s.Build.Config()
+	if err != nil || !s.Build.Target.Durable() {
+		return DeployResult{}, domain.ErrInvalidConfig
+	}
+	r, err := d.create(ctx, dc, "serverless", dep.ID, s.Build.Target, map[string]string{"RM_PLAN": enc}, cfg)
 	if err != nil {
 		return DeployResult{}, err
 	}
-	base, err := endpointURL(r)
+	observed, err := d.find(ctx, dc, "serverless", r.ID, owner(dc, dep.ID))
+	if err != nil || !observed.matches(*s.Build) {
+		return DeployResult{RemoteAppID: r.ID}, errors.Join(ErrUncertainOutcome, err)
+	}
+	base, err := endpointURL(observed)
 	if err != nil {
 		return DeployResult{RemoteAppID: r.ID}, err
 	}
@@ -105,6 +113,14 @@ func (d *RunpodDriver) Deploy(ctx context.Context, dc DriverContext, s DeploySpe
 func (d *RunpodDriver) Observe(ctx context.Context, dc DriverContext, dep domain.ComputeDeployment) (ObserveResult, error) {
 	if dep.LeaseID != "" {
 		err := d.control(ctx, dc, dep, "GET", nil)
+		if err == rpAbsent && dc.restore && dc.Build != nil && dc.Build.Target.Durable() && dep.RemoteAppID == owner(dc, dep.ID) &&
+			dep.BaseURL == podBase(dc.Lease.RemoteID)+"/r/"+dep.RemoteAppID && dep.InferenceSecret == rpToken(dc, "inference", dep.ID) {
+			plan, e := workerConfig(*dc.Build)
+			if e != nil {
+				return ObserveResult{State: RemoteStateUnknown}, e
+			}
+			err = d.control(ctx, dc, dep, "PUT", map[string]string{"plan": plan, "secret": dep.InferenceSecret})
+		}
 		if err == rpAbsent {
 			return ObserveResult{State: RemoteStateNotFound}, nil
 		}
@@ -117,6 +133,9 @@ func (d *RunpodDriver) Observe(ctx context.Context, dc DriverContext, dep domain
 	r, err := d.find(ctx, dc, "serverless", dep.RemoteAppID, owner(dc, dep.ID))
 	if errors.Is(err, rpAbsent) {
 		return ObserveResult{State: RemoteStateNotFound}, nil
+	}
+	if dc.Build != nil && dc.Build.Target.Durable() && !r.matches(*dc.Build) {
+		return ObserveResult{State: RemoteStateUnknown}, ErrUncertainOutcome
 	}
 	base, urlErr := endpointURL(r)
 	if err != nil || urlErr != nil {
@@ -140,7 +159,7 @@ func (d *RunpodDriver) Acquire(ctx context.Context, dc DriverContext, id string,
 	if t.Mode != domain.Dedicated {
 		return LeaseObservation{}, domain.ErrUnsupportedAction
 	}
-	r, err := d.create(ctx, dc, "pods", id, t, map[string]string{"RM_CONTROL": rpToken(dc, "control", id)})
+	r, err := d.create(ctx, dc, "pods", id, t, map[string]string{"RM_CONTROL": rpToken(dc, "control", id)}, domain.DeploymentConfig{})
 	if err != nil {
 		return LeaseObservation{}, err
 	}
@@ -201,4 +220,9 @@ func (d *RunpodDriver) BilledMicro(ctx context.Context, dc DriverContext, l doma
 		return 0, domain.ErrInvalidConfig
 	}
 	return n.Int64(), nil
+}
+
+func (r rpResource) matches(b domain.WorkloadBuild) bool {
+	cfg, err := b.Config()
+	return err == nil && r.Image == b.Target.Image && r.FlashBoot == cfg.FlashBoot && r.Workers.Min == cfg.MinWorkers && r.Workers.Max == cfg.MaxWorkers && r.Workers.IdleTimeout == cfg.IdleSeconds && r.Workers.InitTimeout == 600 && r.Timeout == 300000
 }

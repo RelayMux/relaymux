@@ -429,12 +429,13 @@ for (const theme of ["light", "dark"]) {
         if (part === "connections") {
           json.data = [{ id: "offline-connection", driver: "modal", name: "CPU fixture", enabled: true }];
         }
-        if (part === "workloads") json.preparation_required = true;
+        if (part === "workloads") json.preparation_configured = true;
         await route.fulfill({ response, json });
       });
     }
     await page.route("**/api/v1/admin/compute/workloads/preflight", async (route) => {
       expect(route.request().postDataJSON()).not.toHaveProperty("volume");
+      expect(route.request().postDataJSON()).toMatchObject({ snapshot_mode: "gpu", idle_seconds: 180 });
       await route.fulfill({
         json: {
           target: { prepared: { volume: "test-volume", archive: "b".repeat(64), weight_bytes: 6938081905 } },
@@ -448,6 +449,7 @@ for (const theme of ["light", "dark"]) {
     await page.goto(`/admin/compute?theme=${theme}`);
     await page.getByText("Workloads", { exact: true }).click();
     await chooseSelectOption(page, page.locator("#wl-account"), /CPU fixture/);
+    await chooseSelectOption(page, page.locator("#wl-snapshot"), /GPU Snapshot/);
     await expect(page.getByText(/Verification lasts 15 minutes.*offline-connection/)).toBeVisible();
     await page.getByRole("button", { name: "Check compatibility" }).click();
     await expect(page.getByText(/Verified volume.*test-volume.*6.46 GiB/)).toBeVisible();
@@ -457,6 +459,43 @@ for (const theme of ["light", "dark"]) {
     await expect(page.getByText(/校验结果有效期 15 分钟/)).toBeVisible();
     await assertNoHorizontalOverflow(page);
     expect(errors).toEqual([]);
+  });
+
+  test(`M9.2.5 resumes an unconfirmed trial without dispatch · ${theme}`, async ({ page }) => {
+    const login = await page.request.post("/api/v1/auth/login", { data: { email: ADMIN_EMAIL, password: ADMIN_PASS } });
+    expect(login.status()).toBe(200);
+    const base = "**/api/v1/admin/compute/";
+    for (const part of ["status", "workloads"]) {
+      await page.route(base + part, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        if (part === "status") json.enabled = true;
+        if (part === "workloads") json.builds.fixture = { Target: { Mode: "serverless" }, Blueprint: {} };
+        await route.fulfill({ response, json });
+      });
+    }
+    await page.route(base + "deployments", (route) => route.fulfill({ json: { data: [{
+      id: "offline", slug: "fixture", revision: 1, lifecycle_state: "deployed", health_status: "control_ready",
+      artifact_id: "fixture", driver: "modal", app_name: "example",
+    }] } }));
+    await page.route(base + "jobs?limit=50", (route) => route.fulfill({ json: { data: [{
+      id: "job1", deployment_id: "offline", status: "needs_reconcile", action: "health_check",
+      idempotency_key: "trial-original",
+    }] } }));
+    let lookups = 0;
+    await page.route(base + "deployments/offline/trial", (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ lookup: true, job_id: "job1" });
+      expect(route.request().postDataJSON()).not.toHaveProperty("inputs");
+      lookups += 1;
+      return route.fulfill({ json: { text: "Recovered trial output" } });
+    });
+    await page.goto(`/admin/compute?theme=${theme}`);
+    await page.getByRole("tab", { name: "Deployments", exact: true }).click();
+    await page.getByRole("button", { name: "Trial", exact: true }).first().click();
+    await expect(page.locator("#trial-body")).toBeDisabled();
+    await page.getByRole("button", { name: "Check trial" }).click();
+    await expect(page.getByText("Recovered trial output")).toBeVisible();
+    expect(lookups).toBe(1);
   });
 
   test(`M9.2 disabled compute and workflow editor stay usable offline · ${theme}`, async ({ page }) => {

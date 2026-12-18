@@ -53,6 +53,13 @@ func (s *Service) ResolveProxy(ctx context.Context, p domain.Provider) (*domain.
 
 // ProbeProvider sends a lightweight, zero-cost HTTP probe to check provider reachability and auth.
 func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeResult, error) {
+	_, target, err := s.store.ManagedTarget(ctx, "", providerID)
+	if err != nil {
+		return ProbeResult{}, err
+	}
+	if target.Durable() {
+		return ProbeResult{ProviderID: providerID, Error: "GPU readiness unknown until inference"}, nil
+	}
 	p, err := s.store.GetProvider(ctx, providerID, true)
 	if err != nil {
 		return ProbeResult{}, err

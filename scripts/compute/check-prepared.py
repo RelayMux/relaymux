@@ -108,7 +108,7 @@ class Prepared(unittest.TestCase):
                 cli["validate"](a)
 
     def test_guard_and_receipt(self):
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, RELAYMUX_M92_LIVE="0", RELAYMUX_PREPARE_EGRESS="direct"):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, RELAYMUX_M92_LIVE="0", RELAYMUX_PREPARE_EGRESS="direct", RUNPOD_API_KEY="fixture"):
             d = Path(tmp)
             a = self.args(d)
             path = d / "conn1-comfyui.json"
@@ -119,7 +119,7 @@ class Prepared(unittest.TestCase):
             with patch.dict(os.environ, RELAYMUX_PREPARE_EGRESS="proxy_required"), self.assertRaises(ValueError):
                 execute(a)
             files = cache.FILES[a.engine]
-            ok = dict(archive="b"*64, engine=a.engine, downloaded=0, weight_bytes=6938081905,
+            ok = dict(manifest=cache.manifest(a.engine), archive="b"*64, engine=a.engine, downloaded=0, weight_bytes=6938081905,
                       weights={k: v[0] for k, v in files.items()})
             with patch.dict(scope, pod_stage=lambda args: ok), redirect_stdout(io.StringIO()):
                 execute(a)
@@ -182,6 +182,44 @@ class Prepared(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope["pod_stage"](a)
             self.assertFalse(methods)
+
+    def test_baked_runtime_no_archive_or_refill(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            baked = base / "image"
+            (baked / "libraries").mkdir(parents=True)
+            file = baked / "libraries" / "module.py"
+            file.write_bytes(b"version1")
+            name = "model.safetensors"
+            digest = sha256(b"x").hexdigest()
+            (base / digest).mkdir()
+            model = base / digest / name
+            model.write_bytes(b"x")
+            with (patch.object(cache, "BAKED", baked), patch.dict(cache.FILES, vllm={name: (digest, 1)}),
+                  patch.object(cache, "fetch") as fetch):
+                first = cache.stage_cpu(base, "vllm", "", baked=True)
+                self.assertNotIn("archive", first)
+                pin = first["image_runtime"]
+                self.assertEqual(cache.stage_cpu(base, "vllm", pin, baked=True), first)
+                file.write_bytes(b"version2")
+                with self.assertRaisesRegex(ValueError, "runtime image changed"):
+                    cache.stage_cpu(base, "vllm", pin, baked=True)
+                model.unlink()
+                with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+                    cache.stage_cpu(base, "vllm", pin, baked=True)
+                fetch.assert_not_called()
+
+    def test_offline_activation_fails_closed(self):
+        from activation import activate_runtime
+        with (TemporaryDirectory() as tmp, patch.object(cache, "fetch") as fetch,
+              patch.dict(os.environ, RM_ENGINE="vllm", RM_MANIFEST=cache.manifest("vllm"))):
+            with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+                activate_runtime(Path(tmp))
+            os.environ["RM_MANIFEST"] = "f" * 64
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                activate_runtime(Path(tmp))
+            self.assertEqual(os.environ["HF_HUB_OFFLINE"], "1")
+            fetch.assert_not_called()
 
     def test_recipe_closed(self):
         for engine in cache.FILES:

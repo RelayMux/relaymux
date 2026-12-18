@@ -42,7 +42,10 @@ func (d *RunpodDriver) Capabilities() domain.ComputeCapabilities {
 }
 
 func (*RunpodDriver) Target(mode domain.ComputeMode, region string) (domain.DeploymentTarget, error) {
-	t := domain.DeploymentTarget{Mode: mode, Region: region, GPU: "ADA_24", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse"}}
+	t := domain.DeploymentTarget{Mode: mode, Region: region, GPU: "ADA_24", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse", "image-runtime"}}
+	if mode == domain.Serverless {
+		t.Capabilities = append(t.Capabilities, "flashboot")
+	}
 	if mode == domain.Dedicated {
 		t.GPU = "RTX4090"
 	} else if mode != domain.Serverless {
@@ -69,6 +72,9 @@ func keys(dc DriverContext) (rpKeys, error) {
 }
 
 type rpResource struct {
+	FlashBoot                     string `json:"flashboot"`
+	Workers                       struct{ Min, Max, IdleTimeout, InitTimeout int }
+	Timeout                       int
 	ID, Name, Image, Status, Type string
 	RequestURLs                   struct{ Base string }
 	Env                           map[string]string
@@ -145,7 +151,7 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 	}
 	t := b.Target
 	expected, err := d.Target(t.Mode, t.Region)
-	if err != nil || t.GPU != expected.GPU || !imagePin.MatchString(t.Image) {
+	if err != nil || !t.Durable() || t.Mode == domain.Serverless && !t.Supports("flashboot") || t.GPU != expected.GPU || !imagePin.MatchString(t.Image) {
 		return domain.ErrUnsupportedAction
 	}
 	product := "POD"
@@ -159,7 +165,7 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 		return err
 	}
 	if p := t.Prepared; p != nil {
-		if !rpID.MatchString(p.Volume) {
+		if p.Account != accountDigest(dc.Connection.ID, k.API) || !rpID.MatchString(p.Volume) {
 			return domain.ErrInvalidConfig
 		}
 		var v struct{ ID string }
@@ -263,7 +269,7 @@ func (d *RunpodDriver) find(ctx context.Context, dc DriverContext, kind, id, nam
 	return found, ErrUncertainOutcome
 }
 
-func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id string, t domain.DeploymentTarget, env map[string]string) (rpResource, error) {
+func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id string, t domain.DeploymentTarget, env map[string]string, cfg domain.DeploymentConfig) (rpResource, error) {
 	var r rpResource
 	k, err := keys(dc)
 	if err != nil {
@@ -273,15 +279,18 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 	if _, err = d.find(ctx, dc, kind, "", name); !errors.Is(err, rpAbsent) {
 		return r, ErrUncertainOutcome
 	}
+	if !t.Durable() {
+		return r, domain.ErrInvalidConfig
+	}
 	env["PORT"] = "8000"
-	env["PORT_HEALTH"] = "8000"
+	env["PORT_HEALTH"] = "8001"
 	env["HEALTH_CHECK_PATH"] = "/ping"
 	body := map[string]any{"name": name, "image": t.Image, "disk": 60, "env": env, "ports": []string{"8000/http"}, "dataCenterIds": []string{t.Region}}
 	if k.Registry != "" {
 		body["registry"] = k.Registry
 	}
 	if p := t.Prepared; p != nil {
-		if t.Validate() != nil || !rpID.MatchString(p.Volume) {
+		if t.Validate() != nil || p.Account != accountDigest(dc.Connection.ID, k.API) || !rpID.MatchString(p.Volume) {
 			return r, domain.ErrInvalidConfig
 		}
 		mount := map[string]string{"volumeId": p.Volume}
@@ -290,6 +299,8 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 		}
 		body["mounts"] = map[string]any{"global": []any{mount}}
 		env["RM_ARCHIVE"] = p.Archive
+		env["RM_IMAGE_RUNTIME"] = p.ImageRuntime
+		env["RM_MANIFEST"] = p.Manifest
 		env["RM_ENGINE"] = p.Engine
 		env["RM_CACHE_ROOT"] = "/runpod-volume"
 	}
@@ -303,7 +314,8 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 		body["gpu"] = map[string]any{"pools": []string{t.GPU}, "count": 1}
 		body["type"] = "LOAD_BALANCER"
 		body["scaling"] = map[string]any{"type": "REQUEST_COUNT", "requestCount": 1}
-		body["workers"] = map[string]int{"min": 0, "max": 1, "idleTimeout": 180, "initTimeout": 600}
+		body["flashboot"] = cfg.FlashBoot
+		body["workers"] = map[string]int{"min": cfg.MinWorkers, "max": cfg.MaxWorkers, "idleTimeout": cfg.IdleSeconds, "initTimeout": 600}
 		body["timeout"] = 300000
 	}
 	if err = d.call(ctx, dc, "POST", kind, k.API, body, &r); err != nil || !rpID.MatchString(r.ID) || r.Name != name {

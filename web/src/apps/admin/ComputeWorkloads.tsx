@@ -23,7 +23,7 @@ type Plan = {
   artifact: ComputeArtifact;
   registered: boolean;
 };
-type Trial = { png?: string; text?: string; width?: number; height?: number };
+type Trial = { pending?: boolean; job_id?: string; png?: string; text?: string; width?: number; height?: number };
 
 export function ComputeWorkloads({
   inventory,
@@ -49,6 +49,9 @@ export function ComputeWorkloads({
   const [output, setOutput] = useState(inventory.starter.output);
   const [conn, setConn] = useState("");
   const [mode, setMode] = useState("serverless");
+  const [snapshot, setSnapshot] = useState("off");
+  const [flashboot, setFlashboot] = useState("OFF");
+  const [idle, setIdle] = useState("180");
   const [region, setRegion] = useState("");
   const [plan, setPlan] = useState<Plan>();
   const [planKey, setPlanKey] = useState("");
@@ -58,7 +61,7 @@ export function ComputeWorkloads({
   const [leaseKey, setLeaseKey] = useState("");
   const runtime = inventory.runtimes.find((r) => r.Engine === engine);
   const account = connections.find((c) => c.id === conn);
-  const formKey = JSON.stringify([name, version, graph, fields, output, engine, conn, mode, region]);
+  const formKey = JSON.stringify([name, version, graph, fields, output, engine, conn, mode, region, snapshot, flashboot, idle]);
   const checked = planKey === formKey && plan;
 
   function copy(flow: Flow) {
@@ -91,6 +94,9 @@ export function ComputeWorkloads({
           engine,
           mode,
           connection_id: conn,
+          snapshot_mode: account?.driver === "modal" ? snapshot : undefined,
+          flashboot: account?.driver === "runpod" && mode === "serverless" ? flashboot : undefined,
+          idle_seconds: mode === "serverless" ? Number(idle) : undefined,
           region,
           runtime,
           workflow:
@@ -243,6 +249,9 @@ export function ComputeWorkloads({
                 onChange={(v) => {
                   setConn(v);
                   setMode("serverless");
+                  setSnapshot("off");
+                  setFlashboot("OFF");
+                  setIdle("180");
                   setRegion(connections.find((c) => c.id === v)?.driver === "modal" ? "auto" : "");
                 }}
               >
@@ -260,6 +269,24 @@ export function ComputeWorkloads({
                 </SelectOption>
                 {account?.driver === "runpod" && <SelectOption value="dedicated">Pod · RTX 4090</SelectOption>}
               </Select>
+              {mode === "serverless" && account && (
+                <>
+                  {account.driver === "modal" ? (
+                    <Select id="wl-snapshot" label={ta("wlSnapshot")} value={snapshot} onChange={setSnapshot}>
+                      <SelectOption value="off">{ta("wlOff")}</SelectOption>
+                      <SelectOption value="cpu">CPU Snapshot</SelectOption>
+                      <SelectOption value="gpu">GPU Snapshot</SelectOption>
+                    </Select>
+                  ) : (
+                    <Select id="wl-flashboot" label="FlashBoot" value={flashboot} onChange={setFlashboot}>
+                      <SelectOption value="OFF">{ta("wlOff")}</SelectOption>
+                      <SelectOption value="FLASHBOOT">FlashBoot</SelectOption>
+                    </Select>
+                  )}
+                  <Input id="wl-idle" label={ta("wlIdle")} type="number" min={2} max={1800}
+                    value={idle} onChange={(e) => setIdle(e.target.value)} />
+                </>
+              )}
               <Input
                 id="wl-region"
                 label={ta("wlRegion")}
@@ -268,13 +295,17 @@ export function ComputeWorkloads({
                 onChange={(e) => setRegion(e.target.value)}
               />
               <p className="text-[13px] text-arco-text-2">{ta("wlPolicy")}</p>
+              {inventory.preparation_configured === false && (
+                <p role="alert">{ta("wlMissingDirectory")}</p>
+              )}
               {inventory.preparation_required && (
                 <p className="break-all text-[13px] text-arco-text-2">
                   {ta("wlPreparation")} · {conn}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button disabled={busy || !enabled || !account || !region} onClick={() => preflight(false)}>
+                <Button disabled={busy || !enabled || !account || !region || inventory.preparation_configured === false ||
+                  (mode === "serverless" && (!Number.isInteger(Number(idle)) || Number(idle) < 2 || Number(idle) > 1800))} onClick={() => preflight(false)}>
                   {ta("wlCheck")}
                 </Button>
                 <Button
@@ -300,7 +331,7 @@ export function ComputeWorkloads({
                     <p>
                       {ta("wlPrepared")} · {checked.target.prepared.volume} ·{" "}
                       {(checked.target.prepared.weight_bytes / 2 ** 30).toFixed(2)} GiB ·{" "}
-                      {checked.target.prepared.archive}
+                      {checked.target.prepared.image_runtime || checked.target.prepared.archive}
                     </p>
                   )}
                   {checked.registered && (
@@ -441,10 +472,13 @@ export function ComputeWorkloads({
   );
 }
 
-export function TrialDrawer({ deployment, onClose }: { deployment: ComputeDeployment; onClose: () => void }) {
+export function TrialDrawer({ deployment, pendingJob, onClose }: { deployment: ComputeDeployment; pendingJob?: string; onClose: () => void }) {
   const ta = useAdminText();
   const [inputs, setInputs] = useState('{"prompt":"A mountain lake"}');
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const slot = "compute-trial-" + deployment.id + "-" + deployment.revision;
+  const [key, setKey] = useState(() => sessionStorage.getItem(slot) || crypto.randomUUID());
+  const [job, setJob] = useState(pendingJob);
+  const [pending, setPending] = useState(() => Boolean(pendingJob) || sessionStorage.getItem(slot) !== null);
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -454,14 +488,28 @@ export function TrialDrawer({ deployment, onClose }: { deployment: ComputeDeploy
     setErr("");
     setResult(undefined);
     try {
-      setResult(
-        await apiRequest<Trial>(base + "deployments/" + encodeURIComponent(deployment.id) + "/trial", {
-          method: "POST",
-          body: { inputs: JSON.parse(inputs), idempotency_key: key },
-        }),
-      );
-      setKey(crypto.randomUUID());
+      const body = { inputs: JSON.parse(inputs), idempotency_key: key };
+      sessionStorage.setItem(slot, key);
+      const next = await apiRequest<Trial>(base + "deployments/" + encodeURIComponent(deployment.id) + "/trial", {
+        method: "POST",
+        body: pending ? { lookup: true, idempotency_key: key, job_id: job } : body,
+      });
+      setResult(next);
+      setJob(next.pending ? next.job_id : undefined);
+      setPending(Boolean(next.pending));
+      if (!next.pending) {
+        sessionStorage.removeItem(slot);
+        setKey(crypto.randomUUID());
+      }
     } catch (e) {
+      if (e instanceof ApiError && [400, 404, 409, 502].includes(e.status)) {
+        sessionStorage.removeItem(slot);
+        setJob(undefined);
+        setPending(false);
+        setKey(crypto.randomUUID());
+      } else if (sessionStorage.getItem(slot)) {
+        setPending(true);
+      }
       setErr(e instanceof ApiError ? e.message : ta("wlBadJSON"));
     } finally {
       setBusy(false);
@@ -476,22 +524,27 @@ export function TrialDrawer({ deployment, onClose }: { deployment: ComputeDeploy
       }}
       title={ta("wlTrial") + " · " + deployment.slug}
       footer={
-        <Button variant="primary" onClick={() => void trial()} disabled={!accepted || busy} loading={busy}>
-          {ta("wlTrial")}
+        <Button variant="primary" onClick={() => void trial()} disabled={(!accepted && !pending) || busy} loading={busy}>
+          {ta(pending ? "wlResume" : "wlTrial")}
         </Button>
       }
     >
       <div className="space-y-4">
         <TextArea
           id="trial-body"
+          disabled={pending || busy}
           label={ta("wlInputs")}
           rows={7}
           value={inputs}
           onChange={(e) => setInputs(e.target.value)}
         />
-        <Checkbox checked={accepted} onChange={(e) => setAccepted(e.target.checked)}>
-          {ta("wlTrialCost")}
-        </Checkbox>
+        {pending ? (
+          <p role="status" className="break-all">{ta("wlPending")} {job}</p>
+        ) : (
+          <Checkbox checked={accepted} onChange={(e) => setAccepted(e.target.checked)}>
+            {ta("wlTrialCost")}
+          </Checkbox>
+        )}
         {err && <p role="alert">{err}</p>}
         {result?.text && <p className="break-words">{result.text}</p>}
         {result?.png && (

@@ -50,10 +50,47 @@ def check_png(png, side):
     raise ValueError("missing image end")
 
 
-def probe(args):
+def classify(sample, platform):
+    """Offline join of a customer probe and the operator's per-invocation platform record."""
+    for key in ("run", "deployment", "artifact", "revision"):
+        check(sample.get(key) and sample[key] == platform.get(key), "wrong invocation")
+    if sample.get("zero") != "operator_verified" or sample.get("success") is not True:
+        return "unknown"
+    zero, issued = sample.get("zero_at"), sample.get("issued_at")
+    if type(zero) not in (int, float) or type(issued) not in (int, float) or not 0 <= issued - zero <= 60:
+        return "unknown"
+    for field in ("gpu", "container"):
+        value = platform.get(field)
+        if not isinstance(value, str) or value.strip().lower() in ("", "unknown"):
+            return "unknown"
+    if platform["container"] != platform.get("trace_container"):
+        return "unknown"
+    if sample.get("target") == "text":
+        if (sample.get("chunks", 0) <= 1 or sample.get("completion_tokens", 0) <= 0
+                or "first_content_ms" not in sample
+                or sample.get("finish_ms", 0) - sample["first_content_ms"] <= 20):
+            return "unknown"
+    elif not sample.get("delivered_ms") or not re.fullmatch("[a-f0-9]{64}", sample.get("png_sha256") or ""):
+        return "unknown"
+    event = platform.get("event")
+    if sample.get("target") == "lb":
+        if event == "flashboot_hit" and platform.get("flashboot") == "FLASHBOOT":
+            return event
+        return event if event in ("host_cache", "full_cold") else "unknown"
+    if sample.get("target") not in ("modal", "text"):
+        return "unknown"
+    if event == "restored" and platform.get("mode") == "gpu":
+        if platform.get("engine") == "engine_retained":
+            return "direct_restore"
+        if platform.get("engine") == "engine_restart":
+            return "restore_restart"
+    return event if event in ("created", "full_cold", "rebuilt") else "unknown"
+
+
+def probe(args, evidence=None):
     key = os.environ["RELAYMUX_A_KEY"]
     session = os.environ["RELAYMUX_A_SESSION"]
-    deadline = time.monotonic() + 540
+    deadline = time.monotonic() + 1560
     check(key and session and re.fullmatch(r"[a-z0-9-]{1,64}", args.run), "missing test identity")
 
     def request(path, body=None, action="", admin=False, media=False):
@@ -67,7 +104,7 @@ def probe(args):
             headers["Idempotency-Key"] = args.run + "-" + args.target + "-" + action
         conn.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         response = conn.getresponse()
-        check(response.status in (200, 202), "unexpected HTTP status")
+        check(response.status == (202 if action == "sdxl" else 200), "unexpected HTTP status")
         if action == "stream":
             return response
         data = response.read(16 << 20)
@@ -89,17 +126,28 @@ def probe(args):
                 "text": ("modal", "serverless")}
     check(expected[args.target] == (dep["driver"], build["Target"]["Mode"]), "wrong target")
     check(inv["digests"][art]["blueprint"] == args.blueprint, "wrong blueprint")
-    evidence = dict(target=args.target, deployment=dep["id"], model=args.model, artifact=art,
+    if evidence is None:
+        evidence = {}
+    evidence.update(target=args.target, deployment=dep["id"], revision=dep["revision"], model=args.model, artifact=art,
                     digests=inv["digests"][art], weights=build["Blueprint"]["Weights"])
+    evidence.update(run=args.run, region=build["Target"]["Region"],
+                    gpu_requested=build["Target"]["GPU"], zero="unknown", recovery="unknown")
+    if args.zero_record:
+        with open(args.zero_record, encoding="utf8") as f:
+            record = json.load(f)
+        check(build["Target"]["Mode"] == "serverless"
+              and record["deployment"] == dep["id"] and record["artifact"] == art and record["revision"] == dep["revision"]
+              and record["running"] == record["starting"] == 0
+              and 0 <= time.time() - record["observed_at"] <= 60, "invalid zero observation")
+        evidence.update(zero="operator_verified", zero_at=record["observed_at"])
+    evidence.update(issued_at=time.time())
     if args.target == "text":
         path = "/v1/chat/completions"
         body = {"model": args.model, "messages": [{"role": "user", "content": "List 50 prime numbers in order."}],
                 "max_tokens": 128, "temperature": 0}
-        result = request(path, body, "text")
-        check(result["choices"][0]["message"]["content"], "empty response")
         start = time.monotonic()
-        first, finish, chunks, done = None, None, 0, False
-        with request(path, body | {"stream": True}, "stream") as response:
+        first, finish, chunks, done, usage = None, None, 0, False, None
+        with request(path, body | {"stream": True, "stream_options": {"include_usage": True}}, "stream") as response:
             check("text/event-stream" in response.getheader("Content-Type", ""), "not SSE")
             for line in response:
                 check(time.monotonic() < deadline, "stream timeout")
@@ -109,17 +157,24 @@ def probe(args):
                 if raw == b"[DONE]":
                     done = True
                     break
-                for choice in json.loads(raw).get("choices", []):
+                event = json.loads(raw)
+                usage = event.get("usage") or usage
+                for choice in event.get("choices", []):
                     if choice.get("delta", {}).get("content"):
                         first = first or time.monotonic()
                         chunks += 1
                     if choice.get("finish_reason"):
                         finish = time.monotonic()
+        check(usage and usage.get("completion_tokens", 0) > 0, "missing final usage")
         check(done and first and finish and finish - first > .02 and chunks > 1, "no measurable incremental delivery")
-        evidence.update(first_content_ms=round((first-start)*1000), finish_ms=round((finish-start)*1000), chunks=chunks)
+        evidence.update(completion_tokens=usage["completion_tokens"], first_content_ms=round((first-start)*1000), finish_ms=round((finish-start)*1000), chunks=chunks)
+        result = request(path, body, "text")
+        check(result["choices"][0]["message"]["content"], "empty response")
     else:
         body = dict(model=args.model, prompt="A mountain lake at sunrise", width=512, height=512, seed=42)
+        start = time.monotonic()
         task = request("/v1/images/generations", body, "sdxl")
+        evidence.update(accepted_ms=round((time.monotonic()-start)*1000))
         check(re.fullmatch(r"[A-Za-z0-9_-]+", task["id"]), "invalid task ID")
         while True:
             time.sleep(2)
@@ -127,28 +182,39 @@ def probe(args):
             if view["status"] == "completed":
                 break
             check(view["status"] in ("queued", "submitting", "in_progress"), "inference failed")
+        evidence.update(completed_ms=round((time.monotonic()-start)*1000))
         path = view["result"]["image"]["url"]
         check(path.startswith("/v1/media/"), "media outside custody")
         png = request(path, media=True)
         side = 768 if args.target == "resize" else 512
         check_png(png, side)
+        evidence.update(delivered_ms=round((time.monotonic()-start)*1000))
         evidence.update(task=task["id"], png_sha256=hashlib.sha256(png).hexdigest(), width=side, height=side)
-    check(active()["id"] == dep["id"], "route changed during measurement")
+    end = active()
+    check((end["id"], end["revision"], end["artifact_id"]) == (dep["id"], dep["revision"], art), "route changed during measurement")
+    evidence.update(success=True)
     print(json.dumps(evidence))
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--classify":
+        with open(sys.argv[2], encoding="utf8") as sample, open(sys.argv[3], encoding="utf8") as platform:
+            print(json.dumps({"recovery": classify(json.load(sample), json.load(platform))}))
+        sys.exit(0)
     if os.environ.get("RELAYMUX_M92_LIVE") != "1":
         sys.exit("Live acceptance disabled. Separate paid approval required.")
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=["modal", "lb", "pod", "resize", "text"], required=True)
+    parser.add_argument("--zero-record")
     parser.add_argument("--run", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--blueprint", required=True)
     parser.add_argument("--port", type=int, default=18979)
     parser.add_argument("--approved-isolated-test", action="store_true", required=True)
+    evidence = {}
     try:
-        probe(parser.parse_args())
+        probe(parser.parse_args(), evidence)
     except Exception as error:
+        print(json.dumps(dict(evidence, success=False, error=type(error).__name__)))
         # Avoid displaying signed URLs, headers, account details or upstream response bodies.
         sys.exit("Probe failed (" + type(error).__name__ + "). Inspect the test gateway audit log.")

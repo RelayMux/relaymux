@@ -336,6 +336,7 @@ else:
 	}
 	drv.cfg.ExpectedRunnerSHA256 = sourceHash(src)
 	target, _ := drv.Target(domain.Serverless, "auto")
+	target.DeliveryRoot = strings.Repeat("a", 64)
 	target.Driver, target.Image, target.ConnectionID = drv.Type(), "ghcr.io/example/worker@sha256:"+strings.Repeat("a", 64), dctx.Connection.ID
 	flow := starter()
 	build, err := makeBuild(PlanRequest{Engine: "comfyui", Name: "lake", Version: "1", Workflow: &flow}, target)
@@ -350,7 +351,8 @@ else:
 	if res, e := drv.VerifyConnection(ctx, dctx); e != nil || strings.Contains(res.Logs, "other-secret-do-not-log") {
 		t.Fatal("unexpected registry response", e)
 	}
-	build.Target.Prepared = &domain.PreparedAssets{Engine: "comfyui", Volume: "missing-volume", Archive: strings.Repeat("d", 64), WeightBytes: 6938081905}
+	manifest, _, _ := recipe("comfyui")
+	build.Target.Prepared = &domain.PreparedAssets{Account: accountDigest(dctx.Connection.ID, "ak-mock-id-9999"), Version: 2, Manifest: manifest, Engine: "comfyui", Volume: "missing-volume", Archive: strings.Repeat("d", 64), WeightBytes: 6938081905}
 	if err = drv.Preflight(ctx, dctx, build); err == nil {
 		t.Fatal("missing volume accepted")
 	}

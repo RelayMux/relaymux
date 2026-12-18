@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/ops"
 )
 
 //go:embed workloads/sdxl.json
@@ -51,6 +52,9 @@ var checkpointName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,112}\.safe
 var checkpointHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type PlanRequest struct {
+	SnapshotMode string             `json:"snapshot_mode,omitempty"`
+	FlashBoot    string             `json:"flashboot,omitempty"`
+	IdleSeconds  int                `json:"idle_seconds,omitempty"`
 	Runtime      *domain.Runtime    `json:"runtime,omitempty"`
 	Engine       string             `json:"engine"`
 	Name         string             `json:"name"`
@@ -79,7 +83,7 @@ func runtimeFor(engine string) domain.Runtime {
 }
 
 func (s *Service) Profiles() map[string]any {
-	return map[string]any{"preparation_required": s.preparedDir != "", "starter": starter(), "checkpoints": s.approvedWeights(), "runtimes": []domain.Runtime{runtimeFor("comfyui"), runtimeFor("vllm")}, "ready": map[string]bool{"comfyui": imagePin.MatchString(s.images["comfyui"]), "vllm": imagePin.MatchString(s.images["vllm"])}}
+	return map[string]any{"preparation_required": true, "preparation_configured": s.preparedDir != "", "starter": starter(), "checkpoints": s.approvedWeights(), "runtimes": []domain.Runtime{runtimeFor("comfyui"), runtimeFor("vllm")}, "ready": map[string]bool{"comfyui": imagePin.MatchString(s.images["comfyui"]), "vllm": imagePin.MatchString(s.images["vllm"])}}
 }
 
 func makeBuild(req PlanRequest, t domain.DeploymentTarget) (domain.WorkloadBuild, error) {
@@ -132,7 +136,24 @@ func makeBuild(req PlanRequest, t domain.DeploymentTarget) (domain.WorkloadBuild
 	default:
 		return b, domain.ErrUnsupportedAction
 	}
-	b = domain.WorkloadBuild{Runtime: runtimeFor(req.Engine), Blueprint: w, Target: t, Artifact: domain.ComputeArtifact{Name: w.Name, Version: w.Version, Modality: w.Modality, ProtocolPluginID: w.PluginID, Driver: t.Driver, Enabled: true, ArtifactSHA256: strings.Split(t.Image, "@sha256:")[1], RuntimeSpecJSON: `{"concurrency":1,"min_workers":0,"max_workers":1,"idle_seconds":180}`}}
+	cfg := domain.DeploymentConfig{Concurrency: 1, MaxWorkers: 1, IdleSeconds: 180, SnapshotMode: req.SnapshotMode, FlashBoot: req.FlashBoot}
+	if t.Supports("memory-snapshot") && cfg.SnapshotMode == "" {
+		cfg.SnapshotMode = "off"
+	}
+	if t.Supports("flashboot") && t.Mode == domain.Serverless && cfg.FlashBoot == "" {
+		cfg.FlashBoot = "OFF"
+	}
+	if req.IdleSeconds != 0 {
+		if t.Mode != domain.Serverless || req.IdleSeconds < 2 || req.IdleSeconds > 1800 {
+			return b, domain.ErrInvalidConfig
+		}
+		cfg.IdleSeconds = req.IdleSeconds
+	}
+	spec, err := json.Marshal(cfg)
+	if err != nil {
+		return b, err
+	}
+	b = domain.WorkloadBuild{Runtime: runtimeFor(req.Engine), Blueprint: w, Target: t, Artifact: domain.ComputeArtifact{Name: w.Name, Version: w.Version, Modality: w.Modality, ProtocolPluginID: w.PluginID, Driver: t.Driver, Enabled: true, ArtifactSHA256: strings.Split(t.Image, "@sha256:")[1], RuntimeSpecJSON: string(spec)}}
 	_, _, digest, err := b.Digests()
 	b.Artifact.ID = "build-" + digest
 	return b, err
@@ -172,6 +193,11 @@ func (s *Service) Plan(ctx context.Context, a domain.Actor, req PlanRequest, sav
 		}
 		req.Workflow.Checkpoints = weights
 	}
+	storage, err := ops.ExecutionStorage(ctx, s.store, s.egress, "")
+	if err != nil {
+		return b, err
+	}
+	t.DeliveryRoot = storage.ExecutionRoot()
 	b, err = makeBuild(req, t)
 	if err != nil {
 		return b, err
@@ -189,11 +215,15 @@ func (s *Service) Plan(ctx context.Context, a domain.Actor, req PlanRequest, sav
 }
 
 func workerConfig(b domain.WorkloadBuild) (string, error) {
+	cfg, err := b.Config()
+	if err != nil {
+		return "", err
+	}
 	bp, rt, _, err := b.Digests()
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(map[string]any{"engine": b.Runtime.Engine, "model": b.Blueprint.Policy.ModelID, "workflow": b.Blueprint.Workflow, "weights": b.Blueprint.Weights, "blueprint": bp, "runtime": rt})
+	data, err := json.Marshal(map[string]any{"config": cfg, "artifact": b.Artifact.ID, "delivery_root": b.Target.DeliveryRoot, "mode": b.Target.Mode, "engine": b.Runtime.Engine, "model": b.Blueprint.Policy.ModelID, "workflow": b.Blueprint.Workflow, "weights": b.Blueprint.Weights, "blueprint": bp, "runtime": rt})
 	return base64.StdEncoding.EncodeToString(data), err
 }
 

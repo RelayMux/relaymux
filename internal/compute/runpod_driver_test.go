@@ -17,14 +17,18 @@ import (
 )
 
 func TestM92RunpodLifecycle(t *testing.T) {
-	t.Run("legacy", func(t *testing.T) { runpodLifecycle(t, false) })
-	t.Run("prepared", func(t *testing.T) { runpodLifecycle(t, true) })
+	t.Run("missing-receipt", func(t *testing.T) { runpodLifecycle(t, false, "OFF") })
+	t.Run("prepared", func(t *testing.T) { runpodLifecycle(t, true, "OFF") })
+	t.Run("flashboot", func(t *testing.T) { runpodLifecycle(t, true, "FLASHBOOT") })
 }
 
-func runpodLifecycle(t *testing.T, prepared bool) {
+func runpodLifecycle(t *testing.T, prepared bool, flash string) {
 	st, _, svc, _, _ := setupComputeTestEnv(t, NewFakeDriver("", ""))
 	ctx := t.Context()
 	a := domain.Actor{UserID: "operator"}
+	if _, e := st.SaveMediaS3Settings(ctx, a, domain.S3Config{Enabled: true, Endpoint: "https://objects.example.test", Bucket: "images", Region: "us-east-1", AccessKeyID: "test", SecretAccessKey: strings.Repeat("s", 32), ForcePathStyle: true, SignedURLTTLSec: 120, RetentionDays: 1, MaxStageBytes: 1 << 20}, false); e != nil {
+		t.Fatal(e)
+	}
 	driver := NewRunpodDriver()
 	svc.registry.Register(driver)
 	pin := "ghcr.io/example/inference@sha256:" + strings.Repeat("b", 64)
@@ -43,7 +47,8 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 	archive := strings.Repeat("d", 64)
 	if prepared {
 		WithPreparedDir(proofDir)(svc)
-		proof := preparationReceipt{ConnectionID: conn.ID, Image: pin, Weights: defaultWeights(), VerifiedAt: time.Now().Unix(), PreparedAssets: domain.PreparedAssets{Engine: "comfyui", Volume: "gsb_models", Archive: archive, WeightBytes: 6938081905}}
+		manifest, _, _ := recipe("comfyui")
+		proof := preparationReceipt{Region: "US-KS-2", Platform: "runpod", ConnectionID: conn.ID, Image: pin, Weights: defaultWeights(), VerifiedAt: time.Now().Unix(), PreparedAssets: domain.PreparedAssets{Account: accountDigest(conn.ID, "test-management-credential"), Version: 2, Manifest: manifest, Engine: "comfyui", Volume: "gsb_models", Archive: archive, WeightBytes: 6938081905}}
 		raw, _ := json.Marshal(proof)
 		if err = os.WriteFile(filepath.Join(proofDir, conn.ID+"-comfyui.json"), raw, 0600); err != nil {
 			t.Fatal(err)
@@ -133,10 +138,10 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 			} else if body["mounts"] != nil || env["RM_ARCHIVE"] != nil {
 				t.Fatal("implicit volume")
 			}
-			if body["registry"] != "pull-123" || body["image"] != pin || body["args"] != nil || env["PORT_HEALTH"] != "8000" {
+			if body["registry"] != "pull-123" || body["image"] != pin || body["args"] != nil || env["PORT_HEALTH"] != "8001" {
 				t.Fatal("unexpected config")
 			}
-			if path == "/v2/serverless" && (body["type"] != "LOAD_BALANCER" || env["RM_PLAN"] == nil || env["RM_CONTROL"] != nil) {
+			if path == "/v2/serverless" && (body["flashboot"] != flash || body["type"] != "LOAD_BALANCER" || env["RM_PLAN"] == nil || env["RM_CONTROL"] != nil) {
 				t.Fatal("wrong endpoint config")
 			}
 			if path == "/v2/pods" && (env["RM_PLAN"] != nil || env["RM_CONTROL"] == nil) {
@@ -173,6 +178,12 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 		t.Fatal("private registry preflight was skipped")
 	}
 	registryReady = true
+	if !prepared {
+		if _, err = svc.Plan(ctx, a, req, true); err == nil || creates != 0 {
+			t.Fatal("missing receipt")
+		}
+		return
+	}
 	if prepared {
 		if _, err = svc.Plan(ctx, a, req, true); err == nil || creates != 0 {
 			t.Fatal("volume not checked")
@@ -180,8 +191,8 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 		volumeReady = true
 	}
 	req.Region = "missing"
-	if _, err = svc.Plan(ctx, a, req, true); !errors.Is(err, domain.ErrUnsupportedAction) || creates != 0 {
-		t.Fatal("stock guard", err)
+	if _, err = svc.Plan(ctx, a, req, true); !errors.Is(err, domain.ErrInvalidConfig) || creates != 0 {
+		t.Fatal("receipt region guard", err)
 	}
 	req.Region = "US-KS-2"
 	base, _ := (&ModalDriver{}).Target(domain.Serverless, "auto")
@@ -195,6 +206,10 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 	bp, rt, _, _ := mb.Digests()
 	for _, mode := range []domain.ComputeMode{domain.Serverless, domain.Dedicated} {
 		req.Mode = mode
+		req.FlashBoot = ""
+		if mode == domain.Serverless {
+			req.FlashBoot = flash
+		}
 		b, err := svc.Plan(ctx, a, req, true)
 		if err != nil {
 			t.Fatal(err)
@@ -242,6 +257,12 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 				t.Fatal(e)
 			}
 			r := resources["/v2/serverless/abc123"]
+			dc.Build = &b
+			r["flashboot"] = map[string]string{"OFF": "FLASHBOOT", "FLASHBOOT": "OFF"}[flash]
+			if _, e := driver.Observe(ctx, dc, dep); !errors.Is(e, ErrUncertainOutcome) {
+				t.Fatal("flashboot drift accepted", e)
+			}
+			r["flashboot"] = flash
 			for _, base := range []string{"https://abc123.api.runpod.ai.bad.example", "https://other.api.runpod.ai", "http://abc123.api.runpod.ai", "https://abc123.api.runpod.ai/path"} {
 				r["requestUrls"] = map[string]string{"base": base}
 				if observed, e := driver.Observe(ctx, dc, dep); !errors.Is(e, ErrUncertainOutcome) || observed.InferenceSecret != "" {
@@ -250,9 +271,15 @@ func runpodLifecycle(t *testing.T, prepared bool) {
 			}
 			r["requestUrls"] = map[string]string{"base": "https://abc123.api.runpod.ai"}
 		}
+		if mode == domain.Dedicated {
+			active = false
+		} // Worker process restarted.
 		_, dep, err = svc.Reconcile(ctx, a, dep.ID, "")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if mode == domain.Dedicated && !active {
+			t.Fatal("lost Pod registration")
 		}
 		j, _, err := svc.DrainAndStop(ctx, a, dep.ID, "")
 		if err != nil || j.Status != domain.ComputeJobSucceeded {

@@ -50,7 +50,7 @@ export interface WorkloadBuild {
     Region: string;
     Mode: string;
     image: string;
-    prepared?: { volume: string; archive: string; weight_bytes: number };
+    prepared?: { volume: string; archive: string; image_runtime?: string; weight_bytes: number };
   };
   Runtime: {
     Engine: string;
@@ -72,6 +72,7 @@ export interface WorkloadInventory {
   checkpoints: Record<string, string>;
   runtimes: WorkloadBuild["Runtime"][];
   ready: Record<string, boolean>;
+  preparation_configured?: boolean;
   preparation_required?: boolean;
   leases: Array<{
     ID: string;

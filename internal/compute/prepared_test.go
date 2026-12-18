@@ -16,7 +16,7 @@ func TestPreparedFence(t *testing.T) {
 	img := "ghcr.io/example/start@sha256:" + strings.Repeat("a", 64)
 	s := &Service{}
 	WithWorkerImages(img, img)(s)
-	WithPreparedDir(dir)(s)
+
 	wf := starter()
 	target := domain.DeploymentTarget{Image: img, Driver: "runpod", Mode: domain.Dedicated, ConnectionID: "conn", Region: "US-IL-1", GPU: "RTX4090", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference"}}
 	b, err := makeBuild(PlanRequest{Name: "sdxl", Version: "1", Engine: "comfyui", Workflow: &wf}, target)
@@ -26,8 +26,10 @@ func TestPreparedFence(t *testing.T) {
 	if s.checkImage(b) == nil {
 		t.Fatal("unprepared build bypassed CPU gate")
 	}
+	WithPreparedDir(dir)(s)
 	oldBP, oldRT, oldBuild, _ := b.Digests()
-	proof := map[string]any{"connection_id": "conn", "engine": "comfyui", "volume": "gsb_sample", "image": img, "archive": strings.Repeat("b", 64), "weights": defaultWeights(), "weight_bytes": int64(6938081905), "verified_at": time.Now().Unix()}
+	manifest, _, _ := recipe("comfyui")
+	proof := map[string]any{"version": 2, "manifest": manifest, "platform": "runpod", "region": "US-IL-1", "connection_id": "conn", "engine": "comfyui", "volume": "gsb_sample", "image": img, "archive": strings.Repeat("b", 64), "weights": defaultWeights(), "weight_bytes": int64(6938081905), "verified_at": time.Now().Unix()}
 	path := filepath.Join(dir, "conn-comfyui.json")
 	save := func() {
 		raw, _ := json.Marshal(proof)
@@ -43,7 +45,7 @@ func TestPreparedFence(t *testing.T) {
 	if err != nil || bp != oldBP || rt != oldRT || oldBuild == build || b.Artifact.ID != "build-"+build || s.checkImage(b) != nil {
 		t.Fatal("wrong identity")
 	}
-	for k, bad := range map[string]any{"verified_at": time.Now().Unix() - 901, "volume": "gsb_different", "archive": strings.Repeat("0", 64), "weights": map[string]string{}, "engine": "vllm", "image": "tag", "connection_id": "other", "weight_bytes": 0, "cmd": "sh"} {
+	for k, bad := range map[string]any{"version": 1, "image_runtime": strings.Repeat("e", 64), "manifest": strings.Repeat("a", 64), "region": "auto", "platform": "modal", "verified_at": time.Now().Unix() - 901, "volume": "gsb_different", "archive": strings.Repeat("0", 64), "weights": map[string]string{}, "engine": "vllm", "image": "tag", "connection_id": "other", "weight_bytes": 0, "cmd": "sh"} {
 		original := proof[k]
 		proof[k] = bad
 		save()
@@ -54,6 +56,44 @@ func TestPreparedFence(t *testing.T) {
 			delete(proof, k)
 		} else {
 			proof[k] = original
+		}
+	}
+	save()
+	if err = os.WriteFile(filepath.Join(dir, "conn-comfyui.running"), []byte("pending"), 0600); err != nil || s.checkImage(b) == nil {
+		t.Fatal("pending preparation accepted", err)
+	}
+}
+
+func TestColdPolicyIdentity(t *testing.T) {
+	flow := starter()
+	target, _ := (&ModalDriver{}).Target(domain.Serverless, "auto")
+	target.Driver = "modal"
+	target.ConnectionID = "conn"
+	target.Image = "ghcr.io/example/start@sha256:" + strings.Repeat("a", 64)
+	manifest, _, _ := recipe("comfyui")
+	target.Prepared = &domain.PreparedAssets{Version: 2, Manifest: manifest, Archive: strings.Repeat("a", 64), Engine: "comfyui", WeightBytes: 6938081905, Volume: "verified"}
+	target.DeliveryRoot = strings.Repeat("f", 64)
+	seen := map[string]bool{}
+	for _, mode := range []string{"off", "cpu", "gpu", "bad"} {
+		req := PlanRequest{Name: "lake", Version: "1", Engine: "comfyui", Workflow: &flow, SnapshotMode: mode}
+		b, err := makeBuild(req, target)
+		if mode == "bad" {
+			if err == nil {
+				t.Fatal("invalid snapshot")
+			}
+			continue
+		}
+		if err != nil || seen[b.Artifact.ID] {
+			t.Fatal(err, "duplicate artifact")
+		}
+		seen[b.Artifact.ID] = true
+		bundle, err := portableModalBundle(b)
+		if err != nil || bundle.spec.DeployEnv["RM_MANIFEST"] != manifest {
+			t.Fatal(err)
+		}
+		req.FlashBoot = "FLASHBOOT"
+		if _, err = makeBuild(req, target); err == nil {
+			t.Fatal("mixed policy")
 		}
 	}
 }

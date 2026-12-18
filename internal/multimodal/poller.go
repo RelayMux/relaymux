@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -71,11 +72,18 @@ func (s *Service) ProcessOnce(ctx context.Context) error {
 		switch task.Status {
 		case domain.TaskQueued:
 			s.driveQueuedTask(ctx, task)
+		case domain.TaskSubmitting:
+			if task.LeaseUntil != nil {
+				err := s.store.RenewDispatch(ctx, store.Execution{Owner: task.ID}, *task.LeaseUntil, now, true)
+				if err != nil && !errors.Is(err, domain.ErrConflict) {
+					return err
+				}
+			}
 		case domain.TaskInProgress:
 			s.drivePollingTask(ctx, task)
 		}
 	}
-	return nil
+	return s.reconcileExecutions(ctx, now)
 }
 
 func (s *Service) driveQueuedTask(ctx context.Context, task domain.AsyncTask) {
@@ -97,6 +105,9 @@ func (s *Service) driveQueuedTask(ctx context.Context, task domain.AsyncTask) {
 	manifest, err := s.plugins.Manifest(ctx, bundle.ID, bundle.SourceJS)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "plugin_error", err.Error(), http.StatusBadGateway)
+		return
+	}
+	if s.dispatchManaged(ctx, task, bundle, router.Candidate{Route: route, Provider: prov}) {
 		return
 	}
 	payload := parseJSONObject(task.RequestJSON)
@@ -205,7 +216,7 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 	}
 	proxyRec, proxyErr := s.catalog.ResolveProxy(ctx, prov)
 	if proxyErr != nil {
-		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(5*time.Second))
+		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(5*time.Second), task.LeaseUntil)
 		return
 	}
 	egressOpts := egress.RequestOptions{
@@ -214,6 +225,15 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 		ExtraSecrets: []string{prov.APIKey},
 	}
 
+	exec := pluginrt.ExecutionContext{EgressOpts: egressOpts, MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID)}
+	if task.PluginID == "workflow-image" {
+		var waiting bool
+		exec.HTTPExec, waiting, err = s.executionPoll(ctx, task, &exec)
+		if err != nil || waiting {
+			_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(2*time.Second), task.LeaseUntil)
+			return
+		}
+	}
 	pollRes, err := s.plugins.Poll(ctx, bundle.ID, bundle.SourceJS, pluginrt.PollInput{
 		UpstreamTaskID: task.UpstreamTaskID,
 		Model:          task.ModelID,
@@ -226,24 +246,25 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 		},
 		RouteConfig: parseJSONObject(route.PluginConfigJSON),
 		Attempts:    task.PollAttempts + 1,
-	}, pluginrt.ExecutionContext{
-		EgressOpts:  egressOpts,
-		MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID),
-	})
+	}, exec)
 	if err != nil {
 		// Transient poll errors reschedule with bounded backoff until timeout_at.
 		backoffSec := min(30, 2*(task.PollAttempts+1))
-		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(backoffSec)*time.Second))
+		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(backoffSec)*time.Second), task.LeaseUntil)
 		return
 	}
 
+	if !s.nowFn().Before(task.TimeoutAt) {
+		_ = s.finalizeFailed(ctx, task, "task_timeout", "execution deadline exceeded", 504)
+		return
+	}
 	switch pollRes.Status {
 	case "in_progress":
 		delayMs := pollRes.PollAfterMs
 		if delayMs <= 0 {
 			delayMs = 3000
 		}
-		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(delayMs)*time.Millisecond))
+		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(delayMs)*time.Millisecond), task.LeaseUntil)
 	case "completed":
 		result, stageErr := s.stagePendingMedia(ctx, task, prov, egressOpts, pollRes.Result, pollRes.PendingMedia)
 		if stageErr != nil {
@@ -337,6 +358,7 @@ func (s *Service) finalizeCompleted(
 
 	webhookPayload := buildWebhookPayload(completedTask)
 	_, err = s.store.FinalizeAsyncTask(ctx, store.FinalizeTaskRequest{
+		ExpectedLease:  pollLease(task),
 		TaskID:         task.ID,
 		Status:         domain.TaskCompleted,
 		ResultJSON:     string(resultBytes),
@@ -374,6 +396,7 @@ func (s *Service) finalizeFailed(ctx context.Context, task domain.AsyncTask, err
 	failedTask.CompletedAt = &now
 
 	_, err := s.store.FinalizeAsyncTask(ctx, store.FinalizeTaskRequest{
+		ExpectedLease:  pollLease(task),
 		TaskID:         task.ID,
 		Status:         domain.TaskFailed,
 		ResultJSON:     "{}",

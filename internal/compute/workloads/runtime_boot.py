@@ -1,12 +1,9 @@
 """Boot reviewed executables on loopback. No paths, commands or URLs come from requests."""
 import asyncio
-import hashlib
-import json
-import re
 import os
 import sys
+import subprocess
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import httpx
 
@@ -18,68 +15,83 @@ CHECKSUMS = {
 
 
 def prepare(engine):
-    if os.environ.get("RM_ARCHIVE"):
-        # activate() already checked every file and linked the fixed model paths.
-        from prepared import FILES
-        if CHECKSUMS[engine] != {k: v[0] for k, v in FILES[engine].items() if k.endswith(".safetensors")}:
-            raise ValueError("cache manifest drift")
-        return
-    extra = Path("/opt/worker/checkpoints.json")
-    if engine == "comfyui" and extra.exists():
-        for name, digest in json.loads(extra.read_text()).items():
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,112}\.safetensors", name) or name == CHECKPOINT:
-                raise ValueError("invalid checkpoint name")
-            CHECKSUMS[engine][name] = digest
-    from huggingface_hub import hf_hub_download, snapshot_download
-    if engine == "comfyui":
-        folder = Path("/opt/ComfyUI/models/checkpoints")
-        hf_hub_download("stabilityai/sdxl-turbo", revision="71153311d3dbb46851df1931d3ca6e939de83304",
-                        filename=CHECKPOINT, local_dir=folder, token=False)
-    elif engine == "vllm":
-        folder = Path("/opt/model")
-        snapshot_download("Qwen/Qwen2.5-0.5B-Instruct", revision="7ae557604adf67be50417f59c2c2f167def9a775",
-                          allow_patterns=["*.safetensors", "*.json", "merges.txt"], local_dir=folder, token=False)
-    else:
-        raise ValueError("unsupported engine")
-    for name, digest in CHECKSUMS[engine].items():
-        with (folder / name).open("rb") as f:
-            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
-                raise ValueError("weight checksum mismatch")
+    from prepared import FILES, manifest
+    if (os.environ.get("RM_ACTIVATED") != manifest(engine)
+            or os.environ.get("HF_HUB_OFFLINE") != "1"
+            or CHECKSUMS[engine] != {k: v[0] for k, v in FILES[engine].items() if k.endswith(".safetensors")}):
+        raise ValueError("offline activation required")
 
 
-@asynccontextmanager
-async def launch(engine, client):
-    await asyncio.to_thread(prepare, engine)
+def start(engine):
+    prepare(engine)
     if engine == "comfyui":
         args = ["/opt/ComfyUI/main.py", "--listen", "127.0.0.1", "--port", "8188",
                 "--disable-all-custom-nodes", "--disable-auto-launch"]
-        path = "/system_stats"
     else:
         args = ["-m", "vllm.entrypoints.openai.api_server", "--model", "/opt/model",
                 "--served-model-name", "qwen2.5-0.5b", "--host", "127.0.0.1", "--port", "8188",
                 "--max-model-len", "4096", "--disable-log-requests", "--enforce-eager"]
-        path = "/health"
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("RM_", "RELAYMUX_")) and not any(x in k for x in ("SECRET", "KEY", "TOKEN"))}
-    env.update(HF_HUB_OFFLINE="1", VLLM_NO_USAGE_STATS="1")
-    process = await asyncio.create_subprocess_exec(sys.executable, *args, env=env)
+    env.update(HF_HUB_OFFLINE="1", VLLM_NO_USAGE_STATS="1", PIP_NO_INDEX="1",
+               HF_HUB_DISABLE_TELEMETRY="1", TRANSFORMERS_OFFLINE="1")
+    return subprocess.Popen([sys.executable, *args], env=env)
+
+
+def stop(process):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+
+
+async def responsive(engine, client, process):
+    if process is None or process.poll() is not None:
+        return False
     try:
-        async with asyncio.timeout(420):
-            while True:
-                if process.returncode is not None:
-                    raise RuntimeError("engine exited during initialization")
-                try:
-                    if (await client.get(path, timeout=3)).status_code == 200:
-                        break
-                except httpx.HTTPError:
-                    pass
-                await asyncio.sleep(1)
+        if engine == "comfyui":
+            return (await client.get("/system_stats", timeout=3)).status_code == 200
+        r = await client.get("/v1/models", timeout=3)
+        return r.status_code == 200 and any(m["id"] == "qwen2.5-0.5b" for m in r.json()["data"])
+    except httpx.HTTPError:
+        return False
+
+
+async def ready(engine, client, process):
+    async with asyncio.timeout(420):
+        while not await responsive(engine, client, process):
+            if process.poll() is not None:
+                raise RuntimeError("engine exited during initialization")
+            await asyncio.sleep(1)
+
+
+@asynccontextmanager
+async def launch(engine, client):
+    process = start(engine)
+    try:
+        await ready(engine, client, process)
         yield CHECKSUMS[engine]
     finally:
-        if process.returncode is None:
-            process.terminate()
-            try:
-                await asyncio.wait_for(process.wait(), 10)
-            except TimeoutError:
-                process.kill()
-                await process.wait()
+        await asyncio.to_thread(stop, process)
+
+
+async def initialize(engine, process=None):
+    from relaymux_worker import LOCAL, warmup
+    # Do not capture a connection pool or a pending process waiter in a snapshot.
+    async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
+        if await responsive(engine, client, process):
+            return process, "engine_retained"
+        stage = "engine_restart" if process is not None else "engine_start"
+        stop(process)
+        process = start(engine)
+        try:
+            await ready(engine, client, process)
+            async with asyncio.timeout(150):
+                await warmup(engine, client)
+            return process, stage
+        except BaseException:
+            stop(process)
+            raise

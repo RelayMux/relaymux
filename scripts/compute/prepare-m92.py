@@ -7,6 +7,7 @@ import argparse
 import datetime as dt
 from decimal import Decimal
 import http.client
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "internal/compute/workloads"))
-from prepared import FILES, HEX
+from prepared import FILES, HEX, manifest
 
 
 class IncompatibleModalPython(ValueError):
@@ -42,6 +43,11 @@ def validate(a):
     require(valid_id(a.connection) and valid_id(a.volume) and valid_id(a.registry))
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{5,35}", a.run))
     require(re.fullmatch(r"ghcr\.io/[a-z0-9-]+/[a-z0-9._-]+@sha256:[a-f0-9]{64}", a.image))
+    if getattr(a, "baked", False):
+        require(a.platform == "runpod" and not a.archive and
+                (not a.image_runtime or HEX.fullmatch(a.image_runtime)))
+    else:
+        require(not getattr(a, "image_runtime", ""))
     require(a.engine in FILES and (not a.archive or HEX.fullmatch(a.archive)))
     require(a.directory.is_absolute() and a.directory.is_dir() and not a.directory.resolve().is_relative_to(ROOT))
     if a.platform == "runpod":
@@ -122,6 +128,8 @@ def pod_stage(a):
             "restarts": {"policy": "NEVER"}, "dataCenterIds": [a.region],
             "stopAt": stop.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "env": {"RM_ENGINE": a.engine, "RM_ARCHIVE": a.archive,
+                    "RM_LAYOUT": "image" if getattr(a, "baked", False) else "archive",
+                    "RM_IMAGE_RUNTIME": getattr(a, "image_runtime", ""),
                     "RM_CPU_TOKEN": token, "RM_CACHE_ROOT": "/runpod-volume"}}
     deadline = time.monotonic() + 900
     result = api("pods", "POST", body)
@@ -173,13 +181,18 @@ def execute(a):
     claim = a.directory / (key + ".running")
     history = a.directory / (a.run + ".claim")
     candidate = a.directory / (key + ".candidate")
-    binding = dict(platform=a.platform, connection_id=a.connection, volume=a.volume,
+    field = "image_runtime" if getattr(a, "baked", False) else "archive"
+    previous = getattr(a, field)
+    identity = os.environ["RUNPOD_API_KEY" if a.platform == "runpod" else "MODAL_TOKEN_ID"]
+    require(identity)
+    account = hashlib.sha256((a.connection + "\n" + identity).encode()).hexdigest()
+    binding = dict(version=2, account=account, platform=a.platform, region=a.region or "auto", manifest=manifest(a.engine), connection_id=a.connection, volume=a.volume,
                    image=a.image, engine=a.engine)
     # A checksum from the volume itself is not authority to execute an archive.
     # Only a prior successful CPU build can supply this out-of-band digest.
-    if a.archive:
+    if previous:
         require(not candidate.is_symlink() and candidate.is_file())
-        require(json.loads(candidate.read_bytes()) == dict(binding, archive=a.archive))
+        require(json.loads(candidate.read_bytes()) == {**binding, field: previous})
     # Fail closed on an interrupted job. Reconcile its deterministic name first.
     with history.open("x", encoding="utf8") as f:
         json.dump({"connection": a.connection, "volume": a.volume, "platform": a.platform,
@@ -192,23 +205,23 @@ def execute(a):
     files = FILES[a.engine]
     expected = {k: v[0] for k, v in files.items() if k.endswith(".safetensors")}
     size = sum(v[1] for v in files.values())
-    digest = result["archive"]
+    digest = result[field]
+    require(result["manifest"] == binding["manifest"])
     require(HEX.fullmatch(digest) and result["engine"] == a.engine and result["weights"] == expected)
     require(result["weight_bytes"] == size and 0 <= result["downloaded"] <= size)
     require(time.monotonic() - start <= 900)
-    if not a.archive:
-        data = dict(binding, archive=digest)
+    if not previous:
+        data = {**binding, field: digest}
         destination = candidate
     else:
-        require(a.archive == digest and result["downloaded"] == 0)
+        require(previous == digest and result["downloaded"] == 0)
         destination = receipt
-        data = dict(connection_id=a.connection, engine=a.engine, image=a.image, volume=a.volume,
-                    weights=expected, weight_bytes=size, archive=digest, verified_at=int(time.time()))
+        data = dict({**binding, field: digest}, weights=expected, weight_bytes=size, verified_at=int(time.time()))
     with tempfile.NamedTemporaryFile(dir=a.directory, mode="w", delete=False) as f:
         json.dump(data, f)
     os.replace(f.name, destination)
     claim.unlink()
-    print(json.dumps(dict(archive=digest, verified=bool(a.archive), weight_bytes=size,
+    print(json.dumps(dict({field: digest}, verified=bool(previous), weight_bytes=size,
                           downloaded=result["downloaded"], seconds=int(time.monotonic() - start))))
 
 
@@ -221,6 +234,8 @@ def main():
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--region")
     parser.add_argument("--flavor")
+    parser.add_argument("--baked", action="store_true")
+    parser.add_argument("--image-runtime", default="")
     parser.add_argument("--archive", default="")
     a = parser.parse_args()
     with tempfile.TemporaryDirectory() as home:

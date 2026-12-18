@@ -35,13 +35,17 @@ func (m *ModalDriver) Target(mode domain.ComputeMode, region string) (domain.Dep
 	if mode != domain.Serverless || region != "" && region != "auto" {
 		return domain.DeploymentTarget{}, domain.ErrUnsupportedAction
 	}
-	return domain.DeploymentTarget{AdapterDigest: sourceHash(portableModal), Mode: mode, Region: "auto", GPU: "L4", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse"}}, nil
+	return domain.DeploymentTarget{AdapterDigest: sourceHash(portableModal), Mode: mode, Region: "auto", GPU: "L4", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse", "memory-snapshot"}}, nil
 }
 
 func (m *ModalDriver) Preflight(ctx context.Context, dc DriverContext, b domain.WorkloadBuild) error {
 	t := b.Target
-	if t.AdapterDigest != sourceHash(portableModal) || t.Mode != domain.Serverless || t.GPU != "L4" || t.Region != "auto" || !imagePin.MatchString(t.Image) {
+	if !t.Durable() || !t.Supports("memory-snapshot") || t.AdapterDigest != sourceHash(portableModal) || t.Mode != domain.Serverless || t.GPU != "L4" || t.Region != "auto" || !imagePin.MatchString(t.Image) {
 		return domain.ErrUnsupportedAction
+	}
+	cred, err := parseModalCreds(dc.Connection.CredentialJSON)
+	if err != nil || t.Prepared.Account != accountDigest(dc.Connection.ID, cred.TokenID) {
+		return domain.ErrInvalidConfig
 	}
 	if strings.TrimSpace(m.cfg.ExpectedRunnerSHA256) == "" {
 		return fmt.Errorf("%w: pin the verified runner SHA256", domain.ErrInvalidConfig)
@@ -49,11 +53,14 @@ func (m *ModalDriver) Preflight(ctx context.Context, dc DriverContext, b domain.
 	if _, err := os.Stat(m.cfg.RunnerPath); err != nil {
 		return domain.ErrUnsupportedAction
 	}
-	_, err := m.verifyAssets(ctx, dc, t.Prepared)
+	_, err = m.verifyAssets(ctx, dc, t.Prepared)
 	return err
 }
 
 func portableModalBundle(b domain.WorkloadBuild) (modalBundle, error) {
+	if !b.Target.Durable() {
+		return modalBundle{}, domain.ErrInvalidConfig
+	}
 	encoded, err := workerConfig(b)
 	if err != nil {
 		return modalBundle{}, err
@@ -62,6 +69,7 @@ func portableModalBundle(b domain.WorkloadBuild) (modalBundle, error) {
 	if p := b.Target.Prepared; p != nil {
 		env["RM_VOLUME"] = p.Volume
 		env["RM_ARCHIVE"] = p.Archive
+		env["RM_MANIFEST"] = p.Manifest
 		env["RM_ENGINE"] = p.Engine
 	}
 	return modalBundle{source: portableModal, spec: modalArtifactRuntimeSpec{ArtifactFile: "relaymux_asgi.py", DeployEnv: env}}, nil

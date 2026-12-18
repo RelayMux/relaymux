@@ -2,14 +2,13 @@
 import asyncio
 import base64
 import copy
-import hashlib
 import hmac
 import json
 import math
 import os
 import re
 import secrets
-import time
+import delivery
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -63,7 +62,7 @@ def mapped_graph(plan, values):
     return graph
 
 
-async def generate(client, graph, output):
+async def generate(client, graph, output, finish=None):
     # SaveImage caches filenames after the file is collected. Invalidate only this
     # output node once per accepted job, including across revisions on a shared Pod.
     graph[output]["inputs"]["filename_prefix"] = "relaymux_" + secrets.token_hex(12)
@@ -71,7 +70,7 @@ async def generate(client, graph, output):
     pid = result.raise_for_status().json()["prompt_id"]
     if not REQUEST.fullmatch(pid):
         raise ValueError("invalid prompt ID")
-    async with asyncio.timeout(480):
+    async with asyncio.timeout(660):
         while True:
             history = await client.get("/history/" + pid)
             row = history.raise_for_status().json().get(pid)
@@ -88,9 +87,12 @@ async def generate(client, graph, output):
                 raw = reply.raise_for_status().content
                 if len(raw) > 10 << 20 or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
                     raise ValueError("invalid output")
-                await client.post("/history", json={"delete": [pid]})
+                result = {"image": {"mime_type": "image/png", "b64_json": base64.b64encode(raw).decode()}}
+                if finish:
+                    await finish(result)
+                (await client.post("/history", json={"delete": [pid]})).raise_for_status()
                 (Path("/opt/ComfyUI/output") / name).unlink(missing_ok=True)
-                return {"image": {"mime_type": "image/png", "b64_json": base64.b64encode(raw).decode()}}
+                return result
             await asyncio.sleep(.5)
 
 
@@ -128,38 +130,44 @@ async def chat(client, body, model):
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
 
 
+async def warmup(engine, client):
+    if engine == "comfyui":
+        flow = json.loads(Path(__file__).with_name("sdxl.json").read_bytes())
+        graph = mapped_graph({"workflow": flow}, {"prompt": "warmup", "width": 256, "height": 256})
+        await generate(client, graph, flow["output"])
+    else:
+        await chat(client, {"messages": [{"role": "user", "content": "ready"}], "max_tokens": 1}, "qwen2.5-0.5b")
+
+
 class Revision:
     def __init__(self, plan, secret, client, lock):
         self.plan, self.secret, self.client, self.lock = plan, secret, client, lock
-        self.jobs = {}
-        self.tasks = set()
+        self.active = 0
 
-    async def run(self, key, graph):
-        try:
+    async def submit(self, envelope, limit=720):
+        body = delivery.decode(self.plan, envelope)
+        graph = None
+        if self.plan["engine"] == "comfyui":
+            graph = mapped_graph(self.plan, body)
+        elif not envelope["trial"] or body.get("stream"):
+            raise HTTPException(400, "invalid trial")
+
+        async def infer(finish):
             async with self.lock:
-                result = await generate(self.client, graph, self.plan["workflow"]["output"])
-            job = {"status": "completed", "result": result}
-        except Exception:
-            job = {"status": "failed", "error": {"code": "inference_failed"}}
-        self.jobs[key] = (time.monotonic(), job)
+                if graph is not None:
+                    await generate(self.client, graph, self.plan["workflow"]["output"], finish)
+                else:
+                    reply = await chat(self.client, body, self.plan["model"])
+                    await finish({"text": json.loads(reply.body)["choices"][0]["message"]["content"]})
 
-    def submit(self, body):
-        key = body.pop("request_id", "")
-        if not isinstance(key, str) or not REQUEST.fullmatch(key):
-            raise HTTPException(400, "request ID required")
-        graph = mapped_graph(self.plan, body)
-        now = time.monotonic()
-        for old in list(self.jobs):
-            if now - self.jobs[old][0] > 900:
-                del self.jobs[old]
-        if key not in self.jobs:
-            if len(self.jobs) >= 128 or len(self.tasks) >= 4:
-                raise HTTPException(429, "worker busy")
-            self.jobs[key] = (now, {"status": "in_progress"})
-            task = asyncio.create_task(self.run(key, graph))
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
-        return JSONResponse({"id": key}, status_code=202)
+        if self.active or self.lock.locked():
+            raise HTTPException(429, "worker busy", headers={"X-Execution-State": "unclaimed"})
+        self.active += 1
+        try:
+            await delivery.execute(envelope, infer, limit)
+            return JSONResponse({"id": envelope["request_id"], "handle": envelope["key"]}, status_code=202)
+        finally:
+            self.active -= 1
 
 
 def create_app():
@@ -176,6 +184,8 @@ def create_app():
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
             async with launch(engine, client) as weights:
+                async with asyncio.timeout(150):
+                    await warmup(engine, client)
                 app.state.weights = weights
                 app.state.client = client
                 if static:
@@ -183,7 +193,12 @@ def create_app():
                     if not plan["weights"].items() <= weights.items():
                         raise ValueError("weights differ from plan")
                     revisions["default"] = Revision(plan, None, client, lock)
-                yield
+                import readiness
+                readiness.mark_ready()
+                try:
+                    yield
+                finally:
+                    readiness.ready.clear()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -205,7 +220,7 @@ def create_app():
                 raise HTTPException(409, "conflicting revision")
             revisions.setdefault(revision, Revision(plan, body["secret"], app.state.client, lock))
         if request.method == "DELETE":
-            if revision in revisions and revisions[revision].tasks:
+            if revision in revisions and revisions[revision].active:
                 raise HTTPException(409, "busy")
             revisions.pop(revision, None)
         return {"revision": revision, "state": "active" if revision in revisions else "absent"}
@@ -228,20 +243,17 @@ def create_app():
             ready = await rev.client.get("/system_stats" if engine == "comfyui" else "/health")
             ready.raise_for_status()
             return {"blueprint": rev.plan["blueprint"], "runtime": rev.plan["runtime"]}
-        if path.startswith("v1/image-jobs/") and request.method == "GET":
-            key = path.split("/")[-1]
-            if key not in rev.jobs:
-                raise HTTPException(404)
-            return rev.jobs[key][1]
         if request.method != "POST":
             raise HTTPException(404)
         body = await request.json()
+        if path == "v1/images/generations" and engine == "comfyui":
+            return await rev.submit(body, limit=285 if static else 720)
+        if isinstance(body, dict) and "urls" in body and path == "v1/chat/completions" and engine == "vllm":
+            return await rev.submit(body, limit=285 if static else 720)
         if not isinstance(body, dict) or body.pop("model", None) != rev.plan["model"]:
             raise HTTPException(400, "invalid model")
         if path == "v1/chat/completions" and engine == "vllm":
             return await chat(rev.client, body, rev.plan["model"])
-        if path == "v1/images/generations" and engine == "comfyui":
-            return rev.submit(body)
         raise HTTPException(404)
     return app
 

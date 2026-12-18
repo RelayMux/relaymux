@@ -250,6 +250,13 @@ func (s *Store) ClaimMutation(ctx context.Context, j domain.ComputeJob, d domain
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.claimMutationTx(ctx, tx, j, d, until); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) claimMutationTx(ctx context.Context, tx *sql.Tx, j domain.ComputeJob, d domain.ComputeDeployment, until time.Time) error {
 	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE compute_deployments SET lifecycle_state=lifecycle_state WHERE id=? AND revision=? AND lifecycle_state=? AND COALESCE(published_route_id,'')=COALESCE(?,'')`), d.ID, d.Revision, d.LifecycleState, nullableString(d.PublishedRouteID))
 	if err != nil {
 		return err
@@ -258,7 +265,7 @@ func (s *Store) ClaimMutation(ctx context.Context, j domain.ComputeJob, d domain
 		return domain.ErrConflict
 	}
 	var count int
-	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_jobs WHERE deployment_id=? AND ((action IN ('deploy','stop') AND status IN ('running','needs_reconcile')) OR (action='health_check' AND status='running'))`), d.ID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_jobs WHERE deployment_id=? AND ((action IN ('deploy','stop') AND status IN ('running','needs_reconcile')) OR (action='health_check' AND (status='running' OR (status='needs_reconcile' AND idempotency_key LIKE 'trial-%'))))`), d.ID).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {
@@ -271,5 +278,5 @@ func (s *Store) ClaimMutation(ctx context.Context, j domain.ComputeJob, d domain
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return domain.ErrConflict
 	}
-	return tx.Commit()
+	return nil
 }

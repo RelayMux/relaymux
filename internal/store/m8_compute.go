@@ -313,8 +313,10 @@ func (s *Store) BeginRouteDrain(ctx context.Context, actor domain.Actor, routeID
 			SELECT timeout_at FROM async_tasks WHERE route_id = ? AND status IN ('queued','submitting','in_progress')
 			UNION ALL
 			SELECT expires_at FROM compute_calls WHERE route_id=? AND expires_at>?
+            UNION ALL SELECT NULL FROM compute_executions x WHERE x.route_id=? AND x.phase NOT IN ('completed','failed')
+             AND NOT EXISTS (SELECT 1 FROM async_tasks a WHERE a.id=x.owner_id AND a.status IN ('queued','submitting','in_progress'))
 		) AS in_flight
-	`), routeID, routeID, nowVal).Scan(&active, &maxTimeout); err != nil {
+	`), routeID, routeID, nowVal, routeID).Scan(&active, &maxTimeout); err != nil {
 		return domain.RouteDrainSnapshot{}, err
 	}
 
@@ -335,9 +337,11 @@ func (s *Store) BeginRouteDrain(ctx context.Context, actor domain.Actor, routeID
 func (s *Store) CountActiveRouteTasks(ctx context.Context, routeID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT (SELECT COUNT(*) FROM async_tasks WHERE route_id=? AND status IN ('queued','submitting','in_progress'))+
+		SELECT (SELECT COUNT(*) FROM compute_executions x WHERE x.route_id=? AND x.phase NOT IN ('completed','failed')
+             AND NOT EXISTS (SELECT 1 FROM async_tasks a WHERE a.id=x.owner_id AND a.status IN ('queued','submitting','in_progress')))+
+               (SELECT COUNT(*) FROM async_tasks WHERE route_id=? AND status IN ('queued','submitting','in_progress'))+
 		       (SELECT COUNT(*) FROM compute_calls WHERE route_id=? AND expires_at>?)
-	`), routeID, routeID, s.nowParam(time.Now())).Scan(&n)
+	`), routeID, routeID, routeID, s.nowParam(time.Now())).Scan(&n)
 	return n, err
 }
 
@@ -353,7 +357,7 @@ func (s *Store) CompleteRouteDrain(ctx context.Context, actor domain.Actor, rout
 		UPDATE model_routes SET enabled = ?, drain_state = 'drained', updated_at = ?
 		WHERE id = ? AND drain_state='draining' AND NOT EXISTS (
 			SELECT 1 FROM async_tasks WHERE route_id=model_routes.id AND status IN ('queued','submitting','in_progress')
-		) AND NOT EXISTS (SELECT 1 FROM compute_calls WHERE route_id=model_routes.id AND expires_at>?)
+		) AND NOT EXISTS (SELECT 1 FROM compute_executions WHERE route_id=model_routes.id AND phase NOT IN ('completed','failed')) AND NOT EXISTS (SELECT 1 FROM compute_calls WHERE route_id=model_routes.id AND expires_at>?)
 	`), false, s.nowParam(time.Now().UTC()), strings.TrimSpace(routeID), s.nowParam(time.Now()))
 	if err != nil {
 		return err

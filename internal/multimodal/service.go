@@ -110,6 +110,7 @@ func WithBeforeAdmitHook(fn func(ctx context.Context, routeID string)) Option {
 
 // Service orchestrates the 6-state multimodal async engine, Poller, and signed webhooks.
 type Service struct {
+	dispatch         chan struct{}
 	store            *store.Store
 	egress           *egress.Pool
 	catalog          *catalog.Service
@@ -141,6 +142,7 @@ func NewService(
 		logger = slog.Default()
 	}
 	s := &Service{
+		dispatch:      make(chan struct{}, 8),
 		store:         st,
 		egress:        pool,
 		catalog:       cat,
@@ -256,6 +258,15 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 			s.beforeAdmitHook(ctx, item.cand.Route.ID)
 		}
 		timeoutSec := item.manifest.TimeoutSec
+		if item.bundle.ID == "workflow-image" {
+			_, target, err := s.store.ManagedTarget(ctx, item.cand.Route.ID, "")
+			if err != nil {
+				return SubmitResponse{}, err
+			}
+			if target.Durable() {
+				timeoutSec = domain.ExecutionSeconds
+			}
+		}
 		if timeoutSec <= 0 {
 			timeoutSec = 600
 		}
@@ -373,6 +384,12 @@ func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin boo
 }
 
 func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) {
+	if task.PluginID == "workflow-image" {
+		_, t, err := s.store.ManagedTarget(ctx, task.RouteID, "")
+		if err != nil || t.Durable() {
+			return
+		}
+	}
 	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
 		return

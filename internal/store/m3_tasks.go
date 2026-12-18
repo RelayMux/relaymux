@@ -21,6 +21,7 @@ type AdmitTaskRequest struct {
 
 // FinalizeTaskRequest atomically commits terminal task state, freezes ledger usage, and writes webhook Outbox.
 type FinalizeTaskRequest struct {
+	ExpectedLease  *time.Time
 	TaskID         string
 	Status         domain.AsyncTaskStatus
 	ResultJSON     string
@@ -242,13 +243,17 @@ func (s *Store) TransitionTaskInProgress(ctx context.Context, id, upstreamTaskID
 }
 
 // UpdateTaskPollProgress increments poll_attempts, clears lease_until, and schedules next_poll_at.
-func (s *Store) UpdateTaskPollProgress(ctx context.Context, id string, nextPollAt time.Time) error {
+func (s *Store) UpdateTaskPollProgress(ctx context.Context, id string, nextPollAt time.Time, leased ...*time.Time) error {
+	var match any
+	if len(leased) > 0 && leased[0] != nil {
+		match = s.nowParam(*leased[0])
+	}
 	now := time.Now().UTC()
 	_, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE async_tasks
 		SET poll_attempts = poll_attempts + 1, next_poll_at = ?, lease_until = NULL, updated_at = ?
-		WHERE id = ? AND status = 'in_progress'
-	`), s.nowParam(nextPollAt), s.nowParam(now), strings.TrimSpace(id))
+		WHERE id = ? AND status = 'in_progress' AND (? OR lease_until=?)
+	`), s.nowParam(nextPollAt), s.nowParam(now), strings.TrimSpace(id), match == nil, match)
 	return err
 }
 
@@ -273,6 +278,7 @@ func (s *Store) LeaseDueTasks(ctx context.Context, now time.Time, leaseDur time.
 		  AND (
 			  status = 'queued'
 			  OR (status = 'in_progress' AND (next_poll_at IS NULL OR next_poll_at <= ?))
+			  OR (status='submitting' AND EXISTS(SELECT 1 FROM compute_executions x WHERE x.owner_id=async_tasks.id))
 			  OR (status IN ('submitting', 'in_progress') AND timeout_at <= ?)
 		  )
 		ORDER BY created_at ASC
@@ -369,8 +375,10 @@ func (s *Store) FinalizeAsyncTask(ctx context.Context, req FinalizeTaskRequest) 
 		UPDATE async_tasks
 		SET status = ?, result_json = ?, error_code = ?, error_message = ?,
 		    lease_until = NULL, completed_at = ?, updated_at = ?
-		WHERE id = ? AND status = ?
-	`), string(req.Status), req.ResultJSON, req.ErrorCode, req.ErrorMessage, nowVal, nowVal, req.TaskID, curStatus)
+        WHERE id = ? AND status = ? AND (? OR lease_until=?)
+        AND (? OR timeout_at>?)
+    `), string(req.Status), req.ResultJSON, req.ErrorCode, req.ErrorMessage, nowVal, nowVal, req.TaskID, curStatus,
+		req.ExpectedLease == nil, s.nullableTimeParam(req.ExpectedLease), req.Status != domain.TaskCompleted || req.ExpectedLease == nil, nowVal)
 	if err != nil {
 		return false, err
 	}

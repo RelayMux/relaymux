@@ -15,6 +15,7 @@ var expectedMigrationVersions = []string{
 	"0007_api_key_secret_ciphertext.sql",
 	"0008_m8_compute.sql",
 	"0009_m9_workloads.sql",
+	"0010_m925_execution.sql",
 }
 
 func TestForDialect(t *testing.T) {

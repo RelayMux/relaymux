@@ -55,6 +55,7 @@ func WithDrainTiming(maxWait, pollInterval time.Duration) Option {
 
 // Service implements the Mod 9 (L4) managed compute control plane.
 type Service struct {
+	trials       chan struct{}
 	preparedDir  string
 	checkpoints  map[string]string
 	images       map[string]string
@@ -78,6 +79,7 @@ func NewService(st *store.Store, pool *egress.Pool, cat *catalog.Service, logger
 		logger = slog.Default()
 	}
 	s := &Service{
+		trials:       make(chan struct{}, 4),
 		store:        st,
 		egress:       pool,
 		catalog:      cat,
@@ -333,6 +335,14 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 		}
 		dctx.Lease = &l
 	}
+	if strings.HasPrefix(dep.ArtifactID, "build-") {
+		b, e := s.buildFor(ctx, dep)
+		if e != nil {
+			return recJob, dep, e
+		}
+		dctx.Build = &b
+		dctx.restore = !hasUnconfirmed && dep.LeaseID != "" && (dep.LifecycleState == domain.ComputeStateDeployed || dep.LifecycleState == domain.ComputeStateHealthy || dep.LifecycleState == domain.ComputeStatePublished)
+	}
 	obs, obsErr := drv.Observe(ctx, dctx, dep)
 	if obs.InferenceSecret != "" {
 		dctx.Secrets = append(dctx.Secrets, obs.InferenceSecret)
@@ -423,7 +433,7 @@ func (s *Service) HealthCheck(ctx context.Context, actor domain.Actor, deploymen
 	if strings.TrimSpace(dep.BaseURL) == "" {
 		return domain.ComputeDeployment{}, fmt.Errorf("%w: deployment has no base_url to probe", domain.ErrInvalidConfig)
 	}
-	conn, dctx, _, err := s.resolveDriverContext(ctx, dep.ConnectionID)
+	conn, dctx, drv, err := s.resolveDriverContext(ctx, dep.ConnectionID)
 	if err != nil {
 		return domain.ComputeDeployment{}, err
 	}
@@ -432,6 +442,26 @@ func (s *Service) HealthCheck(ctx context.Context, actor domain.Actor, deploymen
 		secrets = append(secrets, dep.InferenceSecret)
 	}
 
+	if strings.HasPrefix(dep.ArtifactID, "build-") {
+		b, e := s.buildFor(ctx, dep)
+		if e != nil {
+			return dep, e
+		}
+		if b.Target.Durable() {
+			if e = s.observeControl(ctx, dep, dctx, drv); e != nil {
+				return dep, e
+			}
+			// A reachable control plane says nothing about GPU readiness.
+			if dep.HealthStatus != "healthy" {
+				dep.HealthStatus = "control_ready"
+				now := s.nowFn()
+				dep.LastHealthAt = &now
+				return s.store.UpdateComputeDeployment(ctx, actor, "compute.control.verified", dep)
+			}
+			dep.InferenceSecret = ""
+			return dep, nil
+		}
+	}
 	wait := defaultHealthTimeout
 	if strings.HasPrefix(dep.ArtifactID, "build-") {
 		wait = 115 * time.Second

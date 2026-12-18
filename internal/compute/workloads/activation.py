@@ -5,19 +5,36 @@ def activate_runtime(root):
     import os
     import sys
     import tempfile
+    import time
+    import json
     from pathlib import Path
 
-    from prepared import FILES, HERE, populate, unpack
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
+                      HF_HUB_DISABLE_TELEMETRY="1", VLLM_NO_USAGE_STATS="1", DO_NOT_TRACK="1")
+    from prepared import FILES, HERE, manifest, populate, unpack, BAKED, image_digest
+    start = time.monotonic()
 
     engine = os.environ["RM_ENGINE"]
+    if os.environ.get("RM_MANIFEST") != manifest(engine):
+        raise ValueError("unverified recipe")
     files = FILES[engine]
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("invalid volume")
     populate(root, files, engine, verify_only=True)
-    local = Path(tempfile.mkdtemp(prefix="worker-"))
-    unpack(root, os.environ["RM_ARCHIVE"], local)
+    verified = time.monotonic()
+    if image := os.environ.get("RM_IMAGE_RUNTIME"):
+        if os.environ.get("RM_ARCHIVE") or image_digest(engine, BAKED) != image:
+            raise ValueError("untrusted runtime image")
+        local = BAKED
+    else:
+        local = Path(tempfile.mkdtemp(prefix="worker-"))
+        unpack(root, os.environ["RM_ARCHIVE"], local)
+    print(json.dumps(dict(stage="activated", layout="image" if image else "archive",
+                          verification_ms=round((verified-start)*1000),
+                          runtime_ms=round((time.monotonic()-verified)*1000))))
     libraries = str(local / "libraries")
     sys.path.insert(0, libraries)
     os.environ["PYTHONPATH"] = libraries + os.pathsep + str(HERE)
-    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     if engine == "comfyui":
         Path("/opt/ComfyUI").symlink_to(local / "ComfyUI", target_is_directory=True)
         folder = local / "ComfyUI/models/checkpoints"
@@ -26,3 +43,4 @@ def activate_runtime(root):
     folder.mkdir(parents=True, exist_ok=True)
     for name, (digest, _) in files.items():
         (folder / name).symlink_to(root / digest / name)
+    os.environ["RM_ACTIVATED"] = manifest(engine)

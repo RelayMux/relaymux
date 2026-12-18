@@ -34,10 +34,16 @@ func (s *Server) handleAdminGetComputeDeployment(w http.ResponseWriter, r *http.
 		writeDomainError(w, "", err, "")
 		return
 	}
+	pending, err := s.fullStore.PendingExecutions(r.Context(), dep.ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"deployment": dep,
-		"revisions":  revs,
-		"jobs":       jobs,
+		"pending_executions": pending,
+		"deployment":         dep,
+		"revisions":          revs,
+		"jobs":               jobs,
 	})
 }
 

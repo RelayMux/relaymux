@@ -240,7 +240,7 @@ export function ComputeView() {
               {ta("computeHealthBtn")}
             </Button>
             {inventory?.builds[row.artifact_id] && (
-              <Button size="sm" disabled={busy || !status.enabled || row.lifecycle_state!=="healthy"} onClick={()=>setTrial(row)}>{ta("wlTrial")}</Button>
+              <Button size="sm" disabled={busy || !status.enabled || (row.lifecycle_state!=="healthy" && row.health_status!=="control_ready")} onClick={()=>setTrial(row)}>{ta("wlTrial")}</Button>
             )}
             <Button
               size="sm"
@@ -480,7 +480,10 @@ export function ComputeView() {
         }}
       />
 
-      {trial && <TrialDrawer deployment={trial} onClose={()=>{setTrial(undefined);void loadAll();}}/>}
+      {trial && <TrialDrawer deployment={trial}
+        pendingJob={jobs.find((j) => j.deployment_id === trial.id && j.idempotency_key.startsWith("trial-") &&
+          ["running","needs_reconcile"].includes(j.status))?.id}
+        onClose={()=>{setTrial(undefined);void loadAll();}}/>}
       <ComputeCreateDeploymentDrawer
         deployments={deployments}
         inventory={inventory}

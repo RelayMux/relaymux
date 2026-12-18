@@ -125,6 +125,8 @@ func (s *Server) leaseAction(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) trial(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		JobID  string         `json:"job_id"`
+		Lookup bool           `json:"lookup"`
 		Key    string         `json:"idempotency_key"`
 		Inputs map[string]any `json:"inputs"`
 	}
@@ -132,9 +134,19 @@ func (s *Server) trial(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	result, err := s.compute.Trial(r.Context(), adminActor(r), r.PathValue("id"), req.Key, req.Inputs)
+	var result compute.TrialResult
+	var err error
+	if req.Lookup {
+		result, err = s.compute.LookupTrial(r.Context(), adminActor(r), r.PathValue("id"), req.Key, req.JobID)
+	} else {
+		result, err = s.compute.Trial(r.Context(), adminActor(r), r.PathValue("id"), req.Key, req.Inputs)
+	}
 	if err != nil {
 		writeDomainError(w, "", err, "")
+		return
+	}
+	if result.Pending {
+		writeJSON(w, 202, result)
 		return
 	}
 	writeJSON(w, 200, result)
