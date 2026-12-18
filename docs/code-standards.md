@@ -13,7 +13,7 @@ Rules promoted from [LESSONS.md](../LESSONS.md) and foundational architectural i
   - Machine-generated files carrying a standard generated header (`Code generated ... DO NOT EDIT.`).
   - Explicit allowlist entries documented directly inside the ratchet with a concrete architectural rationale and expiry milestone.
 - **Enforcement**:
-  - Go: `TestProductionFileLOCLimit` in `internal/archtest/ratchet_test.go` (executed by `go test ./...`).
+  - Go and Python (including `scripts/compute`): `TestProductionFileLOCLimit` in `internal/archtest/ratchet_test.go` (executed by `go test ./...`).
   - Frontend: `web/scripts/check-loc.mjs` (`pnpm run check:loc`, executed in CI `frontend-and-e2e`).
 
 ### 1.2 Unidirectional Package DAG (`L0 ← L1 & L2 ← L3 ← L4 ← L5`)
@@ -24,10 +24,10 @@ Rules promoted from [LESSONS.md](../LESSONS.md) and foundational architectural i
   - **`L1` (`identity`)**: `auth`, `brand`, `ratelimit` — may import `L0` and acyclic `L1` peers only. Must NOT import `L2`–`L5`.
   - **`L2` (`catalog`)**: `catalog`, `router`, `pricingsync` — may import `L0` and acyclic `L2` peers only. Must NOT import `L1` or `L3`–`L5`.
   - **`L3` (`commerce`)**: `ledger`, `pricing`, `subscription`, `payment` — may import `L0`–`L2` and acyclic `L3` peers only. Must NOT import `L4`–`L5`.
-  - **`L4` (`runtime & safety`)**: `protocol`, `multimodal`, `media`, `pluginrt`, `guardrails`, and planned M8 `compute` — may import `L0`–`L3` and acyclic `L4` peers only. Must NOT import `L5`.
+  - **`L4` (`runtime & safety`)**: `protocol`, `multimodal`, `media`, `pluginrt`, `guardrails`, and `compute` — may import `L0`–`L3` and acyclic `L4` peers only. Must NOT import `L5`.
   - **`L5` (`composition & edge`)**: `api` (and `cmd/*`) — may import `L0`–`L4`.
   - **Test-only package**: `archtest` (contains `_test.go` architectural ratchets only; never imported by production code).
-  - **Planned `compute` package**: `internal/compute` is reserved at `L4` for M8 (spec pending approval; not yet present). Registering it in `internal/archtest/ratchet_test.go` is an M8 implementation step; Admin/HTTP publication and composition stay at `L5`, and `compute` never imports `api`.
+  - **Managed compute**: `internal/compute` is registered at `L4`. Admin HTTP handlers and server wiring stay at `L5`.
 - **Enforcement**: `TestInternalPackageDAG` in `internal/archtest/ratchet_test.go` statically parses all non-test `.go` imports via `go/parser`, rejecting unknown top-level `internal/*` packages, upward/cross-peer violations, and import cycles.
 
 ---
@@ -63,7 +63,7 @@ RelayMux maintains **100% original copyright ownership** to support dual licensi
   - Represent every balance, hold, charge, cost, and debt using exact **`int64` fixed-point micro-units** — never raw binary floats for ledger mutations.
   - All balance holds, settlements, and releases must be atomic CAS transitions with idempotency keys, backed by `user_debts` for post-stream overdraft reconciliation.
   - Negative-margin routes must be surfaced and blocked by the Margin Guard before activation unless explicitly exempted via audited `allow_lossy_failover`.
-- **Managed Compute & Deployment Runner Safety (`internal/compute/`, planned M8)**:
+- **Managed Compute & Deployment Runner Safety (`internal/compute/`, M8)**:
   - Keep GPU workloads on target platforms (including local GPUs) outside the gateway request process; deployment jobs/state/credentials stay separate from customer inference task queues/Poller, billing meters, and human-maintained catalog configuration.
   - Deployment credentials/platform connections are operator-only, encrypted at rest, audited, and isolated from customer/provider inference call credentials; never expose deployment credentials or orchestration logs to customers/public/portal responses.
   - Go-side outbound health probes, inference, and media custody reuse `internal/egress` with Fail-Closed behavior and no silent downgrade. Any isolated subprocess Runner has its own transport and must enforce an independent bound restricted/Fail-Closed proxy and network policy; acceptance proves a bad or missing proxy sends zero direct bytes. Local GPU private-network access only via explicitly administrator-authorized deployment targets; never weaken global SSRF defaults.

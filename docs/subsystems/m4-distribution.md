@@ -71,7 +71,7 @@
 - **No `CLAUDE.md`**: `AGENTS.md` remains the single universal entry index.
 - **No LLM Calls Inside GitHub Actions**: Agents run on the maintainer's local/VPS host or route through the owner's deployed RelayMux gateway, never in CI workflows.
 - **No `paymux` Edits**: The companion `paymux` repo is untouched.
-- **Permanent Non-Goals Stay Out**: No concrete payment processor SDKs in `relaymux` and no LLM-assisted gateway decision logic at runtime (routing/translation stays deterministic; normal customer requests may still forward to LLM models). M4 does not implement GPU compute orchestration (managed model deployment is proposed separately as M8 `Mod 9 compute`, spec pending approval).
+- **Permanent Non-Goals Stay Out**: No concrete payment processor SDKs in `relaymux` and no LLM-assisted gateway decision logic at runtime (routing/translation stays deterministic; normal customer requests may still forward to LLM models). M4 does not implement GPU compute orchestration (managed deployments live in M8 `Mod 9 compute`).
 
 ## 5. Acceptance Gates & Phased Sequence (`M4-0` → `M4-3`)
 

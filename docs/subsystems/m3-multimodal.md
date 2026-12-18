@@ -76,7 +76,7 @@
 
 ## 5. Explicit M3 Non-Goals
 
-No New API migrator CLI (`cmd/migrator`, M4/optional); no cross-platform release signing pipeline (M4); no commercial license key verification cryptosystem (M4); no embedded GPU compute orchestration in M3 (managed model deployment is proposed separately as M8 `Mod 9 compute`, spec pending approval); no concrete payment SDKs in `relaymux` (permanent); no LLM-assisted gateway decision logic at runtime (permanent; routing/translation stays deterministic, normal customer requests may still forward to LLM models, and `cmd/adapter-cli` stays build-time only).
+No New API migrator CLI (`cmd/migrator`, M4/optional); no cross-platform release signing pipeline (M4); no commercial license key verification cryptosystem (M4); no embedded GPU compute orchestration in M3 (managed deployments live in M8 `Mod 9 compute`); no concrete payment SDKs in `relaymux` (permanent); no LLM-assisted gateway decision logic at runtime (permanent; routing/translation stays deterministic, normal customer requests may still forward to LLM models, and `cmd/adapter-cli` stays build-time only).
 
 ---
 

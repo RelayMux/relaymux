@@ -1,6 +1,6 @@
 # Subsystem Contracts & Ownership Map
 
-Living index of RelayMux's 10 modules (including planned Mod 9 `compute`) + companion `paymux` repo, actual implementation status, and merge-governance tiers.
+Living index of RelayMux's 10 modules (including Mod 9 `compute`) + companion `paymux` repo, actual implementation status, and merge-governance tiers.
 
 > **Status Truthfulness Rule**: Mark a subsystem `Active` only when real production logic and tests exist in the repository. Skeletons/stubs are marked `Stub`; unbuilt packages are marked `Planned`. During **M0–M2**, unattended automated merging to `main` is disabled across all tiers.
 
@@ -22,7 +22,7 @@ Living index of RelayMux's 10 modules (including planned Mod 9 `compute`) + comp
 | **Mod 6 · Content Guardrails** | `internal/guardrails/` | `L4` | Yellow | RE2 linear-time keyword/regex ruleset, external OpenAI-compatible moderation via `egress` (2s timeout, `fail_open`/`fail_closed`), tier/model exemptions, SSE rolling-window Post guard | `M3 Active` |
 | **Mod 7 · HTTP Edge & Console** | `internal/api/`, `cmd/server/`, `web/` | `L5` | Yellow | Single-binary HTTP edge, 4-protocol LLM + multimodal/tasks/media data plane, live catalog `/llms.txt` `/openapi.json` read-only `/mcp`, expanded white-label firewall (forbids `storage_key`/`webhook_url`/`webhook_secret`, walks every public/portal endpoint), live 3-surface React SPA with bookmarkable sub-routing: 5-group Admin cockpit, self-service Portal (media gallery, billing, security, memory-only Playground), multi-protocol Docs, full EN/ZH i18n | `M5 Active` |
 | **Mod 8 · Distribution** | `Dockerfile`, `docker-compose.yml`, `.github/workflows/`, `.agents/`, `docs/DEPLOYMENT.md` | `L5` / Ops | **Red (CI)** / Yellow | Linux `amd64`/`arm64` static binaries, multi-arch GHCR `docker.yml` & `release.yml` pipelines (zero LLM in Actions), `plugins-verify.yml` gate, production deployment runbook, `.agents/setup` + `.agents/resume` + `LESSONS.md` Evolution harness | `M4 Active` |
-| **Mod 9 · Managed Compute (planned)** | `internal/compute/` (planned; Admin/HTTP & composition wiring in `internal/api/`, `cmd/*`) | `L4` (Admin at `L5`) | Yellow | Control plane for deploying and selling self-hosted models across GPU platforms: tenant/operator platform connections, versioned deployment templates/artifacts, provider-neutral deployment driver/capabilities (Modal first), create/deploy & reconcile, explicit publish into the unified catalog, drain/stop, operator-only encrypted/audited deployment credentials, fail-closed egress, optional same-product versioned Runner | `M8 Planned (Draft)` |
+| **Mod 9 · Managed Compute** | `internal/compute/` (Admin/HTTP & composition wiring in `internal/api/`, `cmd/*`) | `L4` (Admin at `L5`) | Yellow | Control plane for deploying and selling self-hosted models across GPU platforms: tenant/operator platform connections, versioned deployment templates/artifacts, provider-neutral deployment driver/capabilities (Modal first), create/deploy & reconcile, explicit publish into the unified catalog, drain/stop, operator-only encrypted/audited deployment credentials, fail-closed egress, optional same-product versioned Runner | `M8 Active` |
 | **Governance · Arch Ratchets** | `internal/archtest/`, `web/scripts/check-loc.mjs` | Test | **Red (CODEOWNERS)** | Mechanical `<= 600 LOC` ceiling and L0–L5 unidirectional DAG import enforcement | `M0.5 Active` |
 | **External · `paymux`** | Private repo (`D:\AgyRepo\RelayMux\paymux`) | External | Private | Payment processor channels (`epay`/Stripe/Alipay RSA2/WeChat APIv3/Creem/NOWPayments Crypto/Sandbox), hosted checkout UI, transactional Outbox HMAC webhook emitter | `M2 V1 Active (1522202)` |
 
@@ -37,7 +37,7 @@ Living index of RelayMux's 10 modules (including planned Mod 9 `compute`) + comp
 - **M5 ([docs/subsystems/m5-console.md](m5-console.md))**: Approved & implemented on `work/m5-console` (`163edd3`).
 - **M6 ([docs/subsystems/m6-polish.md](m6-polish.md))**: Approved & implemented on `work/m6-polish` (`4e50f0c`); awaiting merge review.
 - **M7 ([docs/subsystems/m7-arco.md](m7-arco.md))**: Arco Design Pro frontend rebuild in progress on `work/m7-arco`; packaging held for local visual review.
-- **M8 ([docs/subsystems/m8-managed-compute.md](m8-managed-compute.md))**: Proposed managed model deployment & GPU compute control plane (planned Mod 9 `compute`); awaiting human implementation approval — not implemented.
+- **M8 ([docs/subsystems/m8-managed-compute.md](m8-managed-compute.md))**: Managed model deployment and GPU compute control plane. Modal and ACE-Step 1.5 verified, pending merge review.
 
 ## Invariant Checklist for Adding a New Subsystem
 

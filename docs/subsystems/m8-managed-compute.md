@@ -1,8 +1,8 @@
-# M8 Draft Specification · Managed Model Deployment & GPU Compute Control Plane
+# M8 Specification · Managed Model Deployment & GPU Compute Control Plane
 
-**Status:** Draft — pending human implementation approval; not implemented.
+**Status:** Verified on the M8 branch. See the [roadmap](../ROADMAP.md) for commits and merge status.
 
-**Target Module:** Planned `Mod 9 · compute` (`internal/compute` at `L4`; Admin/composition wiring at `L5`). Registering `internal/compute` in `internal/archtest/ratchet_test.go` is an implementation step.
+**Target Module:** `Mod 9 · compute` (`internal/compute` at `L4`; Admin/composition wiring at `L5`). The package layer is enforced in `internal/archtest/ratchet_test.go`.
 
 **Prerequisites:** Existing unified `providers`/`models`/`model_routes` catalog, `L3` pricing/margin/ledger core, M3 6-state async engine/Poller, M5/M6 Admin auth/audit, and `internal/egress`.
 
@@ -19,7 +19,7 @@ RelayMux is a commercial AI gateway and a control plane for deploying and sellin
 | `blueprint` (`hub/plugins/compute/server/blueprints.mjs`) | Versioned platform-agnostic deployment blueprint (workflow, runtime, model/dependency versions, weights source, resources, endpoint protocol) compiled by each driver into a concrete artifact. |
 | `template` (`hub/plugins/compute/templates/modal/*.py`) | Versioned deployable artifact — for Modal, the two-tier app with CPU HTTP app (`/health`, async entry) and GPU Worker plus shared volume; trusted artifacts only, no arbitrary form Python/commands. |
 | `compute_accounts` (`hub/plugins/compute/server/storage.mjs`) | Tenant/operator platform connection and encrypted credential references (with bound egress/network policy); configured separately from artifacts and operator-only. |
-| `deployer` (`hub/plugins/compute/server/deployer.mjs`) | Planned Mod 9 `compute` control plane (`L4`): stable deployment identity/version, idempotent jobs, recovery/reconciliation, explicit publication/withdraw, drain/stop; Admin APIs/UI at `L5`. |
+| `deployer` (`hub/plugins/compute/server/deployer.mjs`) | Mod 9 `compute` control plane (`L4`): stable deployment identity/version, idempotent jobs, recovery/reconciliation, explicit publication/withdraw, drain/stop; Admin APIs/UI at `L5`. |
 | `runner` (`hub/scripts/wanflux-modal-runner.py`) | Same-product, versioned, isolated Modal CLI Runner executing only allowlisted operations; M8's first implementation for the Modal deployment path (compute stays an optional product feature). |
 | `worker` (`hub/plugins/compute/templates/modal/ace_step_15.py`) | Target-platform workload outside the gateway request process: CPU HTTP app plus GPU Worker; first M8 worker is ACE-Step 1.5 text-to-music through the unified route adapter. |
 
@@ -29,7 +29,7 @@ Explicitly not migrated: Wanflux shared-file plaintext credentials, plaintext st
 
 ## 2. Architecture & Invariants
 
-1. **DAG and catalog**: `internal/compute` is planned at `L4`, may import `L0`–`L3` and acyclic `L4` peers, and never imports `L5`; Admin/HTTP publication and composition stay at `L5`. Published inference enters the existing `providers`/`models`/`model_routes`, authentication, `access_tiers ∩ key_scope`, exact ledger, and margin guard — never a parallel catalog. Publish reuses existing price/access/margin validation (`internal/api/pricing.go:90–110`) via `L5` or an extracted shared policy.
+1. **DAG and catalog**: `internal/compute` runs at `L4`, may import `L0`–`L3` and acyclic `L4` peers, and never imports `L5`; Admin/HTTP publication and composition stay at `L5`. Published inference enters the existing `providers`/`models`/`model_routes`, authentication, `access_tiers ∩ key_scope`, exact ledger, and margin guard — never a parallel catalog. Publish reuses existing price/access/margin validation through `internal/pricing/policy.go`.
 2. **Drivers vs inference protocols**: M8 implements one Modal driver behind a provider-neutral deployment driver/capabilities contract; deployment driver and inference protocol are chosen independently. Future local GPU, RunPod, or Kubernetes drivers and capabilities (including version iteration/upgrade or traffic switching) are optional later work with no date or parity promise.
 3. **Optional compute, workloads, and Runner**: GPU workloads run on target platforms (including local GPUs), independent of the gateway request process. Managed compute is an optional feature of the same product; the static gateway with compute disabled needs no Runner, Modal CLI, or deployment credentials. M8's first implementation selects the Modal CLI Runner, required only when enabling the Modal deployment path. The Runner is a versioned trusted artifact executing only explicit allowlisted operations (never arbitrary form Python/shell/commands). Because it runs Modal CLI as an isolated child process, its transport does not traverse Go `internal/egress`: it enforces its own bound restricted/Fail-Closed proxy and network policy, and acceptance proves a bad or missing proxy produces zero direct connections. Go-side health probes, inference, and media HTTP use `internal/egress` fail-closed with no silent downgrade. Local GPU private-network access for Go-side HTTP is allowed only through explicitly administrator-authorized deployment targets reusing `internal/egress`; subprocess Runners apply their own bound restricted network policy; global SSRF defaults are not weakened.
 4. **Lifecycle, jobs, and reconciliation**: Deployments keep stable identity/revision/version. M8 implements create/deploy, observe/health/reconcile, publish/withdraw, and drain/stop; automatic rolling upgrades and traffic switching are not part of M8. Deployment jobs are separate from customer inference `async_tasks`/Poller and billing meters; submissions and recovery are idempotent. An unconfirmed remote/cloud outcome (timeout or crash around an action) is not treated as failure: reconcile remote state before retrying; never blind-retry or pretend success. Lifecycle transitions are audited.
@@ -41,7 +41,7 @@ Explicitly not migrated: Wanflux shared-file plaintext credentials, plaintext st
 ## 3. M8 Scope & Closed Loop
 
 - **One platform driver**: One Modal deployment driver behind the provider-neutral contract/capabilities, implementing create/deploy, observe/health/reconcile, and stop; unsupported actions fail clearly.
-- **One existing Worker**: Preferred `ACE-Step 1.5` text-to-music, asynchronous via the existing Poller with duration/concurrency caps; another existing Worker may substitute before approval. Read-only reference `templates/modal/ace_step_15.py:2250–2360`: the HTTP entry spawns and returns `202`, polling/content use same-origin protected routes, and cancel only flips `queued → cancelled` (`2342–2356`).
+- **Worker**: The gateway embeds the ordered sections under `internal/compute/artifacts/modal/ace_step_15/` and assembles a single Python module for Modal. The Runner checks the SHA-256 digest before prewarming or deploying. The `ace-step-music` plugin handles asynchronous submission and polling.
 - **Closed loop**: Operator configures the encrypted Modal connection, versioned template/artifact, and the Modal CLI Runner required for this deployment path → Admin deploys with stable identity/version (idempotent, reconciled) → CPU-only health/verification → explicit Publish into the same catalog → API-key async invocation through existing auth/Poller/settlement with protected media streamed same-origin by Go → stop/offline drains via the admission fence and bounded wait before remote stop.
 
 ---
@@ -53,7 +53,7 @@ Explicitly not migrated: Wanflux shared-file plaintext credentials, plaintext st
 - No full Wanflux endpoint/UI migration and no customer-facing deployment console; only the minimal operator Admin surface and one worker closed loop.
 - No parallel model catalog/protocol stack, deployment job reuse of customer inference queues/Poller, new mandatory meter, or cloud-bill ingestion.
 - No Wanflux runtime dependency, shared-file plaintext credential/state keys, account impersonation, or Sub2API; no global SSRF weakening.
-- No change to Goja `5s` hook interrupt; no guarantee cancel stops remote GPU hardware; not complete before approval and verification.
+- No change to Goja `5s` hook interrupt; no guarantee cancel stops remote GPU hardware.
 
 ---
 
@@ -61,14 +61,28 @@ Explicitly not migrated: Wanflux shared-file plaintext credentials, plaintext st
 
 1. **No Runner**: The static gateway builds and runs with managed compute disabled and no Runner binary, Modal CLI, or deployment credentials; existing Go/frontend/LOC/DAG/Playwright, white-label, and i18n gates stay green.
 2. **Fake driver (CPU-only)**: Contract compatibility and capability reporting; create/deploy duplicate/idempotent jobs; restart recovery with unconfirmed remote state reconciled before retry (no blind retry or false success); select→drain→admit transactional fence; publish/withdraw/drain/stop without interrupting old-version tasks, keeping old provider/credentials for polling; publish validation, no auto-sell, no manual-config overwrite, failed-enable protection; operator-only credential encryption/audit/redaction; Go HTTP fail-closed via `internal/egress`; Runner allowlist and bad/missing-proxy zero-direct-connect; white-label/leak firewall proves zero deployment credentials/logs in public/portal/customer responses; exact `int64` settlement, access, and usage.
-3. **Controlled real Modal E2E**: Paid verification requiring explicit human approval, budget, and teardown (not run as part of this draft): Admin deploy preferred ACE-Step 1.5 → CPU-only health/verify → explicit Publish → API-key async task billed exactly → stop/offline with drain semantics; verify no credential/log/vendor leakage.
-4. **Core gaps and closure**: Vendor-neutral core gaps for async audio, protected same-origin streaming custody, or egress handling are documented and covered by M8 tests; `internal/compute` is registered at `L4` in `internal/archtest/ratchet_test.go`, files stay `<= 600 LOC`, and M8 remains `[ ]` until human-approved implementation completes.
+3. **Controlled real Modal E2E**: Paid verification requiring explicit human approval, budget, and teardown: Admin deploy ACE-Step 1.5 → CPU-only health/verify → explicit Publish → API-key async task billed exactly → stop/offline with drain semantics; verify no credential/log/vendor leakage.
+4. **Core gaps and closure**: Vendor-neutral core gaps for async audio, protected same-origin streaming custody, or egress handling are documented and covered by M8 tests; `internal/compute` is registered at `L4` in `internal/archtest/ratchet_test.go`, files stay `<= 600 LOC`.
 
 ---
 
-## 6. Proposed Implementation Order (After Approval)
+## 6. Operator setup and verification
 
-1. Register `internal/compute` at `L4`; add control-plane domain/store records and dual-engine migrations for connections, artifacts, deployments, jobs, and audit with encrypted credentials; build fake-driver contract tests.
-2. Implement the Modal driver/capabilities, versioned Modal CLI Runner (allowlisted operations, own bound fail-closed proxy), idempotent job recovery/reconciliation, drain/stop, and Admin APIs/UI at `L5`.
-3. Add the preferred Worker artifact, existing Poller/route integration, protected same-origin Go streaming custody with `internal/egress`, shared publication validation, and fixed-price demo.
-4. Run CPU-only/fake-driver verification, then the human-approved paid controlled Modal E2E; close roadmap/index only after verified acceptance.
+Compute defaults to disabled. For Modal, configure the gateway process with the following settings.
+
+| Variable | Purpose |
+| --- | --- |
+| `RELAYMUX_COMPUTE_ENABLED` | Set to `true` to enable compute operations. |
+| `RELAYMUX_COMPUTE_MODAL_RUNNER` | Absolute path to `scripts/compute/relaymux-modal-runner.py` from the matching release. |
+| `RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256` | Optional pin for the exact deployed script bytes. |
+| `RELAYMUX_COMPUTE_PYTHON_BIN` | Python interpreter for the Runner. Use Python 3.10 or newer. |
+| `RELAYMUX_COMPUTE_MODAL_BIN` | Modal CLI executable. Install `python-dotenv` in the CLI environment when using an optional Hugging Face token. |
+
+Use a dedicated Modal workspace with the `main` environment and a unique application name. Configure the platform credentials and egress policy in Admin → Compute. Verify the connection before deploying. Configure protected S3 media custody before serving music. Deployment does not publish a model. Run health verification and explicitly publish with pricing, cost and access rules. Drain and stop the deployment before removing its credentials. Review persistent storage and test resources separately.
+
+### Acceptance record · 2026-12-18
+
+- The approved `TestM8ModalLiveClosedLoop` run passed in 535.64 seconds. It used real Modal deployment and inference, a local in-memory S3 stand-in, and the gateway ledger. It produced a 15-second MP3 (471,884 bytes), settled 200,000 micro-units and released the entire hold. The operator stopped both app instances and verified zero tasks.
+- The test Secret, job dictionary and proxy token were removed. The shared `relaymux-shared-models` volume was retained. The final read-only check found no active apps.
+- The assembled Worker matched the tested source byte for byte. Subsequent Runner and reconciliation fixes were verified locally with simulated CLI failures and state transitions. Real connection and inspection probes passed. The paid deployment was not repeated.
+- For local regression, use the [repository checks](../../AGENTS.md#local-verification-commands). The paid test requires both the `modal_live` Go build tag and `RELAYMUX_MODAL_LIVE=1`, with separate human approval, budget and teardown for each run.
