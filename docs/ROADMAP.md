@@ -20,7 +20,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M6 · Visual Ergonomics, Interactive Charts & Motion, Analytics & Developer Onboarding** | `Mod 0` zero-migration telemetry/redeem/ops store + `console_config` extension, `Mod 1` `SessionView`/session security + terminal `revoked` keys, `Mod 7` calibrated tokens/CJK typography + SVG charts/motion + Drawer/Modal CRUD + collapsible shell + 100% EN/ZH i18n + Marketplace/onboarding/multi-turn Playground + firewall/E2E closure | M5 | [subsystems/m6-polish.md](subsystems/m6-polish.md) | `4e50f0c` (`work/m6-polish`, awaiting merge review) |
 | `[ ]` | **M7 · Arco Design Pro frontend rebuild** | `Mod 7` Arco React components and Pro layouts for Admin, Portal and Docs; review against the existing Docker Desktop Mock dataset | M6 | [subsystems/m7-arco.md](subsystems/m7-arco.md) | In progress (`work/m7-arco`) |
 | `[x]` | **M8 · Managed Model Deployment & GPU Compute Control Plane** | `Mod 9 compute` (`internal/compute`, `L4`) + `L5` Admin/composition & `Mod 2/5` integration | Human spec approval; M3 async/Poller + unified catalog | [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md) | `6953da8` + `0d83879` + `f344abf` (`work/m8-compute`, awaiting merge review) |
-| `[ ]` | **M9 · Multi-cloud workloads and GPU resources** | `Mod 9 compute` + Admin, catalog, routing and media tasks | M8, pending spec approval | [subsystems/m9-multi-cloud-compute.md](subsystems/m9-multi-cloud-compute.md) | Draft |
+| `[ ]` | **M9 · Multi-cloud workloads and GPU resources** | `Mod 9 compute` + Admin, catalog, routing and media tasks | M8, approved plan B | [subsystems/m9-multi-cloud-compute.md](subsystems/m9-multi-cloud-compute.md) | M9.1 `2164ae7` (offline, awaiting human review) |
 
 ---
 
@@ -103,8 +103,9 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 
 ### `[ ]` M9 · Multi-cloud workloads and GPU resources
 
-The [M9 implementation draft](subsystems/m9-multi-cloud-compute.md) is pending review. Workloads define their runtime, weights and API independently of the supplier. Deployment targets select Serverless or dedicated GPU capacity.
+The [M9 implementation record](subsystems/m9-multi-cloud-compute.md) tracks approved plan B, its offline checks and the recovery procedure. Workloads define their runtime, weights and API independently of the supplier. Deployment targets select Serverless or dedicated GPU capacity.
 
-- **First acceptance** requires the same ComfyUI workflow revision to run on the proposed Modal Serverless, Runpod Serverless and Runpod Pod targets. A second workflow must reuse the environment without driver changes. Verify vLLM separately.
-- **Migration acceptance** tracks each existing workload on each target. Preserve active M8 revisions, in-flight tasks, explicit publication, access limits and billing. Record offline and live evidence separately.
-- **Later review** covers automatic leasing and traffic shifts. This draft grants no authorization for paid validation or changes to live deployments.
+- [x] **M9.1 · Contracts and safe migration** passed offline on 2026-12-18 at `2164ae7`, based on `ca5fdb4`. Verified the default 30-second drain deadline, restart and timeout recovery, shared leases, explicit revision switch and rollback, in-flight media and exact settlement. SQLite and PostgreSQL 16 passed fresh installs, M8 upgrades and backup recovery. All 13 M8 releases remain pinned. Both vet targets, 25 Go packages, Linux race tests, frontend checks and 26 Playwright tests passed.
+- [ ] **M9.2 · Acceptance A** requires live inference with the same ComfyUI workflow revision on Modal Serverless, Runpod Serverless and Runpod Pod. A second workflow must reuse the environment without driver changes. Verify vLLM separately, including a content chunk before generation ends.
+- [ ] **M9.3 · Acceptance B** starts after A passes and tracks all 39 workload and target combinations. Preserve active M8 revisions, in-flight tasks, explicit publication, access limits and billing. Record offline and live evidence separately.
+- **M9.4** remains outside this scope. Paid validation and changes to live deployments require separate approval.

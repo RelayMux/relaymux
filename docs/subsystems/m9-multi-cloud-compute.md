@@ -1,6 +1,6 @@
-# M9 实施草案 · 跨云模型部署与 GPU 资源管理
+# M9 实施记录 · 跨云模型部署与 GPU 资源管理
 
-**待评审，尚未实施。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
+**方案 B 已批准。M9.1 完成离线验证，跨云实机验收 A、B 待办。** 承接 [M8 托管算力](m8-managed-compute.md)，沿用 [统一模型目录和模块分层](../ARCHITECTURE.md)。实施范围和验收进度见[路线图](../ROADMAP.md)。
 
 **目标是让运营人员只维护一份工作负载，部署时再选供应商和算力形态。** 首个验收场景是将同一版本的 ComfyUI 工作流分别部署到 Modal Serverless、Runpod Serverless 和 Runpod 整租 GPU（Pod）。切换部署时，调用方沿用原模型 ID、请求参数和结果格式。
 
@@ -41,11 +41,58 @@
 | M9.3 存量迁移 | 先迁 Lokarts、SeedVR2、Qwen、Ming，再迁 ACE-Step、MiniMax-Music3、FlashVSR。最后迁 H3 三档与 FlashVSR、YuE2 与 SheetSage2 的协作流程。用逻辑服务引用替换跨应用 SDK 调用，逐项记录目标、测试证据和限制。 |
 | M9.4 成本调度扩展 | 比较同一模型的 Serverless 实际支出和整租总成本，计入空闲、存储及传输费用。先输出建议。自动租退、溢出扩容和故障切换另行评审，需预算上限、冷却时间和人工停用开关。 |
 
-**建议分两次验收。** A 先完成 M9.1–M9.2，证明两种算力形态和跨云部署可行。B 在 A 通过后完成 M9.3，逐个替换原生脚本，重点验证多阶段任务和资源释放。M9.4 不影响前两次验收。首批供应商和验收范围待评审确定。
+**分两次验收。** A 先完成 M9.1–M9.2，证明两种算力形态和跨云部署可行。B 在 A 通过后完成 M9.3，逐个替换原生脚本，重点验证多阶段任务和资源释放。A 必须有三个目标的实机输出，并证明 vLLM 首个内容分片早于生成结束。B 按 13 × 3 共 39 项记录。M9.4 在本轮范围外。
 
 ## 5. 验收与回退
 
 - **可移植性**　三个目标使用相同工作流、权重清单、参数映射和蓝图摘要。允许平台制品不同。第二个工作流无需新增驱动或修改推理代码。缺节点、权重摘要不符、显存不足、越权参数均有可定位错误。
 - **可靠性与成本**　重复提交或重启不会重复租机、派发或结算。远端结果不明时先对账。切换中验证排空、在途任务取回、回退及共享实例保护。退租后核对远端资源和残留费用。成本与客户扣费分开，沿用整数微单位。
 - **隔离与兼容**　部署凭据和推理凭据分离，出口代理失效时禁止直连。保留 Lokarts 与 YuE2 白名单、YuE2 非商用零售价限制。转谱失败时终止生成。保留 M8 回归、双数据库迁移验证、管理端中英文及移动端检查。关闭算力模块后网关可独立运行。
-- **证据**　为 13 个蓝图逐目标记录未适配、离线通过、实机通过或受阻原因。仅生成 Dockerfile 或部署配置不能判定实机通过。实机记录资源规格、耗时、输出、费用及清理结果。付费验证需单独确认预算和回收方案。评审草案不触发租机、迁移凭据或切换现网。
+- **证据**　为 13 个蓝图逐目标记录未适配、离线通过、实机通过或受阻原因。仅生成 Dockerfile 或部署配置不能判定实机通过。实机记录资源规格、耗时、输出、费用及清理结果。付费验证需单独确认预算和回收方案。开发批准不包含付费部署或生产变更。
+
+## 6. M9.1 离线交付与恢复
+
+**2026-12-18 · 基线 `ca5fdb4` · 分支 `work/m9-multicloud` · 实现 `2164ae7`**。测试使用隔离数据库、模拟云驱动、CPU 线性模型和本地媒体服务。本轮没有申请 GPU、访问生产资源或增加实机通过项。
+
+| 边界 | 实现与验收证据 |
+| --- | --- |
+| 蓝图与制品 | [通用契约](../../internal/domain/m9_workload.go)分别计算蓝图、运行环境、目标制品摘要。制品包含目标、平台内容摘要和封闭配置。驱动预检在租机或部署前验证实际能力。两种测试驱动共用蓝图和环境，白名单、隐藏及非商用零售价校验一致。 |
+| 兼容与隔离 | [M8 快照](../../internal/compute/testdata/m8_artifacts.json)锁定 13 个 ID、脚本摘要、运行配置摘要、版本、模态和插件。平台导入限于适配器与原有 `artifacts/modal`。CPU 契约覆盖权重校验、模型加载、分片、输出、非法输入、重复提交。 |
+| 修订与切换 | 创建时用 `previous_deployment_id` 延续修订序列，每个修订有独立部署 ID。发布时显式指定 `replace_deployment_id`，在同一事务激活新路由并关闭旧路由准入。保留旧提供方、凭据、路由和插件快照。旧修订健康且尚未执行停机时，可反向发布切回。 |
+| 结算与幂等 | 客户端可传 `Idempotency-Key`，按虚拟密钥与接口隔离，与预扣同事务登记。同键同请求的异步重试复用任务，同键异参或同步重复请求返回冲突。未传键视为独立请求。ACE-Step 离线用例在途切换并替换为不兼容插件后，旧任务仍完成轮询和媒体托管，只扣 200000 微单位，冻结归零，再切回旧路由。 |
+| 停机与对账 | 修复前默认期限到达时仍有 1 项在途任务，30.003 秒时已调用停止且报告成功。修复后同条件调用停止 0 次，保留排空状态。异步任务、同步请求及流式请求均受保护。查询失败阻断停机。排空超时后待任务结束，用新操作键重试。远端超时或未确认进入 `needs_reconcile`，重启后先观察再决定后续动作。 |
+| 租约 | 整租修订通过 `lease_id` 绑定。申请前持久化操作意图，超时后按原标识对账。任何未结束的绑定均阻止退租。没有远端 ID 的整租草稿和失败部署，显式结束时只观察，不凭应用名停止服务。停服务、退租、删卷分别执行，采购成本单独记账。租约当前覆盖服务层与模拟驱动，真实适配器和资源管理界面在 M9.2 交付。 |
+
+**数据迁移与回退**　原 `0008` 不变。[SQLite](../../migrations/sqlite/0009_m9_workloads.sql) 在事务内重建约束涉及的表并复制原记录，[PostgreSQL](../../migrations/postgres/0009_m9_workloads.sql) 前向调整约束。逻辑蓝图按名称和版本唯一，允许同版本多个目标制品。新装和带 M8 数据升级均重复运行迁移，检查加密凭据、修订、在途任务、发布绑定与新驱动。SQLite 另查外键完整性。
+
+升级前停止写入，保留原密钥和二进制，SQLite 用 `VACUUM INTO`，PostgreSQL 用 `pg_dump -Fc`。优先用上述路由切换回退。若必须回到旧数据库，在独立位置打开备份或用 `pg_restore` 恢复到新库，核对升级后的任务、账本差额、资源与凭据后再由人工批准切换。禁止原地降级或用旧快照直接覆盖新增交易。离线演练验证 SQLite 备份内的原始修订及迁移版本、PostgreSQL 16.16 恢复库中的连接、余额与表结构。
+
+### 复跑命令
+
+以下命令用 Bash 语法表示环境变量，本轮在 Windows PowerShell 中设置同名变量，竞态测试使用 Linux 容器。在仓库根执行，需本地已有依赖和 `postgres:16-alpine` 镜像。[离线脚本](../../scripts/compute/check-m91.py) 只连本次创建的临时容器，设置 `RELAYMUX_TEST_POSTGRES_DSN` 和 `RELAYMUX_TEST_DEFAULT_DRAIN=1`，依次运行备份恢复演练、`python -I -B scripts/compute/check-workloads.py` 与 `go test -count=1 -timeout=180s ./...`，退出时停止容器。实机测试关闭。
+
+```bash
+go test -count=10 -timeout=90s ./internal/compute -run 'TestM9|TestDrain|TestStop'
+gofmt -l .
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+python -B -I scripts/compute/check-m91.py
+uv run --no-project --with modal==1.7.1 --with fastapi --with httpx python scripts/compute/check-modal-artifacts.py
+# 在 Linux 执行
+CGO_ENABLED=1 go test -race -count=1 ./...
+```
+
+在 `web` 目录执行。浏览器测试通过 `PLAYWRIGHT_CHROMIUM_PATH` 指向本地 Chrome，设置 `PLAYWRIGHT_PORT=18971` 和 `RELAYMUX_COMPUTE_ENABLED=false`。
+
+```bash
+pnpm run typecheck
+pnpm run lint
+pnpm run test:eslint-rules
+pnpm run check:loc
+pnpm run check:i18n
+pnpm run build
+pnpm run check:whitelabel
+pnpm run test:e2e
+```
+
+双平台静态构建与 vet、25 个 Go 包及 Linux race、13 项 Modal 离线检查、前端八项检查通过。Playwright 26 项通过，覆盖中英文、明暗主题、桌面及移动端。Windows 工作区 `gofmt -l .` 列出 107 个仅有 CRLF 差异的文件。用 `core.autocrlf=false` 导出 Git 索引后，257 个 Go 文件的 `gofmt -l .` 输出为空。
