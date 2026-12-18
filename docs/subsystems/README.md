@@ -38,7 +38,7 @@ Living index of RelayMux's 10 modules (including Mod 9 `compute`) + companion `p
 - **M6 ([docs/subsystems/m6-polish.md](m6-polish.md))**: Approved & implemented on `work/m6-polish` (`4e50f0c`); awaiting merge review.
 - **M7 ([docs/subsystems/m7-arco.md](m7-arco.md))**: Arco Design Pro frontend rebuild in progress on `work/m7-arco`; packaging held for local visual review.
 - **M8 ([docs/subsystems/m8-managed-compute.md](m8-managed-compute.md))**: Managed model deployment and GPU compute control plane. Modal and ACE-Step 1.5 verified, pending merge review.
-- **M9** · [Multi-cloud workloads and GPU resources](m9-multi-cloud-compute.md) covers accepted M9.1 contracts and the M9.2 offline checks for three deployment targets, workflow import, streaming and GPU leases. M9.2 also supports CPU preparation from pinned Hugging Face revisions. [Acceptance A](m9-multi-cloud-compute.md#11-验收-a-第二轮实测) verified CPU preparation and SDXL reuse on both clouds. A runner encoding error interrupted deployment reporting. The application was reconciled and stopped. All three live inference targets remain unverified. M9.3 starts only after A passes.
+- **M9** · [Multi-cloud workloads and GPU resources](m9-multi-cloud-compute.md) covers accepted M9.1 contracts, M9.2 workload import, cloud CPU preparation, streaming and GPU leases. [Acceptance A](m9-multi-cloud-compute.md#12-验收-a-第三轮实测) recorded live SDXL inference on all three targets and rollback between revisions on one Pod. Cross-cloud switching remains unverified. M9.3 awaits acceptance of A.
 
 ## Invariant Checklist for Adding a New Subsystem
 
