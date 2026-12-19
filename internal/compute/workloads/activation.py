@@ -40,8 +40,11 @@ def activate_runtime(root, trace=None):
     else:
         folder = Path("/opt/model")
     folder.mkdir(parents=True, exist_ok=True)
+    # A snapshot can resume on a host with a different backing volume path.
+    alias = Path("/rm-volume")
+    source = alias if alias.is_symlink() and alias.resolve(strict=True) == root else root
     for name, (digest, _) in files.items():
-        (folder / name).symlink_to(root / digest / name)
+        (folder / name).symlink_to(source / digest / name)
     os.environ["RM_ACTIVATED"] = manifest(engine)
     if trace:
         trace("activated", start, **stats)

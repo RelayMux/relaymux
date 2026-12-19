@@ -18,7 +18,7 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 # The adapter and the pinned worker image can be upgraded independently.
-EXECUTION_TRACE_VERSION = 1
+EXECUTION_TRACE_VERSION = 2
 SOURCES = {
     "comfyui": ("stabilityai/sdxl-turbo", "71153311d3dbb46851df1931d3ca6e939de83304"),
     "vllm": ("Qwen/Qwen2.5-0.5B-Instruct", "7ae557604adf67be50417f59c2c2f167def9a775"),
@@ -67,7 +67,9 @@ def checksum(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def populate(root, files, engine, *, verify_only=False):
+def populate(root, files, engine, *, verify_only=False, check_digest=True):
+    if not verify_only and not check_digest:
+        raise ValueError("cannot skip digest on download")
     repo, revision = SOURCES[engine]
     downloaded = 0
     for name, (digest, size) in files.items():
@@ -76,12 +78,12 @@ def populate(root, files, engine, *, verify_only=False):
         dest = root / digest / name
         if dest.parent.is_symlink() or dest.is_symlink():
             raise ValueError("unexpected link")
-        if not dest.exists() and not verify_only:
+        if not verify_only and not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("xb") as out:
                 fetch(name, f"https://huggingface.co/{repo}/resolve/{revision}/{name}", out, size)
             downloaded += size
-        if not dest.is_file() or dest.stat().st_size != size or checksum(dest) != digest:
+        if not dest.is_file() or dest.stat().st_size != size or (check_digest and checksum(dest) != digest):
             raise ValueError("missing or corrupt weight")
     return downloaded
 

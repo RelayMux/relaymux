@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import sys
 import os
 import argparse
+import asyncio
 import base64
 import json
 import runpy
@@ -13,14 +14,25 @@ import io
 import urllib.request
 from contextlib import redirect_stdout
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "internal/compute/workloads"))
 import prepared as cache
+import runtime_boot as boot
 cli = runpy.run_path(str(ROOT / "scripts/compute/prepare-m92.py"))
 execute = cli["execute"]
 scope = execute.__globals__
+
+
+def modal_app(mode="gpu"):
+    config = dict(snapshot_mode=mode, min_workers=0, max_workers=1, concurrency=1, idle_seconds=10)
+    plan = json.dumps(dict(config=config, engine="comfyui", artifact="fixture")).encode()
+    env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=base64.b64encode(plan).decode(),
+               RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a"*64, RM_VOLUME="verified-volume",
+               RM_ENGINE="comfyui", RM_ARCHIVE="d"*64, RM_MANIFEST=cache.manifest("comfyui"))
+    with patch.dict(os.environ, env, clear=True):
+        return runpy.run_path(str(ROOT / "internal/compute/adapters/modal_app.py"))
 
 
 class Prepared(unittest.TestCase):
@@ -38,40 +50,53 @@ class Prepared(unittest.TestCase):
                 run.assert_called_once_with(detach=False)
 
     def test_modal_platform_mount(self):
-        config = dict(snapshot_mode="gpu", min_workers=0, max_workers=1, concurrency=1, idle_seconds=10)
-        plan = json.dumps(dict(config=config, engine="comfyui")).encode()
-        env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=base64.b64encode(plan).decode(),
-                   RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a" * 64,
-                   RM_VOLUME="verified-volume", RM_ENGINE="comfyui", RM_ARCHIVE="d"*64, RM_MANIFEST="a"*64)
-        with patch.dict(os.environ, env):
-            app = runpy.run_path(str(ROOT / "internal/compute/adapters/modal_app.py"))
-        with (patch.object(Path, "resolve", return_value=Path("/__modal/volumes/vo-fixture")) as resolve,
-              patch.object(os.path, "ismount", return_value=True) as mount,
-              patch.object(Path, "is_dir", return_value=True)):
-            self.assertEqual(app["modal_volume_root"](), resolve.return_value)
-            for invalid in ("/tmp/unchecked", "/__modal/volumes/vo-fixture/child", "/__modal/volumes"):
-                resolve.return_value = Path(invalid)
-                with self.assertRaises(ValueError):
-                    app["modal_volume_root"]()
-            resolve.return_value = Path("/__modal/volumes/vo-fixture")
-            mount.return_value = False
+        mounted = modal_app()["modal_volume_root"]
+        root = Path("/__modal/volumes/vo-fixture")
+        mounts = {root.parent}
+        devices = {root: 31, root.parent: 31}
+        with (patch.object(Path, "resolve", return_value=root) as resolve,
+              patch.object(Path, "is_dir", return_value=True) as directory,
+              patch.object(Path, "is_symlink", return_value=False) as link,
+              patch.object(os.path, "ismount", side_effect=mounts.__contains__),
+              patch.object(os, "stat", side_effect=lambda p: argparse.Namespace(st_dev=devices[p]))):
+            self.assertEqual(mounted(), root)
+            resolve.assert_called_once_with(strict=True)
+            devices[root] = 32
             with self.assertRaises(ValueError):
-                app["modal_volume_root"]()
-            # Same-device bind mounts are invisible to POSIX ismount().
-            entry = b"35 21 0:5 /sub /__modal/volumes/vo-fixture ro,nosuid shared:1 - fuse fs rw\n"
-            with patch.object(Path, "read_bytes", return_value=entry) as table:
-                self.assertEqual(app["modal_volume_root"](), resolve.return_value)
-                for invalid in (entry.replace(b" ro,", b" rw,"), entry.replace(b"fixture", b"fixture/child"),
-                                entry + entry, entry.split(b" - ")[0], b""):
-                    table.return_value = invalid
-                    with self.assertRaisesRegex(ValueError, "mount point"):
-                        app["modal_volume_root"]()
-                table.side_effect = PermissionError
-                with self.assertRaisesRegex(ValueError, "mount table"):
-                    app["modal_volume_root"]()
-                resolve.return_value = Path("/tmp/unchecked")
-                with self.assertRaisesRegex(ValueError, "mount path"):
-                    app["modal_volume_root"]()
+                mounted()
+            mounts.clear()
+            devices[root] = 31
+            with self.assertRaises(ValueError) as failure:
+                mounted()
+            self.assertNotIn(root.name, str(failure.exception))
+            mounts.add(root)
+            self.assertEqual(mounted(), root)
+            for invalid in ("/tmp/x", "/__modal/volumes/vo-fixture/sub", "/__modal/volumes", "/__modal/volumes/bad id"):
+                resolve.return_value = Path(invalid)
+                mounts.add(resolve.return_value)
+                with self.assertRaises(ValueError):
+                    mounted()
+            resolve.return_value = Path("/rm-volume")
+            with self.assertRaises(ValueError):
+                mounted()
+            mounts.add(resolve.return_value)
+            self.assertEqual(mounted(), resolve.return_value)
+            for directory.return_value, link.return_value in ((False, False), (True, True)):
+                with self.assertRaises(ValueError):
+                    mounted()
+            resolve.side_effect = FileNotFoundError(root.name)
+            with self.assertRaises(ValueError) as failure:
+                mounted()
+            self.assertNotIn(root.name, str(failure.exception))
+
+    def test_digest_skip_is_verify_only(self):
+        with TemporaryDirectory() as tmp, patch.object(cache, "fetch") as fetch:
+            with self.assertRaisesRegex(ValueError, "cannot skip digest on download"):
+                cache.populate(Path(tmp), cache.FILES["comfyui"], "comfyui", check_digest=False)
+            for name, digest in (("../bad", "a"*64), ("valid", "bad")):
+                with self.assertRaisesRegex(ValueError, "bad manifest"):
+                    cache.populate(Path(tmp), {name: (digest, 1)}, "comfyui", verify_only=True, check_digest=False)
+            fetch.assert_not_called()
 
     def test_reuse_and_corruption(self):
         with TemporaryDirectory() as root:
@@ -356,6 +381,152 @@ class Prepared(unittest.TestCase):
             for name, (digest, size) in cache.FILES[engine].items():
                 self.assertTrue(cache.HEX.fullmatch(digest) and size > 0)
                 self.assertNotIn("/", name)
+
+
+class Snapshot(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        digest = sha256(b"abc").hexdigest()
+        self.file = self.root / digest / boot.CHECKPOINT
+        self.file.parent.mkdir()
+        self.file.write_bytes(b"abc")
+        self.files = {boot.CHECKPOINT: (digest, 3)}
+        self.enterContext(patch.dict(cache.FILES, comfyui=self.files))
+        self.enterContext(patch.dict(boot.CHECKSUMS, comfyui={boot.CHECKPOINT: digest}))
+        self.enterContext(patch.object(cache, "fetch", side_effect=AssertionError("GPU download")))
+        self.checksum = self.enterContext(patch.object(cache, "checksum", wraps=cache.checksum))
+        self.populate = self.enterContext(patch.object(cache, "populate", wraps=cache.populate))
+        self.start = self.enterContext(patch.object(boot, "start"))
+        self.probe = self.enterContext(patch.object(boot, "responsive", return_value=True))
+        self.enterContext(patch.object(boot, "ready"))
+        self.enterContext(patch("relaymux_worker.warmup"))
+        self.trace = MagicMock()
+        self.process = MagicMock()
+        self.process.poll.return_value = None
+
+    def worker(self, mode="gpu"):
+        app = modal_app(mode)
+        self.enterContext(patch.dict(os.environ, app["settings"], RM_IMAGE_RUNTIME="", HF_HUB_OFFLINE="1",
+                                     RM_ACTIVATED=app["settings"]["RM_MANIFEST"]))
+        self.mount = MagicMock(return_value=self.root)
+        self.enterContext(patch.dict(app["activate"].__globals__, modal_volume_root=self.mount, trace=self.trace))
+        cls = app["Worker"]._get_user_cls()
+        instance = cls()
+        instance.root, instance.artifact = self.root, app["plan"]["artifact"]
+        instance.process = self.process if mode == "gpu" else None
+        self.resume = lambda: asyncio.run(cls.resume._get_raw_f()(instance))
+        return instance
+
+    def test_retained(self):
+        instance = self.worker()
+        self.resume()
+        self.assertIs(instance.process, self.process)
+        self.populate.assert_called_once_with(self.root, self.files, "comfyui", verify_only=True, check_digest=False)
+        self.checksum.assert_not_called()
+        self.start.assert_not_called()
+        self.trace.assert_any_call("revalidated", ANY, verify="stat")
+        self.trace.assert_called_with("engine_retained", ANY)
+
+    def test_remapped_volume_requires_platform_link(self):
+        instance = self.worker()
+        instance.root = Path("/__modal/volumes/vo-old")
+        current = Path("/__modal/volumes/vo-new")
+        self.mount.return_value = current
+        with (patch.object(Path, "is_symlink", return_value=False),
+              self.assertRaisesRegex(ValueError, "stale snapshot.*root")):
+            self.resume()
+        self.populate.assert_not_called()
+        with (patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p == Path("/rm-volume")),
+              patch.object(cache, "populate") as verify):
+            self.resume()
+            verify.assert_called_once_with(current, self.files, "comfyui", verify_only=True, check_digest=False)
+
+    def test_checkpoint_link_uses_verified_alias(self):
+        from activation import activate_runtime
+        alias = Path("/rm-volume")
+        runtime = self.root / "runtime"
+        (runtime / "libraries").mkdir(parents=True)
+        (runtime / "ComfyUI").mkdir()
+        (runtime / "ComfyUI/main.py").write_bytes(b"ok")
+        env = dict(RM_ENGINE="comfyui", RM_MANIFEST=cache.manifest("comfyui"),
+                   RM_IMAGE_RUNTIME=cache.image_digest("comfyui", runtime))
+        for target in (self.root, self.root / "other"):
+            with (patch.dict(os.environ, env, clear=True), patch.object(sys, "path", sys.path.copy()),
+                  patch.object(cache, "BAKED", runtime), patch.object(Path, "symlink_to", autospec=True) as link,
+                  patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p == alias),
+                  patch.object(Path, "resolve", return_value=target)):
+                activate_runtime(self.root, self.trace)
+                base = alias if target == self.root else self.root
+                link.assert_called_with(runtime / "ComfyUI/models/checkpoints" / self.file.name,
+                                        base / self.file.relative_to(self.root))
+
+    def test_stat_rejects_links_wrong_size_and_missing(self):
+        self.worker()
+        for link in (self.file, self.file.parent):
+            with (patch.object(Path, "is_symlink", autospec=True, side_effect=lambda p: p == link),
+                  self.assertRaisesRegex(ValueError, "unexpected link")):
+                self.resume()
+        self.file.write_bytes(b"ab")
+        with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+            self.resume()
+        self.file.unlink()
+        with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+            self.resume()
+        self.checksum.assert_not_called()
+        self.probe.assert_not_awaited()
+        self.start.assert_not_called()
+
+    def test_restart_rechecks_before_start(self):
+        self.worker()
+        self.process.poll.return_value = 1
+        self.file.write_bytes(b"xyz")
+        with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+            self.resume()
+        self.trace.assert_any_call("revalidated", ANY, verify="stat")
+        self.checksum.assert_called_once_with(self.file)
+        self.start.assert_not_called()
+        self.file.write_bytes(b"abc")
+        self.checksum.reset_mock()
+        self.resume()
+        self.checksum.assert_called_once_with(self.file)
+        self.start.assert_called_once_with("comfyui")
+        self.trace.assert_called_with("engine_restart", ANY)
+
+    def test_full_verification_without_process(self):
+        for mode in ("cpu", "gpu"):
+            with self.subTest(mode=mode):
+                self.checksum.reset_mock()
+                self.trace.reset_mock()
+                self.worker(mode).process = None
+                self.resume()
+                self.checksum.assert_called_once_with(self.file)
+                self.trace.assert_any_call("revalidated", ANY, verify="sha256")
+                self.trace.assert_called_with("engine_start", ANY)
+
+    def test_old_archive_full_verification(self):
+        self.worker()
+        for version in (0, 1):
+            with (patch.object(cache, "EXECUTION_TRACE_VERSION", version),
+                  patch.object(boot, "initialize", wraps=boot.initialize) as initialize):
+                self.resume()
+                self.populate.assert_called_once_with(self.root, self.files, "comfyui", verify_only=True)
+                self.checksum.assert_called_once_with(self.file)
+                self.trace.assert_any_call("revalidated", ANY, verify="sha256")
+                self.assertEqual(initialize.call_args.kwargs, {"trace": self.trace} if version else {})
+                self.checksum.reset_mock()
+                self.populate.reset_mock()
+                self.trace.reset_mock()
+
+    def test_stale_snapshot(self):
+        instance = self.worker()
+        for key in ("RM_VOLUME", "RM_MANIFEST", "RM_IMAGE_RUNTIME", "RM_ARCHIVE", "RM_CACHE_ROOT"):
+            with patch.dict(os.environ, {key: "changed"}), self.assertRaisesRegex(ValueError, "stale snapshot.*env"):
+                self.resume()
+        instance.root = Path("/rm-volume")
+        with self.assertRaisesRegex(ValueError, "stale snapshot.*root"):
+            self.resume()
+        self.populate.assert_not_called()
+        self.start.assert_not_called()
 
 
 if __name__ == "__main__":

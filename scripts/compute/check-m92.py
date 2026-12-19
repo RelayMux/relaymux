@@ -232,7 +232,7 @@ class Checks(unittest.TestCase):
             env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=base64.b64encode(json.dumps(plan).encode()).decode(),
                        RM_IMAGE="ghcr.io/example/worker@sha256:" + "a"*64, RM_VOLUME="verified-volume",
                        RM_ENGINE="comfyui", RM_ARCHIVE="d"*64, RM_MANIFEST="a"*64)
-            with patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            with patch.dict(os.environ, env, RM_CACHE_ROOT="/rm-volume"), redirect_stdout(io.StringIO()):
                 mod = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
                 cls = mod["Worker"]._get_user_cls()
                 instance = cls()
@@ -251,7 +251,7 @@ class Checks(unittest.TestCase):
                         self.assertEqual(instance.load.await_count, 1 + int(mode == "gpu"))
                         self.assertTrue(verify.call_args.kwargs["verify_only"])
                         instance.artifact = "stale"
-                        with self.assertRaisesRegex(ValueError, "stale snapshot"):
+                        with self.assertRaisesRegex(ValueError, "stale snapshot.*artifact"):
                             asyncio.run(cls.resume._get_raw_f()(instance))
                 gpu = Mock()
                 gpu.return_value.run_job.spawn.aio = AsyncMock(return_value=Namespace(object_id="fc-123"))
@@ -307,18 +307,24 @@ class Checks(unittest.TestCase):
 
     def test_engine_recovery(self):
         from unittest.mock import MagicMock, AsyncMock
-        old, new = MagicMock(), MagicMock()
+        old, new, verify = MagicMock(), MagicMock(), MagicMock()
         old.poll.return_value = None
         with (patch.object(boot, "start", return_value=new) as start, patch.object(boot, "stop") as stop,
               patch.object(boot, "responsive", new=AsyncMock(side_effect=[False, True])),
               patch.object(boot, "ready", new=AsyncMock()), patch.object(worker, "warmup", new=AsyncMock()) as warm):
-            self.assertEqual(asyncio.run(boot.initialize("comfyui", old)), (old, "engine_retained"))
+            self.assertEqual(asyncio.run(boot.initialize("comfyui", old, before_start=verify)), (old, "engine_retained"))
+            verify.assert_not_called()
             start.assert_not_called()
             warm.assert_not_called()
             old.poll.return_value = 1
-            self.assertEqual(asyncio.run(boot.initialize("comfyui", old)), (new, "engine_restart"))
+            self.assertEqual(asyncio.run(boot.initialize("comfyui", old, before_start=verify)), (new, "engine_restart"))
+            verify.assert_called_once_with()
             stop.assert_called_once_with(old)
             warm.assert_awaited_once()
+            verify.side_effect = ValueError("corrupt")
+            with self.assertRaisesRegex(ValueError, "corrupt"):
+                asyncio.run(boot.initialize("comfyui", before_start=verify))
+            start.assert_called_once_with("comfyui")
 
     def test_generation_observed_before_cleanup(self):
         graph = self.graph["graph"]

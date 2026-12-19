@@ -34,34 +34,28 @@ pull = modal.Secret.from_name(pull_name, required_keys=["REGISTRY_USERNAME", "RE
 image = modal.Image.from_registry(settings["RM_IMAGE"], secret=pull).entrypoint([])
 
 
-def readonly_bind_mount(root):
-    # POSIX ismount() misses bind mounts sharing a device with their parent.
-    # Require one exact mount in our namespace. The superblock may itself be rw.
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", root.name):
-        return False
-    try:
-        entries = Path("/proc/self/mountinfo").read_bytes().splitlines()
-    except OSError as exc:
-        raise ValueError("cannot verify Modal mount table") from exc
-    path = root.as_posix().encode()
-    matches = [fields for line in entries if len(fields := line.split()) >= 6 and fields[4] == path]
-    if len(matches) != 1:
-        return False
-    fields = matches[0]
-    flags = fields[5].split(b",")
-    return len(fields) >= 10 and fields[-4] == b"-" and b"ro" in flags and b"rw" not in flags
+VOLUME_PARENT = Path("/__modal/volumes")
 
 
 def modal_volume_root():
-    # Volume v2 exposes a platform-owned symlink. Resolve once and pass the actual mount.
-    root = Path("/rm-volume").resolve(strict=True)
-    if root != Path("/rm-volume") and root.parent != Path("/__modal/volumes"):
-        raise ValueError("unexpected Modal volume mount path")
-    if not root.is_dir() or root.is_symlink():
-        raise ValueError("invalid Modal volume mount directory")
-    if not os.path.ismount(root) and not readonly_bind_mount(root):
-        raise ValueError("unverified Modal volume mount point")
-    return root
+    try:
+        root = Path("/rm-volume").resolve(strict=True)
+        direct = root == Path("/rm-volume")
+        if not direct and (root.parent != VOLUME_PARENT or not re.fullmatch(r"[A-Za-z0-9_.-]+", root.name)):
+            raise ValueError("unexpected Modal volume parent or name")
+        if not root.is_dir() or root.is_symlink():
+            raise ValueError("invalid Modal volume mount directory")
+        if os.path.ismount(root):
+            return root
+        if direct:
+            raise ValueError("unverified direct Modal volume ismount=False")
+        # Volume v2 shares a 9p mount. Read-only access is enforced per volume by the server.
+        parent_mounted = os.path.ismount(root.parent)
+        if parent_mounted and os.stat(root).st_dev == os.stat(root.parent).st_dev:
+            return root
+        raise ValueError(f"unverified Modal volume ismount=False parent_ismount={parent_mounted}")
+    except (OSError, RuntimeError):
+        raise ValueError("cannot inspect Modal volume mount") from None
 
 
 gpu_options = dict(image=image, volumes=mounts, gpu="L4", timeout=750, startup_timeout=900,
@@ -77,15 +71,19 @@ def trace(stage, started, **fields):
                           **fields)), flush=True)
 
 
-def trace_options():
+def trace_version():
     # Earlier archive images predate the trace keyword on all three entry points.
     import prepared
     version = getattr(prepared, "EXECUTION_TRACE_VERSION", 0)
     if version == 0 and "RM_ARCHIVE" in settings:
-        return {}
-    if version != 1:
+        return 0
+    if version not in (1, 2):
         raise ValueError("incompatible worker trace version")
-    return {"trace": trace}
+    return version
+
+
+def trace_options():
+    return {"trace": trace} if trace_version() else {}
 
 
 def activate():
@@ -102,10 +100,12 @@ def activate():
 class Worker:
     process = None
 
-    async def load(self):
+    async def load(self, before_start=None):
         from runtime_boot import initialize
         start = time.monotonic()
         options = trace_options()
+        if before_start is not None:
+            options["before_start"] = before_start
         self.process, stage = await initialize(engine, self.process, **options)
         if not options and stage == "engine_retained":
             stage = "engine_unknown"
@@ -134,13 +134,20 @@ class Worker:
             from runtime_boot import prepare
             start = time.monotonic()
             root = modal_volume_root()
-            if (root != self.root or plan["artifact"] != self.artifact
-                    or any(os.environ.get(k, "") != settings.get(k, "") for k in (*settings, *layouts)
-                           if k != "RM_CACHE_ROOT")):
-                raise ValueError("stale snapshot")
+            if root != self.root and (root.parent != VOLUME_PARENT or not Path("/rm-volume").is_symlink()):
+                raise ValueError("stale snapshot: root")
+            if plan["artifact"] != self.artifact:
+                raise ValueError("stale snapshot: artifact")
+            if any(os.environ.get(k, "") != settings.get(k, "") for k in settings.keys() | set(layouts)):
+                raise ValueError("stale snapshot: env")
             prepare(engine)
+            if mode == "gpu" and self.process is not None and trace_version() >= 2:
+                populate(root, FILES[engine], engine, verify_only=True, check_digest=False)
+                trace("revalidated", start, verify="stat")
+                await self.load(before_start=lambda: populate(root, FILES[engine], engine, verify_only=True))
+                return
             populate(root, FILES[engine], engine, verify_only=True)
-            trace("revalidated", start)
+            trace("revalidated", start, verify="sha256")
             await self.load()
 
     @modal.exit()

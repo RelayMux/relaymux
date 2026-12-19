@@ -95,7 +95,7 @@ async def launch(engine, client):
         await asyncio.to_thread(stop, process)
 
 
-async def initialize(engine, process=None, trace=None):
+async def initialize(engine, process=None, trace=None, before_start=None):
     from relaymux_worker import LOCAL, warmup
     # Do not capture a connection pool or a pending process waiter in a snapshot.
     async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
@@ -117,6 +117,8 @@ async def initialize(engine, process=None, trace=None):
                 trace("engine_probe", probe)
         stage = "engine_restart" if process is not None else "engine_start"
         stop(process)
+        if before_start is not None:
+            before_start()
         start_time = time.monotonic()
         process = start(engine)
         try:
