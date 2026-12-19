@@ -228,6 +228,35 @@ A0 在 2.033 秒受理，126.418 秒完成管理取图复核。终态后 117.575
 
 执行截止加 60 秒后按原 job 对账，唯一执行和试跑均为 `failed`。三种执行对象逐键返回 404，未决、客户任务、用量和冻结额均为 0。已停 App 的重复停止命令返回错误，网关经 `reconcile` 确认 `stopped`。本轮卷、Secret、代理令牌和私有镜像包已回收。按资源 ID 即时计量 $0.00462962，工作区增量 $0.01027722，扣款增量 $0。尾款待核实。
 
+### 6.8 Modal 方案 B 改造与跨容器 GPU Snapshot 实测恢复（2026-12-19）
+
+实机部署探针（`modal deploy` + Volume v2 + `enable_gpu_snapshot=True`）定位到 R3 失败根因：Modal gVisor 9p 将 `/__modal/volumes` 作为统一挂载点（`rw,nosuid`），卷目录 `/__modal/volumes/vo-*` 与父目录共享 `st_dev`（`os.path.ismount(root)` 为 `False`，且不单独出现在 `/proc/self/mountinfo`），只读由 9p 服务端以 `EROFS` 强制。提交 `bb8ba79` 落地三项方案 B 改造并通过离线回归（`check-m92.py` 15/15、`check-prepared.py` 23/23、`check-modal-artifacts.py` 13/13、`go test ./internal/archtest ./internal/compute ./internal/api` 全绿）：
+
+1. **真实 9p 挂载校验**：替换失效的 `readonly_bind_mount()`，在保留白名单与防伪检查下接受 `/__modal/volumes` 父挂载同 `st_dev` 的只读卷，并在异常中输出无凭据诊断字段；
+2. **稳定权重软链**：`activation.py` 在 `/rm-volume` 符号链接解析一致时以 `/rm-volume` 作为 checkpoint 软链前缀，避免跨容器恢复因底层卷目录变化断链；
+3. **快速安全 `resume()`（`EXECUTION_TRACE_VERSION=2`）**：GPU 快照捕获与冷启动保留 100% 全量 SHA-256；当 `resume()` 检测到已存活引擎时先做 `stat` 校验（路径/非符号链接/精确字节数，`verify="stat"`），若探测通过即直通 `engine_retained`，仅当降级触发 `engine_restart` 时在重启 ComfyUI 前强制执行全量 SHA-256。
+
+在隔离测试账号、单未发布修订（`L4×1, min=0, max=1, concurrency=1, idle=10s, snapshot_mode=gpu`）经真实网关二进制实测结果：
+
+- **预装镜像 B0（`Dockerfile --target comfyui`，7.52 GB，`RM_IMAGE_RUNTIME`）**：Docker 构建 504.3 s、GHCR 推送 880.4 s、CPU 预置 241.2 s / 只读复核 56.9 s（下载 0 B）、部署至 `control_ready` 24.6 s。B0（seed 42）一次通过 9p 挂载校验，平台日志输出 `Creating GPU memory snapshot for Function.`，`activated` 65,796 ms（权重 SHA-256 23,971 ms + `/opt/runtime` 摘要 41,822 ms），`capture_ready` 102,769 ms，随后 `revalidated` **3 ms**（`verify="stat"`）、`engine_probe` 14 ms、`engine_retained` 55 ms、`generation` 3,613 ms（`checkpoint_cached=true, sampled=true, decoded=true`），POST→PNG 125,641 ms，512×512 PNG 验签通过。Modal SDK 1.7.1 对实验性 GPU 快照任务 protobuf 仍返回 `TASK_SNAPSHOT_BEHAVIOR_UNSPECIFIED`，旧脚本误判提前停机。工作区计量增量 $0.03096726（按 App 合计 $0.03402271），资源全部回收。
+- **跨容器恢复闭环（`bb8ba79` `prepared` 镜像，B0 → 自然归零 → B1）**：同修订两次独立管理试跑完成完整跨容器恢复验证，未触发 B2/B3，工作区计量增量 $0.08029915（按 App 合计 $0.04959698），停机后独立复核活跃 App 0、容器 0、临时卷/Secret/Proxy/GHCR/R2 全部清零、原有共享卷未变动：
+
+| 指标 | B0 · Capture（seed 42） | B1 · Restore（seed 43） |
+| --- | ---: | ---: |
+| 平台日志 | `Creating GPU memory snapshot for Function.` | `Restoring Function from memory snapshot.` |
+| 容器 ID | `ta-01MA6MXN3ESKDT68HVFGX7GVYR` | `ta-01MA6N3RNWNRQ69M3813C68CBR`（归零后全新容器） |
+| 自然归零确认 | 终态后 49.9 s（两次空清单间隔 5.1 s） | 恢复完成后停机回收 |
+| POST → 202 | 2,250 ms | 2,610 ms |
+| **POST → PNG 验证** | **146,281 ms** | **27,547 ms（-81.2%，5.31× 提速）** |
+| `activated` / `capture_ready` | 85,243 ms / 119,236 ms | **跳过（0 ms）** |
+| `revalidated` | 3 ms（`verify="stat"`） | **36 ms（`verify="stat"`）** |
+| `engine_probe` / `engine_retained` | 15 ms / 55 ms | **302 ms / 346 ms（无重启）** |
+| `generation` | 3,420 ms | **5,060 ms** |
+| `checkpoint_cached` / `sampled` / `decoded` | `true / true / true` | **`true / true / true`** |
+| PNG（512×512 SHA-256 前缀） | `13ddb2ef67196f70` | `35e71294b2d40cc5` |
+
+以上已实证单修订归零后跨容器 GPU Snapshot 恢复及 ComfyUI 引擎/模型缓存复用。维持默认 `snapshot_mode=off`、不自动发布客户路由；后续若推进默认启用，仍需按第 5.2 节完成客户侧 A/B 样本、延迟分位与长期尾款核算。
+
 ## 附录 A · H3 不主动保活的历史依据
 
 以下为原稿保留的 Wanflux 聚合样本、历史单价与配置。只用于确定实验假设，不代表本轮 RelayMux 计量或当前报价。
