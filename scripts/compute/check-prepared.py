@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import sys
 import os
 import argparse
+import base64
 import json
 import runpy
 import tarfile
@@ -12,7 +13,7 @@ import io
 import urllib.request
 from contextlib import redirect_stdout
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "internal/compute/workloads"))
@@ -23,6 +24,55 @@ scope = execute.__globals__
 
 
 class Prepared(unittest.TestCase):
+    def test_modal_cpu_registration(self):
+        import modal
+        stage = cli["modal_stage"]
+        args = argparse.Namespace(run="offline-1", volume="test-volume", registry="pull-private",
+                         image="ghcr.io/example/worker@sha256:" + "a"*64, engine="comfyui")
+        for args.archive in ("", "c"*64):
+            with (patch.object(modal.Volume, "hydrate", return_value=None),
+                  patch.object(modal.Secret, "hydrate", return_value=None),
+                  patch.object(modal.App, "run", side_effect=RuntimeError("stop before cloud")) as run):
+                with self.assertRaisesRegex(RuntimeError, "stop before cloud"):
+                    stage(args)
+                run.assert_called_once_with(detach=False)
+
+    def test_modal_platform_mount(self):
+        config = dict(snapshot_mode="gpu", min_workers=0, max_workers=1, concurrency=1, idle_seconds=10)
+        plan = json.dumps(dict(config=config, engine="comfyui")).encode()
+        env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=base64.b64encode(plan).decode(),
+                   RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a" * 64,
+                   RM_VOLUME="verified-volume", RM_ENGINE="comfyui", RM_ARCHIVE="d"*64, RM_MANIFEST="a"*64)
+        with patch.dict(os.environ, env):
+            app = runpy.run_path(str(ROOT / "internal/compute/adapters/modal_app.py"))
+        with (patch.object(Path, "resolve", return_value=Path("/__modal/volumes/vo-fixture")) as resolve,
+              patch.object(os.path, "ismount", return_value=True) as mount,
+              patch.object(Path, "is_dir", return_value=True)):
+            self.assertEqual(app["modal_volume_root"](), resolve.return_value)
+            for invalid in ("/tmp/unchecked", "/__modal/volumes/vo-fixture/child", "/__modal/volumes"):
+                resolve.return_value = Path(invalid)
+                with self.assertRaises(ValueError):
+                    app["modal_volume_root"]()
+            resolve.return_value = Path("/__modal/volumes/vo-fixture")
+            mount.return_value = False
+            with self.assertRaises(ValueError):
+                app["modal_volume_root"]()
+            # Same-device bind mounts are invisible to POSIX ismount().
+            entry = b"35 21 0:5 /sub /__modal/volumes/vo-fixture ro,nosuid shared:1 - fuse fs rw\n"
+            with patch.object(Path, "read_bytes", return_value=entry) as table:
+                self.assertEqual(app["modal_volume_root"](), resolve.return_value)
+                for invalid in (entry.replace(b" ro,", b" rw,"), entry.replace(b"fixture", b"fixture/child"),
+                                entry + entry, entry.split(b" - ")[0], b""):
+                    table.return_value = invalid
+                    with self.assertRaisesRegex(ValueError, "mount point"):
+                        app["modal_volume_root"]()
+                table.side_effect = PermissionError
+                with self.assertRaisesRegex(ValueError, "mount table"):
+                    app["modal_volume_root"]()
+                resolve.return_value = Path("/tmp/unchecked")
+                with self.assertRaisesRegex(ValueError, "mount path"):
+                    app["modal_volume_root"]()
+
     def test_reuse_and_corruption(self):
         with TemporaryDirectory() as root:
             d = Path(root)
@@ -106,6 +156,84 @@ class Prepared(unittest.TestCase):
                 cli["validate"](self.args(a.directory))
             with patch.object(sys, "version_info", (3, 11, 15)):
                 cli["validate"](a)
+
+    def test_modal_image_receipt(self):
+        with (TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()),
+              patch.dict(os.environ, RELAYMUX_M92_LIVE="1", RELAYMUX_PREPARE_EGRESS="direct", MODAL_TOKEN_ID="test")):
+            a = self.args(Path(tmp))
+            a.platform, a.region, a.flavor = "modal", None, None
+            a.baked, a.image_runtime = True, ""
+            receipt = a.directory / "conn1-comfyui.json"
+            ok = dict(manifest=cache.manifest(a.engine), image_runtime="b"*64, engine=a.engine, downloaded=0,
+                      weight_bytes=6938081905, weights={k: v[0] for k, v in cache.FILES[a.engine].items()})
+            with patch.dict(scope, modal_stage=lambda args: ok):
+                execute(a)
+                self.assertFalse(receipt.exists())
+                a.run, a.image_runtime = "isolated-2", "c"*64
+                with self.assertRaises(ValueError):
+                    execute(a)
+                a.image_runtime = ok["image_runtime"]
+                execute(a)
+                data = json.loads(receipt.read_bytes())
+                self.assertEqual(data["image_runtime"], a.image_runtime)
+                self.assertNotIn("archive", data)
+                a.archive = "a"*64
+                with self.assertRaises(ValueError):
+                    cli["validate"](a)
+                a.baked = False
+                with self.assertRaises(ValueError):
+                    cli["validate"](a)
+
+    def test_modal_image_stage_read_only_recheck(self):
+        import modal
+        a = self.args(Path.cwd())
+        a.platform, a.region, a.flavor, a.baked = "modal", None, None, True
+        for a.image_runtime in ("", "d"*64):
+            app, volume = MagicMock(), MagicMock()
+            app.function.side_effect = lambda **kwargs: lambda f: argparse.Namespace(remote=f)
+            with (patch.object(modal, "App", return_value=app),
+                  patch.object(modal.Volume, "from_name", return_value=volume),
+                  patch.object(modal.Secret, "from_name"), patch.object(modal.Image, "from_registry"),
+                  patch.object(cache, "stage_cpu", return_value={"image_runtime": "d"*64}) as stage):
+                result = cli["modal_stage"](a)
+                self.assertEqual(result, {"image_runtime": "d"*64})
+                stage.assert_called_once_with(Path("/rm-volume"), "comfyui", a.image_runtime, baked=True)
+                mount = app.function.call_args.kwargs["volumes"]["/rm-volume"]
+                if a.image_runtime:
+                    self.assertIs(mount, volume.read_only.return_value)
+                    volume.commit.assert_not_called()
+                else:
+                    self.assertIs(mount, volume)
+                    volume.commit.assert_called_once_with()
+
+    def test_comfy_image_gpu_rejects_equal_size_tamper(self):
+        from activation import activate_runtime
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            runtime = root / "image"
+            (runtime / "ComfyUI").mkdir(parents=True)
+            (runtime / "libraries").mkdir()
+            main = runtime / "ComfyUI/main.py"
+            main.write_bytes(b"ok")
+            name, checksum = "model.safetensors", sha256(b"x").hexdigest()
+            (root / checksum).mkdir()
+            model = root / checksum / name
+            model.write_bytes(b"x")
+            with (patch.object(cache, "BAKED", runtime), patch.dict(cache.FILES, comfyui={name: (checksum, 1)}),
+                  patch.object(cache, "fetch", side_effect=AssertionError("GPU download")) as fetch):
+                os.environ.update(RM_ENGINE="comfyui", RM_MANIFEST=cache.manifest("comfyui"),
+                                  RM_IMAGE_RUNTIME=cache.image_digest("comfyui", runtime))
+                main.write_bytes(b"no")
+                with self.assertRaisesRegex(ValueError, "untrusted runtime"):
+                    activate_runtime(root)
+                main.write_bytes(b"ok")
+                model.write_bytes(b"y")
+                with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+                    activate_runtime(root)
+                model.unlink()
+                with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+                    activate_runtime(root)
+                fetch.assert_not_called()
 
     def test_guard_and_receipt(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, RELAYMUX_M92_LIVE="0", RELAYMUX_PREPARE_EGRESS="direct", RUNPOD_API_KEY="fixture"):

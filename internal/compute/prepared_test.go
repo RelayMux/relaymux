@@ -97,3 +97,45 @@ func TestColdPolicyIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestModalRuntimeLayoutIdentity(t *testing.T) {
+	flow := starter()
+	target, _ := (&ModalDriver{}).Target(domain.Serverless, "auto")
+	target.Driver, target.ConnectionID = "modal", "conn"
+	target.Image = "ghcr.io/example/start@sha256:" + strings.Repeat("a", 64)
+	target.DeliveryRoot = strings.Repeat("f", 64)
+	manifest, size, _ := recipe("comfyui")
+	assets := domain.PreparedAssets{Version: 2, Manifest: manifest, Engine: "comfyui", Volume: "verified", WeightBytes: size}
+	req := PlanRequest{Name: "lake", Version: "1", Engine: "comfyui", Workflow: &flow, SnapshotMode: "gpu"}
+	digest := strings.Repeat("d", 64)
+	seen := map[string]bool{}
+	for _, layout := range []string{"archive", "image", "changed", "mixed", "missing"} {
+		p := assets
+		if layout == "archive" || layout == "mixed" {
+			p.Archive = digest
+		}
+		if layout == "image" || layout == "mixed" {
+			p.ImageRuntime = digest
+		}
+		if layout == "changed" {
+			p.ImageRuntime = strings.Repeat("e", 64)
+		}
+		target.Prepared = &p
+		b, err := makeBuild(req, target)
+		if layout == "mixed" || layout == "missing" {
+			if err == nil {
+				t.Fatalf("accepted %s runtime", layout)
+			}
+			continue
+		}
+		if err != nil || seen[b.Artifact.ID] {
+			t.Fatalf("%s identity: %v", layout, err)
+		}
+		seen[b.Artifact.ID] = true
+		bundle, err := portableModalBundle(b)
+		env := bundle.spec.DeployEnv
+		if err != nil || env["RM_IMAGE_RUNTIME"] != p.ImageRuntime || env["RM_ARCHIVE"] != p.Archive || env["RM_IMAGE"] != target.Image {
+			t.Fatalf("%s bundle: %v", layout, err)
+		}
+	}
+}

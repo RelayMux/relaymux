@@ -2,12 +2,15 @@
 import asyncio
 import base64
 import copy
+import hashlib
 import hmac
+import io
 import json
 import math
 import os
 import re
 import secrets
+import time
 import delivery
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -62,7 +65,45 @@ def mapped_graph(plan, values):
     return graph
 
 
-async def generate(client, graph, output, finish=None):
+def execution_evidence(row, pid, graph, output):
+    """Only infer execution on the requested, successful, uncached dependency path."""
+    unknown = dict(checkpoint_cached="unknown", sampled="unknown", decoded="unknown")
+    try:
+        status = row["status"]
+        prompt = row["prompt"]
+        if (status["status_str"] != "success" or status["completed"] is not True
+                or prompt[1] != pid or prompt[2] != graph or prompt[4] != [output]):
+            return unknown
+        messages = status["messages"]
+        if ([name for name, _ in messages] != ["execution_start", "execution_cached", "execution_success"]
+                or any(data["prompt_id"] != pid for _, data in messages)):
+            return unknown
+        nodes = messages[1][1]["nodes"]
+        if not isinstance(nodes, list) or len(set(nodes)) != len(nodes) or not set(nodes) <= graph.keys():
+            return unknown
+        # The reviewed graph is acyclic. A cached downstream node can skip all its ancestors.
+        path = [output]
+        node = graph[output]["inputs"]["images"][0]
+        while graph[node]["class_type"] == "ImageScale":
+            if node in path:
+                return unknown
+            path.append(node)
+            node = graph[node]["inputs"]["image"][0]
+        decoder = graph[node]
+        sampler = decoder["inputs"]["samples"][0]
+        loader = graph[sampler]["inputs"]["model"][0]
+        if (decoder["class_type"] != "VAEDecode" or graph[sampler]["class_type"] != "KSampler"
+                or graph[loader]["class_type"] != "CheckpointLoaderSimple"
+                or decoder["inputs"]["vae"][0] != loader):
+            return unknown
+        decoded = not set(nodes).intersection(path + [node])
+        return dict(checkpoint_cached=loader in nodes, sampled=decoded and sampler not in nodes, decoded=decoded)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return unknown
+
+
+async def generate(client, graph, output, finish=None, *, trace=None, request_id=None):
+    started = time.monotonic()
     # SaveImage caches filenames after the file is collected. Invalidate only this
     # output node once per accepted job, including across revisions on a shared Pod.
     graph[output]["inputs"]["filename_prefix"] = "relaymux_" + secrets.token_hex(12)
@@ -87,11 +128,32 @@ async def generate(client, graph, output, finish=None):
                 raw = reply.raise_for_status().content
                 if len(raw) > 10 << 20 or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
                     raise ValueError("invalid output")
+                if trace:
+                    evidence = execution_evidence(row, pid, graph, output)
+                    if not name.startswith(graph[output]["inputs"]["filename_prefix"] + "_"):
+                        raise ValueError("output identity mismatch")
+                    if request_id is None:
+                        from PIL import Image
+                        with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
+                            status = row.get("status", {})
+                            if (image.size != (256, 256) or status.get("completed") is not True
+                                    or status.get("status_str") != "success"):
+                                raise ValueError("invalid warmup")
+                            image.load()
+                        trace("warmup_graph", started, **evidence)
+                    else:
+                        trace("generation", started, **evidence, png_sha256=hashlib.sha256(raw).hexdigest(),
+                              request_hash=hashlib.sha256(request_id.encode()).hexdigest())
                 result = {"image": {"mime_type": "image/png", "b64_json": base64.b64encode(raw).decode()}}
                 if finish:
                     await finish(result)
                 (await client.post("/history", json={"delete": [pid]})).raise_for_status()
-                (Path("/opt/ComfyUI/output") / name).unlink(missing_ok=True)
+                (Path("/opt/ComfyUI/output") / name).unlink(missing_ok=not trace or request_id is not None)
+                if trace and request_id is None:
+                    queue = (await client.get("/queue")).raise_for_status().json()
+                    if (queue.get("queue_running") != [] or queue.get("queue_pending") != []
+                            or (await client.get("/history/" + pid)).raise_for_status().json() != {}):
+                        raise ValueError("warmup not drained")
                 return result
             await asyncio.sleep(.5)
 
@@ -130,11 +192,11 @@ async def chat(client, body, model):
                              headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
 
 
-async def warmup(engine, client):
+async def warmup(engine, client, trace=None):
     if engine == "comfyui":
         flow = json.loads(Path(__file__).with_name("sdxl.json").read_bytes())
         graph = mapped_graph({"workflow": flow}, {"prompt": "warmup", "width": 256, "height": 256})
-        await generate(client, graph, flow["output"])
+        await generate(client, graph, flow["output"], trace=trace)
     else:
         await chat(client, {"messages": [{"role": "user", "content": "ready"}], "max_tokens": 1}, "qwen2.5-0.5b")
 
@@ -144,7 +206,7 @@ class Revision:
         self.plan, self.secret, self.client, self.lock = plan, secret, client, lock
         self.active = 0
 
-    async def submit(self, envelope, limit=720):
+    async def submit(self, envelope, limit=720, *, trace=None):
         body = delivery.decode(self.plan, envelope)
         graph = None
         if self.plan["engine"] == "comfyui":
@@ -155,7 +217,8 @@ class Revision:
         async def infer(finish):
             async with self.lock:
                 if graph is not None:
-                    await generate(self.client, graph, self.plan["workflow"]["output"], finish)
+                    await generate(self.client, graph, self.plan["workflow"]["output"], finish,
+                                   trace=trace, request_id=envelope["request_id"])
                 else:
                     reply = await chat(self.client, body, self.plan["model"])
                     await finish({"text": json.loads(reply.body)["choices"][0]["message"]["content"]})

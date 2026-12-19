@@ -4,12 +4,15 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 import modal
 
 settings = {key: os.environ[key] for key in ("RELAYMUX_APP_NAME", "RM_IMAGE", "RM_PLAN",
-                                             "RM_VOLUME", "RM_ENGINE", "RM_ARCHIVE", "RM_MANIFEST")}
+                                             "RM_VOLUME", "RM_ENGINE", "RM_MANIFEST")}
+layouts = ("RM_ARCHIVE", "RM_IMAGE_RUNTIME")
+settings.update({k: os.environ[k] for k in layouts if os.environ.get(k)})
 settings["RM_CACHE_ROOT"] = "/rm-volume"
 plan = json.loads(base64.b64decode(settings["RM_PLAN"], validate=True))
 config = plan["config"]
@@ -17,7 +20,11 @@ mode = config["snapshot_mode"]
 engine = settings["RM_ENGINE"]
 if (mode not in ("off", "cpu", "gpu") or config["min_workers"] != 0 or config["max_workers"] != 1
         or config["concurrency"] != 1 or not 2 <= config["idle_seconds"] <= 1800
-        or plan["engine"] != engine or not settings["RM_VOLUME"] or not settings["RM_ARCHIVE"]):
+        or plan["engine"] != engine or not settings["RM_VOLUME"]
+        or len(settings.keys() & set(layouts)) != 1
+        or ("RM_IMAGE_RUNTIME" in settings and engine != "comfyui")
+        or not re.fullmatch(r".+@sha256:[a-f0-9]{64}", settings["RM_IMAGE"])
+        or any(not re.fullmatch("[a-f0-9]{64}", settings[k]) for k in (*layouts, "RM_MANIFEST") if k in settings)):
     raise ValueError("invalid startup policy")
 mounts = {"/rm-volume": modal.Volume.from_name(settings["RM_VOLUME"], create_if_missing=False).read_only()}
 app = modal.App(settings["RELAYMUX_APP_NAME"], secrets=[modal.Secret.from_dict(settings)])
@@ -27,11 +34,33 @@ pull = modal.Secret.from_name(pull_name, required_keys=["REGISTRY_USERNAME", "RE
 image = modal.Image.from_registry(settings["RM_IMAGE"], secret=pull).entrypoint([])
 
 
+def readonly_bind_mount(root):
+    # POSIX ismount() misses bind mounts sharing a device with their parent.
+    # Require one exact mount in our namespace. The superblock may itself be rw.
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", root.name):
+        return False
+    try:
+        entries = Path("/proc/self/mountinfo").read_bytes().splitlines()
+    except OSError as exc:
+        raise ValueError("cannot verify Modal mount table") from exc
+    path = root.as_posix().encode()
+    matches = [fields for line in entries if len(fields := line.split()) >= 6 and fields[4] == path]
+    if len(matches) != 1:
+        return False
+    fields = matches[0]
+    flags = fields[5].split(b",")
+    return len(fields) >= 10 and fields[-4] == b"-" and b"ro" in flags and b"rw" not in flags
+
+
 def modal_volume_root():
     # Volume v2 exposes a platform-owned symlink. Resolve once and pass the actual mount.
     root = Path("/rm-volume").resolve(strict=True)
-    if (root != Path("/rm-volume") and root.parent != Path("/__modal/volumes")) or not root.is_dir() or not os.path.ismount(root):
-        raise ValueError("unexpected Modal volume mount")
+    if root != Path("/rm-volume") and root.parent != Path("/__modal/volumes"):
+        raise ValueError("unexpected Modal volume mount path")
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("invalid Modal volume mount directory")
+    if not os.path.ismount(root) and not readonly_bind_mount(root):
+        raise ValueError("unverified Modal volume mount point")
     return root
 
 
@@ -42,14 +71,26 @@ if mode == "gpu":
     gpu_options["experimental_options"] = {"enable_gpu_snapshot": True}
 
 
-def trace(stage, started):
+def trace(stage, started, **fields):
     print(json.dumps(dict(stage=stage, elapsed_ms=round((time.monotonic()-started)*1000),
-                          mode=mode, artifact=plan["artifact"], container=os.getenv("MODAL_TASK_ID", "unknown"))))
+                          mode=mode, artifact=plan["artifact"], container=os.getenv("MODAL_TASK_ID", "unknown"),
+                          **fields)), flush=True)
+
+
+def trace_options():
+    # Earlier archive images predate the trace keyword on all three entry points.
+    import prepared
+    version = getattr(prepared, "EXECUTION_TRACE_VERSION", 0)
+    if version == 0 and "RM_ARCHIVE" in settings:
+        return {}
+    if version != 1:
+        raise ValueError("incompatible worker trace version")
+    return {"trace": trace}
 
 
 def activate():
     root = modal_volume_root()
-    activate_runtime(root)
+    activate_runtime(root, **trace_options())
     from runtime_boot import CHECKSUMS, prepare
     prepare(engine)
     if plan["weights"] != CHECKSUMS[engine]:
@@ -64,7 +105,10 @@ class Worker:
     async def load(self):
         from runtime_boot import initialize
         start = time.monotonic()
-        self.process, stage = await initialize(engine, self.process)
+        options = trace_options()
+        self.process, stage = await initialize(engine, self.process, **options)
+        if not options and stage == "engine_retained":
+            stage = "engine_unknown"
         trace(stage, start)
 
     if mode == "off":
@@ -90,7 +134,9 @@ class Worker:
             from runtime_boot import prepare
             start = time.monotonic()
             root = modal_volume_root()
-            if root != self.root or plan["artifact"] != self.artifact or os.environ["RM_PLAN"] != settings["RM_PLAN"]:
+            if (root != self.root or plan["artifact"] != self.artifact
+                    or any(os.environ.get(k, "") != settings.get(k, "") for k in (*settings, *layouts)
+                           if k != "RM_CACHE_ROOT")):
                 raise ValueError("stale snapshot")
             prepare(engine)
             populate(root, FILES[engine], engine, verify_only=True)
@@ -107,7 +153,7 @@ class Worker:
         import httpx
         from relaymux_worker import LOCAL, Revision
         async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
-            await Revision(plan, None, client, asyncio.Lock()).submit(envelope)
+            await Revision(plan, None, client, asyncio.Lock()).submit(envelope, **trace_options())
 
     @modal.method(is_generator=True)
     async def text(self, body):

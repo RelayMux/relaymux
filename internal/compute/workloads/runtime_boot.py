@@ -1,8 +1,10 @@
 """Boot reviewed executables on loopback. No paths, commands or URLs come from requests."""
 import asyncio
 import os
+import secrets
 import sys
 import subprocess
+import time
 from contextlib import asynccontextmanager
 
 import httpx
@@ -25,8 +27,11 @@ def prepare(engine):
 def start(engine):
     prepare(engine)
     if engine == "comfyui":
+        # system_stats reports argv. A per-launch directory distinguishes a retained
+        # engine from a different process that acquired the same loopback port.
         args = ["/opt/ComfyUI/main.py", "--listen", "127.0.0.1", "--port", "8188",
-                "--disable-all-custom-nodes", "--disable-auto-launch"]
+                "--disable-all-custom-nodes", "--disable-auto-launch",
+                "--temp-directory", "/tmp/relaymux-" + secrets.token_hex(16)]
     else:
         args = ["-m", "vllm.entrypoints.openai.api_server", "--model", "/opt/model",
                 "--served-model-name", "qwen2.5-0.5b", "--host", "127.0.0.1", "--port", "8188",
@@ -53,7 +58,19 @@ async def responsive(engine, client, process):
         return False
     try:
         if engine == "comfyui":
-            return (await client.get("/system_stats", timeout=3)).status_code == 200
+            reply = await client.get("/system_stats", timeout=3)
+            if reply.status_code != 200:
+                return False
+            stats = reply.json()
+            system = stats.get("system") if isinstance(stats, dict) else None
+            devices = stats.get("devices") if isinstance(stats, dict) else None
+            if (not isinstance(system, dict) or system.get("argv") != process.args[1:]
+                    or system.get("comfyui_version") != "0.3.65"
+                    or not isinstance(devices, list) or len(devices) != 1 or not isinstance(devices[0], dict)
+                    or devices[0].get("type") != "cuda" or type(devices[0].get("vram_total")) is not int
+                    or devices[0]["vram_total"] <= 0):
+                raise ValueError("unexpected ComfyUI process or device")
+            return process.poll() is None
         r = await client.get("/v1/models", timeout=3)
         return r.status_code == 200 and any(m["id"] == "qwen2.5-0.5b" for m in r.json()["data"])
     except httpx.HTTPError:
@@ -78,19 +95,39 @@ async def launch(engine, client):
         await asyncio.to_thread(stop, process)
 
 
-async def initialize(engine, process=None):
+async def initialize(engine, process=None, trace=None):
     from relaymux_worker import LOCAL, warmup
     # Do not capture a connection pool or a pending process waiter in a snapshot.
     async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
-        if await responsive(engine, client, process):
-            return process, "engine_retained"
+        if process is not None:
+            probe = time.monotonic()
+            try:
+                async with asyncio.timeout(5):
+                    while process.poll() is None:
+                        if await responsive(engine, client, process):
+                            if trace:
+                                trace("engine_probe", probe)
+                            return process, "engine_retained"
+                        await asyncio.sleep(.25)
+            except TimeoutError:
+                # The probe budget expired. Fall through to one controlled rebuild.
+                if trace:
+                    trace("probe_timeout", probe)
+            if trace:
+                trace("engine_probe", probe)
         stage = "engine_restart" if process is not None else "engine_start"
         stop(process)
+        start_time = time.monotonic()
         process = start(engine)
         try:
             await ready(engine, client, process)
+            if trace:
+                trace("engine_ready", start_time)
+            warm = time.monotonic()
             async with asyncio.timeout(150):
-                await warmup(engine, client)
+                await warmup(engine, client, trace)
+            if trace:
+                trace("warmup", warm)
             return process, stage
         except BaseException:
             stop(process)

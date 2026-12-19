@@ -49,7 +49,7 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 	if err := png.Encode(&frame, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
 		t.Fatal(err)
 	}
-	var hits atomic.Int32
+	var hits, trials atomic.Int32
 	var objects sync.Map
 	var failedStage atomic.Bool
 	started := make(chan struct{}, 2)
@@ -93,14 +93,22 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 		}
 		var env struct {
 			Payload          []byte
+			Trial            bool
 			Digest, Artifact string
 			URLs             map[string]string
 		}
 		var body map[string]any
-		if json.NewDecoder(r.Body).Decode(&env) != nil || json.Unmarshal(env.Payload, &body) != nil || body["caption"] != "a lake" || body["request_id"] == nil || len(body) != 3 {
+		if json.NewDecoder(r.Body).Decode(&env) != nil || json.Unmarshal(env.Payload, &body) != nil || body["caption"] != "a lake" || body["request_id"] == nil {
 			t.Error("unverified dispatch")
 			w.WriteHeader(400)
 			return
+		}
+		if env.Trial {
+			if len(body) != 4 || body["seed"] != float64(41+trials.Add(1)) {
+				t.Error("unexpected trial replay or seed")
+			}
+		} else if len(body) != 3 {
+			t.Error("unexpected customer input")
 		}
 		put := func(part string, v any, want int) {
 			u := env.URLs[part]
@@ -123,9 +131,9 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 		}
 		put("claim", env.Digest, 200)
 		put("claim", env.Digest, 412)
-		switch hits.Add(1) {
-		case 1:
-		case 2:
+		switch {
+		case env.Trial:
+		case hits.Add(1) == 1:
 			time.Sleep(delay)
 		default:
 			started <- struct{}{}
@@ -233,9 +241,17 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 	call(prefix+"deploy", map[string]any{}, 200, nil)
 	call(prefix+"health", map[string]any{}, 200, nil)
 	var trial compute.TrialResult
-	input := map[string]any{"inputs": map[string]any{"caption": "a lake"}, "idempotency_key": "smoke"}
+	checkRevision := func(status string) {
+		t.Helper()
+		d, err := st.GetComputeDeployment(ctx, dep.ID, false)
+		if err != nil || d.Revision != dep.Revision || d.ArtifactID != dep.ArtifactID || d.PublishedRouteID != nil || d.HealthStatus != status {
+			t.Fatalf("expected unpublished revision %d %s, got %d %s: %v", dep.Revision, status, d.Revision, d.HealthStatus, err)
+		}
+	}
+	checkRevision("control_ready")
+	input := map[string]any{"inputs": map[string]any{"caption": "a lake", "seed": 42}, "idempotency_key": "smoke"}
 	call(prefix+"trial", input, 202, &trial)
-	for until := time.Now().Add(3 * time.Second); hits.Load() == 0 && time.Now().Before(until); {
+	for until := time.Now().Add(3 * time.Second); trials.Load() == 0 && time.Now().Before(until); {
 		time.Sleep(time.Millisecond * 10)
 	}
 	var info struct {
@@ -268,8 +284,44 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 	call(prefix+"trial", map[string]any{"lookup": true, "job_id": info.Pending[0].Owner}, 200, &trial)
 	call(prefix+"trial", input, 200, &trial)
 	call(prefix+"trial", map[string]any{"inputs": map[string]any{"caption": "different"}, "idempotency_key": "smoke"}, 409, nil)
-	if trial.Width != 16 || trial.Height != 16 || hits.Load() != 1 {
+	if trial.Width != 16 || trial.Height != 16 || trials.Load() != 1 {
 		t.Fatal("trial")
+	}
+	checkRevision("healthy")
+	second := map[string]any{"inputs": map[string]any{"caption": "a lake", "seed": 43}, "idempotency_key": "smoke-next"}
+	var next compute.TrialResult
+	call(prefix+"trial", second, 202, &next)
+	if next.JobID == "" || next.JobID == trial.JobID {
+		t.Fatal("trial job reused")
+	}
+	// Recover a lost 202 with only the original key, without another dispatch.
+	id, _ := domain.ContentDigest([]string{dep.ID, "smoke-next"})
+	for until := time.Now().Add(3 * time.Second); ; {
+		e, err := st.Execution(ctx, id)
+		if err == nil {
+			if _, ok := objects.Load("/images/compute/executions/" + e.Key() + "/result"); ok {
+				break
+			}
+		}
+		if time.Now().After(until) {
+			t.Fatal("second trial never persisted", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, payload := range []any{map[string]any{"lookup": true, "idempotency_key": "smoke-next"}, second} {
+		var result compute.TrialResult
+		call(prefix+"trial", payload, 200, &result)
+		if result.Pending || result.JobID != next.JobID || result.PNG != trial.PNG {
+			t.Fatal("wrong second result")
+		}
+	}
+	checkRevision("healthy")
+	for k, owner := range map[string]string{"smoke": trial.JobID, "smoke-next": next.JobID} {
+		req, _ := domain.ContentDigest([]string{dep.ID, k})
+		e, err := st.Execution(ctx, req)
+		if err != nil || e.Phase != "completed" || e.Owner != owner || e.Revision != dep.Revision || e.Route != "" || trials.Load() != 2 || hits.Load() != 0 {
+			t.Fatal("ambiguous trial execution", err)
+		}
 	}
 	call(prefix+"publish", map[string]any{"model_id": "lake", "billing_mode": "items", "access_mode": "whitelist_only", "allow_lossy_failover": true,
 		"retail_spec_json": `{"v":1,"items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":0}]}]}`,
@@ -359,7 +411,7 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 		}
 	}
 	raw := client("/v1/tasks/"+task.ID, "", 200)
-	if json.Unmarshal(raw, &task) != nil || task.Status != "completed" || hits.Load() != 2 || !strings.HasPrefix(task.Result.Image.URL, "/v1/media/") {
+	if json.Unmarshal(raw, &task) != nil || task.Status != "completed" || hits.Load() != 1 || !strings.HasPrefix(task.Result.Image.URL, "/v1/media/") {
 		t.Fatalf("task %.350s", raw)
 	}
 	if !bytes.Equal(client(task.Result.Image.URL, "", 200), frame.Bytes()) {
@@ -417,7 +469,7 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 		}
 		u, err = st.GetUserByID(ctx, user.ID)
 		usage, e := st.ListUsageRecords(ctx, user.ID, 10)
-		if err != nil || e != nil || len(usage) != 3 || u.HeldMicro != 0 || u.BalanceMicro != 1000000 || hits.Load() != 4 {
+		if err != nil || e != nil || len(usage) != 3 || u.HeldMicro != 0 || u.BalanceMicro != 1000000 || hits.Load() != 3 {
 			t.Fatalf("late settlement %d %d %d %d %v %v", len(usage), u.HeldMicro, u.BalanceMicro, hits.Load(), err, e)
 		}
 	}

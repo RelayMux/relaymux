@@ -12,10 +12,13 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
+# The adapter and the pinned worker image can be upgraded independently.
+EXECUTION_TRACE_VERSION = 1
 SOURCES = {
     "comfyui": ("stabilityai/sdxl-turbo", "71153311d3dbb46851df1931d3ca6e939de83304"),
     "vllm": ("Qwen/Qwen2.5-0.5B-Instruct", "7ae557604adf67be50417f59c2c2f167def9a775"),
@@ -138,7 +141,8 @@ def image_digest(engine, directory):
     # Image layers are immutable. Hash the installed files too, before imports
     # can create bytecode caches or the model paths are linked.
     h = hashlib.sha256(manifest(engine).encode())
-    if not (directory / "libraries").is_dir() or (engine == "comfyui" and not (directory / "ComfyUI/main.py").is_file()):
+    if (directory.is_symlink() or not (directory / "libraries").is_dir()
+            or (engine == "comfyui" and not (directory / "ComfyUI/main.py").is_file())):
         raise ValueError("wrong runtime image")
     for path in sorted(directory.rglob("*")):
         if path.is_symlink() and not path.resolve(strict=True).is_relative_to(directory):
@@ -176,8 +180,9 @@ def stage_cpu(root, engine, digest, baked=False):
     return dict(data, archive=digest)
 
 
-def unpack(root, digest, local):
+def unpack(root, digest, local, *, trace=None):
     # Copy first to close the hash/extract race on a shared writable filesystem.
+    started = time.monotonic()
     with archive_file(root, digest).open("rb") as src, tempfile.TemporaryFile() as verified:
         h = hashlib.sha256()
         while chunk := src.read(8 << 20):
@@ -187,9 +192,14 @@ def unpack(root, digest, local):
             verified.write(chunk)
         if h.hexdigest() != digest:
             raise ValueError("untrusted runtime")
+        if trace:
+            trace("archive_verified", started)
+        started = time.monotonic()
         verified.seek(0)
         with tarfile.open(fileobj=verified, mode="r:") as archive:
             archive.extractall(local, filter="data")
+        if trace:
+            trace("archive_unpacked", started)
 
 
 def activate():

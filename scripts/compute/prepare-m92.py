@@ -1,7 +1,9 @@
 """Explicit operator-only CPU preparation. Never create/delete a volume or request a GPU.
 
-Run once to stage in an existing isolated volume, then use --archive to verify
-from a second worker. Only the second pass can publish a short-lived receipt.
+Stage in an existing isolated volume, then verify from a second worker.
+Use --archive DIGEST for an archive. For a preinstalled runtime use --baked
+on both passes and --image-runtime DIGEST on the second pass only.
+Only that read-only pass can publish a short-lived receipt.
 """
 import argparse
 import datetime as dt
@@ -44,7 +46,7 @@ def validate(a):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{5,35}", a.run))
     require(re.fullmatch(r"ghcr\.io/[a-z0-9-]+/[a-z0-9._-]+@sha256:[a-f0-9]{64}", a.image))
     if getattr(a, "baked", False):
-        require(a.platform == "runpod" and not a.archive and
+        require((a.platform == "runpod" or (a.platform == "modal" and a.engine == "comfyui")) and not a.archive and
                 (not a.image_runtime or HEX.fullmatch(a.image_runtime)))
     else:
         require(not getattr(a, "image_runtime", ""))
@@ -70,21 +72,23 @@ def modal_stage(a):
     auth.hydrate()
     image = modal.Image.from_registry(a.image, secret=auth).entrypoint([])
     app = modal.App("rm-cpu-" + a.run)
-    readonly = bool(a.archive)
+    baked = getattr(a, "baked", False)
+    digest = a.image_runtime if baked else a.archive
+    readonly = bool(digest)
 
     @app.function(image=image, volumes={"/rm-volume": volume.read_only() if readonly else volume},
                   cpu=(1, 2), memory=(2048, 8192), max_containers=1, retries=0,
                   timeout=720, startup_timeout=120, serialized=True, include_source=False)
-    def prepare(engine, archive):
+    def prepare(engine, digest):
         from pathlib import Path
         from prepared import stage_cpu
-        result = stage_cpu(Path("/rm-volume"), engine, archive)
+        result = stage_cpu(Path("/rm-volume"), engine, digest, baked=baked)
         if not readonly:
             volume.commit()
         return result
 
     with app.run(detach=False):
-        return prepare.remote(a.engine, a.archive)
+        return prepare.remote(a.engine, digest)
 
 
 def request(host, path, token, method="GET", body=None, *, absent_ok=False):
@@ -202,6 +206,7 @@ def execute(a):
     receipt.unlink(missing_ok=True)
     start = time.monotonic()
     result = {"modal": modal_stage, "runpod": pod_stage}[a.platform](a)
+    require(set(result) & {"archive", "image_runtime"} == {field})
     files = FILES[a.engine]
     expected = {k: v[0] for k, v in files.items() if k.endswith(".safetensors")}
     size = sum(v[1] for v in files.values())

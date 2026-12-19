@@ -78,7 +78,7 @@ def main():
     for target in ("modal", "serverless", "pod"):
         root = "/rm-volume" if target == "modal" else "/runpod-volume"
         for engine in ("vllm", "comfyui"):
-            for layout in (("archive",) if target == "modal" else ("archive", "image")):
+            for layout in (("archive",) if target == "modal" and engine == "vllm" else ("archive", "image")):
                 subprocess.run(["docker", "run", "--pull=never", "--network=none", "--rm", "-i",
                                 "--tmpfs", root, "-e", "RM_CACHE_ROOT=" + root, "--entrypoint", "python",
                                 image, "-B", "-", engine, target, layout], input=CHECK.encode(), check=True,

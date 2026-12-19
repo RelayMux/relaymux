@@ -1,7 +1,7 @@
 """Offline GPU startup shared by the standalone worker and the Modal adapter bundle."""
 
 
-def activate_runtime(root):
+def activate_runtime(root, trace=None):
     import os
     import sys
     import tempfile
@@ -28,10 +28,9 @@ def activate_runtime(root):
         local = BAKED
     else:
         local = Path(tempfile.mkdtemp(prefix="worker-"))
-        unpack(root, os.environ["RM_ARCHIVE"], local)
-    print(json.dumps(dict(stage="activated", layout="image" if image else "archive",
-                          verification_ms=round((verified-start)*1000),
-                          runtime_ms=round((time.monotonic()-verified)*1000))))
+        unpack(root, os.environ["RM_ARCHIVE"], local, **({"trace": trace} if trace else {}))
+    stats = dict(layout="image" if image else "archive", verification_ms=round((verified-start)*1000),
+                 runtime_ms=round((time.monotonic()-verified)*1000), weight_bytes=sum(x[1] for x in files.values()))
     libraries = str(local / "libraries")
     sys.path.insert(0, libraries)
     os.environ["PYTHONPATH"] = libraries + os.pathsep + str(HERE)
@@ -44,3 +43,7 @@ def activate_runtime(root):
     for name, (digest, _) in files.items():
         (folder / name).symlink_to(root / digest / name)
     os.environ["RM_ACTIVATED"] = manifest(engine)
+    if trace:
+        trace("activated", start, **stats)
+    else:
+        print(json.dumps(dict(stage="activated", **stats)))

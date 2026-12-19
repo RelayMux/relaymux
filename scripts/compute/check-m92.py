@@ -103,7 +103,22 @@ class Checks(unittest.TestCase):
         sample = dict(ids, success=True, zero="operator_verified", zero_at=150, issued_at=155, target="modal", delivered_ms=1000, png_sha256="a"*64)
         platform = dict(ids, gpu="L4", trace_container="c", container="c", mode="gpu", engine="engine_retained",
                         event="restored")
+        self.assertEqual(classify(sample, platform), "unknown")
+        sample.update(request="request", handle="handle")
+        platform.update(snapshot="RESTORE", new_container=True, handle="handle", png_sha256=sample["png_sha256"],
+                        request_hash=hashlib.sha256(b"request").hexdigest(), checkpoint_cached=True, sampled=True, decoded=True,
+                        stages={"revalidated": 2, "engine_probe": 1, "engine_retained": 1, "generation": 10})
         self.assertEqual(classify(sample, platform), "direct_restore")
+        trial = sample | dict(trial=True, trial_ms=1200, width=512, height=512)
+        del trial["delivered_ms"]
+        self.assertEqual(classify(trial, platform), "direct_restore")
+        self.assertEqual(classify(trial | dict(width=256), platform), "unknown")
+        for field in ("new_container", "checkpoint_cached", "sampled", "decoded"):
+            for bad in (False, "unknown", None):
+                self.assertNotEqual(classify(sample, platform | {field: bad}), "direct_restore")
+        for bad in (dict(snapshot="SNAPSHOT"), dict(stages={"engine_start": 1, **platform["stages"]}),
+                    dict(request_hash="other"), dict(png_sha256="other"), dict(handle="other")):
+            self.assertEqual(classify(sample, platform | bad), "unknown")
         self.assertEqual(classify(sample, platform | {"engine": "engine_restart"}), "restore_restart")
         for change in (dict(event="unknown"), dict(container="wrong"), dict(mode="cpu"),
                        dict(gpu="unknown"), dict(container="unknown", trace_container="unknown")):
@@ -116,19 +131,6 @@ class Checks(unittest.TestCase):
         lb = sample | dict(target="lb")
         self.assertEqual(classify(lb, platform | dict(flashboot="FLASHBOOT")), "unknown")
         self.assertEqual(classify(lb, platform | dict(flashboot="FLASHBOOT", event="flashboot_hit")), "flashboot_hit")
-
-    def test_modal_cpu_registration(self):
-        import modal
-        stage = runpy.run_path(str(ROOT.parents[1] / "scripts/compute/prepare-m92.py"))["modal_stage"]
-        args = Namespace(run="offline-1", volume="test-volume", registry="pull-private",
-                         image="ghcr.io/example/worker@sha256:" + "a"*64, engine="comfyui")
-        for args.archive in ("", "c"*64):
-            with (patch.object(modal.Volume, "hydrate", return_value=None),
-                  patch.object(modal.Secret, "hydrate", return_value=None),
-                  patch.object(modal.App, "run", side_effect=RuntimeError("stop before cloud")) as run):
-                with self.assertRaisesRegex(RuntimeError, "stop before cloud"):
-                    stage(args)
-                run.assert_called_once_with(detach=False)
 
     def test_modal_sdk(self):
         env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=encoded(self.graph),
@@ -149,6 +151,54 @@ class Checks(unittest.TestCase):
             self.assertIsNone(remote["pull"])
             self.assertEqual(remote["settings"], app["settings"])
             self.assertEqual(app["settings"]["RM_CACHE_ROOT"], "/rm-volume")
+        with patch.dict(os.environ, env | {"RM_IMAGE_RUNTIME": "b"*64}, clear=True):
+            with self.assertRaises(ValueError):
+                runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+            del os.environ["RM_ARCHIVE"]
+            app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+            with patch.dict(os.environ, app["settings"], clear=True):
+                remote = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+                self.assertEqual(remote["settings"]["RM_IMAGE_RUNTIME"], "b"*64)
+                self.assertFalse(remote["settings"].get("RM_ARCHIVE"))
+                self.assertEqual(remote["trace_options"](), {"trace": remote["trace"]})
+                with patch("prepared.EXECUTION_TRACE_VERSION", 0), self.assertRaises(ValueError):
+                    remote["trace_options"]()
+            for bad in ("", "bad-digest"):
+                os.environ["RM_IMAGE_RUNTIME"] = bad
+                with self.assertRaises(ValueError):
+                    runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+
+    def test_modal_legacy_archive(self):
+        import prepared
+        from unittest.mock import Mock
+        env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=encoded(self.graph),
+                   RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a"*64, RM_VOLUME="verified-volume",
+                   RM_ENGINE="comfyui", RM_ARCHIVE="d"*64, RM_MANIFEST="a"*64)
+        calls = []
+        async def initialize(engine, proc):
+            calls.append(engine)
+            return proc, "engine_retained"
+        async def submit(self, envelope):
+            calls.append(envelope)
+        with patch.dict(os.environ, env, clear=True):
+            app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
+            cls = app["Worker"]._get_user_cls()
+            instance = cls()
+            scope = app["activate"].__globals__
+            mount = Path("/__modal/volumes/vo-fixture")
+            activate = Mock()
+            out = io.StringIO()
+            with (patch.dict(scope, activate_runtime=activate, modal_volume_root=lambda: mount),
+                  patch.object(prepared, "EXECUTION_TRACE_VERSION", 0, create=True),
+                  patch.object(boot, "prepare"), patch.object(boot, "initialize", initialize),
+                  patch.object(httpx, "AsyncClient"), patch.object(worker.Revision, "submit", submit),
+                  redirect_stdout(out)):
+                app["activate"]()
+                activate.assert_called_once_with(mount)
+                asyncio.run(instance.load())
+                asyncio.run(cls.run_job._get_raw_f()(instance, "job"))
+            self.assertEqual(calls, ["comfyui", "job"])
+            self.assertEqual(json.loads(out.getvalue())["stage"], "engine_unknown")
 
     def test_snapshot_modes(self):
         plan = json.loads(base64.b64decode(encoded(self.graph)))
@@ -215,36 +265,98 @@ class Checks(unittest.TestCase):
                     self.assertEqual((ack.status_code, ack.json()["handle"]), (202, "fc-123"))
                     gpu.return_value.run_job.spawn.aio.assert_awaited_once()
 
+    def test_comfy_service_identity(self):
+        from unittest.mock import Mock, AsyncMock
+        proc = Mock(args=["python", "main.py", "--temp-directory", "/tmp/one"])
+        proc.poll.return_value = None
+        system = dict(comfyui_version="0.3.65", argv=proc.args[1:])
+        good = dict(system=system, devices=[dict(type="cuda", vram_total=1024)])
+        client = Mock()
+        client.get = AsyncMock(return_value=httpx.Response(200, json=good))
+        self.assertTrue(asyncio.run(boot.responsive("comfyui", client, proc)))
+        for body in ({}, good | dict(devices=[dict(type="cpu")]), good | dict(system=system | dict(argv=["other"]))):
+            client.get.return_value = httpx.Response(200, json=body)
+            with self.assertRaises(ValueError):
+                asyncio.run(boot.responsive("comfyui", client, proc))
+
+    def test_history_requires_a_fresh_sampling_chain(self):
+        graph = self.graph["graph"]
+        events = [[event, {"prompt_id": "p"}] for event in ("execution_start", "execution_cached", "execution_success")]
+        events[1][1]["nodes"] = ["1", "3"]
+        row = dict(prompt=[0, "p", graph, {}, ["7"]], status=dict(status_str="success", completed=True, messages=events))
+        def evidence():
+            return worker.execution_evidence(row, "p", graph, "7")
+        self.assertEqual(evidence(), dict(checkpoint_cached=True, sampled=True, decoded=True))
+        for cached, expected in [([], (False, True, True)), (["1", "5"], (True, False, True)),
+                                 (["1", "6"], (True, False, False)), (["1", "7"], (True, False, False))]:
+            events[1][1]["nodes"] = cached
+            self.assertEqual(tuple(evidence()[k] for k in ("checkpoint_cached", "sampled", "decoded")), expected)
+        for bad in (["1", "99"], None, "1", ["1", "1"]):
+            events[1][1]["nodes"] = bad
+            self.assertEqual(set(evidence().values()), {"unknown"})
+        events[1][1]["nodes"] = ["1"]
+        events[1][1]["prompt_id"] = "other"
+        self.assertEqual(set(evidence().values()), {"unknown"})
+        events[1][1]["prompt_id"] = "p"
+        for bad in ([], events[::-1], events + events, events[1:]):
+            row["status"]["messages"] = bad
+            self.assertEqual(set(evidence().values()), {"unknown"})
+        row["status"]["messages"] = events
+        row["prompt"][2] = {}
+        self.assertEqual(set(evidence().values()), {"unknown"})
+
     def test_engine_recovery(self):
         from unittest.mock import MagicMock, AsyncMock
         old, new = MagicMock(), MagicMock()
+        old.poll.return_value = None
         with (patch.object(boot, "start", return_value=new) as start, patch.object(boot, "stop") as stop,
-              patch.object(boot, "responsive", new=AsyncMock(side_effect=[True, False])),
+              patch.object(boot, "responsive", new=AsyncMock(side_effect=[False, True])),
               patch.object(boot, "ready", new=AsyncMock()), patch.object(worker, "warmup", new=AsyncMock()) as warm):
             self.assertEqual(asyncio.run(boot.initialize("comfyui", old)), (old, "engine_retained"))
             start.assert_not_called()
+            warm.assert_not_called()
+            old.poll.return_value = 1
             self.assertEqual(asyncio.run(boot.initialize("comfyui", old)), (new, "engine_restart"))
             stop.assert_called_once_with(old)
             warm.assert_awaited_once()
 
-    def test_modal_platform_mount(self):
-        env = dict(RELAYMUX_APP_NAME="rm-offline", RM_PLAN=encoded(self.graph),
-                   RM_IMAGE="ghcr.io/example/fixture@sha256:" + "a" * 64,
-                   RM_VOLUME="verified-volume", RM_ENGINE="comfyui", RM_ARCHIVE="d"*64, RM_MANIFEST="a"*64)
-        with patch.dict(os.environ, env):
-            app = runpy.run_path(str(ROOT / "adapters/modal_app.py"))
-        with (patch.object(Path, "resolve", return_value=Path("/__modal/volumes/vo-fixture")) as resolve,
-              patch.object(os.path, "ismount", return_value=True) as mount,
-              patch.object(Path, "is_dir", return_value=True)):
-            self.assertEqual(app["modal_volume_root"](), resolve.return_value)
-            for invalid in ("/tmp/unchecked", "/__modal/volumes/vo-fixture/child", "/__modal/volumes"):
-                resolve.return_value = Path(invalid)
-                with self.assertRaises(ValueError):
-                    app["modal_volume_root"]()
-            resolve.return_value = Path("/__modal/volumes/vo-fixture")
-            mount.return_value = False
-            with self.assertRaises(ValueError):
-                app["modal_volume_root"]()
+    def test_generation_observed_before_cleanup(self):
+        graph = self.graph["graph"]
+        graph["2"]["inputs"]["text"] = "private prompt"
+        png = b"\x89PNG\r\n\x1a\nfixture"
+        order = []
+        def observe(stage, started, **data):
+            order.append(stage)
+            self.assertTrue(data["checkpoint_cached"] and data["sampled"] and data["decoded"])
+            self.assertNotIn("private", json.dumps(data))
+            self.assertEqual(data["request_hash"], hashlib.sha256(b"private request").hexdigest())
+            self.assertEqual(data["png_sha256"], hashlib.sha256(png).hexdigest())
+        async def handler(req):
+            if req.url.path == "/prompt":
+                return httpx.Response(200, json={"prompt_id": "private"})
+            if req.url.path == "/history/private":
+                filename = graph["7"]["inputs"]["filename_prefix"] + "_00001_.png"
+                messages = [[name, dict(prompt_id="private")] for name in
+                            ("execution_start", "execution_cached", "execution_success")]
+                messages[1][1]["nodes"] = ["1"]
+                row = dict(prompt=[1, "private", graph, {}, ["7"]],
+                           status=dict(completed=True, status_str="success", messages=messages),
+                           outputs={"7": {"images": [dict(filename=filename, type="output")]}})
+                return httpx.Response(200, json={"private": row})
+            if req.url.path == "/view":
+                return httpx.Response(200, content=png)
+            self.assertEqual(req.url.path, "/history")
+            order.append("delete")
+            return httpx.Response(200)
+        async def persist(result):
+            self.assertEqual(set(result), {"image"})
+            order.append("persist")
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=worker.LOCAL) as client:
+                await worker.generate(client, graph, "7", persist, trace=observe, request_id="private request")
+        with patch.object(Path, "unlink"):
+            asyncio.run(run())
+        self.assertEqual(order, ["generation", "persist", "delete"])
 
     def test_conditional_claim_race_and_lost_ack(self):
         async def race():

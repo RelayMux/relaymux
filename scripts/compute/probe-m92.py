@@ -51,7 +51,7 @@ def check_png(png, side):
 
 
 def classify(sample, platform):
-    """Offline join of a customer probe and the operator's per-invocation platform record."""
+    """Join one trial or customer result to its operator-only invocation record."""
     for key in ("run", "deployment", "artifact", "revision"):
         check(sample.get(key) and sample[key] == platform.get(key), "wrong invocation")
     if sample.get("zero") != "operator_verified" or sample.get("success") is not True:
@@ -70,7 +70,12 @@ def classify(sample, platform):
                 or "first_content_ms" not in sample
                 or sample.get("finish_ms", 0) - sample["first_content_ms"] <= 20):
             return "unknown"
-    elif not sample.get("delivered_ms") or not re.fullmatch("[a-f0-9]{64}", sample.get("png_sha256") or ""):
+    elif not re.fullmatch("[a-f0-9]{64}", sample.get("png_sha256") or ""):
+        return "unknown"
+    elif sample.get("trial") is True:
+        if not sample.get("trial_ms") or sample.get("width") != 512 or sample.get("height") != 512:
+            return "unknown"
+    elif not sample.get("delivered_ms"):
         return "unknown"
     event = platform.get("event")
     if sample.get("target") == "lb":
@@ -80,20 +85,39 @@ def classify(sample, platform):
     if sample.get("target") not in ("modal", "text"):
         return "unknown"
     if event == "restored" and platform.get("mode") == "gpu":
-        if platform.get("engine") == "engine_retained":
-            return "direct_restore"
         if platform.get("engine") == "engine_restart":
             return "restore_restart"
+        request = sample.get("request")
+        stages = platform.get("stages")
+        if (platform.get("engine") != "engine_retained" or platform.get("snapshot") != "RESTORE"
+                or platform.get("gpu") != "L4" or platform.get("new_container") is not True
+                or not isinstance(stages, dict) or not {"revalidated", "engine_probe", "engine_retained", "generation"} <= stages.keys()
+                or {"activated", "activation", "capture_ready", "engine_start", "engine_restart", "warmup",
+                    "warmup_graph", "engine_ready", "probe_timeout", "archive_unpacked", "archive_verified"} & stages.keys()
+                or any(type(ms) is not int or ms < 0 for ms in stages.values())
+                or not isinstance(request, str) or not request or not sample.get("handle")
+                or platform.get("handle") != sample["handle"]
+                or platform.get("request_hash") != hashlib.sha256(request.encode()).hexdigest()
+                or platform.get("png_sha256") != sample.get("png_sha256")):
+            return "unknown"
+        if platform.get("checkpoint_cached") is False:
+            return "checkpoint_miss"
+        if all(platform.get(key) is True for key in ("checkpoint_cached", "sampled", "decoded")):
+            return "direct_restore"
     return event if event in ("created", "full_cold", "rebuilt") else "unknown"
 
 
-def probe(args, evidence=None):
+def probe(args, evidence=None, *, authorize_image=None, on_accept=None):
+    """An operator can supply one fresh in-memory zero record after the read-only route checks."""
     key = os.environ["RELAYMUX_A_KEY"]
     session = os.environ["RELAYMUX_A_SESSION"]
     deadline = time.monotonic() + 1560
+    if authorize_image is not None:
+        check(args.target == "modal" and not args.zero_record, "ambiguous authorization")
     check(key and session and re.fullmatch(r"[a-z0-9-]{1,64}", args.run), "missing test identity")
 
     def request(path, body=None, action="", admin=False, media=False):
+        nonlocal start
         check(time.monotonic() < deadline, "deadline")
         conn = http.client.HTTPConnection("127.0.0.1", args.port, timeout=min(120, deadline - time.monotonic()))
         headers = {} if media else {"Authorization": "Bearer " + key}
@@ -102,7 +126,14 @@ def probe(args, evidence=None):
         if body is not None:
             headers["Content-Type"] = "application/json"
             headers["Idempotency-Key"] = args.run + "-" + args.target + "-" + action
-        conn.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        payload = None if body is None else json.dumps(body)
+        if action == "sdxl":
+            issued = time.time()
+            if "zero_at" in evidence:
+                check(0 <= issued - evidence["zero_at"] <= 60, "expired before POST")
+            evidence.update(issued_at=issued)
+            start = time.monotonic()
+        conn.request("GET" if body is None else "POST", path, payload, headers)
         response = conn.getresponse()
         check(response.status == (202 if action == "sdxl" else 200), "unexpected HTTP status")
         if action == "stream":
@@ -132,16 +163,20 @@ def probe(args, evidence=None):
                     digests=inv["digests"][art], weights=build["Blueprint"]["Weights"])
     evidence.update(run=args.run, region=build["Target"]["Region"],
                     gpu_requested=build["Target"]["GPU"], zero="unknown", recovery="unknown")
-    if args.zero_record:
-        with open(args.zero_record, encoding="utf8") as f:
-            record = json.load(f)
+    if authorize_image is not None or args.zero_record:
+        if authorize_image is not None:
+            record = authorize_image(dict(evidence))
+            deadline = time.monotonic() + 360
+        else:
+            with open(args.zero_record, encoding="utf8") as f:
+                record = json.load(f)
         check(build["Target"]["Mode"] == "serverless"
               and record["deployment"] == dep["id"] and record["artifact"] == art and record["revision"] == dep["revision"]
               and record["running"] == record["starting"] == 0
               and 0 <= time.time() - record["observed_at"] <= 60, "invalid zero observation")
         evidence.update(zero="operator_verified", zero_at=record["observed_at"])
-    evidence.update(issued_at=time.time())
     if args.target == "text":
+        evidence.update(issued_at=time.time())
         path = "/v1/chat/completions"
         body = {"model": args.model, "messages": [{"role": "user", "content": "List 50 prime numbers in order."}],
                 "max_tokens": 128, "temperature": 0}
@@ -172,10 +207,12 @@ def probe(args, evidence=None):
         check(result["choices"][0]["message"]["content"], "empty response")
     else:
         body = dict(model=args.model, prompt="A mountain lake at sunrise", width=512, height=512, seed=42)
-        start = time.monotonic()
         task = request("/v1/images/generations", body, "sdxl")
         evidence.update(accepted_ms=round((time.monotonic()-start)*1000))
         check(re.fullmatch(r"[A-Za-z0-9_-]+", task["id"]), "invalid task ID")
+        evidence.update(task=task["id"])
+        if on_accept is not None:
+            on_accept(dict(evidence))
         while True:
             time.sleep(2)
             view = request("/v1/tasks/" + task["id"])
@@ -189,11 +226,12 @@ def probe(args, evidence=None):
         side = 768 if args.target == "resize" else 512
         check_png(png, side)
         evidence.update(delivered_ms=round((time.monotonic()-start)*1000))
-        evidence.update(task=task["id"], png_sha256=hashlib.sha256(png).hexdigest(), width=side, height=side)
+        evidence.update(png_sha256=hashlib.sha256(png).hexdigest(), width=side, height=side)
     end = active()
     check((end["id"], end["revision"], end["artifact_id"]) == (dep["id"], dep["revision"], art), "route changed during measurement")
     evidence.update(success=True)
-    print(json.dumps(evidence))
+    if authorize_image is None:
+        print(json.dumps(evidence))
 
 
 if __name__ == "__main__":

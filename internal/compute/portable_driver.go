@@ -35,12 +35,15 @@ func (m *ModalDriver) Target(mode domain.ComputeMode, region string) (domain.Dep
 	if mode != domain.Serverless || region != "" && region != "auto" {
 		return domain.DeploymentTarget{}, domain.ErrUnsupportedAction
 	}
-	return domain.DeploymentTarget{AdapterDigest: sourceHash(portableModal), Mode: mode, Region: "auto", GPU: "L4", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse", "memory-snapshot"}}, nil
+	return domain.DeploymentTarget{AdapterDigest: sourceHash(portableModal), Mode: mode, Region: "auto", GPU: "L4", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse", "memory-snapshot", "image-runtime"}}, nil
 }
 
 func (m *ModalDriver) Preflight(ctx context.Context, dc DriverContext, b domain.WorkloadBuild) error {
 	t := b.Target
 	if !t.Durable() || !t.Supports("memory-snapshot") || t.AdapterDigest != sourceHash(portableModal) || t.Mode != domain.Serverless || t.GPU != "L4" || t.Region != "auto" || !imagePin.MatchString(t.Image) {
+		return domain.ErrUnsupportedAction
+	}
+	if t.Prepared.ImageRuntime != "" && b.Runtime.Engine != "comfyui" {
 		return domain.ErrUnsupportedAction
 	}
 	cred, err := parseModalCreds(dc.Connection.CredentialJSON)
@@ -66,11 +69,17 @@ func portableModalBundle(b domain.WorkloadBuild) (modalBundle, error) {
 		return modalBundle{}, err
 	}
 	env := map[string]string{"RM_IMAGE": b.Target.Image, "RM_PLAN": encoded}
-	if p := b.Target.Prepared; p != nil {
-		env["RM_VOLUME"] = p.Volume
+	p := b.Target.Prepared
+	env["RM_VOLUME"] = p.Volume
+	env["RM_MANIFEST"] = p.Manifest
+	env["RM_ENGINE"] = p.Engine
+	if p.ImageRuntime != "" {
+		if p.Engine != "comfyui" {
+			return modalBundle{}, domain.ErrUnsupportedAction
+		}
+		env["RM_IMAGE_RUNTIME"] = p.ImageRuntime
+	} else {
 		env["RM_ARCHIVE"] = p.Archive
-		env["RM_MANIFEST"] = p.Manifest
-		env["RM_ENGINE"] = p.Engine
 	}
 	return modalBundle{source: portableModal, spec: modalArtifactRuntimeSpec{ArtifactFile: "relaymux_asgi.py", DeployEnv: env}}, nil
 }
