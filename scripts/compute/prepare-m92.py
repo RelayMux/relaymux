@@ -21,7 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "internal/compute/workloads"))
-from prepared import FILES, HEX, manifest
+from prepared import FILES, HEX, PORTABLE, load_portable_files, manifest, weights
 
 
 class IncompatibleModalPython(ValueError):
@@ -46,11 +46,12 @@ def validate(a):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{5,35}", a.run))
     require(re.fullmatch(r"ghcr\.io/[a-z0-9-]+/[a-z0-9._-]+@sha256:[a-f0-9]{64}", a.image))
     if getattr(a, "baked", False):
-        require((a.platform == "runpod" or (a.platform == "modal" and a.engine == "comfyui")) and not a.archive and
+        require((a.platform == "runpod" or a.engine == "comfyui" or a.engine in PORTABLE) and not a.archive and
                 (not a.image_runtime or HEX.fullmatch(a.image_runtime)))
     else:
         require(not getattr(a, "image_runtime", ""))
     require(a.engine in FILES and (not a.archive or HEX.fullmatch(a.archive)))
+    require(a.engine not in PORTABLE or getattr(a, "baked", False))
     require(a.directory.is_absolute() and a.directory.is_dir() and not a.directory.resolve().is_relative_to(ROOT))
     if a.platform == "runpod":
         require(a.region in ("US-IL-1", "EU-RO-1") and a.flavor and valid_id(a.flavor))
@@ -74,7 +75,7 @@ def modal_stage(a):
     app = modal.App("rm-cpu-" + a.run)
     baked = getattr(a, "baked", False)
     digest = a.image_runtime if baked else a.archive
-    readonly = bool(digest)
+    readonly = bool(digest) or a.engine in PORTABLE
 
     @app.function(image=image, volumes={"/rm-volume": volume.read_only() if readonly else volume},
                   cpu=(1, 2), memory=(2048, 8192), max_containers=1, retries=0,
@@ -208,7 +209,7 @@ def execute(a):
     result = {"modal": modal_stage, "runpod": pod_stage}[a.platform](a)
     require(set(result) & {"archive", "image_runtime"} == {field})
     files = FILES[a.engine]
-    expected = {k: v[0] for k, v in files.items() if k.endswith(".safetensors")}
+    expected = weights(a.engine)
     size = sum(v[1] for v in files.values())
     digest = result[field]
     require(result["manifest"] == binding["manifest"])
@@ -242,7 +243,10 @@ def main():
     parser.add_argument("--baked", action="store_true")
     parser.add_argument("--image-runtime", default="")
     parser.add_argument("--archive", default="")
+    parser.add_argument("--portable-files", type=Path)
     a = parser.parse_args()
+    if a.portable_files:
+        load_portable_files(a.portable_files)
     with tempfile.TemporaryDirectory() as home:
         if a.platform == "modal":
             require(os.getenv("MODAL_TOKEN_ID") and os.getenv("MODAL_TOKEN_SECRET"))

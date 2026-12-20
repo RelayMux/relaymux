@@ -17,12 +17,20 @@ import (
 )
 
 func TestM92RunpodLifecycle(t *testing.T) {
-	t.Run("missing-receipt", func(t *testing.T) { runpodLifecycle(t, false, "OFF") })
-	t.Run("prepared", func(t *testing.T) { runpodLifecycle(t, true, "OFF") })
-	t.Run("flashboot", func(t *testing.T) { runpodLifecycle(t, true, "FLASHBOOT") })
+	t.Run("missing-receipt", func(t *testing.T) { runpodLifecycle(t, "", "OFF") })
+	for _, layout := range []string{"archive", "image"} {
+		for _, flash := range []string{"OFF", "FLASHBOOT"} {
+			t.Run(layout+"-"+flash, func(t *testing.T) { runpodLifecycle(t, layout, flash) })
+		}
+	}
 }
 
-func runpodLifecycle(t *testing.T, prepared bool, flash string) {
+func runpodLifecycle(t *testing.T, layout, flash string) {
+	prepared := layout != ""
+	selected, absent := "RM_ARCHIVE", "RM_IMAGE_RUNTIME"
+	if layout == "image" {
+		selected, absent = absent, selected
+	}
 	st, _, svc, _, _ := setupComputeTestEnv(t, NewFakeDriver("", ""))
 	ctx := t.Context()
 	a := domain.Actor{UserID: "operator"}
@@ -49,6 +57,9 @@ func runpodLifecycle(t *testing.T, prepared bool, flash string) {
 		WithPreparedDir(proofDir)(svc)
 		manifest, _, _ := recipe("comfyui")
 		proof := preparationReceipt{Region: "US-KS-2", Platform: "runpod", ConnectionID: conn.ID, Image: pin, Weights: defaultWeights(), VerifiedAt: time.Now().Unix(), PreparedAssets: domain.PreparedAssets{Account: accountDigest(conn.ID, "test-management-credential"), Version: 2, Manifest: manifest, Engine: "comfyui", Volume: "gsb_models", Archive: archive, WeightBytes: 6938081905}}
+		if layout == "image" {
+			proof.Archive, proof.ImageRuntime = "", archive
+		}
 		raw, _ := json.Marshal(proof)
 		if err = os.WriteFile(filepath.Join(proofDir, conn.ID+"-comfyui.json"), raw, 0600); err != nil {
 			t.Fatal(err)
@@ -132,7 +143,10 @@ func runpodLifecycle(t *testing.T, prepared bool, flash string) {
 			env := body["env"].(map[string]any)
 			if prepared {
 				mount := body["mounts"].(map[string]any)["global"].([]any)[0].(map[string]any)
-				if mount["volumeId"] != "gsb_models" || env["RM_ENGINE"] != "comfyui" || env["RM_CACHE_ROOT"] != "/runpod-volume" || env["RM_ARCHIVE"] != archive || path == "/v2/pods" && mount["path"] != "/runpod-volume" || path == "/v2/serverless" && mount["path"] != nil {
+				if _, exists := env[absent]; exists || env[selected] != archive {
+					t.Fatal("runtime digests must be mutually exclusive")
+				}
+				if mount["volumeId"] != "gsb_models" || env["RM_ENGINE"] != "comfyui" || env["RM_CACHE_ROOT"] != "/runpod-volume" || path == "/v2/pods" && mount["path"] != "/runpod-volume" || path == "/v2/serverless" && mount["path"] != nil {
 					t.Fatal("wrong prepared mount")
 				}
 			} else if body["mounts"] != nil || env["RM_ARCHIVE"] != nil {
@@ -258,6 +272,26 @@ func runpodLifecycle(t *testing.T, prepared bool, flash string) {
 			}
 			r := resources["/v2/serverless/abc123"]
 			dc.Build = &b
+			bad := b
+			mixed := *b.Target.Prepared
+			mixed.Archive, mixed.ImageRuntime = archive, archive
+			bad.Target.Prepared = &mixed
+			if driver.Preflight(ctx, dc, bad) == nil {
+				t.Fatal("mixed runtime receipt accepted")
+			}
+			env := r["env"].(map[string]any)
+			for _, key := range []string{selected, absent, "RM_MANIFEST"} {
+				old, exists := env[key]
+				env[key] = strings.Repeat("e", 64)
+				if observed, e := driver.Observe(ctx, dc, dep); !errors.Is(e, ErrUncertainOutcome) || observed.InferenceSecret != "" {
+					t.Fatal("runtime drift accepted", key, e)
+				}
+				if exists {
+					env[key] = old
+				} else {
+					delete(env, key)
+				}
+			}
 			r["flashboot"] = map[string]string{"OFF": "FLASHBOOT", "FLASHBOOT": "OFF"}[flash]
 			if _, e := driver.Observe(ctx, dc, dep); !errors.Is(e, ErrUncertainOutcome) {
 				t.Fatal("flashboot drift accepted", e)

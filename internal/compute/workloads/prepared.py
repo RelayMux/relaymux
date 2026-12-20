@@ -1,10 +1,11 @@
 """CPU-only cache preparation and offline GPU activation. No provider SDK here."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import http.server
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
@@ -25,9 +26,43 @@ SOURCES = {
 }
 COMFY_REV = "51696e3fdcdfad657cb15854345fbcbbe70eef8d"
 FILES = json.loads((HERE / "files.json").read_bytes())
+PORTABLE = json.loads((HERE / "portable_catalog.json").read_bytes())["models"]
+
+
+def load_portable_files(path):
+    from runners.base import weight_path
+    sets = json.loads(path.read_bytes())
+    if not isinstance(sets, dict) or not sets or not sets.keys() <= PORTABLE.keys():
+        raise ValueError("invalid portable file catalog")
+    for engine, files in sets.items():
+        model = PORTABLE[engine]
+        if not isinstance(files, dict) or not 0 < len(files) <= 256:
+            raise ValueError("invalid portable file catalog")
+        if model.get("file_count", len(files)) != len(files):
+            raise ValueError("incomplete portable file catalog")
+        entries = {}
+        total = 0
+        for name, row in files.items():
+            if (not weight_path(name) or not isinstance(row, dict) or set(row) != {"sha256", "size"}
+                    or not isinstance(row["sha256"], str) or not HEX.fullmatch(row["sha256"])
+                    or type(row["size"]) is not int or not 0 < row["size"] <= (200 << 30) - total):
+                raise ValueError("invalid portable file pin")
+            entries[name] = row["sha256"], row["size"]
+            total += row["size"]
+        if (any(entries.get(name, (None,))[0] != value for name, value in model.get("pins", {}).items())
+                or not set(model.get("required", ())) <= entries.keys()):
+            raise ValueError("missing required portable weights")
+        names = {name.lower() for name in entries}
+        if len(names) != len(entries) or any(str(parent) in names for name in names for parent in PurePosixPath(name).parents):
+            raise ValueError("conflicting portable file paths")
+        FILES[engine] = entries
 
 
 def manifest(engine):
+    if engine in PORTABLE:
+        files = {name: {"sha256": digest, "size": size} for name, (digest, size) in FILES[engine].items()}
+        recipe = [engine, PORTABLE[engine].get("commit", ""), files]
+        return hashlib.sha256(json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     lock = (HERE / (engine + ".lock")).read_text(encoding="utf8").encode()
     recipe = [FILES[engine], hashlib.sha256(lock).hexdigest(), COMFY_REV if engine == "comfyui" else ""]
     return hashlib.sha256(json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -35,6 +70,12 @@ def manifest(engine):
 
 HEX = re.compile("[a-f0-9]{64}")
 MAX_ARCHIVE = 20 << 30
+if (HERE / "portable_files.json").is_file():
+    load_portable_files(HERE / "portable_files.json")
+
+
+def weights(engine):
+    return {k: v[0] for k, v in FILES[engine].items() if engine in PORTABLE or k.endswith(".safetensors")}
 
 
 class HubRedirect(urllib.request.HTTPRedirectHandler):
@@ -67,23 +108,61 @@ def checksum(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def populate(root, files, engine, *, verify_only=False, check_digest=True):
+def copy_verified_weight(source, target, digest, size):
+    # The local file must contain exactly the bytes checked during this read.
+    h = hashlib.sha256()
+    with source.open("rb") as src:
+        dst = target.open("xb")
+        try:
+            with dst:
+                remaining = size
+                while remaining:
+                    data = src.read(min(8 << 20, remaining))
+                    if not data:
+                        raise ValueError("short weight")
+                    h.update(data)
+                    dst.write(data)
+                    remaining -= len(data)
+                if src.read(1) or h.hexdigest() != digest:
+                    raise ValueError("missing or corrupt weight")
+        except BaseException:
+            target.unlink()
+            raise
+
+
+def populate(root, files, engine, *, verify_only=False, check_digest=True, stage=None):
     if not verify_only and not check_digest:
         raise ValueError("cannot skip digest on download")
-    repo, revision = SOURCES[engine]
+    if stage is not None and (not verify_only or not check_digest):
+        raise ValueError("weight staging requires offline digest verification")
+    portable = engine in PORTABLE
+    if portable and not verify_only:
+        raise ValueError("portable weights must be pre-distributed offline")
+    repo, revision = SOURCES.get(engine, (None, None))
     downloaded = 0
     for name, (digest, size) in files.items():
-        if not HEX.fullmatch(digest) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}", name):
+        if portable:
+            from runners.base import weight_path
+            valid = weight_path(name)
+        else:
+            valid = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}", name)
+        if not HEX.fullmatch(digest) or not valid:
             raise ValueError("bad manifest")
         dest = root / digest / name
-        if dest.parent.is_symlink() or dest.is_symlink():
+        if dest.is_symlink() or dest.parent.is_symlink() or (portable and any(
+                p.is_symlink() for p in dest.parents if p.is_relative_to(root))):
             raise ValueError("unexpected link")
         if not verify_only and not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("xb") as out:
                 fetch(name, f"https://huggingface.co/{repo}/resolve/{revision}/{name}", out, size)
             downloaded += size
-        if not dest.is_file() or dest.stat().st_size != size or (check_digest and checksum(dest) != digest):
+        if not dest.is_file() or dest.stat().st_size != size:
+            raise ValueError("missing or corrupt weight")
+        if stage is not None:
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+            copy_verified_weight(dest, stage / name, digest, size)
+        elif check_digest and checksum(dest) != digest:
             raise ValueError("missing or corrupt weight")
     return downloaded
 
@@ -146,22 +225,37 @@ def image_digest(engine, directory):
     if (directory.is_symlink() or not (directory / "libraries").is_dir()
             or (engine == "comfyui" and not (directory / "ComfyUI/main.py").is_file())):
         raise ValueError("wrong runtime image")
+    files = []
     for path in sorted(directory.rglob("*")):
         if path.is_symlink() and not path.resolve(strict=True).is_relative_to(directory):
             raise ValueError("external runtime link")
         if path.is_file():
-            h.update(path.relative_to(directory).as_posix().encode() + bytes(1))
-            h.update(bytes.fromhex(checksum(path)))
+            files.append(path)
+    # map preserves input order. Bound queued futures as well as open files on Python 3.11.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for offset in range(0, len(files), 256):
+            batch = files[offset:offset + 256]
+            for path, digest in zip(batch, pool.map(checksum, batch), strict=True):
+                h.update(path.relative_to(directory).as_posix().encode() + bytes(1))
+                h.update(bytes.fromhex(digest))
     return h.hexdigest()
 
 
 def stage_cpu(root, engine, digest, baked=False):
     files = FILES[engine]
-    downloaded = populate(root, files, engine, verify_only=bool(digest))
+    portable = engine in PORTABLE
+    if portable and not baked:
+        raise ValueError("portable workloads require a pinned baked runtime")
+    downloaded = populate(root, files, engine, verify_only=portable or bool(digest))
     data = {"manifest": manifest(engine), "engine": engine, "downloaded": downloaded,
-            "weights": {k: v[0] for k, v in files.items() if k.endswith(".safetensors")},
+            "weights": weights(engine),
             "weight_bytes": sum(v[1] for v in files.values())}
     if baked:
+        if portable:
+            commit = PORTABLE[engine].get("commit", "")
+            revisions = json.loads((BAKED / "revisions.json").read_bytes())
+            if revisions.get(engine) != commit:
+                raise ValueError("portable runtime revision mismatch")
         actual = image_digest(engine, BAKED)
         if digest and digest != actual:
             raise ValueError("runtime image changed")
@@ -206,7 +300,8 @@ def unpack(root, digest, local, *, trace=None):
 
 def activate():
     from activation import activate_runtime
-    activate_runtime(volume_root())
+    from readiness import trace
+    activate_runtime(volume_root(), trace=trace)
 
 
 def report_cpu():

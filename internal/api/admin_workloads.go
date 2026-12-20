@@ -63,8 +63,12 @@ func (s *Server) listWorkloads(w http.ResponseWriter, r *http.Request) {
 }
 
 func strictBody(r *http.Request, out any) error {
+	return strictBodyLimit(r, out, 64<<10)
+}
+
+func strictBodyLimit(r *http.Request, out any, limit int64) error {
 	defer r.Body.Close()
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(out) != nil || dec.Decode(new(any)) != io.EOF {
 		return domain.ErrInvalidConfig
@@ -130,7 +134,8 @@ func (s *Server) trial(w http.ResponseWriter, r *http.Request) {
 		Key    string         `json:"idempotency_key"`
 		Inputs map[string]any `json:"inputs"`
 	}
-	if err := strictBody(r, &req); err != nil {
+	// A 2 MiB portable input image becomes up to 2.67 MiB of base64.
+	if err := strictBodyLimit(r, &req, 3<<20); err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}

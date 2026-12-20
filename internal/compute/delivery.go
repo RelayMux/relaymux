@@ -3,10 +3,15 @@ package compute
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image"
+	_ "image/jpeg"
 	"image/png"
+	"io"
 	"strings"
 	"time"
 
@@ -49,7 +54,16 @@ func (s *Service) durableTrial(ctx context.Context, a domain.Actor, d domain.Com
 	}
 	e := store.Execution{Request: id, Owner: job.ID, Deployment: d.ID, Revision: d.Revision, Artifact: d.ArtifactID, Deadline: job.CreatedAt.Unix() + domain.ExecutionSeconds}
 	if created || job.Status == domain.ComputeJobQueued {
-		call := ops.Dispatch{Execution: e, Storage: storage, URL: d.BaseURL + b.Blueprint.Policy.Endpoint, Token: d.InferenceSecret,
+		model := portableCatalog.Models[b.Runtime.Engine]
+		base := d.BaseURL
+		if model.Pipeline {
+			if !validPipelineURL(b.Target.PipelineURL) {
+				return out, domain.ErrInvalidConfig
+			}
+			base = b.Target.PipelineURL
+		}
+		call := ops.Dispatch{Execution: e, Storage: storage, Media: model.Modality == domain.ModalityAudio || model.Modality == domain.ModalityVideo,
+			URL: base + b.Blueprint.Policy.Endpoint, Token: d.InferenceSecret,
 			Options: egress.RequestOptions{Mode: dc.Connection.EgressMode, ProxyRecord: dc.ProxyRecord, ExtraSecrets: []string{d.InferenceSecret}}}
 		if err = call.Prepare(inputs); err != nil {
 			return out, err
@@ -110,12 +124,22 @@ func (s *Service) observeTrial(ctx context.Context, a domain.Actor, d domain.Com
 		return out, nil
 	}
 	var r struct {
-		Status string
-		Result struct {
+		Status    string
+		RequestID string `json:"request_id"`
+		ErrorCode string `json:"error_code"`
+		Result    struct {
 			Text  string
 			Image struct {
 				Data string `json:"b64_json"`
 			}
+			Layers []struct {
+				Data string `json:"b64_json"`
+			}
+			Alpha string `json:"alpha_png_b64"`
+			Depth string `json:"depth_png_b64"`
+			Mask  string `json:"mask_png_b64"`
+			Task  string
+			Items []json.RawMessage
 		}
 	}
 	ok := json.Unmarshal(raw, &r) == nil && r.Status == "completed"
@@ -123,7 +147,32 @@ func (s *Service) observeTrial(ctx context.Context, a domain.Actor, d domain.Com
 	if err != nil {
 		return out, err
 	}
-	if ok && b.Blueprint.Modality == domain.ModalityImage && r.Result.Image.Data != "" {
+	if model, portable := portableCatalog.Models[b.Runtime.Engine]; ok && portable {
+		if model.Modality == domain.ModalityAudio || model.Modality == domain.ModalityVideo {
+			var media struct {
+				RequestID string `json:"request_id"`
+				Result    domain.PortableMedia
+			}
+			if json.Unmarshal(raw, &media) != nil || media.RequestID != e.Request ||
+				(b.Blueprint.PluginID == "managed-music" && !media.Result.MatchesMusicModel(b.Blueprint.Policy.ModelID)) {
+				ok = false
+			} else {
+				item, readErr := validateTrialMedia(ctx, c, e, b.Blueprint.PluginID, media.Result)
+				if readErr != nil && !errors.Is(readErr, domain.ErrInvalidConfig) {
+					return out, readErr
+				}
+				out.Media, ok = item, readErr == nil
+			}
+		} else if r.Result.Task == "ocr" && r.Result.Items != nil {
+			out.Text = "OCR completed"
+		} else {
+			outputs := []string{r.Result.Image.Data, r.Result.Alpha, r.Result.Depth, r.Result.Mask}
+			for _, layer := range r.Result.Layers {
+				outputs = append(outputs, layer.Data)
+			}
+			ok = portableTrialImage(&out, outputs)
+		}
+	} else if ok && b.Blueprint.Modality == domain.ModalityImage && r.Result.Image.Data != "" {
 		data, err := base64.StdEncoding.DecodeString(r.Result.Image.Data)
 		cfg, ce := png.DecodeConfig(bytes.NewReader(data))
 		ok = err == nil && ce == nil && cfg.Width <= 1024 && cfg.Height <= 1024
@@ -140,7 +189,11 @@ func (s *Service) observeTrial(ctx context.Context, a domain.Actor, d domain.Com
 		return TrialResult{}, domain.ErrMediaUnavailable
 	}
 	if !ok || s.nowFn().Unix() >= e.Deadline && j.Status != domain.ComputeJobSucceeded {
-		return TrialResult{}, errors.Join(domain.ErrUpstreamUnavailable, s.store.FinishComputeJob(ctx, j.ID, domain.ComputeJobFailed, d.RemoteAppID, "", "{}", "invalid or late trial result"))
+		reason := "invalid or late trial result"
+		if b.Runtime.Engine == "yue2" && r.Status == "failed" && r.RequestID == e.Request && r.ErrorCode == "reference_processing_failed" {
+			reason = r.ErrorCode
+		}
+		return TrialResult{}, errors.Join(domain.ErrUpstreamUnavailable, s.store.FinishComputeJob(ctx, j.ID, domain.ComputeJobFailed, d.RemoteAppID, "", "{}", reason))
 	}
 	if j.Status != domain.ComputeJobSucceeded {
 		if err = s.store.FinishComputeJob(ctx, j.ID, domain.ComputeJobSucceeded, d.RemoteAppID, "", `{"trial":true}`, ""); err != nil {
@@ -155,6 +208,55 @@ func (s *Service) observeTrial(ctx context.Context, a domain.Actor, d domain.Com
 		_, err = s.store.UpdateComputeDeployment(ctx, a, "compute.trial.verified", d)
 	}
 	return out, err
+}
+
+func validateTrialMedia(ctx context.Context, client *ops.S3Client, e store.Execution, plugin string, info domain.PortableMedia) (*trialMedia, error) {
+	mime, err := info.ContentType(plugin)
+	if err != nil {
+		return nil, err
+	}
+	obj, err := client.OpenExecutionMedia(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	defer obj.Body.Close()
+	if obj.ContentLength >= 0 && obj.ContentLength != info.Size {
+		return nil, domain.ErrInvalidConfig
+	}
+	digest := sha256.New()
+	n, err := io.Copy(digest, io.LimitReader(obj.Body, info.Size+1))
+	if err != nil {
+		return nil, err
+	}
+	if n != info.Size || hex.EncodeToString(digest.Sum(nil)) != info.SHA256 {
+		return nil, domain.ErrInvalidConfig
+	}
+	return &trialMedia{PortableMedia: info, MIME: mime}, nil
+}
+
+func portableTrialImage(out *TrialResult, outputs []string) bool {
+	found := false
+	for _, data := range outputs {
+		if data == "" {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(data)
+		cfg, format, decodeErr := image.DecodeConfig(bytes.NewReader(raw))
+		if err != nil || decodeErr != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 4096 || cfg.Height > 4096 {
+			return false
+		}
+		if _, _, err = image.Decode(bytes.NewReader(raw)); err != nil {
+			return false
+		}
+		if !found {
+			out.Width, out.Height = cfg.Width, cfg.Height
+			if format == "png" {
+				out.PNG = data
+			}
+		}
+		found = true
+	}
+	return found
 }
 
 // LookupTrial never allocates or dispatches. The operator can recover without

@@ -84,6 +84,9 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 	if upstreamModel == "" {
 		upstreamModel = modelID
 	}
+	if strings.HasPrefix(artifact.ID, "build-") && portableCatalog.Models[profile.ModelID].Pipeline && upstreamModel != profile.ModelID {
+		return PublishResult{}, domain.ErrInvalidConfig
+	}
 	costSpec := strings.TrimSpace(req.CostSpecJSON)
 	if costSpec == "" || costSpec == "{}" {
 		return PublishResult{}, fmt.Errorf("%w: conservative cost_spec_json is required for publication", domain.ErrInvalidConfig)
@@ -158,6 +161,9 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 			config = map[string]json.RawMessage{}
 			config["inputs"], _ = json.Marshal(b.Blueprint.Workflow["fields"])
 			config["contract"], _ = json.Marshal(b.Blueprint.Workflow)
+		}
+		if artifact.ProtocolPluginID == "managed-image" && strings.HasPrefix(artifact.ID, "build-") && upstreamModel != profile.ModelID {
+			return PublishResult{}, domain.ErrInvalidConfig
 		}
 		config["endpoint"], _ = json.Marshal(profile.Endpoint)
 		raw, err := json.Marshal(config)
@@ -260,6 +266,9 @@ func validateArtifactAccess(spec domain.PublicationPolicy, m domain.Model) error
 		book, err := pricing.Retail(m)
 		if err != nil {
 			return err
+		}
+		if spec.ModelID == "yue2" && len(book.Items) == 0 {
+			return fmt.Errorf("%w: YuE2 requires an explicit zero retail item", domain.ErrInvalidConfig)
 		}
 		for _, item := range book.Items {
 			for _, tier := range item.Tiers {

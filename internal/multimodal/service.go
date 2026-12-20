@@ -258,7 +258,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 			s.beforeAdmitHook(ctx, item.cand.Route.ID)
 		}
 		timeoutSec := item.manifest.TimeoutSec
-		if item.bundle.ID == "workflow-image" {
+		if durableMediaPlugin(item.bundle.ID) {
 			_, target, err := s.store.ManagedTarget(ctx, item.cand.Route.ID, "")
 			if err != nil {
 				return SubmitResponse{}, err
@@ -384,7 +384,7 @@ func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin boo
 }
 
 func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) {
-	if task.PluginID == "workflow-image" {
+	if durableMediaPlugin(task.PluginID) {
 		_, t, err := s.store.ManagedTarget(ctx, task.RouteID, "")
 		if err != nil || t.Durable() {
 			return

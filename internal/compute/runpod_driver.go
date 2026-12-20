@@ -41,8 +41,12 @@ func (d *RunpodDriver) Capabilities() domain.ComputeCapabilities {
 	return domain.ComputeCapabilities{Driver: d.Type(), VerifyConnection: true, Deploy: true, Observe: true, HealthCheck: true, Stop: true}
 }
 
-func (*RunpodDriver) Target(mode domain.ComputeMode, region string) (domain.DeploymentTarget, error) {
-	t := domain.DeploymentTarget{Mode: mode, Region: region, GPU: "ADA_24", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse", "image-runtime"}}
+func (d *RunpodDriver) Target(mode domain.ComputeMode, region string) (domain.DeploymentTarget, error) {
+	return d.TargetGPU(mode, region, "")
+}
+
+func (*RunpodDriver) TargetGPU(mode domain.ComputeMode, region, gpu string) (domain.DeploymentTarget, error) {
+	t := domain.DeploymentTarget{Mode: mode, Region: region, GPU: "ADA_24", Capabilities: []string{"https", "private-inference", "sse", "image-runtime"}}
 	if mode == domain.Serverless {
 		t.Capabilities = append(t.Capabilities, "flashboot")
 	}
@@ -54,7 +58,7 @@ func (*RunpodDriver) Target(mode domain.ComputeMode, region string) (domain.Depl
 	if !rpRegion.MatchString(region) {
 		return t, fmt.Errorf("%w: specify a data center ID", domain.ErrInvalidConfig)
 	}
-	return t, nil
+	return gpuTarget(t, string(mode), gpu)
 }
 
 type rpKeys struct {
@@ -78,6 +82,11 @@ type rpResource struct {
 	ID, Name, Image, Status, Type string
 	RequestURLs                   struct{ Base string }
 	Env                           map[string]string
+	GPU                           struct {
+		ID    string
+		Pools []string
+		Count int
+	}
 }
 
 func (d *RunpodDriver) call(ctx context.Context, dc DriverContext, method, path, token string, body, out any) error {
@@ -150,8 +159,8 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 		return err
 	}
 	t := b.Target
-	expected, err := d.Target(t.Mode, t.Region)
-	if err != nil || !t.Durable() || t.Mode == domain.Serverless && !t.Supports("flashboot") || t.GPU != expected.GPU || !imagePin.MatchString(t.Image) {
+	expected, err := d.TargetGPU(t.Mode, t.Region, t.GPU)
+	if err != nil || !t.Durable() || t.Validate() != nil || !verifiedGPU(t, expected, requiredVRAM(b)) || !imagePin.MatchString(t.Image) {
 		return domain.ErrUnsupportedAction
 	}
 	product := "POD"
@@ -176,7 +185,7 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 	// Check the rented Pod directly. The lease may have taken the last GPU.
 	if t.Mode == domain.Dedicated && dc.Lease != nil {
 		l := dc.Lease
-		if l.State != "active" || l.PendingAction != "" || l.RemoteID == "" || l.ConnectionID != dc.Connection.ID {
+		if l.State != "active" || l.PendingAction != "" || l.RemoteID == "" || l.ConnectionID != dc.Connection.ID || l.Target.GPU != t.GPU {
 			return domain.ErrConflict
 		}
 		_, err = d.ObserveLease(ctx, dc, *l)
@@ -194,7 +203,7 @@ func (d *RunpodDriver) Preflight(ctx context.Context, dc DriverContext, b domain
 		return err
 	}
 	for _, g := range catalog.GPUs {
-		if g.Memory*1024 < t.VRAMMiB || (t.Mode == domain.Dedicated && (!g.Secure || g.ID != "NVIDIA GeForce RTX 4090")) || (t.Mode == domain.Serverless && g.Pool != t.GPU) {
+		if g.Memory*1024 < t.VRAMMiB || (t.Mode == domain.Dedicated && (!g.Secure || g.ID != podGPUIDs[t.GPU])) || (t.Mode == domain.Serverless && g.Pool != t.GPU) {
 			continue
 		}
 		for _, dc := range g.DataCenters {
@@ -229,6 +238,13 @@ func (d *RunpodDriver) find(ctx context.Context, dc DriverContext, kind, id, nam
 		}
 		if found.ID != id || found.Name != name {
 			return found, ErrUncertainOutcome
+		}
+		if kind == "serverless" && dc.Build != nil && dc.Build.Target.Durable() {
+			p := dc.Build.Target.Prepared
+			if found.Env["RM_ARCHIVE"] != p.Archive || found.Env["RM_IMAGE_RUNTIME"] != p.ImageRuntime ||
+				found.Env["RM_MANIFEST"] != p.Manifest || found.Env["RM_ENGINE"] != p.Engine {
+				return found, ErrUncertainOutcome
+			}
 		}
 		return found, nil
 	}
@@ -271,6 +287,13 @@ func (d *RunpodDriver) find(ctx context.Context, dc DriverContext, kind, id, nam
 
 func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id string, t domain.DeploymentTarget, env map[string]string, cfg domain.DeploymentConfig) (rpResource, error) {
 	var r rpResource
+	if !t.Durable() {
+		return r, domain.ErrInvalidConfig
+	}
+	expected, err := d.TargetGPU(t.Mode, t.Region, t.GPU)
+	if err != nil || !verifiedGPU(t, expected, portableCatalog.Models[t.Prepared.Engine].VRAM) {
+		return r, domain.ErrUnsupportedAction
+	}
 	k, err := keys(dc)
 	if err != nil {
 		return r, err
@@ -279,7 +302,10 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 	if _, err = d.find(ctx, dc, kind, "", name); !errors.Is(err, rpAbsent) {
 		return r, ErrUncertainOutcome
 	}
-	if !t.Durable() {
+	if _, present := env["RM_ARCHIVE"]; present {
+		return r, domain.ErrInvalidConfig
+	}
+	if _, present := env["RM_IMAGE_RUNTIME"]; present {
 		return r, domain.ErrInvalidConfig
 	}
 	env["PORT"] = "8000"
@@ -298,15 +324,22 @@ func (d *RunpodDriver) create(ctx context.Context, dc DriverContext, kind, id st
 			mount["path"] = "/runpod-volume"
 		}
 		body["mounts"] = map[string]any{"global": []any{mount}}
-		env["RM_ARCHIVE"] = p.Archive
-		env["RM_IMAGE_RUNTIME"] = p.ImageRuntime
+		if p.ImageRuntime != "" {
+			env["RM_IMAGE_RUNTIME"] = p.ImageRuntime
+		} else {
+			env["RM_ARCHIVE"] = p.Archive
+		}
 		env["RM_MANIFEST"] = p.Manifest
 		env["RM_ENGINE"] = p.Engine
 		env["RM_CACHE_ROOT"] = "/runpod-volume"
+		if _, portable := portableCatalog.Models[p.Engine]; portable {
+			const gib = 1 << 30
+			body["disk"] = max(60, 20+(p.WeightBytes+gib-1)/gib)
+		}
 	}
 	if kind == "pods" {
 		body["cloud"] = "SECURE"
-		body["gpu"] = map[string]any{"id": "NVIDIA GeForce RTX 4090", "count": 1}
+		body["gpu"] = map[string]any{"id": podGPUIDs[t.GPU], "count": 1}
 		if d.PodLifetime > 0 {
 			body["stopAt"] = time.Now().UTC().Add(d.PodLifetime).Format(time.RFC3339)
 		}
@@ -332,6 +365,8 @@ func (d *RunpodDriver) remove(ctx context.Context, dc DriverContext, kind, id, n
 	if id == "" {
 		return domain.ErrInvalidConfig
 	}
+	// A drifted runtime still needs cleanup after confirming the remote ID and owner.
+	dc.Build = nil
 	_, err = d.find(ctx, dc, kind, id, name)
 	if errors.Is(err, rpAbsent) {
 		return nil

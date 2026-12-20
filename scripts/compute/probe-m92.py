@@ -4,6 +4,7 @@ Never creates resources, switches routes, reads provider credentials or follows 
 Each invocation requires an explicit target and idempotency token. Keep access keys in env.
 """
 import argparse
+from datetime import datetime
 import hashlib
 import http.client
 import json
@@ -18,6 +19,282 @@ import zlib
 def check(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+RESOURCES = ("apps", "containers", "modal_volumes", "secrets", "proxy_tokens", "endpoints",
+             "pods", "global_volumes", "registries", "packages", "r2_prefixes")
+COUNTS = ("running", "idle", "initializing", "throttled", "unhealthy", "total")
+HEX = re.compile("[a-f0-9]{64}")
+
+
+def amount(value):
+    check(type(value) is int and 0 <= value < 2**63, "invalid_micro_usd")
+    return value
+
+
+def fresh_meters(h, start, now):
+    # The operator heartbeat and RunPod meter stay live while Modal billing catches up.
+    for field, window in (("at", 25), ("runpod_at", 25), ("modal_at", 120)):
+        stamp = h.get(field, h["at"])
+        if type(stamp) not in (int, float) or not start <= stamp <= now or now - stamp > window:
+            return False
+    return True
+
+
+def idle_workers(view):
+    counts = [amount(view["summary"][k]) for k in COUNTS]
+    check(isinstance(view["workers"], list) and sum(counts[:-1]) == counts[-1] == len(view["workers"]),
+            "worker_summary")
+    if sum(counts[:1] + counts[2:-1]) or amount(view["rate_micro_hour"]):
+        return None
+    workers = []
+    for worker in view["workers"]:
+        key, start = worker["id"], worker["startedAt"]
+        check(worker["status"] == "IDLE" and re.fullmatch("[A-Za-z0-9_-]{3,100}", key)
+              and (start is None or isinstance(start, str) and timestamp(start) is not None), "idle_worker")
+        workers.append((key, start))
+    check(len({key for key, _ in workers}) == len(workers), "worker_identity")
+    return tuple(sorted(workers))
+
+
+def verify_zero(first, second, now):
+    identities = idle_workers(first)
+    check(first["id"] == second["id"] and first["version"] == second["version"]
+            and first["end"] + 5 <= second["begin"] <= second["end"] <= now
+            and 0 <= now - first["begin"] <= 60 and first["begin"] <= first["end"]
+            and identities is not None and identities == idle_workers(second), "zero_unconfirmed")
+    return identities
+
+
+def timestamp(raw):
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return value.timestamp() if value.tzinfo else None
+
+
+def cold_trace(records, layout, request, png, issued, seen, flashboot, worker_started, resume_from=None):
+    """Select the boot that actually serviced this request, including on reused hosts."""
+    boots, system = {}, []
+    for entry in records:
+        if entry.get("source") == "system":
+            stamp = timestamp(entry.get("ts"))
+            if stamp is not None and stamp >= issued:
+                system.append((stamp, entry["line"].lower()))
+            continue
+        if entry.get("source") != "container":
+            continue
+        try:
+            row = json.loads(entry["line"])
+        except ValueError:
+            continue
+        boot = row.get("boot_id") if isinstance(row, dict) else None
+        if not isinstance(boot, str) or not re.fullmatch("[a-f0-9]{32}", boot):
+            continue
+        chain = boots.setdefault(boot, [])
+        if row.get("stage") == "generation" and row.get("request_hash") == request:
+            if flashboot == "FLASHBOOT" and boot in seen and resume_from and resume_from[1] == boot:
+                before, after = timestamp(resume_from[0]), timestamp(worker_started)
+                check(before is not None and after is not None and before < after
+                      and issued - 2 <= after <= time.time(), "warm_worker")
+                check(row["png_sha256"] == png and HEX.fullmatch(row["output_hash"]), "generation_identity")
+                for key in ("checkpoint_cached", "sampled", "decoded"):
+                    check(row[key] is True, "generation_" + key)
+                elapsed = amount(row["elapsed_ms"])
+                check(elapsed <= 285000, "worker_window")
+                return dict(boot=boot, stages={"generation": elapsed}, reuse="flashboot_resume",
+                            client_ready_ms=None, pull_ms=None, worker_started=worker_started,
+                            prior_worker_started=resume_from[0], output_hash=row["output_hash"],
+                            request_hash=request, png_sha256=png)
+            activated = next((x for x in chain if x[1].get("stage") == "activated"), None)
+            check(boot not in seen and activated is not None
+                  and not any(x[1].get("stage") == "generation" for x in chain), "warm_worker")
+            at = timestamp(activated[0].get("ts"))
+            started = at - amount(activated[1]["elapsed_ms"])/1000 if at is not None else timestamp(worker_started)
+            check(started is not None and issued - 2 <= started <= time.time(), "warm_worker")
+            data = parse_trace([x[0] for x in chain] + [entry], layout, request, png)
+            ready_ms = round((started-issued)*1000) + data["stages"]["ready_200"]
+            check(0 <= ready_ms <= 120000, "lb_window")
+            pulls = [t for t, msg in system if "pulling" in msg]
+            finish = max((t for t, msg in system if "downloaded" in msg and t <= started + 2), default=None)
+            begin = max((t for t in pulls if finish is not None and t <= finish), default=None)
+            pull = finish - begin if begin is not None else None
+            restored = flashboot == "FLASHBOOT" and any(
+                "flashboot" in msg and any(x in msg for x in ("restored", "restore complete", "cache hit"))
+                and not any(x in msg for x in ("fail", "error", "miss")) and t <= started + 2
+                for t, msg in system)
+            data.update(reuse="flashboot_hit" if restored else "unknown" if pull is None else
+                        "host_cache" if pull < 1 else "full_cold",
+                        pull_ms=None if pull is None else round(pull*1000), client_ready_ms=ready_ms)
+            return data
+        chain.append((entry, row))
+    raise ValueError("trace_no_request")
+
+
+def parse_trace(records, layout, request_hash, png_sha256):
+    stages, boot = {}, None
+    order = ["archive_verified", "archive_unpacked"] if layout == "archive" else []
+    order += ["activated", "engine_ready", "warmup_graph", "warmup", "ready_200", "generation"]
+    for record in records:
+        if record.get("source") != "container":
+            continue
+        try:
+            row = json.loads(record["line"])
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or "boot_id" not in row:
+            continue
+        boot = boot or row["boot_id"]
+        name = row["stage"]
+        if name == "warmup_diagnostic":
+            check("engine_ready" in stages and "warmup" not in stages and row["boot_id"] == boot, "warmup_trace")
+            continue
+        check(re.fullmatch("[a-f0-9]{32}", boot) and row["boot_id"] == boot
+                and len(stages) < len(order) and name == order[len(stages)], "trace_sequence")
+        stages[name] = amount(row["elapsed_ms"])
+        if name == "activated":
+            check(row["layout"] == layout and row["weight_bytes"] == 6938081905, "activation")
+            timing = {k: amount(row[k]) for k in ("verification_ms", "runtime_ms")}
+        if name == "generation":
+            check(row["request_hash"] == request_hash and row["png_sha256"] == png_sha256
+                    and HEX.fullmatch(row["output_hash"]) and all(row[k] is True for k in
+                    ("checkpoint_cached", "sampled", "decoded")), "generation")
+            check(stages["ready_200"] <= 120000 and stages[name] <= 285000, "worker_window")
+            return dict(boot=boot, stages=stages, **timing, output_hash=row["output_hash"],
+                        request_hash=request_hash, png_sha256=png_sha256)
+    raise ValueError("trace_incomplete")
+
+
+def check_cleanup(plan, report, since, hard, *, retry=False):
+    check(report["run"] == plan["run"] and since <= report["at"] <= time.time()
+            and report["independent"] is True and report["gateway_stopped"] is True
+            and report["shared_volume_unchanged"] is True and amount(report["rate_micro_hour"]) == 0
+            and amount(report["total_micro"]) <= hard, "cleanup_incomplete")
+    compute = ("apps", "containers", "endpoints", "pods")
+    check(report.get("compute_only", False) is retry, "cleanup_scope")
+    for kind in compute if retry else RESOURCES:
+        ids = plan["resources"][kind]
+        checked = report["checked"][kind]
+        check(isinstance(ids, list) and len(set(ids)) == len(ids) and all(HEX.fullmatch(x) for x in ids)
+                and isinstance(checked, list) and all(HEX.fullmatch(x) for x in checked)
+                and set(checked) >= set(ids) and amount(report["remaining"][kind]) == 0,
+                "cleanup_inventory")
+    if retry:
+        for kind in ("packages", "global_volumes", "modal_volumes"):
+            saved = report["retained"][kind]
+            check(plan["resources"][kind] and sorted(saved) == sorted(plan["resources"][kind]), "asset_drift")
+        return
+    check(plan["resources"]["packages"] and all(report["ghcr"][key] == 404
+            for key in report["checked"]["packages"]), "package_remains")
+
+
+def compare(left, right, flash=False):
+    for key in ("volume", "region", "gpu", "idle", "manifest", "blueprint", "connection"):
+        check(left[key] == right[key], "matrix_drift")
+    if flash:
+        check(left["flashboot"] == "OFF" and right["flashboot"] == "FLASHBOOT"
+                and all(left[k] == right[k] for k in ("image", "layout", "pin")), "flashboot_drift")
+    else:
+        check(left["layout"] == "archive" and right["layout"] == "image"
+                and left["flashboot"] == right["flashboot"] == "OFF", "layout_drift")
+
+
+def check_plan(p, inv, deployment):
+    for kind in RESOURCES:
+        ids = p["resources"][kind]
+        check(isinstance(ids, list) and all(HEX.fullmatch(x) for x in ids)
+                and (ids or kind in ("pods", "containers", "endpoints")), "inventory")
+    cases = p["cases"]
+    phase = p.get("phase")
+    expected = {"modal", "off-image"}
+    if phase != "cutover":
+        expected.add("flash-image")
+    if phase not in ("closing", "cutover"):
+        expected.update(("image", "archive", "flash-archive", "off-archive"))
+    check(set(cases) == expected
+            and len({c["deployment"] for c in cases.values()}) == len(cases)
+            and not p["resources"]["endpoints"], "cases")
+    for label, c in cases.items():
+        check(re.fullmatch("cdp_[A-Za-z0-9_-]{24}", c["deployment"])
+                and re.fullmatch("build-[0-9a-f]{64}", c["artifact"]), "binding")
+        check_case(p, label, c, deployment(c["deployment"]), inv)
+    if phase == "cutover":
+        return
+    if phase == "closing":
+        compare(cases["off-image"], cases["flash-image"], flash=True)
+        return
+    compare(cases["archive"], cases["image"])
+    for k in ("archive", "image"):
+        check(cases[k]["artifact"] == cases["off-"+k]["artifact"], "repeat_drift")
+        compare(cases[k], cases["flash-"+k], flash=True)
+
+
+def check_case(plan, name, c, dep, inv):
+    check((dep["id"], dep["artifact_id"], dep["revision"]) ==
+          (c["deployment"], c["artifact"], c["revision"]), "deployment")
+    build = inv["builds"][c["artifact"]]
+    cfg = json.loads(build["Artifact"]["runtime_spec_json"])
+    target = build["Target"]
+    asset = target["prepared"]
+    check(target["Mode"] == "serverless" and cfg["min_workers"] == 0 and cfg["max_workers"] == 1
+          and cfg["concurrency"] == 1 and asset["version"] == 2 and asset["engine"] == "comfyui"
+          and asset["weight_bytes"] == 6938081905 and re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", target["image"])
+          and inv["digests"][c["artifact"]]["blueprint"] == c["blueprint"] == plan["blueprint"]
+          and dep["connection_id"] == target["ConnectionID"], "workload_drift")
+    c["idle"] = cfg["idle_seconds"]
+    if name == "modal":
+        check(dep["lifecycle_state"] == "deployed" and dep["health_status"] == "control_ready"
+              and dep["remote_app_id"] == c["app"] and re.fullmatch("[a-zA-Z0-9_-]{3,100}", c["app"])
+              and c["idle"] == 10 and dep["driver"] == "modal" and target["GPU"] == "L4"
+              and c["mode"] == cfg["snapshot_mode"] == "gpu"
+              and hashlib.sha256(c["app"].encode()).hexdigest() in plan["resources"]["apps"], "modal_target")
+        return
+    check(dep["driver"] == "runpod" and target["GPU"] == "ADA_24" and dep["lifecycle_state"] == "draft"
+          and not dep["remote_app_id"] and not c.get("app") and "version" not in c
+          and hashlib.sha256(asset["volume"].encode()).hexdigest() in plan["resources"]["global_volumes"],
+          "runpod_target")
+    image = asset.get("image_runtime")
+    check(bool(image) != bool(asset.get("archive")), "ambiguous_layout")
+    c.update(layout="image" if image else "archive", pin=image or asset["archive"], image=target["image"],
+             volume=asset["volume"], region=target["Region"], connection=target["ConnectionID"],
+             manifest=asset["manifest"], flashboot=cfg["flashboot"], gpu=plan["actual_gpu"])
+
+
+def single_endpoint(view, app):
+    check(view["pagination"]["hasNextPage"] is False and isinstance(view["endpoints"], list)
+          and [v["id"] for v in view["endpoints"]] == ([app] if app else []), "endpoint_overlap")
+
+
+def reuse_type(signal, c, issued):
+    reuse = signal.get("event", "unknown")
+    if (signal.get("endpoint") != hashlib.sha256(c["app"].encode()).hexdigest() or not HEX.fullmatch(signal.get("evidence", ""))
+            or not issued <= signal.get("at", 0) <= time.time()
+            or reuse not in ("full_cold", "host_cache", "flashboot_hit")
+            or reuse == "flashboot_hit" and c["flashboot"] != "FLASHBOOT"):
+        reuse = "unknown"
+    return reuse
+
+
+def check_endpoint(c, r):
+    w, env = r["workers"], r["env"]
+    check(r["id"] == c["app"] and r["image"] == c["image"] and r["type"] == "LOAD_BALANCER"
+            and type(r["version"]) is int and r["version"] >= 1
+            and r["flashboot"] == c["flashboot"] and r["dataCenterIds"] == [c["region"]]
+            and r["mounts"]["global"] == [{"volumeId": c["volume"]}] and r["gpu"]["pools"] == ["ADA_24"]
+            and (w["min"], w["max"], w["idleTimeout"], w["initTimeout"]) == (0, 1, c["idle"], 600)
+            and r["timeout"] == 300000 and env["PORT_HEALTH"] == "8001" and env["RM_MANIFEST"] == c["manifest"]
+            and env.get("RM_IMAGE_RUNTIME") == (c["pin"] if c["layout"] == "image" else None)
+            and env.get("RM_ARCHIVE") == (c["pin"] if c["layout"] == "archive" else None)
+            and r["version"] == c.setdefault("version", r["version"]), "endpoint_drift")
+
+
+def isolation(first, second, replay):
+    for key in ("task", "request", "media", "output_hash"):
+        check(first[key] and second[key] and first[key] != second[key], "output_collision")
+    check(second == replay, "replay_drift")
 
 
 def check_png(png, side):
@@ -84,15 +361,27 @@ def classify(sample, platform):
         return event if event in ("host_cache", "full_cold") else "unknown"
     if sample.get("target") not in ("modal", "text"):
         return "unknown"
+    snapshot, marker = platform.get("snapshot"), platform.get("platform_snapshot")
+    if marker is not None and (marker not in ("SNAPSHOT", "RESTORE") or snapshot not in ("UNSPECIFIED", marker)):
+        return "unknown"
+    behavior = marker if snapshot == "UNSPECIFIED" else snapshot
+    stages = platform.get("stages")
+    if event in ("created", "rebuilt"):
+        if behavior != "SNAPSHOT" or not isinstance(stages, dict) or "capture_ready" not in stages:
+            return "unknown"
+    if event == "full_cold" and behavior != "NONE":
+        return "unknown"
     if event == "restored" and platform.get("mode") == "gpu":
+        if (behavior != "RESTORE" or not isinstance(stages, dict) or "revalidated" not in stages
+                or {"activated", "activation", "capture_ready"} & stages.keys()):
+            return "unknown"
         if platform.get("engine") == "engine_restart":
             return "restore_restart"
         request = sample.get("request")
-        stages = platform.get("stages")
-        if (platform.get("engine") != "engine_retained" or platform.get("snapshot") != "RESTORE"
+        if (platform.get("engine") != "engine_retained"
                 or platform.get("gpu") != "L4" or platform.get("new_container") is not True
-                or not isinstance(stages, dict) or not {"revalidated", "engine_probe", "engine_retained", "generation"} <= stages.keys()
-                or {"activated", "activation", "capture_ready", "engine_start", "engine_restart", "warmup",
+                or not {"engine_probe", "engine_retained", "generation"} <= stages.keys()
+                or {"engine_start", "engine_restart", "warmup",
                     "warmup_graph", "engine_ready", "probe_timeout", "archive_unpacked", "archive_verified"} & stages.keys()
                 or any(type(ms) is not int or ms < 0 for ms in stages.values())
                 or not isinstance(request, str) or not request or not sample.get("handle")

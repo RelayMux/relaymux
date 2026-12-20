@@ -91,6 +91,7 @@ func (c *S3Client) ObserveExecution(ctx context.Context, st *store.Store, e stor
 type Dispatch struct {
 	Execution  store.Execution
 	Data       []byte
+	Media      bool
 	URL, Token string
 	Options    egress.RequestOptions
 	Storage    *S3Client
@@ -110,6 +111,12 @@ func (d *Dispatch) Prepare(payload map[string]any) error {
 	urls, err := d.Storage.DeliveryURLs(e.Key(), e.Deadline)
 	if err != nil {
 		return err
+	}
+	if d.Media {
+		urls["media"], err = d.Storage.executionURL("PUT", e.Key()+"/media", true, e.Deadline)
+		if err != nil {
+			return err
+		}
 	}
 	// Preserve exact plugin-encoded bytes across languages for the digest.
 	d.Data, err = json.Marshal(map[string]any{"payload": raw, "request_id": e.Request, "artifact": e.Artifact, "digest": e.Digest, "key": e.Key(), "deadline": e.Deadline, "urls": urls, "trial": e.Route == ""})

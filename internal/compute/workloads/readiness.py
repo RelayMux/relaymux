@@ -1,11 +1,19 @@
 """Platform health starts before mounting the model or importing the runtime."""
 import http.server
+import json
 import os
+import secrets
 import threading
 import time
 
 ready = threading.Event()
 started = time.monotonic()
+boot_id = secrets.token_hex(16)
+
+
+def trace(stage, since, **fields):
+    print(json.dumps(dict(stage=stage, boot_id=boot_id,
+                          elapsed_ms=round((time.monotonic() - since) * 1000), **fields)), flush=True)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -25,5 +33,5 @@ def start_health():
 
 
 def mark_ready():
-    print("ready_ms", round((time.monotonic() - started) * 1000))
     ready.set()
+    trace("ready_200", started)

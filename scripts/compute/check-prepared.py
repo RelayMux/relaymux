@@ -36,6 +36,58 @@ def modal_app(mode="gpu"):
 
 
 class Prepared(unittest.TestCase):
+    def test_local_weight_staging_uses_verified_bytes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "volume"
+            local = Path(tmp) / "local"
+            local.mkdir()
+            data, name = b"abc", "model.safetensors"
+            digest = sha256(data).hexdigest()
+            source = root / digest / name
+            source.parent.mkdir(parents=True)
+            source.write_bytes(data)
+            files = {name: (digest, len(data))}
+            with (patch.object(cache, "checksum", side_effect=AssertionError("second read")),
+                  patch.object(cache, "fetch", side_effect=AssertionError("weight download"))):
+                self.assertEqual(cache.populate(root, files, "comfyui", verify_only=True, stage=local), 0)
+                source.write_bytes(b"bad")
+                self.assertEqual((local / name).read_bytes(), data)
+                (local / name).unlink()
+                with self.assertRaisesRegex(ValueError, "corrupt weight"):
+                    cache.populate(root, files, "comfyui", verify_only=True, stage=local)
+                self.assertEqual(list(local.iterdir()), [])
+                with self.assertRaisesRegex(ValueError, "offline digest"):
+                    cache.populate(root, files, "comfyui", verify_only=True, check_digest=False, stage=local)
+
+    def test_warmup_diagnostic_accepts_only_startup_prompt_events(self):
+        from types import SimpleNamespace
+        import httpx
+        from relaymux_worker import WarmupProgress
+
+        async def verify():
+            trace = MagicMock()
+            progress = WarmupProgress({"1": {"class_type": "CheckpointLoaderSimple"},
+                                       "2": {"class_type": "KSampler"}}, trace)
+            progress.accepted("startup")
+
+            async def events():
+                for pid, node in [("unrelated", "2"), ("startup", "1"), ("startup", "2")]:
+                    yield SimpleNamespace(data=json.dumps(dict(type="executing", data=dict(
+                        prompt_id=pid, node=node, raw="private detail"))))
+
+            await progress.watch(events())
+            transport = httpx.MockTransport(lambda _: httpx.Response(200, json={
+                "queue_running": [[0, "startup"]], "queue_pending": []}))
+            async with httpx.AsyncClient(base_url="http://127.0.0.1", transport=transport) as client:
+                await progress.queue(client)
+            self.assertEqual([c.kwargs["phase"] for c in trace.call_args_list],
+                             ["submit", "accepted", "checkpoint", "sample"])
+            trace.assert_called_with("warmup_diagnostic", ANY, phase="sample", queue="running")
+            self.assertNotIn("private detail", repr(trace.call_args_list))
+            self.assertNotIn("startup", repr(trace.call_args_list))
+
+        asyncio.run(verify())
+
     def test_modal_cpu_registration(self):
         import modal
         stage = cli["modal_stage"]
@@ -184,6 +236,7 @@ class Prepared(unittest.TestCase):
 
     def test_modal_image_receipt(self):
         with (TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()),
+              patch.object(sys, "version_info", (3, 11, 15)),
               patch.dict(os.environ, RELAYMUX_M92_LIVE="1", RELAYMUX_PREPARE_EGRESS="direct", MODAL_TOKEN_ID="test")):
             a = self.args(Path(tmp))
             a.platform, a.region, a.flavor = "modal", None, None
@@ -343,6 +396,9 @@ class Prepared(unittest.TestCase):
             (baked / "libraries").mkdir(parents=True)
             file = baked / "libraries" / "module.py"
             file.write_bytes(b"version1")
+            (baked / "libraries" / "nested").mkdir()
+            for i in reversed(range(260)):
+                (baked / "libraries" / "nested" / str(i)).write_bytes(str(i).encode())
             name = "model.safetensors"
             digest = sha256(b"x").hexdigest()
             (base / digest).mkdir()
@@ -353,6 +409,12 @@ class Prepared(unittest.TestCase):
                 first = cache.stage_cpu(base, "vllm", "", baked=True)
                 self.assertNotIn("archive", first)
                 pin = first["image_runtime"]
+                serial = sha256(cache.manifest("vllm").encode())
+                for path in sorted(baked.rglob("*")):
+                    if path.is_file():
+                        serial.update(path.relative_to(baked).as_posix().encode() + b"\0")
+                        serial.update(sha256(path.read_bytes()).digest())
+                self.assertEqual(pin, serial.hexdigest())
                 self.assertEqual(cache.stage_cpu(base, "vllm", pin, baked=True), first)
                 file.write_bytes(b"version2")
                 with self.assertRaisesRegex(ValueError, "runtime image changed"):

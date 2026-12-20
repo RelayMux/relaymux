@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -63,6 +65,7 @@ type PlanRequest struct {
 	ConnectionID string             `json:"connection_id"`
 	Mode         domain.ComputeMode `json:"mode"`
 	Region       string             `json:"region"`
+	GPU          string             `json:"gpu,omitempty"`
 }
 type TargetAdapter interface {
 	WorkloadDriver
@@ -76,6 +79,19 @@ func WithWorkerImages(comfy, text string) Option {
 var imagePin = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[a-z0-9][a-z0-9._-]*)+@sha256:[a-f0-9]{64}$`)
 
 func runtimeFor(engine string) domain.Runtime {
+	if m, ok := portableCatalog.Models[engine]; ok {
+		deps := map[string]string{"python": "3.11"}
+		if m.Commit != "" {
+			deps["source_commit"] = m.Commit
+		}
+		if m.Library != "" {
+			deps["model_runtime"] = m.Library
+		}
+		if m.Tier != "" {
+			deps["h3_tier"] = m.Tier
+		}
+		return domain.Runtime{Engine: engine, Version: portableBlueprint(engine, nil).Version, Dependencies: deps}
+	}
 	if engine == "comfyui" {
 		return domain.Runtime{Engine: engine, Version: "0.3.65", Nodes: domain.TrustedNodes("0.3.65"), Dependencies: map[string]string{"torch": "2.8.0", "python": "3.11"}}
 	}
@@ -83,10 +99,20 @@ func runtimeFor(engine string) domain.Runtime {
 }
 
 func (s *Service) Profiles() map[string]any {
-	return map[string]any{"preparation_required": true, "preparation_configured": s.preparedDir != "", "starter": starter(), "checkpoints": s.approvedWeights(), "runtimes": []domain.Runtime{runtimeFor("comfyui"), runtimeFor("vllm")}, "ready": map[string]bool{"comfyui": imagePin.MatchString(s.images["comfyui"]), "vllm": imagePin.MatchString(s.images["vllm"])}}
+	runtimes := []domain.Runtime{runtimeFor("comfyui"), runtimeFor("vllm")}
+	ready := map[string]bool{"comfyui": imagePin.MatchString(s.images["comfyui"]), "vllm": imagePin.MatchString(s.images["vllm"])}
+	for _, engine := range slices.Sorted(maps.Keys(portableCatalog.Models)) {
+		runtimes = append(runtimes, runtimeFor(engine))
+		ready[engine] = imagePin.MatchString(s.workerImage(engine))
+	}
+	return map[string]any{"preparation_required": true, "preparation_configured": s.preparedDir != "", "starter": starter(), "checkpoints": s.approvedWeights(), "runtimes": runtimes, "ready": ready, "gpus": portableCatalog.GPUs}
 }
 
 func makeBuild(req PlanRequest, t domain.DeploymentTarget) (domain.WorkloadBuild, error) {
+	return makeBuildWithWeights(req, t, nil)
+}
+
+func makeBuildWithWeights(req PlanRequest, t domain.DeploymentTarget, weights map[string]string) (domain.WorkloadBuild, error) {
 	var b domain.WorkloadBuild
 	if !imagePin.MatchString(t.Image) {
 		return b, fmt.Errorf("%w: missing operator-pinned worker image", domain.ErrInvalidConfig)
@@ -134,9 +160,30 @@ func makeBuild(req PlanRequest, t domain.DeploymentTarget) (domain.WorkloadBuild
 		w.Policy.Endpoint = "/v1/chat/completions"
 		w.Requires = append(w.Requires, "sse")
 	default:
-		return b, domain.ErrUnsupportedAction
+		m, ok := portableCatalog.Models[req.Engine]
+		if !ok {
+			return b, domain.ErrUnsupportedAction
+		}
+		w = portableBlueprint(req.Engine, weights)
+		if req.Workflow != nil || len(weights) == 0 || req.Name != req.Engine || req.Version != w.Version {
+			return b, domain.ErrInvalidConfig
+		}
+		if m.SnapshotDisabled && req.SnapshotMode != "" && req.SnapshotMode != "off" {
+			return b, domain.ErrUnsupportedAction
+		}
 	}
 	cfg := domain.DeploymentConfig{Concurrency: 1, MaxWorkers: 1, IdleSeconds: 180, SnapshotMode: req.SnapshotMode, FlashBoot: req.FlashBoot}
+	if model := portableCatalog.Models[req.Engine]; model.Pipeline {
+		if !validPipelineURL(t.PipelineURL) {
+			return b, fmt.Errorf("%w: missing approved CPU pipeline", domain.ErrInvalidConfig)
+		}
+		if model.Tier != "" {
+			cfg.IdleSeconds = 2
+			if req.IdleSeconds != 0 && req.IdleSeconds != 2 {
+				return b, domain.ErrInvalidConfig
+			}
+		}
+	}
 	if t.Supports("memory-snapshot") && cfg.SnapshotMode == "" {
 		cfg.SnapshotMode = "off"
 	}
@@ -172,11 +219,26 @@ func (s *Service) Plan(ctx context.Context, a domain.Actor, req PlanRequest, sav
 	if !ok {
 		return b, domain.ErrUnsupportedAction
 	}
-	t, err := adapter.Target(req.Mode, req.Region)
+	var t domain.DeploymentTarget
+	if req.GPU != "" {
+		gpu, ok := adapter.(interface {
+			TargetGPU(domain.ComputeMode, string, string) (domain.DeploymentTarget, error)
+		})
+		if !ok {
+			return b, domain.ErrUnsupportedAction
+		}
+		t, err = gpu.TargetGPU(req.Mode, req.Region, req.GPU)
+	} else {
+		t, err = adapter.Target(req.Mode, req.Region)
+	}
 	if err != nil {
 		return b, err
 	}
-	t.Driver, t.ConnectionID, t.Image = drv.Type(), dc.Connection.ID, s.images[req.Engine]
+	if m, ok := portableCatalog.Models[req.Engine]; ok && t.VRAMMiB < m.VRAM {
+		return b, domain.ErrUnsupportedAction
+	}
+	t.Driver, t.ConnectionID, t.Image = drv.Type(), dc.Connection.ID, s.workerImage(req.Engine)
+	t.PipelineURL = s.portable[req.Engine].PipelineURL
 	if req.Workflow != nil {
 		weights := map[string]string{}
 		for id, node := range req.Workflow.Graph {
@@ -198,7 +260,8 @@ func (s *Service) Plan(ctx context.Context, a domain.Actor, req PlanRequest, sav
 		return b, err
 	}
 	t.DeliveryRoot = storage.ExecutionRoot()
-	b, err = makeBuild(req, t)
+	_, _, weights := s.portable[req.Engine].recipe(req.Engine)
+	b, err = makeBuildWithWeights(req, t, weights)
 	if err != nil {
 		return b, err
 	}
@@ -223,7 +286,34 @@ func workerConfig(b domain.WorkloadBuild) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(map[string]any{"config": cfg, "artifact": b.Artifact.ID, "delivery_root": b.Target.DeliveryRoot, "mode": b.Target.Mode, "engine": b.Runtime.Engine, "model": b.Blueprint.Policy.ModelID, "workflow": b.Blueprint.Workflow, "weights": b.Blueprint.Weights, "blueprint": bp, "runtime": rt})
+	plan := map[string]any{"config": cfg, "artifact": b.Artifact.ID, "delivery_root": b.Target.DeliveryRoot, "mode": b.Target.Mode, "engine": b.Runtime.Engine, "model": b.Blueprint.Policy.ModelID, "workflow": b.Blueprint.Workflow, "weights": b.Blueprint.Weights, "blueprint": bp, "runtime": rt}
+	if model, ok := portableCatalog.Models[b.Runtime.Engine]; ok {
+		if !b.Target.Durable() || b.Target.Prepared.ImageRuntime == "" {
+			return "", domain.ErrInvalidConfig
+		}
+		if model.SnapshotDisabled && cfg.SnapshotMode != "" && cfg.SnapshotMode != "off" {
+			return "", domain.ErrUnsupportedAction
+		}
+		plan["endpoint"] = b.Blueprint.Policy.Endpoint
+		plan["weight_bytes"] = b.Target.Prepared.WeightBytes
+		if model.Modality != "" {
+			plan["memory_mib"] = model.MemoryMiB
+			plan["job_timeout"] = model.Timeout
+		}
+		if model.Tier != "" {
+			if cfg.IdleSeconds != 2 || cfg.MinWorkers != 0 || cfg.MaxWorkers != 1 || cfg.Concurrency != 1 {
+				return "", domain.ErrInvalidConfig
+			}
+			plan["tier"] = model.Tier
+		}
+		if model.Pipeline {
+			if !validPipelineURL(b.Target.PipelineURL) {
+				return "", domain.ErrInvalidConfig
+			}
+			plan["pipeline"] = true
+		}
+	}
+	data, err := json.Marshal(plan)
 	return base64.StdEncoding.EncodeToString(data), err
 }
 
@@ -235,6 +325,9 @@ func (s *Service) approvedWeights() map[string]string {
 }
 
 func (s *Service) checkImage(b domain.WorkloadBuild) error {
+	if err := s.checkPortable(b); err != nil {
+		return err
+	}
 	if b.Target.Image != "" {
 		proof, err := s.verifiedAssets(b)
 		if err != nil {
@@ -256,7 +349,7 @@ func (s *Service) checkImage(b domain.WorkloadBuild) error {
 			}
 		}
 	}
-	if b.Target.Image != "" && (!imagePin.MatchString(b.Target.Image) || s.images[b.Runtime.Engine] != b.Target.Image || !strings.HasSuffix(b.Target.Image, "@sha256:"+b.Artifact.ArtifactSHA256)) {
+	if b.Target.Image != "" && (!imagePin.MatchString(b.Target.Image) || s.workerImage(b.Runtime.Engine) != b.Target.Image || !strings.HasSuffix(b.Target.Image, "@sha256:"+b.Artifact.ArtifactSHA256)) {
 		return fmt.Errorf("%w: unapproved image", domain.ErrInvalidConfig)
 	}
 	return nil

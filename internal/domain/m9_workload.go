@@ -60,6 +60,7 @@ type PreparedAssets struct {
 
 type DeploymentTarget struct {
 	DeliveryRoot              string          `json:"delivery_root,omitempty"`
+	PipelineURL               string          `json:"pipeline_url,omitempty"`
 	Prepared                  *PreparedAssets `json:"prepared,omitempty"`
 	AdapterDigest             string          `json:"adapter_digest,omitempty"`
 	Image                     string          `json:"image,omitempty"`
@@ -124,6 +125,22 @@ func ContentDigest(v any) (string, error) {
 var computeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 var digestHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+func PortableWeightPath(name string) bool {
+	if len(name) > 240 {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if !computeName.MatchString(part) || strings.HasSuffix(part, ".") {
+			return false
+		}
+		switch strings.ToUpper(strings.SplitN(part, ".", 2)[0]) {
+		case "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+			return false
+		}
+	}
+	return true
+}
+
 func (d ComputeDriverType) Valid() bool { return len(d) <= 64 && computeName.MatchString(string(d)) }
 
 func (t DeploymentTarget) Validate() error {
@@ -165,7 +182,11 @@ func (b WorkloadBuild) Validate() error {
 		return err
 	}
 	for name, sum := range w.Weights {
-		if !computeName.MatchString(name) || !digestHex.MatchString(sum) {
+		validName := computeName.MatchString(name)
+		if (w.PluginID == "managed-image" || w.PluginID == "ace-step-music" || w.PluginID == "managed-music" || w.PluginID == "managed-video") && t.Supports("image-runtime") {
+			validName = PortableWeightPath(name)
+		}
+		if !validName || !digestHex.MatchString(sum) {
 			return fmt.Errorf("%w: invalid weight manifest", ErrInvalidConfig)
 		}
 	}
@@ -178,6 +199,79 @@ func (b WorkloadBuild) Validate() error {
 		}
 	}
 	return nil
+}
+
+const PortableMediaLimit = 128 << 20
+
+// PortableMedia describes the private binary object for one persisted execution.
+// The storage key is derived from execution identity and never comes from a result.
+type PortableMedia struct {
+	Format   string                   `json:"format"`
+	Duration float64                  `json:"duration_seconds"`
+	Size     int64                    `json:"size_bytes"`
+	SHA256   string                   `json:"sha256"`
+	Width    int                      `json:"width,omitempty"`
+	Height   int                      `json:"height,omitempty"`
+	Mode     string                   `json:"mode,omitempty"`
+	Metadata *PortableMediaDisclosure `json:"metadata,omitempty"`
+	ABCScore string                   `json:"abc_score,omitempty"`
+}
+
+type PortableMediaDisclosure struct {
+	Name          string     `json:"model_name"`
+	Repository    string     `json:"upstream_repo"`
+	License       string     `json:"license"`
+	Generated     bool       `json:"ai_generated"`
+	Disclosure    string     `json:"ai_generated_disclosure"`
+	VAE           string     `json:"vae_repo,omitempty"`
+	Access        AccessMode `json:"access_mode,omitempty"`
+	CommercialUse *bool      `json:"commercial_use_allowed,omitempty"`
+}
+
+func (m PortableMedia) ContentType(plugin string) (string, error) {
+	if m.Size <= 0 || m.Size > PortableMediaLimit || !digestHex.MatchString(m.SHA256) || !(m.Duration > 0 && m.Duration <= 500) {
+		return "", ErrInvalidConfig
+	}
+	if m.ABCScore != "" && (m.Metadata == nil || !m.Metadata.isYuE2() || len(m.ABCScore) > 32000 || strings.ContainsRune(m.ABCScore, 0)) {
+		return "", ErrInvalidConfig
+	}
+	if plugin == "managed-video" {
+		if m.Format == "mp4" && m.Width > 0 && m.Width <= 2560 && m.Height > 0 && m.Height <= 2560 && m.Duration <= 65 &&
+			(m.Mode == "turbo" || m.Mode == "base" || m.Mode == "lite" || m.Mode == "highspeed" || m.Mode == "pro") && m.Metadata == nil {
+			return "video/mp4", nil
+		}
+		return "", ErrInvalidConfig
+	}
+	if plugin == "managed-music" {
+		d := m.Metadata
+		if d == nil || !d.Generated || (!d.isMiniMaxMusic() && !d.isYuE2()) {
+			return "", ErrInvalidConfig
+		}
+	} else if plugin != "ace-step-music" || m.Metadata != nil {
+		return "", ErrInvalidConfig
+	}
+	if mime, ok := map[string]string{"mp3": "audio/mpeg", "wav": "audio/wav", "flac": "audio/flac"}[m.Format]; ok {
+		return mime, nil
+	}
+	return "", ErrInvalidConfig
+}
+
+func (m PortableMedia) MatchesMusicModel(model string) bool {
+	return m.Metadata != nil && ((model == "yue2" && m.Metadata.isYuE2()) ||
+		(model == "minimax-music-3" && m.Metadata.isMiniMaxMusic()))
+}
+
+func (d PortableMediaDisclosure) isMiniMaxMusic() bool {
+	return d.Name == "MiniMax-Music3" && d.Repository == "MiniMaxAI/MiniMax-Music3" && d.VAE == "" && d.Access == "" && d.CommercialUse == nil &&
+		d.License == "MiniMax-Music3 Community License (free commercial use <= $20M annual revenue)" &&
+		d.Disclosure == "AI-generated audio created with MiniMax-Music3 (MiniMaxAI/MiniMax-Music3)"
+}
+
+func (d PortableMediaDisclosure) isYuE2() bool {
+	return d.Name == "YuE2-3B" && d.Repository == "m-a-p/YuE2-3B" && d.VAE == "m-a-p/YuE2-Vae" &&
+		d.Access == AccessWhitelistOnly && d.CommercialUse != nil && !*d.CommercialUse &&
+		d.License == "CC BY-NC 4.0 (Non-Commercial Only — commercial SaaS billing requires explicit written license from M-A-P)" &&
+		d.Disclosure == "AI-generated audio created with YuE2-3B (m-a-p/YuE2-3B, CC BY-NC 4.0 non-commercial weights)"
 }
 
 func (b WorkloadBuild) Digests() (blueprint, runtime, build string, err error) {

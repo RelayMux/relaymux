@@ -38,12 +38,18 @@ func (s *Service) verifyRuntime(ctx context.Context, d domain.ComputeDeployment,
 }
 
 type TrialResult struct {
-	Pending bool   `json:"pending,omitempty"`
-	JobID   string `json:"job_id,omitempty"`
-	Text    string `json:"text,omitempty"`
-	PNG     string `json:"png,omitempty"`
-	Width   int    `json:"width,omitempty"`
-	Height  int    `json:"height,omitempty"`
+	Pending bool        `json:"pending,omitempty"`
+	JobID   string      `json:"job_id,omitempty"`
+	Text    string      `json:"text,omitempty"`
+	PNG     string      `json:"png,omitempty"`
+	Width   int         `json:"width,omitempty"`
+	Height  int         `json:"height,omitempty"`
+	Media   *trialMedia `json:"media,omitempty"`
+}
+
+type trialMedia struct {
+	domain.PortableMedia
+	MIME string `json:"mime_type"`
 }
 
 // Trial is operator-only inference against a verified, unpublished revision.
@@ -82,7 +88,11 @@ func (s *Service) Trial(ctx context.Context, a domain.Actor, id, key string, inp
 	}
 	w := b.Blueprint
 	reqID, _ := domain.ContentDigest([]string{id, key})
-	if w.Modality == domain.ModalityImage {
+	if _, portable := portableCatalog.Models[b.Runtime.Engine]; portable {
+		if !b.Target.Durable() || !validPortableTrial(w, inputs) {
+			return result, domain.ErrInvalidConfig
+		}
+	} else if w.Modality == domain.ModalityImage {
 		raw, err := json.Marshal(w.Workflow)
 		if err != nil {
 			return result, err
@@ -123,6 +133,34 @@ func (s *Service) Trial(ctx context.Context, a domain.Actor, id, key string, inp
 	defer cancel()
 	finish := s.store.FinishComputeJob(save, job.ID, status, d.RemoteAppID, "", "{}", msg)
 	return result, errors.Join(err, finish)
+}
+
+func validPortableTrial(w domain.WorkloadBlueprint, inputs map[string]any) bool {
+	for key := range inputs {
+		if _, ok := w.Inputs[key]; !ok {
+			return false
+		}
+	}
+	switch w.Modality {
+	case domain.ModalityImage:
+		value, ok := inputs["image_base64"].(string)
+		return ok && len(value) > 0 && len(value) <= base64.StdEncoding.EncodedLen(2<<20) && inputs["output_format"] != "webp"
+	case domain.ModalityAudio:
+		return hasTrialInput(inputs, "prompt", "lyrics", "caption", "instructions", "input", "reference_audio", "reference_audio_url")
+	case domain.ModalityVideo:
+		return hasTrialInput(inputs, "video_url", "source_video") || inputs["reference_video_urls"] != nil || inputs["reference_videos"] != nil
+	default:
+		return false
+	}
+}
+
+func hasTrialInput(inputs map[string]any, fields ...string) bool {
+	for _, field := range fields {
+		if value, ok := inputs[field].(string); ok && value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) infer(ctx context.Context, dc DriverContext, d domain.ComputeDeployment, w domain.WorkloadBlueprint, inputs map[string]any, out *TrialResult) error {

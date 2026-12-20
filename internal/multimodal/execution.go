@@ -9,11 +9,20 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/RelayMux/relaymux/internal/ops"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
 )
+
+func durableMediaPlugin(id string) bool {
+	return id == "workflow-image" || id == "managed-image" || binaryMediaPlugin(id)
+}
+
+func binaryMediaPlugin(id string) bool {
+	return id == "ace-step-music" || id == "managed-music" || id == "managed-video"
+}
 
 func (s *Service) dispatchWorkflow(ctx context.Context, t domain.AsyncTask, b domain.PluginBundle, c router.Candidate, e store.Execution, target domain.DeploymentTarget) {
 	select {
@@ -45,23 +54,31 @@ func (s *Service) dispatchWorkflow(ctx context.Context, t domain.AsyncTask, b do
 		return
 	}
 	e.Owner, e.Request, e.Deadline = t.ID, t.RequestID, t.TimeoutAt.Unix()
-	d := ops.Dispatch{Execution: e, Storage: storage, URL: strings.TrimRight(c.Provider.BaseURL, "/") + t.Endpoint, Token: c.Provider.APIKey,
+	d := ops.Dispatch{Execution: e, Storage: storage, Media: binaryMediaPlugin(t.PluginID), URL: strings.TrimRight(c.Provider.BaseURL, "/") + t.Endpoint, Token: c.Provider.APIKey,
 		Options: egress.RequestOptions{Mode: c.Provider.EgressMode, ProxyRecord: proxy, ExtraSecrets: []string{c.Provider.APIKey}}}
 	// This HTTP boundary accepts one local dispatch intent, never an arbitrary
 	// plugin-controlled URL. No signed storage capability enters the JS runtime.
 	var payload map[string]any
+	request := parseJSONObject(t.RequestJSON)
 	capture := func(_ context.Context, r pluginrt.HTTPRequestInput, _ egress.RequestOptions) (pluginrt.HTTPResponseOutput, error) {
-		if payload != nil || r.Method != "POST" || r.URL != d.URL || json.Unmarshal([]byte(r.Body), &payload) != nil || payload["request_id"] != e.Request {
+		if payload != nil || r.Method != "POST" || r.URL != d.URL || json.Unmarshal([]byte(r.Body), &payload) != nil || payload == nil ||
+			(b.ID == "workflow-image" && payload["request_id"] != e.Request) || (b.ID != "ace-step-music" && payload["model"] != c.Route.UpstreamModel) {
 			return pluginrt.HTTPResponseOutput{}, domain.ErrInvalidConfig
+		}
+		if b.ID == "ace-step-music" {
+			aceStepDispatch(payload, request, c.Route.UpstreamModel)
 		}
 		body, _ := json.Marshal(map[string]string{"id": e.Request})
 		return pluginrt.HTTPResponseOutput{Status: 202, Body: string(body)}, nil
 	}
-	sub, err := s.plugins.Submit(ctx, b.ID, b.SourceJS, pluginrt.SubmitInput{RequestID: e.Request, Request: parseJSONObject(t.RequestJSON), Model: t.ModelID,
+	sub, err := s.plugins.Submit(ctx, b.ID, b.SourceJS, pluginrt.SubmitInput{RequestID: e.Request, Request: request, Model: t.ModelID,
 		UpstreamModel: c.Route.UpstreamModel, Endpoint: t.Endpoint, Provider: pluginrt.ProviderConfig{BaseURL: c.Provider.BaseURL}, RouteConfig: parseJSONObject(c.Route.PluginConfigJSON)}, pluginrt.ExecutionContext{HTTPExec: capture})
 	if err != nil || sub.Status != "in_progress" || sub.UpstreamTaskID != e.Request || payload == nil {
 		_ = s.finalizeFailed(ctx, t, "plugin_submit_error", "invalid workflow dispatch", 400)
 		return
+	}
+	if target.PipelineURL != "" {
+		d.URL = target.PipelineURL + t.Endpoint
 	}
 	if err = d.Prepare(payload); err != nil {
 		_ = s.finalizeFailed(ctx, t, "dispatch_unavailable", "unable to prepare dispatch", 503)
@@ -75,6 +92,17 @@ func (s *Service) dispatchWorkflow(ctx context.Context, t domain.AsyncTask, b do
 	}
 	started = true
 	go s.sendWorkflow(context.WithoutCancel(ctx), d, *t.LeaseUntil)
+}
+
+func aceStepDispatch(payload, request map[string]any, model string) {
+	// The legacy plugin handles text generation and omits newer reference options.
+	// Carry only reviewed fields into the authenticated durable envelope.
+	payload["model"] = model
+	for _, field := range []string{"reference_audio", "reference_audio_url", "reference_mode", "cover_strength", "audio_cover_strength", "cover_noise_strength", "expand_prompt", "use_cot_caption"} {
+		if value, ok := request[field]; ok {
+			payload[field] = value
+		}
+	}
 }
 
 func (s *Service) sendWorkflow(parent context.Context, d ops.Dispatch, lease time.Time) {
@@ -127,32 +155,19 @@ func (s *Service) executionPoll(ctx context.Context, t domain.AsyncTask, exec *p
 	if err != nil || raw == nil {
 		return nil, true, err
 	}
+	if binaryMediaPlugin(t.PluginID) {
+		return nil, true, s.completeBinaryExecution(ctx, t, c, e, raw)
+	}
 	var out struct {
 		Status string
-		Result struct {
-			Image struct {
-				Data string `json:"b64_json"`
-				Mime string `json:"mime_type"`
-			}
-		}
+		Result durableMediaResult
 	}
 	if json.Unmarshal(raw, &out) != nil {
 		return nil, true, domain.ErrConflict
 	}
 	if out.Status == "completed" {
-		image := out.Result.Image
-		if image.Data == "" || image.Mime != "image/png" {
-			return nil, true, domain.ErrConflict
-		}
-		stored, err := exec.MediaStager(ctx, pluginrt.StageMediaInput{DataBase64: image.Data, ContentType: image.Mime}, exec.EgressOpts)
-		if err != nil {
+		if err = out.Result.stage(ctx, exec, t.PluginID); err != nil {
 			return nil, true, err
-		}
-		exec.MediaStager = func(_ context.Context, in pluginrt.StageMediaInput, _ egress.RequestOptions) (pluginrt.StageMediaOutput, error) {
-			if in.DataBase64 != image.Data || in.ContentType != image.Mime {
-				return pluginrt.StageMediaOutput{}, domain.ErrConflict
-			}
-			return stored, nil
 		}
 	}
 	return func(_ context.Context, r pluginrt.HTTPRequestInput, _ egress.RequestOptions) (pluginrt.HTTPResponseOutput, error) {
@@ -161,6 +176,168 @@ func (s *Service) executionPoll(ctx context.Context, t domain.AsyncTask, exec *p
 		}
 		return pluginrt.HTTPResponseOutput{Status: 200, Body: string(raw)}, nil
 	}, false, nil
+}
+
+func binaryCustomerFields(r domain.PortableMedia, plugin, model string) (string, map[string]any) {
+	fields := map[string]any{"model": model, "duration_seconds": r.Duration}
+	if plugin == "managed-video" {
+		fields["width"], fields["height"], fields["variant"] = r.Width, r.Height, r.Mode
+		return "video", fields
+	}
+	fields["audio_format"] = r.Format
+	if r.Metadata != nil {
+		fields["metadata"] = r.Metadata
+	}
+	if r.ABCScore != "" {
+		fields["abc_score"] = r.ABCScore
+	}
+	return "audio", fields
+}
+
+func (s *Service) completeBinaryExecution(ctx context.Context, task domain.AsyncTask, storage *ops.S3Client, e store.Execution, raw []byte) error {
+	var out struct {
+		Status    string
+		RequestID string `json:"request_id"`
+		ErrorCode string `json:"error_code"`
+		Result    domain.PortableMedia
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return domain.ErrConflict
+	}
+	if out.Status != "completed" {
+		if task.PluginID == "managed-music" && task.Endpoint == "/v1/audio/music" {
+			if out.ErrorCode == "" && e.Phase == "failed" {
+				// A failed customer finalization can retry after the phase is persisted.
+				// Re-read the original immutable failure before falling back to the generic code.
+				if saved, err := storage.ExecutionObject(ctx, e.Key(), "result"); err == nil {
+					var result struct {
+						ErrorCode                string `json:"error_code"`
+						RequestID                string `json:"request_id"`
+						Status, Digest, Artifact string
+					}
+					if json.Unmarshal(saved, &result) == nil && result.Status == "failed" && result.Digest == e.Digest && result.Artifact == e.Artifact {
+						out.RequestID, out.ErrorCode = result.RequestID, result.ErrorCode
+					}
+				} else if !errors.Is(err, domain.ErrNotFound) {
+					return err
+				}
+			}
+			if out.RequestID == e.Request && out.ErrorCode == "reference_processing_failed" {
+				return s.finalizeFailed(ctx, task, out.ErrorCode, "reference transcription failed", 502)
+			}
+		}
+		return s.finalizeFailed(ctx, task, "media_job_failed", "media request failed", 502)
+	}
+	if !s.nowFn().Before(task.TimeoutAt) {
+		return s.finalizeFailed(ctx, task, "task_timeout", "execution deadline exceeded", 504)
+	}
+	mime, err := out.Result.ContentType(task.PluginID)
+	if err != nil || s.media == nil || out.RequestID != e.Request || e.Request != task.RequestID || e.Owner != task.ID || e.Route != task.RouteID {
+		return s.finalizeFailed(ctx, task, "media_result_invalid", "worker returned invalid media", 502)
+	}
+	route, err := s.store.GetRoute(ctx, task.RouteID)
+	if err != nil {
+		return err
+	}
+	if task.PluginID == "managed-music" && !out.Result.MatchesMusicModel(route.UpstreamModel) {
+		return s.finalizeFailed(ctx, task, "media_result_invalid", "worker returned invalid media attribution", 502)
+	}
+	grant, err := storage.ExecutionMediaURL(e)
+	if err != nil {
+		return err
+	}
+	stageCtx, cancel := context.WithTimeout(ctx, pendingMediaStageTimeout)
+	defer cancel()
+	staged, err := s.media.StageFromURL(stageCtx, media.StageURLRequest{TaskID: task.ID, UserID: task.UserID,
+		SourceURL: grant, ContentType: mime, MaxBytes: out.Result.Size,
+		EgressOpts: egress.RequestOptions{Mode: domain.EgressDirect, ExtraSecrets: []string{grant}}})
+	if err != nil && stageCtx.Err() != nil {
+		return err
+	}
+	if err != nil || staged.Asset.SizeBytes != out.Result.Size || staged.Asset.SHA256 != out.Result.SHA256 {
+		return s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", 502)
+	}
+	kind, fields := binaryCustomerFields(out.Result, task.PluginID, task.ModelID)
+	fields[kind] = map[string]any{"asset_id": staged.Asset.ID, "url": staged.SignedPath, "content_type": staged.Asset.ContentType,
+		"size_bytes": staged.Asset.SizeBytes, "sha256": staged.Asset.SHA256}
+	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
+	if err != nil {
+		return err
+	}
+	if !s.nowFn().Before(task.TimeoutAt) {
+		return s.finalizeFailed(ctx, task, "task_timeout", "execution deadline exceeded", 504)
+	}
+	return s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), fields, map[string]any{"calls": 1})
+}
+
+type durableImage struct {
+	Data string `json:"b64_json"`
+	Mime string `json:"mime_type"`
+}
+
+type durableMediaResult struct {
+	Image        durableImage
+	Layers, Data []durableImage
+	Alpha        string `json:"alpha_png_b64"`
+	Depth        string `json:"depth_png_b64"`
+	Mask         string `json:"mask_png_b64"`
+	Task         string
+	Items        []json.RawMessage
+}
+
+func (r durableMediaResult) stage(ctx context.Context, exec *pluginrt.ExecutionContext, plugin string) error {
+	var images []durableImage
+	switch {
+	case plugin == "workflow-image":
+		if r.Image.Data == "" || r.Image.Mime != "image/png" {
+			return domain.ErrConflict
+		}
+		images = []durableImage{r.Image}
+	case r.Image.Data != "":
+		images = []durableImage{r.Image}
+	case len(r.Layers) > 0:
+		images = r.Layers
+	case len(r.Data) > 0:
+		images = r.Data
+	case r.Alpha != "" || r.Depth != "" || r.Mask != "":
+		for _, data := range []string{r.Alpha, r.Depth, r.Mask} {
+			if data != "" {
+				images = []durableImage{{Data: data, Mime: "image/png"}}
+				break
+			}
+		}
+	case r.Task == "ocr" && r.Items != nil:
+		// OCR results contain text and coordinates only.
+	default:
+		return domain.ErrConflict
+	}
+	if len(images) > 16 || len(images) > 0 && exec.MediaStager == nil {
+		return domain.ErrMediaUnavailable
+	}
+	staged := make(map[durableImage]pluginrt.StageMediaOutput, len(images))
+	for _, image := range images {
+		if image.Mime == "" {
+			image.Mime = "image/png"
+		}
+		if image.Data == "" || image.Mime != "image/png" && image.Mime != "image/jpeg" && image.Mime != "image/webp" {
+			return domain.ErrConflict
+		}
+		if _, exists := staged[image]; !exists {
+			out, err := exec.MediaStager(ctx, pluginrt.StageMediaInput{DataBase64: image.Data, ContentType: image.Mime}, exec.EgressOpts)
+			if err != nil {
+				return err
+			}
+			staged[image] = out
+		}
+	}
+	exec.MediaStager = func(_ context.Context, in pluginrt.StageMediaInput, _ egress.RequestOptions) (pluginrt.StageMediaOutput, error) {
+		out, ok := staged[durableImage{Data: in.DataBase64, Mime: in.ContentType}]
+		if !ok || in.URL != "" {
+			return pluginrt.StageMediaOutput{}, domain.ErrConflict
+		}
+		return out, nil
+	}
+	return nil
 }
 
 func (s *Service) reconcileExecutions(ctx context.Context, now time.Time) error {
@@ -182,11 +359,22 @@ func (s *Service) reconcileExecutions(ctx context.Context, now time.Time) error 
 			return err
 		}
 		if e.Terminal() {
+			if binaryMediaPlugin(b.Blueprint.PluginID) {
+				if err = c.DeleteExecutionMedia(ctx, e); err != nil {
+					return err
+				}
+			}
 			if err = c.DeleteExecution(ctx, e.Key()); err == nil {
 				err = s.store.CleanExecution(ctx, e.Request)
 			}
 		} else {
-			_, err = c.ObserveExecution(ctx, s.store, e)
+			var raw []byte
+			raw, err = c.ObserveExecution(ctx, s.store, e)
+			if err == nil && raw == nil && binaryMediaPlugin(b.Blueprint.PluginID) && now.Unix() > e.Deadline+60 {
+				// DueExecutions only supplies cancelled or failed customer tasks here.
+				// All signed writes have expired, including any orphaned media upload.
+				err = s.store.RecordExecution(ctx, e, "failed", "", now.Unix())
+			}
 		}
 		if err != nil {
 			return err
@@ -196,14 +384,14 @@ func (s *Service) reconcileExecutions(ctx context.Context, now time.Time) error 
 }
 
 func pollLease(t domain.AsyncTask) *time.Time {
-	if t.PluginID == "workflow-image" && t.Status == domain.TaskInProgress {
+	if durableMediaPlugin(t.PluginID) && t.Status == domain.TaskInProgress {
 		return t.LeaseUntil
 	}
 	return nil
 }
 
 func (s *Service) dispatchManaged(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, c router.Candidate) bool {
-	if task.PluginID != "workflow-image" {
+	if !durableMediaPlugin(task.PluginID) {
 		return false
 	}
 	e, target, err := s.store.ManagedTarget(ctx, task.RouteID, "")

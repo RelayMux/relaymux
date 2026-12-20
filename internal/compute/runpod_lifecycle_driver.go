@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -42,7 +43,7 @@ func (d *RunpodDriver) control(ctx context.Context, dc DriverContext, dep domain
 			return nil
 		}
 	}
-	if r.Status != "RUNNING" || r.Image != l.Target.Image || !rpLabel.MatchString(l.RemoteID) {
+	if r.Status != "RUNNING" || r.Image != l.Target.Image || !r.matchesGPU(l.Target) || !rpLabel.MatchString(l.RemoteID) {
 		return fmt.Errorf("%w: pod is not ready", domain.ErrConflict)
 	}
 	var result struct{ Revision, State string }
@@ -171,7 +172,7 @@ func (d *RunpodDriver) ObserveLease(ctx context.Context, dc DriverContext, l dom
 	if (errors.Is(err, rpAbsent) || err == nil && r.Status == "TERMINATED") && l.PendingAction == "release" {
 		return LeaseObservation{State: "released", RemoteID: l.RemoteID, CostMicro: l.CostMicro}, nil
 	}
-	if err != nil || r.Image != l.Target.Image || r.Status != "RUNNING" {
+	if err != nil || r.Image != l.Target.Image || r.Status != "RUNNING" || !r.matchesGPU(l.Target) {
 		return LeaseObservation{}, ErrUncertainOutcome
 	}
 	return LeaseObservation{State: "active", RemoteID: r.ID, CostMicro: l.CostMicro}, nil
@@ -224,5 +225,19 @@ func (d *RunpodDriver) BilledMicro(ctx context.Context, dc DriverContext, l doma
 
 func (r rpResource) matches(b domain.WorkloadBuild) bool {
 	cfg, err := b.Config()
-	return err == nil && r.Image == b.Target.Image && r.FlashBoot == cfg.FlashBoot && r.Workers.Min == cfg.MinWorkers && r.Workers.Max == cfg.MaxWorkers && r.Workers.IdleTimeout == cfg.IdleSeconds && r.Workers.InitTimeout == 600 && r.Timeout == 300000
+	return err == nil && r.Image == b.Target.Image && r.matchesGPU(b.Target) && r.FlashBoot == cfg.FlashBoot && r.Workers.Min == cfg.MinWorkers && r.Workers.Max == cfg.MaxWorkers && r.Workers.IdleTimeout == cfg.IdleSeconds && r.Workers.InitTimeout == 600 && r.Timeout == 300000
+}
+
+func (r rpResource) matchesGPU(t domain.DeploymentTarget) bool {
+	// Older REST responses for the default profile omit the gpu descriptor.
+	if r.GPU.Count == 0 && r.GPU.ID == "" && len(r.GPU.Pools) == 0 {
+		return t.GPU == "ADA_24" || t.GPU == "RTX4090"
+	}
+	if r.GPU.Count != 1 {
+		return false
+	}
+	if t.Mode == domain.Dedicated {
+		return r.GPU.ID == podGPUIDs[t.GPU]
+	}
+	return slices.Equal(r.GPU.Pools, []string{t.GPU})
 }

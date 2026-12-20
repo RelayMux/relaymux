@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/store"
 )
 
 // ExecutionRoot pins the bucket and prefix, without exposing the address in a build.
@@ -91,6 +92,19 @@ func (c *S3Client) ExecutionObject(ctx context.Context, key, part string) ([]byt
 		return nil, domain.ErrMediaUnavailable
 	}
 	return raw, nil
+}
+
+// ExecutionMediaURL is consumed by trusted gateway media staging only.
+func (c *S3Client) ExecutionMediaURL(e store.Execution) (string, error) {
+	return c.executionURL("GET", e.Key()+"/media", false, c.nowFn().Unix()+120)
+}
+
+func (c *S3Client) OpenExecutionMedia(ctx context.Context, e store.Execution) (*ObjectStream, error) {
+	return c.GetObject(ctx, c.BuildKey("compute/executions/"+e.Key()+"/media"))
+}
+
+func (c *S3Client) DeleteExecutionMedia(ctx context.Context, e store.Execution) error {
+	return c.DeleteObject(ctx, c.BuildKey("compute/executions/"+e.Key()+"/media"))
 }
 
 func (c *S3Client) DeleteExecution(ctx context.Context, key string) error {

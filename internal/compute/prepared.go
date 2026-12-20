@@ -72,12 +72,16 @@ func (s *Service) verifiedAssets(b domain.WorkloadBuild) (*domain.PreparedAssets
 		return nil, errBad
 	}
 	base := filepath.Join(s.preparedDir, id+"-"+engine)
+	limit := int64(16384)
+	if _, ok := portableCatalog.Models[engine]; ok {
+		limit = 128 << 10
+	}
 	if _, err := os.Lstat(base + ".running"); !os.IsNotExist(err) {
 		return nil, errBad
 	}
 	path := base + ".json"
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, errBad
 	}
 	f, err := os.Open(path)
@@ -85,8 +89,8 @@ func (s *Service) verifiedAssets(b domain.WorkloadBuild) (*domain.PreparedAssets
 		return nil, errBad
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, 16385))
-	if err != nil || len(raw) > 16384 || !json.Valid(raw) {
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(raw)) > limit || !json.Valid(raw) {
 		return nil, errBad
 	}
 	var r preparationReceipt
@@ -97,6 +101,12 @@ func (s *Service) verifiedAssets(b domain.WorkloadBuild) (*domain.PreparedAssets
 		return nil, errBad
 	}
 	manifest, size, weights := recipe(engine)
+	if _, ok := portableCatalog.Models[engine]; ok {
+		manifest, size, weights = s.portable[engine].recipe(engine)
+		if r.ImageRuntime == "" {
+			return nil, errBad
+		}
+	}
 	if manifest == "" || r.Manifest != manifest || r.WeightBytes != size || !reflect.DeepEqual(r.Weights, weights) ||
 		!reflect.DeepEqual(b.Blueprint.Weights, weights) || r.Platform != b.Target.Driver || r.Region != b.Target.Region {
 		return nil, errBad

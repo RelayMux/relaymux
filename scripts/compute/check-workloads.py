@@ -31,6 +31,24 @@ def check_imports(source):
                 raise ValueError(f"platform import {module}")
 
 
+def check_single_gpu_stage(source):
+    """GPU runners cannot import or invoke cross-service orchestration."""
+    forbidden_calls = {"run_pipeline", "execute_pipeline", "LogicalServices", "from_name", "spawn", "remote"}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            if any(item.name in {"runners.pipeline", "runners.sheetsage2"} for item in node.names):
+                raise ValueError("GPU runner imports a CPU orchestration service")
+        if isinstance(node, ast.ImportFrom):
+            if (node.level and node.module in {"pipeline", "sheetsage2"}
+                    or node.module in {"runners.pipeline", "runners.sheetsage2"}
+                    or node.module in (None, "runners") and any(item.name in {"pipeline", "sheetsage2"} for item in node.names)):
+                raise ValueError("GPU runner imports a CPU orchestration service")
+        if isinstance(node, ast.Call):
+            target = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            if target in forbidden_calls:
+                raise ValueError("GPU runner invokes a nested stage")
+
+
 class Fixture:
     """Small linear model and in-memory adapter doubles for the contract test."""
     def __init__(self):
@@ -79,7 +97,10 @@ class Contracts(unittest.TestCase):
             if parts[:2] == ("artifacts", "modal") or parts[0] == "adapters":
                 continue
             with self.subTest(path=path):
-                check_imports(path.read_text(encoding="utf-8"))
+                source = path.read_text(encoding="utf-8")
+                check_imports(source)
+                if parts[0] == "runners" and path.stem not in {"pipeline", "sheetsage2"}:
+                    check_single_gpu_stage(source)
 
     def test_inference(self):
         f = Fixture()

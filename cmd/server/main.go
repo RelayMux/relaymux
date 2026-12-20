@@ -233,6 +233,10 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 		}))
 	}
 	if cfg.ComputeEnabled {
+		portable, err := compute.WithPortableProfiles(os.Getenv("RELAYMUX_PORTABLE_PROFILES"))
+		if err != nil {
+			return fmt.Errorf("invalid reviewed portable profiles: %w", err)
+		}
 		assets, err := compute.WithCheckpoints(os.Getenv("RELAYMUX_COMFY_CHECKPOINTS"))
 		if err != nil {
 			return fmt.Errorf("invalid reviewed checkpoint manifest: %w", err)
@@ -248,7 +252,7 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 			compute.WithEnabled(true),
 			compute.WithPreparedDir(os.Getenv("RELAYMUX_PREPARED_DIR")),
 			compute.WithWorkerImages(os.Getenv("RELAYMUX_COMFY_IMAGE"), os.Getenv("RELAYMUX_VLLM_IMAGE")),
-			assets, compute.WithDrivers(rp, compute.NewModalDriver(compute.ModalDriverConfig{
+			assets, portable, compute.WithDrivers(rp, compute.NewModalDriver(compute.ModalDriverConfig{
 				RunnerPath:           cfg.ComputeModalRunner,
 				ModalBin:             cfg.ComputeModalBin,
 				PythonBin:            cfg.ComputePythonBin,

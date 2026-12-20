@@ -10,9 +10,13 @@ import math
 import os
 import re
 import secrets
+import tempfile
 import time
 import delivery
-from contextlib import asynccontextmanager
+from runners import RUNNERS
+from runners.flashvsr import MediaRunner
+from runners.pipeline import scoped_media_url, upload_media
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import httpx
@@ -28,6 +32,22 @@ def decode_plan(encoded, engine):
     plan = json.loads(base64.b64decode(encoded, validate=True))
     if plan["engine"] != engine or not plan["weights"]:
         raise ValueError("incompatible runtime")
+    if engine in RUNNERS:
+        from prepared import PORTABLE, weights
+        spec = PORTABLE[engine]
+        if (plan.get("endpoint") != spec["endpoint"] or plan["model"] != spec["model"]
+                or plan["weights"] != weights(engine)):
+            raise ValueError("portable plan drift")
+        if spec.get("modality") and (plan.get("job_timeout") != spec["timeout"] or plan.get("memory_mib") != spec["memory_mib"]
+                or spec.get("snapshot_disabled") and plan["config"].get("snapshot_mode", "off") not in ("", "off")):
+            raise ValueError("portable media plan drift")
+        if spec.get("pipeline") and plan.get("pipeline") is not True:
+            raise ValueError("required CPU pipeline missing from the plan")
+        if spec.get("tier"):
+            config = plan["config"]
+            if (plan.get("tier") != spec["tier"] or config.get("idle_seconds") != 2 or config.get("min_workers") != 0
+                    or config.get("max_workers") != 1 or config.get("concurrency") != 1):
+                raise ValueError("H3 tier or capacity drift")
     return plan
 
 
@@ -102,15 +122,78 @@ def execution_evidence(row, pid, graph, output):
         return unknown
 
 
-async def generate(client, graph, output, finish=None, *, trace=None, request_id=None):
+class WarmupProgress:
+    """Log bounded node timings for the startup prompt without logging ComfyUI payloads."""
+
+    def __init__(self, graph, trace):
+        self.graph, self.trace = graph, trace
+        self.started = self.changed = self.queue_at = time.monotonic()
+        self.client_id = secrets.token_hex(16)
+        self.pid = None
+        self.ready = asyncio.Event()
+        self.phase = "submit"
+
+    def accepted(self, pid):
+        self.pid = pid
+        self.advance("accepted")
+        self.ready.set()
+
+    def advance(self, phase):
+        self.trace("warmup_diagnostic", self.changed, phase=self.phase, next_phase=phase)
+        self.phase, self.changed = phase, time.monotonic()
+
+    async def watch(self, socket):
+        await self.ready.wait()
+        phases = {"CheckpointLoaderSimple": "checkpoint", "KSampler": "sample", "VAEDecode": "decode",
+                  "CLIPTextEncode": "encode", "EmptyLatentImage": "latent", "SaveImage": "save"}
+        async for event in socket:
+            if not isinstance(event.data, str):
+                continue
+            try:
+                row = json.loads(event.data)
+                kind, data = row["type"], row["data"]
+                if data.get("prompt_id") != self.pid:
+                    continue
+                if kind == "executing":
+                    node = data["node"]
+                    self.advance("history" if node is None else phases.get(self.graph[node]["class_type"], "other"))
+                elif kind in ("execution_error", "execution_interrupted"):
+                    self.trace("warmup_diagnostic", self.changed, phase=self.phase, outcome="engine_error")
+            except (KeyError, AttributeError, TypeError, ValueError):
+                continue
+
+    async def queue(self, client):
+        if time.monotonic() < self.queue_at:
+            return
+        self.queue_at = time.monotonic() + 10
+        state = "unavailable"
+        try:
+            data = (await client.get("/queue", timeout=2)).raise_for_status().json()
+            running, pending = (data[k] for k in ("queue_running", "queue_pending"))
+            state = "history_pending"
+            if any(row[1] == self.pid for row in running):
+                state = "running"
+            elif any(row[1] == self.pid for row in pending):
+                state = "queued"
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+            pass
+        self.trace("warmup_diagnostic", self.changed, phase=self.phase, queue=state)
+
+
+async def generate(client, graph, output, finish=None, *, trace=None, request_id=None, progress=None):
     started = time.monotonic()
     # SaveImage caches filenames after the file is collected. Invalidate only this
     # output node once per accepted job, including across revisions on a shared Pod.
     graph[output]["inputs"]["filename_prefix"] = "relaymux_" + secrets.token_hex(12)
-    result = await client.post("/prompt", json={"prompt": graph})
+    payload = {"prompt": graph}
+    if progress:
+        payload["client_id"] = progress.client_id
+    result = await client.post("/prompt", json=payload)
     pid = result.raise_for_status().json()["prompt_id"]
     if not REQUEST.fullmatch(pid):
         raise ValueError("invalid prompt ID")
+    if progress:
+        progress.accepted(pid)
     async with asyncio.timeout(660):
         while True:
             history = await client.get("/history/" + pid)
@@ -143,6 +226,7 @@ async def generate(client, graph, output, finish=None, *, trace=None, request_id
                         trace("warmup_graph", started, **evidence)
                     else:
                         trace("generation", started, **evidence, png_sha256=hashlib.sha256(raw).hexdigest(),
+                              output_hash=hashlib.sha256(name.encode()).hexdigest(),
                               request_hash=hashlib.sha256(request_id.encode()).hexdigest())
                 result = {"image": {"mime_type": "image/png", "b64_json": base64.b64encode(raw).decode()}}
                 if finish:
@@ -155,6 +239,8 @@ async def generate(client, graph, output, finish=None, *, trace=None, request_id
                             or (await client.get("/history/" + pid)).raise_for_status().json() != {}):
                         raise ValueError("warmup not drained")
                 return result
+            if progress:
+                await progress.queue(client)
             await asyncio.sleep(.5)
 
 
@@ -196,21 +282,59 @@ async def warmup(engine, client, trace=None):
     if engine == "comfyui":
         flow = json.loads(Path(__file__).with_name("sdxl.json").read_bytes())
         graph = mapped_graph({"workflow": flow}, {"prompt": "warmup", "width": 256, "height": 256})
-        await generate(client, graph, flow["output"], trace=trace)
+        if trace and os.getenv("RM_CACHE_ROOT") == "/runpod-volume":
+            await runpod_warmup(client, graph, flow["output"], trace)
+        else:
+            await generate(client, graph, flow["output"], trace=trace)
     else:
         await chat(client, {"messages": [{"role": "user", "content": "ready"}], "max_tokens": 1}, "qwen2.5-0.5b")
 
 
+async def runpod_warmup(client, graph, output, trace):
+    import aiohttp
+
+    progress = WarmupProgress(graph, trace)
+    task = None
+    async with aiohttp.ClientSession(trust_env=False) as session:
+        try:
+            async with asyncio.timeout(2):
+                socket = await session.ws_connect(LOCAL + "/ws", params={"clientId": progress.client_id})
+            task = asyncio.create_task(progress.watch(socket))
+        except (aiohttp.ClientError, TimeoutError):
+            trace("warmup_diagnostic", progress.started, phase="submit", outcome="observer_unavailable")
+        try:
+            await generate(client, graph, output, trace=trace, progress=progress)
+        except asyncio.CancelledError:
+            trace("warmup_diagnostic", progress.changed, phase=progress.phase, outcome="cancelled")
+            raise
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            trace("warmup_diagnostic", progress.changed, phase=progress.phase, outcome="failed")
+            raise
+        finally:
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError, aiohttp.ClientError):
+                    await task
+
+
 class Revision:
-    def __init__(self, plan, secret, client, lock):
+    def __init__(self, plan, secret, client, lock, runtime=None):
         self.plan, self.secret, self.client, self.lock = plan, secret, client, lock
         self.active = 0
+        self.runtime = runtime
 
     async def submit(self, envelope, limit=720, *, trace=None):
         body = delivery.decode(self.plan, envelope)
         graph = None
         if self.plan["engine"] == "comfyui":
             graph = mapped_graph(self.plan, body)
+        elif self.runtime is not None:
+            try:
+                self.runtime.validate_inputs(body)
+                if isinstance(self.runtime, MediaRunner):
+                    media_url = scoped_media_url(envelope)
+            except ValueError:
+                raise HTTPException(400, "invalid model inputs") from None
         elif not envelope["trial"] or body.get("stream"):
             raise HTTPException(400, "invalid trial")
 
@@ -219,6 +343,16 @@ class Revision:
                 if graph is not None:
                     await generate(self.client, graph, self.plan["workflow"]["output"], finish,
                                    trace=trace, request_id=envelope["request_id"])
+                elif self.runtime is not None:
+                    if isinstance(self.runtime, MediaRunner):
+                        remaining = min(limit, envelope["deadline"] - time.time() - 30)
+                        with tempfile.TemporaryDirectory(prefix="portable-result-") as directory:
+                            path = Path(directory) / "result"
+                            summary = await wait_native(self.runtime.render_job, body, path, remaining)
+                            await finish(await upload_media(media_url, path, summary))
+                    else:
+                        result = await wait_native(lambda: json.loads(b"".join(self.runtime.infer(body))))
+                        await finish(result)
                 else:
                     reply = await chat(self.client, body, self.plan["model"])
                     await finish({"text": json.loads(reply.body)["choices"][0]["message"]["content"]})
@@ -233,35 +367,67 @@ class Revision:
             self.active -= 1
 
 
+async def wait_native(fn, *args):
+    task = asyncio.create_task(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Keep the worker lock and job directory until native code has stopped.
+        with suppress(ValueError):
+            await task
+        raise
+
+
 def create_app():
-    from runtime_boot import launch
+    import readiness
+    from runtime_boot import launch, load_portable
     engine = os.environ["RM_ENGINE"]
     control = os.environ.get("RM_CONTROL")
     static = os.environ.get("RM_PLAN")
+    trace = readiness.trace if static or os.getenv("PORT_HEALTH") == "8001" else None
     if bool(control) == bool(static):
         raise ValueError("choose exactly one registration mechanism")
     revisions = {}
     lock = asyncio.Lock()
 
     @asynccontextmanager
+    async def boot(client):
+        if engine in RUNNERS:
+            from prepared import weights
+            yield weights(engine), await asyncio.to_thread(load_portable, engine)
+        else:
+            async with launch(engine, client) as weights:
+                yield weights, None
+
+    @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
-            async with launch(engine, client) as weights:
-                async with asyncio.timeout(150):
-                    await warmup(engine, client)
+            started = time.monotonic()
+            async with boot(client) as (weights, runtime):
+                if trace:
+                    trace("engine_ready", started)
+                warm = time.monotonic()
+                if runtime is None:
+                    async with asyncio.timeout(150):
+                        await warmup(engine, client, trace)
+                    if trace:
+                        trace("warmup", warm)
                 app.state.weights = weights
                 app.state.client = client
+                app.state.runtime = runtime
                 if static:
                     plan = decode_plan(static, engine)
                     if not plan["weights"].items() <= weights.items():
                         raise ValueError("weights differ from plan")
-                    revisions["default"] = Revision(plan, None, client, lock)
-                import readiness
+                    revisions["default"] = Revision(plan, None, client, lock, runtime)
                 readiness.mark_ready()
                 try:
                     yield
                 finally:
                     readiness.ready.clear()
+                    close = getattr(runtime, "close", None)
+                    if close is not None:
+                        await asyncio.to_thread(close)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -281,7 +447,7 @@ def create_app():
             if (not plan["weights"].items() <= app.state.weights.items() or not body["secret"] or
                     (prev and (prev.secret != body["secret"] or prev.plan != plan))):
                 raise HTTPException(409, "conflicting revision")
-            revisions.setdefault(revision, Revision(plan, body["secret"], app.state.client, lock))
+            revisions.setdefault(revision, Revision(plan, body["secret"], app.state.client, lock, app.state.runtime))
         if request.method == "DELETE":
             if revision in revisions and revisions[revision].active:
                 raise HTTPException(409, "busy")
@@ -303,14 +469,17 @@ def create_app():
             require(request, rev.secret)
         # Single-revision images are behind mandatory platform edge authentication.
         if path == "health" and request.method == "GET":
-            ready = await rev.client.get("/system_stats" if engine == "comfyui" else "/health")
-            ready.raise_for_status()
+            if rev.runtime is None:
+                ready = await rev.client.get("/system_stats" if engine == "comfyui" else "/health")
+                ready.raise_for_status()
             return {"blueprint": rev.plan["blueprint"], "runtime": rev.plan["runtime"]}
         if request.method != "POST":
             raise HTTPException(404)
         body = await request.json()
         if path == "v1/images/generations" and engine == "comfyui":
-            return await rev.submit(body, limit=285 if static else 720)
+            return await rev.submit(body, limit=285 if static else 720, trace=trace)
+        if rev.runtime is not None and "/" + path == rev.plan["endpoint"]:
+            return await rev.submit(body, limit=285 if static else 720, trace=trace)
         if isinstance(body, dict) and "urls" in body and path == "v1/chat/completions" and engine == "vllm":
             return await rev.submit(body, limit=285 if static else 720)
         if not isinstance(body, dict) or body.pop("model", None) != rev.plan["model"]:

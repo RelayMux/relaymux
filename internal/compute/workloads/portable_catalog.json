@@ -1,0 +1,92 @@
+{
+  "gpus": {
+    "modal": {"L4": 24576, "A10G": 24576, "L40S": 49152, "H100": 81920, "RTX-PRO-6000": 98304},
+    "serverless": {"ADA_24": 24576, "ADA_48_PRO": 49152, "HOPPER_80": 81920, "BLACKWELL_96": 98304},
+    "dedicated": {"RTX4090": 24576, "L40S": 49152, "H100": 81920, "RTX-PRO-6000": 98304}
+  },
+  "models": {
+    "lokarts-cv-onnx": {
+      "model": "lokarts-cv-onnx", "endpoint": "/v1/cv/infer", "vram": 24576,
+      "access": "whitelist_only", "timeout": 120, "file_count": 11,
+      "inputs": "image_base64 task depth_encoding points box", "result": "cv",
+      "pins": {
+        "ben2/ben2_base.onnx": "22cea62108ff53b7ccc20f7a008bf30494228d84b1687f29ecbe76936a998101",
+        "sam2.1_hiera_tiny/prompt_encoder_mask_decoder_fp16.onnx": "00ac7200451f246e8307aa1a1648113f47dc45625738406403a0e6b86c69fc55",
+        "sam2.1_hiera_tiny/prompt_encoder_mask_decoder_fp16.onnx_data": "027b457a53f5bd76bb401c59555448451d04b4eab6d2f6a6758406b40133ee2c",
+        "sam2.1_hiera_tiny/vision_encoder_fp16.onnx": "7773e79d589dada8e1e630cc7eb18b17b2c5b4faeb1eaab5ebf9df618ecbd50a",
+        "sam2.1_hiera_tiny/vision_encoder_fp16.onnx_data": "a4dd3759e9b6a476d991fb3493787992e78777e51462695e1bede71ae258103e",
+        "ppocrv5/ppocrv5_det.onnx": "1eb7b4f7ab657ebd1c66d5f79bca7497f29768a2e3c15e52daecbba1a8e4a039",
+        "ppocrv5/ppocrv5_rec.onnx": "243a0f06d826761323e9045e9b113ab2c191c3aa50565585e628300b8eda0224",
+        "ppocrv5/ppocrv5_dict.txt": "d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b",
+        "depth-anything-v2/depth_anything_v2_small_fp16.onnx": "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04"
+      }
+    },
+    "seedvr2-upscale": {
+      "model": "seedvr2", "endpoint": "/v1/images/upscale", "vram": 24576,
+      "access": "public", "timeout": 150, "commit": "f7362118d67db1045f4374428a0f5c814c7d0b7a",
+      "inputs": "image_base64 upscale_mode upscale_factor target_resolution noise_scale output_format seed", "result": "image",
+      "required": ["seedvr2_ema_3b_fp16.safetensors"]
+    },
+    "qwen-image-layered": {
+      "model": "qwen-image-layered", "endpoint": "/v1/images/layer-split", "vram": 81920,
+      "access": "public", "timeout": 150, "commit": "e502c0c5da3d25121e17942b795197dcfdb10bad",
+      "inputs": "image_base64 layers prompt negative_prompt tight_crop seed num_inference_steps true_cfg_scale cfg_normalize use_en_prompt alpha_threshold resolution fbc_threshold enable_lightning_8steps", "result": "layers",
+      "required": ["model_index.json"]
+    },
+    "ming-image-design-layer": {
+      "model": "ming-image-design-layer", "endpoint": "/v1/images/layer-split", "vram": 81920,
+      "access": "public", "timeout": 180, "commit": "041945f5c36d20cbf0fc6debc0a810a747e19644",
+      "inputs": "image_base64 layers resolution prompt tight_crop seed num_inference_steps steps cfg_scale true_cfg_scale alpha_threshold fbc_threshold", "result": "layers",
+      "required": ["mllm/config.json"]
+    },
+    "ace-step-1-5": {
+      "model": "ace-step-1.5", "endpoint": "/v1/audio/music", "vram": 24576,
+      "version": "1.5.0", "modality": "audio", "plugin": "ace-step-music", "memory_mib": 20480,
+      "access": "public", "timeout": 240, "commit": "ca1e85fe9430179831e6bc6be790c332190a3866",
+      "inputs": "prompt lyrics instrumental duration audio_format bpm key_scale vocal_language seed reference_audio reference_audio_url reference_mode cover_strength audio_cover_strength cover_noise_strength expand_prompt use_cot_caption", "result": "audio",
+      "required": ["Qwen3-Embedding-0.6B/model.safetensors", "vae/diffusion_pytorch_model.safetensors", "acestep-5Hz-lm-1.7B/model.safetensors", "acestep-v15-xl-turbo/config.json"]
+    },
+    "minimax-music-3": {
+      "model": "minimax-music-3", "endpoint": "/v1/audio/music", "vram": 49152,
+      "version": "1.0.0", "modality": "audio", "plugin": "managed-music", "memory_mib": 28672, "snapshot_disabled": true,
+      "access": "public", "timeout": 1080, "commit": "b287191d2310753e8774aa9a9f9a177bc7bb7aef",
+      "inputs": "prompt lyrics caption instructions input instrumental duration seconds duration_seconds audio_format response_format bpm key_scale vocal_language seed", "result": "audio",
+      "required": ["config.json", "flowmatching_vae.pth", "dav.pth", "language_model/config.json", "language_model/model.safetensors.index.json", "qwen_7B/qwen_7B/config.json", "qwen_7B/qwen_7B/model.safetensors.index.json", "qwen_7B/qwen3-8B-tokenizer-music/tokenizer.json"]
+    },
+    "flashvsr-video": {
+      "model": "flashvsr-video", "endpoint": "/v1/videos", "vram": 49152,
+      "version": "1.0.0", "modality": "video", "plugin": "managed-video", "memory_mib": 32768,
+      "access": "public", "timeout": 180, "commit": "b515ffc6dba57fdc9ad84c66cadd87d05f27590a",
+      "inputs": "video_url source_video reference_video_urls reference_videos resolution target_resolution size quality variant seed color_correction decode_every task", "result": "video",
+      "required": ["turbo/dit.safetensors", "turbo/lq_proj_in.safetensors", "base/dit.safetensors", "base/lq_proj_in.safetensors", "TCDecoder.ckpt", "prompt_tensor/posi_prompt.pth"]
+    },
+    "minimax-h3-lite": {
+      "model": "minimax-h3-lite", "endpoint": "/v1/videos", "vram": 98304,
+      "version": "1.0.0", "modality": "video", "plugin": "managed-video", "memory_mib": 49152,
+      "access": "public", "timeout": 780, "library": "sglang-0.5.23-cu130", "tier": "lite", "pipeline": true,
+      "inputs": "prompt task target aspect_ratio seconds duration resolution size seed generate_audio num_inference_steps flow_shift audio_flow_shift conditions reference_conditions first_frame_url last_frame_url end_image_url image_url reference_image_urls reference_audio_urls reference_video_urls reference_resize_mode prompt_expansion_mode upscale_mode", "result": "video",
+      "required": ["MiniMax-H3/model_index.json", "MiniMax-H3/FL2VA/model_index.json", "MiniMax-H3/Ref2VA/model_index.json", "MiniMax-H3-Hybrid-b25-49/config.json", "MiniMax-H3-Hybrid-b25-49/model.safetensors.index.json", "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "loras/minimax_h3_fl2v_turbo_4step_v1.3_768p_bf16.safetensors"]
+    },
+    "minimax-h3-highspeed": {
+      "model": "minimax-h3-highspeed", "endpoint": "/v1/videos", "vram": 98304,
+      "version": "1.0.0", "modality": "video", "plugin": "managed-video", "memory_mib": 49152,
+      "access": "public", "timeout": 780, "library": "sglang-0.5.23-cu130", "tier": "highspeed", "pipeline": true,
+      "inputs": "prompt task target aspect_ratio seconds duration resolution size seed generate_audio num_inference_steps flow_shift audio_flow_shift conditions reference_conditions first_frame_url last_frame_url end_image_url image_url reference_image_urls reference_audio_urls reference_video_urls reference_resize_mode prompt_expansion_mode upscale_mode", "result": "video",
+      "required": ["MiniMax-H3/model_index.json", "MiniMax-H3/FL2VA/model_index.json", "MiniMax-H3/Ref2VA/model_index.json", "MiniMax-H3-Hybrid-b25-49/config.json", "MiniMax-H3-Hybrid-b25-49/model.safetensors.index.json", "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "loras/minimax_h3_turbo_v4_step600_ema.safetensors"]
+    },
+    "minimax-h3": {
+      "model": "minimax-h3", "endpoint": "/v1/videos", "vram": 98304,
+      "version": "1.0.0", "modality": "video", "plugin": "managed-video", "memory_mib": 49152,
+      "access": "public", "timeout": 900, "library": "sglang-0.5.23-cu130", "tier": "pro", "pipeline": true,
+      "inputs": "prompt task target aspect_ratio seconds duration resolution size seed generate_audio num_inference_steps flow_shift audio_flow_shift conditions reference_conditions first_frame_url last_frame_url end_image_url image_url reference_image_urls reference_audio_urls reference_video_urls reference_resize_mode prompt_expansion_mode upscale_mode", "result": "video",
+      "required": ["MiniMax-H3/model_index.json", "MiniMax-H3/FL2VA/model_index.json", "MiniMax-H3/Ref2VA/model_index.json", "MiniMax-H3-Hybrid-b25-49/config.json", "MiniMax-H3-Hybrid-b25-49/model.safetensors.index.json", "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"]
+    },
+    "yue2": {
+      "model": "yue2", "endpoint": "/v1/audio/music", "vram": 24576,
+      "version": "1.0.0", "modality": "audio", "plugin": "managed-music", "memory_mib": 24576,
+      "access": "whitelist_only", "timeout": 780, "library": "yue2-infer-0.1.5", "pipeline": true,
+      "inputs": "prompt lyrics style tags instrumental duration seconds duration_seconds audio_format response_format bpm key_scale vocal_language seed cot abc abc_score include_abc_score cfg_scale abc_max_tokens ode_steps reference_audio reference_audio_url", "result": "audio",
+      "required": ["YuE2-3B/config.json", "YuE2-3B/model.safetensors", "YuE2-3B/qwen.tiktoken", "YuE2-3B/weights_manifest.json", "YuE2-Vae/config.json", "YuE2-Vae/model.safetensors", "YuE2-Vae/weights_manifest.json"]
+    }
+  }
+}

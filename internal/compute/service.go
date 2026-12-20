@@ -59,6 +59,7 @@ type Service struct {
 	preparedDir  string
 	checkpoints  map[string]string
 	images       map[string]string
+	portable     map[string]portableProfile
 	store        *store.Store
 	egress       *egress.Pool
 	catalog      *catalog.Service

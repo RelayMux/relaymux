@@ -226,7 +226,7 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 	}
 
 	exec := pluginrt.ExecutionContext{EgressOpts: egressOpts, MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID)}
-	if task.PluginID == "workflow-image" {
+	if durableMediaPlugin(task.PluginID) {
 		var waiting bool
 		exec.HTTPExec, waiting, err = s.executionPoll(ctx, task, &exec)
 		if err != nil || waiting {

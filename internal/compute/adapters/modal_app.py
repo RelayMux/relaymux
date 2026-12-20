@@ -18,11 +18,25 @@ plan = json.loads(base64.b64decode(settings["RM_PLAN"], validate=True))
 config = plan["config"]
 mode = config["snapshot_mode"]
 engine = settings["RM_ENGINE"]
+portable = engine not in ("comfyui", "vllm") and "endpoint" in plan
+tier = plan.get("tier")
+gpu = os.environ.get("RM_GPU", "L4")
+if "RM_GPU" in os.environ:
+    settings["RM_GPU"] = gpu
+if portable and (mode == "gpu" or tier is not None and mode == "cpu"):
+    settings["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:False"
+    settings["PYTORCH_ALLOC_CONF"] = "expandable_segments:False"
+if tier is not None:
+    if (tier not in ("lite", "highspeed", "pro") or gpu != "RTX-PRO-6000"
+            or config["idle_seconds"] != 2 or plan.get("pipeline") is not True):
+        raise ValueError("invalid H3 deployment policy")
+    settings.update(RM_H3_TIER=tier, RM_H3_SNAPSHOT=mode)
 if (mode not in ("off", "cpu", "gpu") or config["min_workers"] != 0 or config["max_workers"] != 1
         or config["concurrency"] != 1 or not 2 <= config["idle_seconds"] <= 1800
         or plan["engine"] != engine or not settings["RM_VOLUME"]
         or len(settings.keys() & set(layouts)) != 1
-        or ("RM_IMAGE_RUNTIME" in settings and engine != "comfyui")
+        or ("RM_IMAGE_RUNTIME" in settings and engine != "comfyui" and not portable)
+        or (portable and "RM_IMAGE_RUNTIME" not in settings)
         or not re.fullmatch(r".+@sha256:[a-f0-9]{64}", settings["RM_IMAGE"])
         or any(not re.fullmatch("[a-f0-9]{64}", settings[k]) for k in (*layouts, "RM_MANIFEST") if k in settings)):
     raise ValueError("invalid startup policy")
@@ -58,11 +72,20 @@ def modal_volume_root():
         raise ValueError("cannot inspect Modal volume mount") from None
 
 
-gpu_options = dict(image=image, volumes=mounts, gpu="L4", timeout=750, startup_timeout=900,
+gpu_options = dict(image=image, volumes=mounts, gpu=gpu, timeout=750, startup_timeout=900,
                    min_containers=0, buffer_containers=0, max_containers=1,
                    scaledown_window=config["idle_seconds"], enable_memory_snapshot=mode != "off")
 if mode == "gpu":
     gpu_options["experimental_options"] = {"enable_gpu_snapshot": True}
+if portable:
+    gib = 1 << 30
+    gpu_options["ephemeral_disk"] = 1024 * (20 + (plan["weight_bytes"] + gib - 1) // gib)
+    if "memory_mib" in plan:
+        gpu_options["memory"] = plan["memory_mib"]
+        gpu_options["timeout"] = max(750, plan["job_timeout"] + 30)
+    else:
+        gpu_options["memory"] = {"lokarts-cv-onnx": 8192, "seedvr2-upscale": 16384,
+                                 "qwen-image-layered": 73728, "ming-image-design-layer": 98304}[engine]
 
 
 def trace(stage, started, **fields):
@@ -91,7 +114,18 @@ def activate():
     activate_runtime(root, **trace_options())
     from runtime_boot import CHECKSUMS, prepare
     prepare(engine)
-    if plan["weights"] != CHECKSUMS[engine]:
+    if tier is not None:
+        from prepared import PORTABLE
+        if (PORTABLE[engine].get("tier") != tier or os.environ.get("RM_H3_TIER") != tier
+                or os.environ.get("RM_H3_SNAPSHOT") != mode or os.environ.get("RM_GPU") != gpu
+                or (mode != "off" and os.environ.get("PYTORCH_CUDA_ALLOC_CONF") != "expandable_segments:False")):
+            raise ValueError("H3 settings drift")
+    if portable:
+        from prepared import weights
+        expected = weights(engine)
+    else:
+        expected = CHECKSUMS[engine]
+    if plan["weights"] != expected:
         raise ValueError("weight identity mismatch")
     return root
 
@@ -99,8 +133,19 @@ def activate():
 @app.cls(**gpu_options)
 class Worker:
     process = None
+    runtime = None
 
     async def load(self, before_start=None):
+        if portable:
+            from runtime_boot import load_portable
+            start = time.monotonic()
+            if self.runtime is None:
+                self.runtime = await asyncio.to_thread(load_portable, engine)
+            elif tier is not None:
+                await asyncio.to_thread(self.runtime.revalidate)
+            self.lock = asyncio.Lock()
+            trace("engine_ready", start)
+            return
         from runtime_boot import initialize
         start = time.monotonic()
         options = trace_options()
@@ -154,13 +199,20 @@ class Worker:
     def shutdown(self):
         from runtime_boot import stop
         stop(self.process)
+        close = getattr(self.runtime, "close", None)
+        if close is not None:
+            close()
 
     @modal.method()
     async def run_job(self, envelope):
         import httpx
         from relaymux_worker import LOCAL, Revision
         async with httpx.AsyncClient(base_url=LOCAL, trust_env=False, timeout=115) as client:
-            await Revision(plan, None, client, asyncio.Lock()).submit(envelope, **trace_options())
+            if portable:
+                await Revision(plan, None, client, self.lock, self.runtime).submit(
+                    envelope, limit=plan.get("job_timeout", 720), **trace_options())
+            else:
+                await Revision(plan, None, client, asyncio.Lock()).submit(envelope, **trace_options())
 
     @modal.method(is_generator=True)
     async def text(self, body):
@@ -199,7 +251,7 @@ def web():
 
         if scope["method"] == "GET" and scope["path"] == "/health":
             return await reply(200, {"artifact": plan["artifact"], "control": True, "config": config})
-        expected = "/v1/images/generations" if engine == "comfyui" else "/v1/chat/completions"
+        expected = plan["endpoint"] if portable else "/v1/images/generations" if engine == "comfyui" else "/v1/chat/completions"
         if scope["method"] != "POST" or scope["path"] != expected:
             return await reply(404)
         data = bytearray()

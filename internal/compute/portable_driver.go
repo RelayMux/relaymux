@@ -32,18 +32,23 @@ func modalRemoteName(dep domain.ComputeDeployment) string {
 }
 
 func (m *ModalDriver) Target(mode domain.ComputeMode, region string) (domain.DeploymentTarget, error) {
+	return m.TargetGPU(mode, region, "L4")
+}
+
+func (m *ModalDriver) TargetGPU(mode domain.ComputeMode, region, gpu string) (domain.DeploymentTarget, error) {
 	if mode != domain.Serverless || region != "" && region != "auto" {
 		return domain.DeploymentTarget{}, domain.ErrUnsupportedAction
 	}
-	return domain.DeploymentTarget{AdapterDigest: sourceHash(portableModal), Mode: mode, Region: "auto", GPU: "L4", VRAMMiB: 24576, Capabilities: []string{"https", "private-inference", "sse", "memory-snapshot", "image-runtime"}}, nil
+	return gpuTarget(domain.DeploymentTarget{AdapterDigest: sourceHash(portableModal), Mode: mode, Region: "auto", GPU: "L4", Capabilities: []string{"https", "private-inference", "sse", "memory-snapshot", "image-runtime"}}, "modal", gpu)
 }
 
 func (m *ModalDriver) Preflight(ctx context.Context, dc DriverContext, b domain.WorkloadBuild) error {
 	t := b.Target
-	if !t.Durable() || !t.Supports("memory-snapshot") || t.AdapterDigest != sourceHash(portableModal) || t.Mode != domain.Serverless || t.GPU != "L4" || t.Region != "auto" || !imagePin.MatchString(t.Image) {
+	expected, err := m.TargetGPU(t.Mode, t.Region, t.GPU)
+	if err != nil || !t.Durable() || !verifiedGPU(t, expected, requiredVRAM(b)) || t.AdapterDigest != expected.AdapterDigest || t.Region != expected.Region || !imagePin.MatchString(t.Image) {
 		return domain.ErrUnsupportedAction
 	}
-	if t.Prepared.ImageRuntime != "" && b.Runtime.Engine != "comfyui" {
+	if t.Prepared.ImageRuntime != "" && !modalBaked(b.Runtime.Engine) {
 		return domain.ErrUnsupportedAction
 	}
 	cred, err := parseModalCreds(dc.Connection.CredentialJSON)
@@ -73,8 +78,11 @@ func portableModalBundle(b domain.WorkloadBuild) (modalBundle, error) {
 	env["RM_VOLUME"] = p.Volume
 	env["RM_MANIFEST"] = p.Manifest
 	env["RM_ENGINE"] = p.Engine
+	if b.Target.GPU != "L4" {
+		env["RM_GPU"] = b.Target.GPU
+	}
 	if p.ImageRuntime != "" {
-		if p.Engine != "comfyui" {
+		if !modalBaked(p.Engine) {
 			return modalBundle{}, domain.ErrUnsupportedAction
 		}
 		env["RM_IMAGE_RUNTIME"] = p.ImageRuntime
@@ -82,6 +90,11 @@ func portableModalBundle(b domain.WorkloadBuild) (modalBundle, error) {
 		env["RM_ARCHIVE"] = p.Archive
 	}
 	return modalBundle{source: portableModal, spec: modalArtifactRuntimeSpec{ArtifactFile: "relaymux_asgi.py", DeployEnv: env}}, nil
+}
+
+func modalBaked(engine string) bool {
+	_, portable := portableCatalog.Models[engine]
+	return engine == "comfyui" || portable
 }
 
 func sourceHash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }

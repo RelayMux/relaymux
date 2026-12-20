@@ -17,11 +17,26 @@ CHECKSUMS = {
 
 
 def prepare(engine):
-    from prepared import FILES, manifest
+    from prepared import PORTABLE, manifest, weights
     if (os.environ.get("RM_ACTIVATED") != manifest(engine)
             or os.environ.get("HF_HUB_OFFLINE") != "1"
-            or CHECKSUMS[engine] != {k: v[0] for k, v in FILES[engine].items() if k.endswith(".safetensors")}):
+            or engine not in PORTABLE and CHECKSUMS[engine] != weights(engine)):
         raise ValueError("offline activation required")
+
+
+def load_portable(engine):
+    import json
+    from pathlib import Path
+    from prepared import BAKED, PORTABLE, weights
+    from runners import RUNNERS
+    prepare(engine)
+    model = PORTABLE[engine]
+    revisions = json.loads((BAKED / "revisions.json").read_bytes())
+    if revisions.get(engine) != model.get("commit", ""):
+        raise ValueError("unexpected portable source revision")
+    runner = RUNNERS[engine](model)
+    runner.load_tree(Path(os.environ["RM_LOCAL_WEIGHTS"]), weights(engine), verified=True)
+    return runner
 
 
 def start(engine):

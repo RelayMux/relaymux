@@ -37,6 +37,71 @@ type testEnv struct {
 	prov    domain.Provider
 }
 
+func TestPortableManagedImageCustody(t *testing.T) {
+	stages := 0
+	exec := pluginrt.ExecutionContext{MediaStager: func(_ context.Context, in pluginrt.StageMediaInput, _ egress.RequestOptions) (pluginrt.StageMediaOutput, error) {
+		stages++
+		if in.URL != "" || in.ContentType != "image/png" {
+			t.Fatal("unexpected media input")
+		}
+		return pluginrt.StageMediaOutput{AssetID: in.DataBase64, URL: "/v1/media/test"}, nil
+	}}
+	background := durableImage{Data: "background", Mime: "image/png"}
+	foreground := durableImage{Data: "foreground", Mime: "image/png"}
+	result := durableMediaResult{Layers: []durableImage{background, foreground, foreground}}
+	if err := result.stage(t.Context(), &exec, "managed-image"); err != nil || stages != 2 {
+		t.Fatal("incorrect layer custody", err, stages)
+	}
+	for _, m := range result.Layers {
+		in := pluginrt.StageMediaInput{DataBase64: m.Data, ContentType: m.Mime}
+		if res, err := exec.MediaStager(t.Context(), in, egress.RequestOptions{}); err != nil || res.AssetID != m.Data {
+			t.Fatal("incorrect staged media", err)
+		}
+		in.URL = "https://unused.example/test"
+		if _, err := exec.MediaStager(t.Context(), in, egress.RequestOptions{}); !errors.Is(err, domain.ErrConflict) {
+			t.Fatal("unsigned result URL accepted")
+		}
+	}
+	ocr := durableMediaResult{Task: "ocr", Items: []json.RawMessage{}}
+	if err := ocr.stage(t.Context(), &exec, "managed-image"); err != nil || stages != 2 {
+		t.Fatal("text results must not stage an image", err)
+	}
+}
+
+func TestPortableBinaryMetadataAndReference(t *testing.T) {
+	payload := map[string]any{"prompt": "studio test"}
+	aceStepDispatch(payload, map[string]any{"reference_mode": "cover", "reference_audio": "https://media.example.test/clip.mp3",
+		"cover_strength": 0.25, "output_upload_urls": []string{"https://not-authorized.example"}}, "ace-step-1.5")
+	if payload["model"] != "ace-step-1.5" || payload["reference_mode"] != "cover" || payload["cover_strength"] != 0.25 || payload["output_upload_urls"] != nil {
+		t.Fatal("ACE-Step reference dispatch lost the contract or accepted an upload destination")
+	}
+	info := domain.PortableMedia{Format: "flac", Duration: 60, SHA256: strings.Repeat("a", 64), Size: 4 << 20,
+		Metadata: &domain.PortableMediaDisclosure{Name: "MiniMax-Music3", Repository: "MiniMaxAI/MiniMax-Music3", Generated: true,
+			License:    "MiniMax-Music3 Community License (free commercial use <= $20M annual revenue)",
+			Disclosure: "AI-generated audio created with MiniMax-Music3 (MiniMaxAI/MiniMax-Music3)"}}
+	if mime, err := info.ContentType("managed-music"); err != nil || mime != "audio/flac" {
+		t.Fatal("valid audio disclosure rejected", err)
+	}
+	kind, result := binaryCustomerFields(info, "managed-music", "music-model")
+	if kind != "audio" || result["metadata"] != info.Metadata || result["audio_format"] != info.Format {
+		t.Fatal("MiniMax disclosure did not survive result conversion")
+	}
+	info.Metadata.Generated = false
+	if _, err := info.ContentType("managed-music"); err == nil {
+		t.Fatal("missing AI disclosure accepted")
+	}
+	if _, err := info.ContentType("ace-step-music"); err == nil {
+		t.Fatal("unrecognized audio metadata accepted")
+	}
+	info = domain.PortableMedia{Format: "mp4", Duration: 12, SHA256: strings.Repeat("a", 64), Size: 45 << 20, Width: 2560, Height: 1440, Mode: "base"}
+	if mime, err := info.ContentType("managed-video"); err != nil || mime != "video/mp4" {
+		t.Fatal("valid video receipt rejected", err)
+	}
+	if kind, r := binaryCustomerFields(info, "managed-video", "video-model"); kind != "video" || r["width"] != 2560 || r["variant"] != "base" {
+		t.Fatal("video output metadata lost")
+	}
+}
+
 func setupEnv(t *testing.T, upstreamURL, s3URL string, allowLoopback bool, maxAsync int) *testEnv {
 	t.Helper()
 	ctx := context.Background()
