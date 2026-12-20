@@ -3,7 +3,7 @@ import { Badge, Button } from "@/components/ui";
 import { DocsCard } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import type { CatalogRow } from "./catalog";
+import { MODALITY_LABELS, type CatalogRow } from "./catalog";
 import { DocsMetricBadges } from "./DocsMetricBadges";
 import { DocsModelPrice } from "./DocsModelPrice";
 import type { PriceUnit, PublicModelMetric } from "./m6-types";
@@ -52,7 +52,7 @@ export function DocsModelCard({
           </div>
           <Badge tone={selected ? "accent" : undefined} className="shrink-0 text-[12px]">
             {selected ? <Check className="h-3 w-3" aria-hidden="true" /> : null}
-            {model.modality}
+            {t(MODALITY_LABELS[model.modality])}
           </Badge>
         </div>
 

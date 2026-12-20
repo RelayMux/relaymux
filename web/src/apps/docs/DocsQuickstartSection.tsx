@@ -22,6 +22,7 @@ import type { BrandConfig } from "@/lib/brand";
 import type { CatalogRow } from "./catalog";
 import { ClientQuickConfig } from "./ClientQuickConfig";
 import { DocsLatencyTester } from "./DocsLatencyTester";
+import { DocsOperationExamples } from "./DocsOperationExamples";
 import { DocsOnboarding } from "./DocsOnboarding";
 import { useCopyFeedback } from "./m6-copy";
 import type { DocsGatewayEndpoint } from "./m6-types";
@@ -53,6 +54,7 @@ export function DocsQuickstartSection({
   const tx = useSurfaceText();
   const { copiedKey, copyText } = useCopyFeedback();
   const [protocol, setProtocol] = useState<ProtocolId>("openai-chat");
+  const referenceProtocol = activeModel && activeModel.modality !== "LLM" ? "multimodal" : protocol;
   const matrix = useMemo(
     () => (activeModel ? buildProtocolMatrix(brand.apiBaseUrl, activeModel) : null),
     [brand.apiBaseUrl, activeModel],
@@ -65,6 +67,7 @@ export function DocsQuickstartSection({
   return (
     <div className="min-w-0 space-y-4 md:space-y-6">
       <DocsOnboarding />
+      <DocsOperationExamples baseUrl={brand.apiBaseUrl} activeModel={activeModel} />
 
       <DocsRow gutter={[16, 16]} align="stretch">
         <DocsCol xs={24} xl={16}>
@@ -92,17 +95,17 @@ export function DocsQuickstartSection({
                     {t("docs.protocolLabel")}
                   </div>
                   <Tabs
-                    value={protocol}
+                    value={referenceProtocol}
                     onValueChange={(value) => setProtocol(value as ProtocolId)}
                   >
                     <TabsList>
-                      {PROTOCOL_TABS.map((tab) => (
+                      {PROTOCOL_TABS.filter((tab) => activeModel.modality === "LLM" ? tab.id !== "multimodal" : tab.id === "multimodal").map((tab) => (
                         <TabsTrigger key={tab.id} value={tab.id}>
                           {t(tab.labelKey)}
                         </TabsTrigger>
                       ))}
                     </TabsList>
-                    <TabsContent key={protocol} value={protocol}>
+                    <TabsContent key={referenceProtocol} value={referenceProtocol}>
                       <Tabs defaultValue="curl">
                         <TabsList>
                           <TabsTrigger value="curl">cURL</TabsTrigger>
@@ -112,7 +115,7 @@ export function DocsQuickstartSection({
                         {LANGUAGES.map((lang) => (
                           <TabsContent key={lang} value={lang}>
                             <DocsCodeBlock
-                              code={matrix[protocol][lang]}
+                              code={matrix[referenceProtocol][lang]}
                               copyLabel={t("common.copy")}
                               copiedLabel={t("common.copied")}
                               copyFailedLabel={t("common.copyFailed")}

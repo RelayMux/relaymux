@@ -1,6 +1,11 @@
 import type { SurfaceKey } from "./en-surface";
 
 export const surfaceZh: Record<SurfaceKey, string> = {
+  "surface.paramRerankModel": "目录中的重排模型 ID",
+  "surface.paramRerankQuery": "用于计算相关度的检索查询",
+  "surface.paramRerankDocuments": "按原始顺序传入待评分的文档",
+  "surface.paramRerankTopN": "返回的最大排序结果数",
+  "surface.capRerank": "相关度评分",
   "surface.statusActive": "活跃",
   "surface.statusDisabled": "已停用",
   "surface.statusRevoked": "已吊销",

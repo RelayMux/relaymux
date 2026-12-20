@@ -333,3 +333,130 @@ git -C relaymux status --short
 [fal]: https://fal.ai/docs/documentation/model-apis/inference/queue
 [runware]: https://runware.ai/docs/models-api/introduction
 [eleven]: https://elevenlabs.io/docs/api-reference/introduction
+
+## 8. 火山方舟本地手动验收
+
+以下步骤由操作者自行运行。实验使用自己的区域、模型和账单，真实方舟调用可能收费。仓库的自动验收只运行 loopback 模拟服务与合成凭据。请从最小输入和单产物开始，确认结果后再试多参考素材。
+
+### 启动与建路由
+
+1. 在工作区根目录运行 `pnpm --dir relaymux/web run build`。然后用现有的本地配置启动服务，例如 `go -C relaymux run ./cmd/server serve --addr 127.0.0.1:8080 --db-driver sqlite --db-dsn ./relaymux.local.db`。通过本地 Admin 登录。配置由网关可达的私有 S3/R2 媒体存储，确认上传、读取和签名路径可用。
+2. 在方舟控制台开通所需模型，并记录当前区域可调用的模型 ID 或推理接入点 ID。在 Admin 的 Providers & Egress 中选择 **Volcengine Ark**，填写本区基础地址，例如 `https://ark.cn-beijing.volces.com/api/v3`。确认出站配置为 `{"path_mode":"prefix","version_prefix":"/api/v3"}`。方舟 Key 仅填入 Provider 的 API Key 字段。按环境配置直连或独立出站代理。
+3. Chat 和 Embeddings 可以共用协议为 `openai_chat` 的 Provider。Responses 使用协议为 `openai_responses` 的 Provider，基础地址和出站配置相同。将公开模型别名映射到相应的上游 ID，按下表选择模态和插件。为每个模型配置明确的零售计量项与可用路由。
+4. 创建带所需模型访问范围的 RelayMux 虚拟 API Key。下面的命令只向本地网关发送这把虚拟 Key。媒体样本需要是方舟可访问的已授权公网 HTTPS 直链，或使用示例中标明的 multipart 本地文件。
+
+| 示例模型别名 | 模态 | Provider 协议或插件 | 计量项示例 |
+| --- | --- | --- | --- |
+| `ark-chat` | `llm` | `openai_chat` | `input_tokens`、`output_tokens` |
+| `ark-responses` | `llm` | `openai_responses` | `input_tokens`、`output_tokens` |
+| `ark-embedding` | `embedding` | `openai_chat` | `input_tokens` |
+| `ark-image` | `image` | `volcengine-image` | `images` |
+| `ark-video` | `video` | `volcengine-video` | `output_tokens`、`output_video_ms`，按报价选择 |
+| `ark-audio` | `audio` | `volcengine-audio` | `audio_ms` |
+
+### 文本与向量
+
+以下命令适用于 Bash 或 Windows Git Bash，需要 `curl` 和 `jq`。将别名替换为上表中实际创建的模型。输入的虚拟 Key 只在当前终端会话中保留。
+
+```bash
+export GATEWAY_URL=http://127.0.0.1:8080
+read -r -s -p 'RelayMux virtual API key: ' GATEWAY_API_KEY
+printf '\n'
+export GATEWAY_API_KEY
+
+gateway() {
+  curl --fail-with-body --silent --show-error \
+    -H "Authorization: Bearer $GATEWAY_API_KEY" "$@"
+}
+gateway_json() {
+  gateway -H 'Content-Type: application/json' "$@"
+}
+
+gateway_json "$GATEWAY_URL/v1/chat/completions" \
+  -d '{"model":"ark-chat","messages":[{"role":"user","content":"Reply with OK."}]}'
+gateway_json "$GATEWAY_URL/v1/responses" \
+  -d '{"model":"ark-responses","input":"Reply with OK."}'
+gateway_json "$GATEWAY_URL/v1/embeddings" \
+  -d '{"model":"ark-embedding","input":["reset password","update email"]}'
+```
+
+已安装 OpenAI Python SDK 的环境可用同一份网关配置进行检查。向量响应应返回两个按输入顺序排列的向量。输出模型名应为 RelayMux 别名。 [方舟 Responses API](https://console.volcengine.com/ark/region%3Acn-beijing/docs/create-model-responses-api)
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["GATEWAY_URL"] + "/v1",
+    api_key=os.environ["GATEWAY_API_KEY"],
+)
+print(client.chat.completions.create(
+    model="ark-chat", messages=[{"role": "user", "content": "Reply with OK."}],
+).choices[0].message.content)
+print(client.responses.create(model="ark-responses", input="Reply with OK.").output_text)
+print([len(item.embedding) for item in client.embeddings.create(
+    model="ark-embedding", input=["reset password", "update email"],
+).data])
+```
+
+### Seedream 生图与改图
+
+先提交一张 2K 图像。改图使用当前目录下的 `reference-1.png` 与 `reference-2.png`，也可只保留一个参考文件。选择模型支持的分辨率。 [方舟图片生成 API](https://docs.volcengine.com/docs/ark/image-generation-api)
+
+```bash
+gateway_json "$GATEWAY_URL/v1/images/generations" \
+  -d '{"model":"ark-image","prompt":"A paper lantern on a clean desk","size":"2K"}' > ark-image.json
+gateway "$GATEWAY_URL/v1/images/edits" \
+  --form-string model=ark-image --form-string 'prompt=Blend both references into one illustration' \
+  --form-string size=2K \
+  -F 'image[]=@reference-1.png;type=image/png' \
+  -F 'image[]=@reference-2.png;type=image/png' > ark-edit.json
+
+download_hosted() {
+  case "$1" in
+    /v1/media/*) gateway "$GATEWAY_URL$1" -o "$2" ;;
+    *) printf 'Expected a hosted media path\n' >&2; return 1 ;;
+  esac
+}
+download_hosted "$(jq -er '.data[0].url' ark-image.json)" ark-image.png
+download_hosted "$(jq -er '.data[0].url' ark-edit.json)" ark-edit.png
+```
+
+### Seedance 多参考视频
+
+先将环境变量 `REF_IMAGE`、`REF_VIDEO`、`REF_AUDIO` 设置为本次验收的公网 HTTPS 素材。以下组合需要启用支持多模态参考的 Seedance 模型。验证首尾帧时另发一单，使用 `first_frame_url` 和 `last_frame_url` 代替 `reference_*`。 [方舟 Seedance 视频生成](https://docs.volcengine.com/docs/ark/video-generation-tutorial)
+
+```bash
+video_json=$(gateway_json "$GATEWAY_URL/v1/videos" -d "$(jq -n \
+  --arg image "$REF_IMAGE" --arg video "$REF_VIDEO" --arg audio "$REF_AUDIO" \
+  '{model:"ark-video",prompt:"A short camera movement",seconds:"5",size:"1280x720",
+    reference_images:[$image],reference_videos:[$video],reference_audios:[$audio]}')")
+video_id=$(jq -er '.id' <<<"$video_json")
+gateway "$GATEWAY_URL/v1/videos/$video_id"
+```
+
+轮询上面的状态地址至 `completed`。如状态为 `failed`，检查网关任务详情与方舟区域、模型或素材权限。完成后执行以下命令。另建一条可取消的排队视频时，可以用 `DELETE /v1/videos/{id}` 验证上游确认取消与预扣释放。
+
+```bash
+gateway --head "$GATEWAY_URL/v1/videos/$video_id/content"
+gateway "$GATEWAY_URL/v1/videos/$video_id/content" -o ark-video.mp4
+```
+
+### Seed Audio 1.5 原生异步音频
+
+先验证文生音频。再按方舟能力选择单个任务类型，比如参考视频配音用 `reference_video`，分轨用 `separate_audio`，视频翻配用 `dubbing_video` 加 `dubbing_config.target_language`。每次请求按官方约束选择素材角色与附加输出。 [Seed Audio 1.5 文档](https://console.volcengine.com/ark/region%3Acn-beijing/docs/seed-audio-1-5)
+
+```bash
+audio_task=$(gateway_json "$GATEWAY_URL/v1/audio/generations" \
+  -d '{"model":"ark-audio","content":[{"type":"text","text":"Gentle rain on a window"}],"output_format":"wav","audio_config":{"sample_rate":44100}}')
+audio_id=$(jq -er '.id' <<<"$audio_task")
+gateway "$GATEWAY_URL/v1/tasks/$audio_id" > ark-audio-task.json
+jq '.status' ark-audio-task.json
+```
+
+每隔几秒重复查询，直到进入 `completed`、`failed` 或 `cancelled`。完成后下载所需产物，多个音轨可按数组索引逐一保存。比对任务用量返回的 `final_duration_ms` 或 `duration_ms` 与本地账单的毫秒计量。验收结束后执行 `unset GATEWAY_API_KEY`。
+
+```bash
+jq '.result.content | {audios, videos}' ark-audio-task.json
+download_hosted "$(jq -er '.result.content.audios[0].url' ark-audio-task.json)" ark-audio.wav
+```

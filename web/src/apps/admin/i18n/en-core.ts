@@ -194,6 +194,7 @@ export const adminEnCore = {
   modalityVideoLabel: "Video",
   modalityAudioLabel: "Audio",
   modalityEmbeddingLabel: "Embedding",
+  modalityRerankLabel: "Rerank",
   modelsEmptyFilter: "No models found.",
   modelsEmptyTitle: "No models configured",
   modelsEmptyDesc: "Create your first model and attach an upstream provider route to start serving traffic.",

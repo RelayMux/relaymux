@@ -196,6 +196,7 @@ export const adminZhCore: Record<AdminCoreKey, string> = {
   modalityVideoLabel: "视频",
   modalityAudioLabel: "音频",
   modalityEmbeddingLabel: "向量",
+  modalityRerankLabel: "重排",
   modelsEmptyFilter: "未找到模型。",
   modelsEmptyTitle: "尚未配置模型",
   modelsEmptyDesc: "创建第一个模型并挂载上游供应商路由，即可开始提供服务。",

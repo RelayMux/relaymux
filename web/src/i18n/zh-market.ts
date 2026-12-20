@@ -1,6 +1,7 @@
 import type { MarketKey } from "./en-market";
 
 export const marketZh: Record<MarketKey, string> = {
+  "market.modalityRerank": "重排",
   "market.viewToggleAria": "市场视图",
   "market.viewTable": "表格",
   "market.viewCards": "卡片",

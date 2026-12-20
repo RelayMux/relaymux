@@ -23,9 +23,9 @@ export interface PublicModelMetricsResponse {
   data?: MarketModelMetric[];
 }
 
-export type ModalityKey = "llm" | "image" | "video" | "audio" | "embedding";
+export type ModalityKey = "llm" | "image" | "video" | "audio" | "embedding" | "rerank";
 
-export const MODALITY_OPTIONS: ModalityKey[] = ["llm", "image", "video", "audio", "embedding"];
+export const MODALITY_OPTIONS: ModalityKey[] = ["llm", "image", "video", "audio", "embedding", "rerank"];
 
 const MODALITY_LABEL_KEYS: Record<ModalityKey, MarketKey> = {
   llm: "market.modalityLlm",
@@ -33,6 +33,7 @@ const MODALITY_LABEL_KEYS: Record<ModalityKey, MarketKey> = {
   video: "market.modalityVideo",
   audio: "market.modalityAudio",
   embedding: "market.modalityEmbedding",
+  rerank: "market.modalityRerank",
 };
 
 export function modalityKey(raw: string): ModalityKey {
@@ -45,6 +46,8 @@ export function modalityKey(raw: string): ModalityKey {
       return "audio";
     case "embedding":
       return "embedding";
+    case "rerank":
+      return "rerank";
     default:
       return "llm";
   }

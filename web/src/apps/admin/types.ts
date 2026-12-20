@@ -20,12 +20,27 @@ export interface AdminModel {
   sort_order: number;
 }
 
+export interface ProviderOutboundProfile {
+  path_mode?: "auto" | "legacy" | "prefix" | "base_path";
+  version_prefix?: string;
+  operation_paths?: Record<string, string>;
+  stream_include_usage_policy?: "auto" | "always" | "omit";
+  rerank_format?: "" | "cohere" | "dashscope";
+  cloud_provider?: "azure" | "aws" | "vertex";
+  auth_mode?: "api_key" | "entra" | "bearer" | "sigv4" | "service_account";
+  azure?: { api?: "v1" | "deployment"; deployment?: string; api_version?: string };
+  aws?: { api?: "converse" | "invoke" | "invoke_model" | "mantle" | "runtime_openai"; region?: string; signing_path?: "standard" | "double" };
+  vertex?: { project?: string; location?: string; publisher?: string; scope?: string };
+}
+
 export interface AdminProvider {
   id: string;
   name: string;
   protocol_type: string;
   base_url: string;
   has_api_key: boolean;
+  has_auth_config?: boolean;
+  outbound_profile?: ProviderOutboundProfile;
   extra_headers?: Record<string, string> | null;
   egress_mode: string;
   proxy_id: string | null;

@@ -6,7 +6,7 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
 import { parseRetailSpec } from "@/lib/retail-spec";
-import type { CatalogRow } from "./catalog";
+import { MODALITY_LABELS, type CatalogRow } from "./catalog";
 import { useCopyFeedback } from "./m6-copy";
 import { DocsMetricBadges } from "./DocsMetricBadges";
 import { formatTokenPrice } from "./m6-pricing";
@@ -55,8 +55,8 @@ export function DocsModelDrawer({
       subtitle={
         model
           ? model.displayName && model.displayName !== model.id
-            ? `${model.displayName} · ${model.modality}`
-            : model.modality
+            ? `${model.displayName} · ${t(MODALITY_LABELS[model.modality])}`
+            : t(MODALITY_LABELS[model.modality])
           : undefined
       }
     >
@@ -89,7 +89,7 @@ export function DocsModelDrawer({
           </div>
 
           <div>
-            {field(t("common.modality"), <Badge className="text-[12px]">{model.modality}</Badge>)}
+            {field(t("common.modality"), <Badge className="text-[12px]">{t(MODALITY_LABELS[model.modality])}</Badge>)}
             {field(
               t("docs.endpoint"),
               <span className="break-all text-[12px] text-arco-text-2 tabular-mono">

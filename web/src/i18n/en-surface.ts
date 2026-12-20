@@ -1,4 +1,9 @@
 export const surfaceEn = {
+  "surface.paramRerankModel": "Rerank model ID from the catalog",
+  "surface.paramRerankQuery": "Search query used for relevance scoring",
+  "surface.paramRerankDocuments": "Documents to score in their original order",
+  "surface.paramRerankTopN": "Maximum number of ranked results",
+  "surface.capRerank": "Relevance scoring",
   "surface.statusActive": "Active",
   "surface.statusDisabled": "Disabled",
   "surface.statusRevoked": "Revoked",

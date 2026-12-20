@@ -4,7 +4,9 @@ import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-c
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
-import type { AdminProvider, AdminProxy } from "./types";
+import { ProviderProfileFields } from "./ProviderProfileFields";
+import { PROVIDER_PRESETS, readJsonObject } from "./providerProfiles";
+import type { AdminProvider, AdminProxy, ProviderOutboundProfile } from "./types";
 
 function headersToText(headers?: Record<string, string> | null): string {
   return Object.entries(headers ?? {})
@@ -46,6 +48,10 @@ export function ProviderFormDrawer({
   const [proto, setProto] = useState("openai_chat");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [presetId, setPresetId] = useState("custom");
+  const [profile, setProfile] = useState<ProviderOutboundProfile>({});
+  const [operationPaths, setOperationPaths] = useState("");
+  const [authConfig, setAuthConfig] = useState("");
   const [egressMode, setEgressMode] = useState("direct");
   const [proxyId, setProxyId] = useState("");
   const [timeoutMs, setTimeoutMs] = useState("120000");
@@ -58,12 +64,17 @@ export function ProviderFormDrawer({
 
   useEffect(() => {
     setErrMsg("");
+    setApiKey("");
+    setAuthConfig("");
     if (!open) return;
+    setPresetId("custom");
+    setProfile(editing?.outbound_profile ?? {});
+    const paths = editing?.outbound_profile?.operation_paths;
+    setOperationPaths(paths && Object.keys(paths).length > 0 ? JSON.stringify(paths, null, 2) : "");
     if (editing) {
       setName(editing.name);
       setProto(editing.protocol_type);
       setBaseUrl(editing.base_url);
-      setApiKey("");
       setEgressMode(editing.egress_mode || "direct");
       setProxyId(editing.proxy_id ?? "");
       setTimeoutMs(String(editing.timeout_ms || 120000));
@@ -76,7 +87,6 @@ export function ProviderFormDrawer({
     setName("");
     setProto("openai_chat");
     setBaseUrl("");
-    setApiKey("");
     setEgressMode("direct");
     setProxyId("");
     setTimeoutMs("120000");
@@ -85,6 +95,18 @@ export function ProviderFormDrawer({
     setPricingSyncJSON('{"currency":"USD"}');
     setEnabled(true);
   }, [open, editing]);
+
+  function choosePreset(id: string) {
+    const previousPreset = PROVIDER_PRESETS.find((item) => item.id === presetId);
+    setPresetId(id);
+    const preset = PROVIDER_PRESETS.find((item) => item.id === id);
+    if (!preset) return;
+    setProfile(preset.profile);
+    setOperationPaths("");
+    setAuthConfig("");
+    setProto(preset.protocol ?? "openai_chat");
+    if (!baseUrl.trim() || previousPreset?.baseUrl === baseUrl) setBaseUrl(preset.baseUrl ?? "");
+  }
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -95,6 +117,29 @@ export function ProviderFormDrawer({
       extraHeadersMap = parseExtraHeaders(extraHeaders);
     } catch {
       setErrMsg(ta("extraHeadersInvalid"));
+      return;
+    }
+    let paths: Record<string, string> | undefined;
+    let credentials: Record<string, unknown> | undefined;
+    try {
+      if ((!profile.cloud_provider || profile.cloud_provider === "azure") && operationPaths.trim()) {
+        const parsed = readJsonObject(operationPaths);
+        if (Object.values(parsed).some((value) => typeof value !== "string" || !value.trim())) {
+          throw new Error("invalid_paths");
+        }
+        paths = parsed as Record<string, string>;
+      }
+    } catch {
+      setErrMsg(tc("catalogOperationPathsInvalid"));
+      return;
+    }
+    try {
+      if (profile.cloud_provider && authConfig.trim()) {
+        credentials = readJsonObject(authConfig);
+        if (Object.keys(credentials).length === 0) throw new Error("empty_credentials");
+      }
+    } catch {
+      setErrMsg(tc("catalogAuthConfigInvalid"));
       return;
     }
     busyRef.current = true;
@@ -112,16 +157,20 @@ export function ProviderFormDrawer({
         max_concurrency: Number(maxConc || 20),
         pricing_sync_json: pricingSyncJSON.trim() || "{}",
         enabled,
-        ...(editing ? (apiKey.trim() ? { api_key: apiKey.trim() } : {}) : { api_key: apiKey.trim() }),
+        outbound_profile: { ...profile, version_prefix: profile.version_prefix?.trim() || undefined, operation_paths: paths },
+        ...(credentials ? { auth_config: credentials } : {}),
+        ...(!profile.cloud_provider && (!editing || apiKey.trim()) ? { api_key: apiKey.trim() } : {}),
       };
       if (editing) {
         await apiRequest(`/api/v1/admin/providers/${editing.id}`, { method: "PUT", body: payload });
       } else {
         await apiRequest("/api/v1/admin/providers", { method: "POST", body: payload });
       }
+      setAuthConfig("");
+      setApiKey("");
       await onSaved({ editing: Boolean(editing), name: trimmedName });
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : ta("providerSaveFailed"));
+      setErrMsg(!credentials && err instanceof ApiError ? err.message : ta("providerSaveFailed"));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -181,13 +230,29 @@ export function ProviderFormDrawer({
           className="tabular-mono"
           containerClassName="sm:col-span-2"
         />
-        <Input
-          id="provider-api-key"
-          label={editing ? `${ta("apiKeyLabel")} (${ta("blankKeepsHint")})` : ta("apiKeyLabel")}
-          type="password"
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          placeholder="sk-..."
+        {!profile.cloud_provider ? (
+          <Input
+            id="provider-api-key"
+            label={editing ? `${ta("apiKeyLabel")} (${ta("blankKeepsHint")})` : ta("apiKeyLabel")}
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            placeholder="sk-..."
+          />
+        ) : null}
+        <ProviderProfileFields
+          presetId={presetId}
+          profile={profile}
+          operationPaths={operationPaths}
+          authConfig={authConfig}
+          hasAuthConfig={Boolean(editing?.has_auth_config)}
+          onPreset={choosePreset}
+          onProfile={(next) => {
+            if (next.auth_mode !== profile.auth_mode) setAuthConfig("");
+            setProfile(next);
+          }}
+          onOperationPaths={setOperationPaths}
+          onAuthConfig={setAuthConfig}
         />
         <Select id="provider-egress-mode" label={ta("egressModeLabel")} value={egressMode} onChange={setEgressMode}>
           <SelectOption value="direct">{ta("egressDirectOption")}</SelectOption>

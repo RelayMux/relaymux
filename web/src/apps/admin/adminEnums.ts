@@ -64,6 +64,7 @@ const MODALITY_KEYS: Record<string, AdminMessageKey> = {
   video: "modalityVideoLabel",
   audio: "modalityAudioLabel",
   embedding: "modalityEmbeddingLabel",
+  rerank: "modalityRerankLabel",
 };
 
 export function adminEnumLabel(

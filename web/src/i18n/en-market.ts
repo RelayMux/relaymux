@@ -1,4 +1,5 @@
 export const marketEn = {
+  "market.modalityRerank": "Rerank",
   "market.viewToggleAria": "Marketplace view",
   "market.viewTable": "Table",
   "market.viewCards": "Cards",

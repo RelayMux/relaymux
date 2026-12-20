@@ -1,8 +1,18 @@
+import type { MessageKey } from "@/i18n/en";
 import type { SurfaceKey } from "@/i18n/en-surface";
 
 export { parseRetailSpec } from "@/lib/retail-spec";
 
-export type Modality = "LLM" | "Image" | "Video" | "Audio" | "Embedding";
+export type Modality = "LLM" | "Image" | "Video" | "Audio" | "Embedding" | "Rerank";
+
+export const MODALITY_LABELS: Record<Modality, MessageKey> = {
+  LLM: "modelScope.modalityLlm",
+  Image: "modelScope.modalityImage",
+  Video: "modelScope.modalityVideo",
+  Audio: "modelScope.modalityAudio",
+  Embedding: "modelScope.modalityEmbedding",
+  Rerank: "modelScope.modalityRerank",
+};
 
 export interface PublicModel {
   id: string;
@@ -51,6 +61,8 @@ export interface CatalogRow {
 
 function normalizeModality(raw: string): Modality {
   switch (raw.toLowerCase()) {
+    case "rerank":
+      return "Rerank";
     case "embedding":
       return "Embedding";
     case "image":
@@ -66,6 +78,8 @@ function normalizeModality(raw: string): Modality {
 
 function endpointForModality(mod: Modality): string {
   switch (mod) {
+    case "Rerank":
+      return "POST /v1/rerank";
     case "Embedding":
       return "POST /v1/embeddings";
     case "Image":
@@ -80,6 +94,14 @@ function endpointForModality(mod: Modality): string {
 }
 
 function paramsForModality(mod: Modality): CatalogParam[] {
+  if (mod === "Rerank") {
+    return [
+      { name: "model", type: "string", descKey: "surface.paramRerankModel" },
+      { name: "query", type: "string", descKey: "surface.paramRerankQuery" },
+      { name: "documents", type: "array", descKey: "surface.paramRerankDocuments" },
+      { name: "top_n", type: "integer", descKey: "surface.paramRerankTopN" },
+    ];
+  }
   if (mod === "Embedding") {
     return [
       { name: "model", type: "string", descKey: "surface.paramEmbeddingModel" },
@@ -122,6 +144,8 @@ function capabilitiesForModel(m: PublicModel, mod: Modality): SurfaceKey[] {
     if (m.cache_read_micro_per_1m > 0 || m.cache_write_micro_per_1m > 0) {
       caps.push("surface.capPromptCache");
     }
+  } else if (mod === "Rerank") {
+    caps.push("surface.capRerank");
   } else if (mod === "Embedding") {
     caps.push("surface.capEmbeddings", "surface.capVectorOutput");
   } else if (mod === "Video") {
@@ -150,35 +174,4 @@ export function toCatalogRow(m: PublicModel): CatalogRow {
     capabilities: capabilitiesForModel(m, mod),
     params: paramsForModality(mod),
   };
-}
-
-export function buildSnippets(baseUrl: string, model: CatalogRow) {
-  const path = model.endpoint.replace(/^POST\s+/, "").replace(/^\/v1/, "");
-  const fullUrl = `${baseUrl}${path}`;
-  const isEmbedding = model.modality === "Embedding";
-  const isLlm = model.modality === "LLM";
-
-  const curlBody = isEmbedding
-    ? `{\n    "model": "${model.id}",\n    "input": "Embed this support ticket for semantic search."\n  }`
-    : isLlm
-      ? `{\n    "model": "${model.id}",\n    "max_tokens": 1024,\n    "stream": true,\n    "messages": [\n      {"role": "user", "content": "Summarize API response latency."}\n    ]\n  }`
-      : `{\n    "model": "${model.id}",\n    "prompt": "Minimal architectural wireframe diagram"\n  }`;
-
-  const curl = `curl ${fullUrl} \\\n  -H "Authorization: Bearer $GATEWAY_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${curlBody}'`;
-
-  const pythonJson = isEmbedding
-    ? `{"model": "${model.id}", "input": "Embed text for semantic search"}`
-    : isLlm
-      ? `{"model": "${model.id}", "stream": False, "messages": [{"role": "user", "content": "Ping"}]}`
-      : `{"model": "${model.id}", "prompt": "Minimal architectural wireframe diagram"}`;
-  const python = `import requests\n\nresp = requests.post(\n    "${fullUrl}",\n    headers={"Authorization": "Bearer " + API_KEY},\n    json=${pythonJson},\n    timeout=30,\n)\nprint(resp.json())`;
-
-  const typescriptBody = isEmbedding
-    ? `{ model: "${model.id}", input: "Embed text for semantic search" }`
-    : isLlm
-      ? `{ model: "${model.id}", messages: [{ role: "user", content: "Ping" }] }`
-      : `{ model: "${model.id}", prompt: "Minimal architectural wireframe diagram" }`;
-  const typescript = `const res = await fetch("${fullUrl}", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.GATEWAY_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify(${typescriptBody}),\n});\nconst data = await res.json();`;
-
-  return { curl, python, typescript };
 }

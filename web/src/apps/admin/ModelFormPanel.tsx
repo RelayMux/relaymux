@@ -180,6 +180,7 @@ export function ModelFormPanel({
           <SelectOption value="video">{ta("modalityVideoLabel")}</SelectOption>
           <SelectOption value="audio">{ta("modalityAudioLabel")}</SelectOption>
           <SelectOption value="embedding">{ta("modalityEmbeddingLabel")}</SelectOption>
+          <SelectOption value="rerank">{ta("modalityRerankLabel")}</SelectOption>
         </Select>
         <Select
           id="model-access-mode"

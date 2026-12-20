@@ -32,6 +32,7 @@ const MODALITY_FILTERS: ReadonlyArray<{ value: string; key: AdminMessageKey }> =
   { value: "Video", key: "modalityVideoLabel" },
   { value: "Audio", key: "modalityAudioLabel" },
   { value: "Embedding", key: "modalityEmbeddingLabel" },
+  { value: "Rerank", key: "modalityRerankLabel" },
 ];
 
 export function ModelsRoutesView({

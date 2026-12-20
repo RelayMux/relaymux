@@ -10,14 +10,7 @@ import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n";
 import type { CatalogView, PriceUnit } from "./m6-types";
 
-const MODALITY_OPTIONS = [
-  { value: "all", labelKey: "common.all" },
-  { value: "LLM", labelKey: null },
-  { value: "Image", labelKey: null },
-  { value: "Video", labelKey: null },
-  { value: "Audio", labelKey: null },
-  { value: "Embedding", labelKey: null },
-] as const;
+import { MODALITY_LABELS } from "./catalog";
 
 export function DocsCatalogToolbar({
   query,
@@ -64,10 +57,9 @@ export function DocsCatalogToolbar({
           className="w-full min-w-0"
           data-testid="docs-modality-select"
         >
-          {MODALITY_OPTIONS.map((option) => (
-            <SelectOption key={option.value} value={option.value}>
-              {option.labelKey ? t(option.labelKey) : option.value}
-            </SelectOption>
+          <SelectOption value="all">{t("common.all")}</SelectOption>
+          {Object.entries(MODALITY_LABELS).map(([value, labelKey]) => (
+            <SelectOption key={value} value={value}>{t(labelKey)}</SelectOption>
           ))}
         </Select>
       </DocsCol>

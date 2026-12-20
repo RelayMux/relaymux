@@ -23,6 +23,7 @@ const MODALITY_KEYS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
   { value: "video", labelKey: "modelScope.modalityVideo" },
   { value: "audio", labelKey: "modelScope.modalityAudio" },
   { value: "embedding", labelKey: "modelScope.modalityEmbedding" },
+  { value: "rerank", labelKey: "modelScope.modalityRerank" },
 ];
 
 const INITIAL_VISIBLE_LIMIT = 120;

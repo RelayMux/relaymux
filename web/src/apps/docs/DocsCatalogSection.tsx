@@ -11,7 +11,7 @@ import {
 import { DocsEmpty, DocsWorkArea } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import type { CatalogRow } from "./catalog";
+import { MODALITY_LABELS, type CatalogRow } from "./catalog";
 import { DocsCatalogToolbar } from "./DocsCatalogToolbar";
 import { DocsMetricBadges } from "./DocsMetricBadges";
 import { DocsModelCard } from "./DocsModelCard";
@@ -142,7 +142,7 @@ export function DocsCatalogSection({
       width: 96,
       sortable: true,
       sortValue: (row) => row.modality,
-      cell: (row) => <Badge className="text-[12px]">{row.modality}</Badge>,
+      cell: (row) => <Badge className="text-[12px]">{t(MODALITY_LABELS[row.modality])}</Badge>,
     },
     {
       key: "endpoint",
