@@ -144,7 +144,7 @@ func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (Staged
 	method := http.MethodGet
 	var body io.Reader
 	if req.PostJSON != "" {
-		if !sameOriginURL(req.SourceURL, req.AllowedOrigin) {
+		if !SameOriginURL(req.SourceURL, req.AllowedOrigin) {
 			return StagedAsset{}, fmt.Errorf("%w: audio POST must use provider origin", domain.ErrEgressBlocked)
 		}
 		method, body = http.MethodPost, strings.NewReader(req.PostJSON)
@@ -162,7 +162,7 @@ func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (Staged
 		return StagedAsset{}, fmt.Errorf("%w: credentials in media URL", domain.ErrEgressBlocked)
 	}
 	if authHeader := strings.TrimSpace(req.AuthHeader); authHeader != "" {
-		if strings.TrimSpace(req.AllowedOrigin) == "" || !sameOriginURL(req.SourceURL, req.AllowedOrigin) {
+		if strings.TrimSpace(req.AllowedOrigin) == "" || !SameOriginURL(req.SourceURL, req.AllowedOrigin) {
 			return StagedAsset{}, fmt.Errorf("%w: protected media download refused across origins", domain.ErrEgressBlocked)
 		}
 		name := http.CanonicalHeaderKey(strings.TrimSpace(req.AuthHeaderName))
@@ -488,10 +488,11 @@ func mustForceAttachment(ct string) bool {
 		strings.Contains(ct, "xml")
 }
 
-func sameOriginURL(a, b string) bool {
+// SameOriginURL compares normalized media origins, including effective ports.
+func SameOriginURL(a, b string) bool {
 	ua, errA := url.Parse(strings.TrimSpace(a))
 	ub, errB := url.Parse(strings.TrimSpace(b))
-	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" || ua.User != nil || ub.User != nil {
 		return false
 	}
 	return canonicalOrigin(ua) == canonicalOrigin(ub)

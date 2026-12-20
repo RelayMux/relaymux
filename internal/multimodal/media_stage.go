@@ -63,26 +63,8 @@ func (s *Service) stagePendingMedia(
 			EgressOpts:   egressOpts,
 			MaxBytes:     item.MaxBytes,
 		}
-		mode := strings.TrimSpace(item.AuthMode)
-		switch mode {
-		case "", "none":
-			if item.AuthHeaderName != "" {
-				return nil, fmt.Errorf("%w: media authentication mode required", domain.ErrPluginError)
-			}
-		case "provider_bearer", "provider_api_key":
-			req.AuthHeader = strings.TrimSpace(prov.APIKey)
-			if req.AuthHeader == "" {
-				return nil, fmt.Errorf("%w: media credential unavailable", domain.ErrPluginError)
-			}
-			req.AuthHeaderName = item.AuthHeaderName
-			if mode == "provider_bearer" {
-				req.AuthHeader = "Bearer " + req.AuthHeader
-			} else if req.AuthHeaderName == "" {
-				return nil, fmt.Errorf("%w: media authentication header required", domain.ErrPluginError)
-			}
-			req.AllowedOrigin = prov.BaseURL
-		default:
-			return nil, fmt.Errorf("%w: invalid media authentication mode", domain.ErrPluginError)
+		if err := pluginrt.ConfigureMediaAuth(&req, pluginrt.ProviderConfig{BaseURL: prov.BaseURL, APIKey: prov.APIKey}, item.AuthMode, item.AuthHeaderName); err != nil {
+			return nil, err
 		}
 
 		staged, err := s.media.StageFromURL(ioCtx, req)

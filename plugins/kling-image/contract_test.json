@@ -1,0 +1,27 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-issuer:synthetic-signing-secret",
+  "endpoint": "/v1/images/generations",
+  "expected_status": "completed",
+  "upstream_model": "kling-v3",
+  "request": {
+    "prompt": "A cloud"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/images/generations",
+      "status": 200,
+      "body": "{\"code\":0,\"data\":{\"task_id\":\"kg\"}}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/images/generations/kg",
+      "status": 200,
+      "body": "{\"code\":0,\"data\":{\"task_status\":\"succeed\",\"task_result\":{\"images\":[{\"url\":\"https://cdn.example.test/k.png\"}]}}}"
+    }
+  ],
+  "expected_usage": {
+    "images": 1
+  }
+}

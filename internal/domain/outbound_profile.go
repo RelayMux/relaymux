@@ -73,6 +73,7 @@ type VertexOutbound struct {
 
 // OutboundProfile contains routing metadata only. Authentication material lives separately.
 type OutboundProfile struct {
+	RerankFormat             RerankFormat                 `json:"rerank_format,omitempty"`
 	PathMode                 OutboundPathMode             `json:"path_mode,omitempty"`
 	VersionPrefix            string                       `json:"version_prefix,omitempty"`
 	OperationPaths           map[OutboundOperation]string `json:"operation_paths,omitempty"`
@@ -113,6 +114,11 @@ func validOutboundPath(path string) bool {
 }
 
 func (p OutboundProfile) Validate() error {
+	switch p.RerankFormat {
+	case "", RerankCohere, RerankDashScope:
+	default:
+		return fmt.Errorf("%w: invalid rerank format", ErrInvalidConfig)
+	}
 	switch p.PathMode {
 	case "", PathAuto, PathLegacy, PathPrefix, PathFromBase:
 	default:

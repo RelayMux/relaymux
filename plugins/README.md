@@ -4,13 +4,32 @@ First-wave Goja adapter plugins embedded into the single static RelayMux binary:
 
 | Plugin ID | Modality | Mode | Endpoints |
 | :--- | :---: | :---: | :--- |
-| `openai-images` | `image` | Sync | `/v1/images/generations` |
+| `openai-images` | `image` | Sync | `/v1/images/generations`, `/v1/images/edits` |
 | `fal-video` | `video` | Async (6-state) | `/v1/videos` |
 | `kling-video` | `video` | Async (6-state + HS256 JWT) | `/v1/videos` |
-| `openai-audio` | `audio` | Sync | `/v1/audio/speech`, `/v1/audio/transcriptions` |
+| `openai-audio` | `audio` | Sync | `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` |
 | `volcengine-image` | `image` | Sync | `/v1/images/generations`, `/v1/images/edits` |
 | `volcengine-video` | `video` | Async (6-state) | `/v1/videos`, status and content |
 | `volcengine-audio` | `audio` | Async (long submit) | `/v1/audio/generations` |
+
+## P1 routes
+
+| Plugin IDs | Configure the upstream model and route |
+| :--- | :--- |
+| `dashscope-image`, `dashscope-video`, `dashscope-audio` | Use the account's regional Model Studio endpoint. Image and video jobs use the Task API. The audio route accepts CosyVoice or Qwen TTS and Paraformer ASR. Multipart recordings use the provider's temporary OSS upload policy. |
+| `minimax-image`, `minimax-video`, `minimax-audio` | Use the region's MiniMax API endpoint and select the appropriate image, Hailuo video, T2A, or music model. Videos resolve the returned file ID before staging. |
+| `kling-image`, `kling-video` | Set the credential as `access_key:secret_key` for HS256. Video routes may select `text2video`, `image2video`, or `omni-video` via the `operation` route setting. |
+| `fal-image`, `fal-video`, `fal-audio` | Use the fal queue endpoint. The upstream model identifies the submit path. Set `queue_model` if the status and cancellation base differs from the first two segments. |
+| `vidu-video` | Set the native Vidu model, and optionally choose `text2video`, `img2video`, `start-end2video`, or `reference2video` via `operation`. |
+| `runware-image`, `runware-video` | Set the Runware model ID. Image routes may select `upscale` or `layered` via `operation`. Supplier cost is parsed as integer micro-units in adapter usage. Retail charges use the route's price book. |
+| `elevenlabs-audio` | Set the synthesis, Scribe, or sound model on the matching route. `voices` maps customer aliases to approved voice IDs. Only operator routes with `allow_voice_cloning: true` can create a clone or use an unlisted voice ID. |
+| `gemini-image`, `gemini-video` | Use the Developer API endpoint and key. Imagen uses `:predict`, Gemini image models use `:generateContent`, and `gemini-video` supports the Veo `:predictLongRunning` contract with same-origin authenticated custody. Google lists Veo 3.1 Preview as shut down on the Developer API. The adapter verifies the documented Veo wire contract offline. Use the provider's model availability information when enabling a route. [Google video documentation](https://ai.google.dev/gemini-api/docs/video) |
+
+For `/v1/rerank`, register a `rerank` catalog model with a `documents` item or another explicitly reported meter. Select `rerank_format: "cohere"` with the provider's v1 or v2 prefix, or `rerank_format: "dashscope"` with `/api/v1`. Jina and SiliconFlow use the flat request with the v1 prefix.
+
+On an existing database, publish the 1.1.0 OpenAI image/audio, fal video, and Kling video bundles using the Admin plugin update operation. Startup seeds missing bundles and preserves stored versions. Check one request and any queued work before changing route credentials or operation settings.
+
+The adapter CLI verifies the fixture set. Run `go test -count=1 -run TestP1BuiltinPluginLoopbackMatrix ./cmd/adapter-cli` for local HTTP contracts and `go test -count=1 -run '^TestP1' ./internal/api` for gateway settlement, upload formats, task, and custody checks.
 
 ## Configure and verify Ark routes
 

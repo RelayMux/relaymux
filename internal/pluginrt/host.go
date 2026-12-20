@@ -50,7 +50,18 @@ func DefaultHTTPExecutor(pool *egress.Pool) HTTPExecutor {
 		}
 
 		var bodyReader io.Reader
-		if input.BodyBase64 != "" {
+		var multipartType string
+		if input.Multipart != nil {
+			if input.Body != "" || input.BodyBase64 != "" || (method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch) {
+				return HTTPResponseOutput{}, domain.ErrInvalidConfig
+			}
+			stream, kind, err := OpenMultipart(input.Multipart)
+			if err != nil {
+				return HTTPResponseOutput{}, err
+			}
+			defer stream.Close()
+			bodyReader, multipartType = stream, kind
+		} else if input.BodyBase64 != "" {
 			raw, err := base64.StdEncoding.DecodeString(input.BodyBase64)
 			if err != nil {
 				return HTTPResponseOutput{}, fmt.Errorf("%w: invalid body_base64", domain.ErrPluginError)
@@ -70,7 +81,10 @@ func DefaultHTTPExecutor(pool *egress.Pool) HTTPExecutor {
 			}
 			req.Header.Set(k, v)
 		}
-		if strings.TrimSpace(input.ContentType) != "" && req.Header.Get("Content-Type") == "" {
+		if multipartType != "" {
+			req.Header.Set("Content-Type", multipartType)
+			req.Header.Del("Content-Length")
+		} else if strings.TrimSpace(input.ContentType) != "" && req.Header.Get("Content-Type") == "" {
 			req.Header.Set("Content-Type", input.ContentType)
 		}
 
@@ -107,6 +121,12 @@ func DefaultHTTPExecutor(pool *egress.Pool) HTTPExecutor {
 		if isBinaryContentType(ct) {
 			out.BodyBase64 = base64.StdEncoding.EncodeToString(rawResp)
 		} else {
+			if input.PreserveJSONNumbers && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				rawResp, err = jsonNumbersAsStrings(rawResp)
+				if err != nil {
+					return HTTPResponseOutput{}, domain.ErrPluginError
+				}
+			}
 			out.Body = string(rawResp)
 		}
 		return out, nil
@@ -123,23 +143,25 @@ func DefaultMediaStager(mediaSvc *media.Service, taskID, userID string) MediaSta
 			staged media.StagedAsset
 			err    error
 		)
-		if input.PostJSON != "" {
-			if input.DataBase64 != "" || (input.AuthMode != "provider_bearer" && input.AuthMode != "none") ||
-				len(input.PostJSON) > 1<<20 || !json.Valid([]byte(input.PostJSON)) || !strings.HasPrefix(input.ContentType, "audio/") {
-				return StageMediaOutput{}, fmt.Errorf("%w: invalid authenticated audio staging request", domain.ErrPluginError)
+		if input.PostJSON != "" || input.URL != "" {
+			if input.DataBase64 != "" || input.DataHex != "" || (input.PostJSON != "" && (len(input.PostJSON) > 1<<20 || !json.Valid([]byte(input.PostJSON)) || !strings.HasPrefix(input.ContentType, "audio/"))) {
+				return StageMediaOutput{}, domain.ErrPluginError
 			}
-			var authorization string
-			if input.AuthMode == "provider_bearer" {
-				if input.Provider.APIKey == "" {
-					return StageMediaOutput{}, fmt.Errorf("%w: audio provider credential unavailable", domain.ErrPluginError)
-				}
-				authorization = "Bearer " + input.Provider.APIKey
+			stage := media.StageURLRequest{TaskID: taskID, UserID: userID, SourceURL: input.URL, ContentType: input.ContentType,
+				FilenameHint: input.FilenameHint, PostJSON: input.PostJSON, EgressOpts: opts}
+			if err := ConfigureMediaAuth(&stage, input.Provider, input.AuthMode, input.AuthHeaderName); err != nil {
+				return StageMediaOutput{}, err
 			}
-			staged, err = mediaSvc.StageFromURL(ctx, media.StageURLRequest{
-				TaskID: taskID, UserID: userID, SourceURL: input.URL, ContentType: input.ContentType,
-				PostJSON: input.PostJSON, AllowedOrigin: input.Provider.BaseURL,
-				AuthHeader: authorization, EgressOpts: opts,
-			})
+			staged, err = mediaSvc.StageFromURL(ctx, stage)
+		} else if input.DataHex != "" {
+			if input.DataBase64 != "" || len(input.DataHex) > 2*int(maxPluginHTTPBodyBytes) {
+				return StageMediaOutput{}, domain.ErrInvalidConfig
+			}
+			raw, decodeErr := hex.DecodeString(input.DataHex)
+			if decodeErr != nil {
+				return StageMediaOutput{}, domain.ErrInvalidConfig
+			}
+			staged, err = mediaSvc.StageBytes(ctx, media.StageBytesRequest{TaskID: taskID, UserID: userID, Data: raw, ContentType: input.ContentType})
 		} else if strings.TrimSpace(input.DataBase64) != "" {
 			raw, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(input.DataBase64))
 			if decErr != nil {
@@ -150,15 +172,6 @@ func DefaultMediaStager(mediaSvc *media.Service, taskID, userID string) MediaSta
 				UserID:      userID,
 				Data:        raw,
 				ContentType: input.ContentType,
-			})
-		} else if strings.TrimSpace(input.URL) != "" {
-			staged, err = mediaSvc.StageFromURL(ctx, media.StageURLRequest{
-				TaskID:       taskID,
-				UserID:       userID,
-				SourceURL:    input.URL,
-				ContentType:  input.ContentType,
-				FilenameHint: input.FilenameHint,
-				EgressOpts:   opts,
 			})
 		} else {
 			return StageMediaOutput{}, fmt.Errorf("%w: media.stage requires url or data_base64", domain.ErrPluginError)

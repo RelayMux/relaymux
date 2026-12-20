@@ -1,0 +1,24 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/images/generations",
+  "expected_status": "completed",
+  "upstream_model": "imagen-4.0-generate-001",
+  "request": {
+    "prompt": "An ink drawing"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": ":predict",
+      "status": 200,
+      "body": "{\"predictions\":[{\"bytesBase64Encoded\":\"iVBORw0KGgo=\",\"mimeType\":\"image/png\"}]}",
+      "expected_headers": {
+        "x-goog-api-key": "synthetic-contract-key"
+      }
+    }
+  ],
+  "expected_usage": {
+    "images": 1
+  }
+}

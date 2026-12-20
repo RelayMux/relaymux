@@ -1,0 +1,13 @@
+{
+  "id": "elevenlabs-audio",
+  "version": "1.0.0",
+  "modality": "audio",
+  "endpoints": [
+    "/v1/audio/speech",
+    "/v1/audio/transcriptions",
+    "/v1/audio/generations"
+  ],
+  "async": false,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 120
+}

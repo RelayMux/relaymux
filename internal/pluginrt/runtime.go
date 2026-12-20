@@ -8,12 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
+	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/dop251/goja"
 )
 
@@ -104,8 +108,18 @@ func (r *Runtime) Manifest(ctx context.Context, pluginID, sourceJS string) (Mani
 	if m.TimeoutSec <= 0 {
 		m.TimeoutSec = 600
 	}
-	if m.LongSubmit && (!m.Async || m.SubmitTimeoutSec <= 0 || m.SubmitTimeoutSec > maxSubmitTimeoutSec || m.TimeoutSec <= m.SubmitTimeoutSec) {
-		return Manifest{}, fmt.Errorf("%w: invalid long submit timeout or async configuration", domain.ErrPluginError)
+	if m.LongSubmit && !m.Async {
+		return Manifest{}, fmt.Errorf("%w: long_submit requires an async manifest", domain.ErrPluginError)
+	}
+	if m.LongSubmit || len(m.LongSubmitEndpoints) > 0 {
+		if m.SubmitTimeoutSec <= 0 || m.SubmitTimeoutSec > maxSubmitTimeoutSec || m.TimeoutSec <= m.SubmitTimeoutSec {
+			return Manifest{}, fmt.Errorf("%w: invalid long submit timeout", domain.ErrPluginError)
+		}
+		for _, endpoint := range m.LongSubmitEndpoints {
+			if endpoint == "" || !slices.Contains(m.Endpoints, endpoint) {
+				return Manifest{}, fmt.Errorf("%w: long submit endpoint missing from manifest", domain.ErrPluginError)
+			}
+		}
 	}
 	return m, nil
 }
@@ -189,8 +203,12 @@ func (r *Runtime) NormalizeUsage(ctx context.Context, pluginID, sourceJS string,
 				out[k] = n
 			}
 		case float64:
-			if !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 {
+			if !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 && n < float64(math.MaxInt64) {
 				out[k] = int64(math.Ceil(n))
+			}
+		case string:
+			if i, err := strconv.ParseInt(n, 10, 64); err == nil && i >= 0 {
+				out[k] = i
 			}
 		case json.Number:
 			if i, err := n.Int64(); err == nil && i >= 0 {
@@ -217,6 +235,7 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 	report.Manifest = manifest
 	report.Checks = append(report.Checks, "manifest:ok")
 
+	var mediaAuthSeen string
 	var (
 		mu        sync.Mutex
 		mockIdx   int
@@ -234,6 +253,26 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 				continue
 			}
 			mockIdx = i + 1
+			if req.Multipart != nil {
+				if err := ValidateMultipart(req.Multipart); err != nil {
+					return HTTPResponseOutput{}, err
+				}
+			}
+			if cand.ExpectedMultipart != nil && !reflect.DeepEqual(cand.ExpectedMultipart, req.Multipart) {
+				return HTTPResponseOutput{}, fmt.Errorf("contract multipart mismatch")
+			}
+			for key, value := range cand.ExpectedHeaders {
+				if req.Headers[key] != value {
+					return HTTPResponseOutput{}, fmt.Errorf("contract request header mismatch for %s", key)
+				}
+			}
+			if req.PreserveJSONNumbers && cand.Status >= 200 && cand.Status < 300 {
+				body, err := jsonNumbersAsStrings([]byte(cand.Body))
+				if err != nil {
+					return HTTPResponseOutput{}, err
+				}
+				cand.Body = string(body)
+			}
 			return HTTPResponseOutput{
 				Status:     cand.Status,
 				Headers:    cand.Headers,
@@ -244,8 +283,19 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 		return HTTPResponseOutput{}, fmt.Errorf("no matching mock HTTP response for %s %s", req.Method, req.URL)
 	}
 	stager := func(ctx context.Context, input StageMediaInput, opts egress.RequestOptions) (StageMediaOutput, error) {
+		stage := media.StageURLRequest{SourceURL: input.URL, PostJSON: input.PostJSON}
+		if err := ConfigureMediaAuth(&stage, input.Provider, input.AuthMode, input.AuthHeaderName); err != nil {
+			return StageMediaOutput{}, err
+		}
+		if input.AuthMode != "" && input.AuthMode != "none" {
+			mediaAuthSeen = input.AuthMode
+		}
 		if input.PostJSON != "" {
-			resp, err := httpExec(ctx, HTTPRequestInput{Method: "POST", URL: input.URL, Body: input.PostJSON}, opts)
+			headers := map[string]string{}
+			if stage.AuthHeaderName != "" {
+				headers[stage.AuthHeaderName] = stage.AuthHeader
+			}
+			resp, err := httpExec(ctx, HTTPRequestInput{Method: "POST", URL: input.URL, Body: input.PostJSON, Headers: headers}, opts)
 			if err != nil || resp.Status < 200 || resp.Status >= 300 {
 				return StageMediaOutput{}, fmt.Errorf("mock audio staging response failed")
 			}
@@ -328,7 +378,7 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 	}
 
 	for _, pm := range pending {
-		staged, err := stager(ctx, StageMediaInput{URL: pm.URL, ContentType: pm.ContentType, FilenameHint: pm.FilenameHint}, execCtx.EgressOpts)
+		staged, err := stager(ctx, StageMediaInput{URL: pm.URL, ContentType: pm.ContentType, FilenameHint: pm.FilenameHint, AuthMode: pm.AuthMode, AuthHeaderName: pm.AuthHeaderName, Provider: provider}, execCtx.EgressOpts)
 		if err != nil {
 			return fail("pending media staging failed: " + err.Error())
 		}
@@ -357,6 +407,14 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 		return fail("normalizeUsage hook failed: " + err.Error())
 	}
 	report.Usage = usage
+	for key, quantity := range fixture.ExpectedUsage {
+		if usage[key] != quantity {
+			return fail(fmt.Sprintf("unexpected normalized usage for %s", key))
+		}
+	}
+	if fixture.ExpectedMediaAuth != "" && fixture.ExpectedMediaAuth != mediaAuthSeen {
+		return fail("expected authenticated media staging")
+	}
 	if fixture.ExpectedUsageKey != "" && usage[fixture.ExpectedUsageKey] <= 0 {
 		return fail(fmt.Sprintf("expected positive normalized usage key %q, got %+v", fixture.ExpectedUsageKey, usage))
 	}
@@ -372,6 +430,9 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 		}, execCtx)
 		if err != nil {
 			return fail("cancel hook failed: " + err.Error())
+		}
+		if !cancelRes.Cancelled {
+			return fail("cancel was not acknowledged")
 		}
 		report.CancelOK = cancelRes.Cancelled
 		report.Checks = append(report.Checks, "cancel:ok")

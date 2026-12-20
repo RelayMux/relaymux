@@ -1,0 +1,29 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/videos",
+  "expected_status": "completed",
+  "upstream_model": "minimax:h3@max-turbo",
+  "request": {
+    "prompt": "Wind",
+    "duration": 4
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1",
+      "status": 200,
+      "body": "{\"data\":[{\"taskType\":\"videoInference\",\"taskUUID\":\"b6eb1bae-5443-414f-8638-0e3a065c8331\",\"status\":\"processing\"}]}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1",
+      "status": 200,
+      "body": "{\"data\":[{\"taskType\":\"videoInference\",\"taskUUID\":\"b6eb1bae-5443-414f-8638-0e3a065c8331\",\"videoURL\":\"https://cdn.example.test/a.mp4\",\"duration\":4,\"cost\":4.1999e-2}]}"
+    }
+  ],
+  "expected_usage": {
+    "output_video_ms": 4000,
+    "cost_micro": 41999
+  }
+}

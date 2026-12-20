@@ -1,0 +1,16 @@
+{
+  "id": "minimax-audio",
+  "version": "1.0.0",
+  "modality": "audio",
+  "endpoints": [
+    "/v1/audio/speech",
+    "/v1/audio/music"
+  ],
+  "async": false,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 360,
+  "submit_timeout_sec": 240,
+  "long_submit_endpoints": [
+    "/v1/audio/music"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/videos",
+  "expected_status": "completed",
+  "upstream_model": "vidu2.0",
+  "request": {
+    "images": [
+      "https://cdn.example.test/a.png",
+      "https://cdn.example.test/b.png"
+    ],
+    "prompt": "Fade"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/ent/v2/start-end2video",
+      "status": 200,
+      "body": "{\"task_id\":\"vd\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/tasks/vd/creations",
+      "status": 200,
+      "body": "{\"state\":\"success\",\"creations\":[{\"url\":\"https://cdn.example.test/v.mp4\",\"duration\":4}]}"
+    }
+  ],
+  "expected_usage": {
+    "output_video_ms": 4000
+  }
+}

@@ -1,7 +1,7 @@
 function manifest() {
   return {
     id: "kling-video",
-    version: "1.0.0",
+    version: "1.1.0",
     modality: "video",
     endpoints: ["/v1/videos"],
     async: true,
@@ -34,9 +34,17 @@ function submit(ctx) {
     duration: String(req.duration || 5),
     aspect_ratio: req.aspect_ratio || "16:9"
   };
+  ["image", "image_tail", "image_list", "video_list", "element_list", "mode", "sound", "multi_shot", "multi_prompt",
+    "negative_prompt", "cfg_scale"].forEach(function (k) {
+    if (req[k] !== undefined) body[k] = req[k];
+  });
+  if (req.input_reference && !body.image) body.image = req.input_reference;
+  var operation = (ctx.route_config || {}).operation || (body.image_list || body.video_list || body.element_list ?
+    "omni-video" : body.image ? "image2video" : "text2video");
+  if (["text2video", "image2video", "omni-video"].indexOf(operation) < 0) return {status:"failed",error_code:"unsupported_operation"};
   var resp = host.http.request({
     method: "POST",
-    url: base + "/v1/videos/text2video",
+    url: base.replace(/\/v1$/, "") + "/v1/videos/" + operation,
     headers: {
       "Authorization": "Bearer " + token,
       "Content-Type": "application/json"
@@ -51,7 +59,7 @@ function submit(ctx) {
     };
   }
   var parsed = JSON.parse(resp.body || "{}");
-  var taskId = parsed.data && parsed.data.task_id;
+  var taskId = (!parsed.code && parsed.data) ? parsed.data.task_id : "";
   if (!taskId) {
     return {
       status: "failed",
@@ -61,7 +69,7 @@ function submit(ctx) {
   }
   return {
     status: "in_progress",
-    upstream_task_id: String(taskId),
+    upstream_task_id: operation === "text2video" ? String(taskId) : operation + "/" + String(taskId),
     poll_after_ms: 4000
   };
 }
@@ -69,9 +77,12 @@ function submit(ctx) {
 function poll(ctx) {
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
   var token = buildAuthToken(ctx.provider.api_key);
+  var parts = String(ctx.upstream_task_id).split("/");
+  var op = parts.length === 1 ? "text2video" : parts.shift();
+  if (["text2video", "image2video", "omni-video"].indexOf(op) < 0 || parts.length !== 1) return {status:"failed",error_code:"invalid_task"};
   var resp = host.http.request({
     method: "GET",
-    url: base + "/v1/videos/text2video/" + ctx.upstream_task_id,
+    url: base.replace(/\/v1$/, "") + "/v1/videos/" + op + "/" + encodeURIComponent(parts[0]),
     headers: { "Authorization": "Bearer " + token }
   });
   if (resp.status < 200 || resp.status >= 300) {
@@ -82,7 +93,7 @@ function poll(ctx) {
     };
   }
   var parsed = JSON.parse(resp.body || "{}");
-  var data = parsed.data || {};
+  var data = !parsed.code && parsed.data || {};
   var st = data.task_status;
   if (st === "submitted" || st === "processing") {
     return { status: "in_progress", poll_after_ms: 4000 };
@@ -127,7 +138,7 @@ function poll(ctx) {
 }
 
 function cancel() {
-  return { cancelled: true, message: "cancellation recorded locally" };
+  return { cancelled: false };
 }
 
 function normalizeUsage(ctx) {

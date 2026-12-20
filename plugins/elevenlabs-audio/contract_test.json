@@ -1,0 +1,27 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/audio/speech",
+  "expected_status": "completed",
+  "upstream_model": "eleven_multilingual_v2",
+  "request": {
+    "input": "An example",
+    "voice": "default"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/text-to-speech/21m00Tcm4TlvDq8ikWAM",
+      "status": 200,
+      "body": "",
+      "body_base64": "SUQzAwAAAAAA",
+      "expected_headers": {
+        "Xi-Api-Key": "synthetic-contract-key"
+      }
+    }
+  ],
+  "expected_media_auth": "xi-api-key",
+  "expected_usage": {
+    "characters": 10
+  }
+}

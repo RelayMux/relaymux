@@ -1,0 +1,12 @@
+{
+  "id": "fal-audio",
+  "version": "1.0.0",
+  "modality": "audio",
+  "endpoints": [
+    "/v1/audio/generations",
+    "/v1/audio/music"
+  ],
+  "async": true,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 900
+}

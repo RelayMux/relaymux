@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/netip"
@@ -97,6 +96,15 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	if isTranscription(endpoint) {
+		format, _ := payload["response_format"].(string)
+		switch format {
+		case "", "json", "verbose_json", "text":
+		default:
+			writeDomainError(w, domain.ProtocolOpenAIChat, domain.ErrInvalidConfig, reqID)
+			return
+		}
+	}
 	claim, err := store.NewRequestClaim(ac.Key.ID, endpoint, r.Header.Get("Idempotency-Key"), payload)
 	if err != nil {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
@@ -163,6 +171,10 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	}
 	if endpoint == "/v1/audio/speech" && !wantsSpeechJSON(r) {
 		s.writeOwnedMedia(w, r, reqID, res.AudioAssetID, ac.User.ID, res.Task.ID, "audio/")
+		return
+	}
+	if isTranscription(endpoint) && len(res.Result) > 0 {
+		writeTranscription(w, payload, res.Result)
 		return
 	}
 	if len(res.Result) > 0 {
@@ -234,30 +246,7 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 func parseMultimodalPayload(r *http.Request) (map[string]any, error) {
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := r.ParseMultipartForm(8 << 20); err != nil {
-			return nil, domain.ErrInvalidConfig
-		}
-		out := map[string]any{}
-		if r.MultipartForm != nil {
-			defer r.MultipartForm.RemoveAll()
-			for k, vals := range r.MultipartForm.Value {
-				if len(vals) > 0 {
-					out[k] = vals[0]
-				}
-			}
-			if err := readMultimodalImageParts(r, out); err != nil {
-				return nil, err
-			}
-			if file, _, err := r.FormFile("file"); err == nil {
-				defer func() { _ = file.Close() }()
-				raw, readErr := io.ReadAll(io.LimitReader(file, maxMultimodalBodyBytes))
-				if readErr != nil {
-					return nil, readErr
-				}
-				out["file_base64"] = base64.StdEncoding.EncodeToString(raw)
-			}
-		}
-		return out, nil
+		return parseMediaMultipart(r)
 	}
 
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxMultimodalBodyBytes+1))
@@ -269,74 +258,33 @@ func parseMultimodalPayload(r *http.Request) (map[string]any, error) {
 		return nil, domain.ErrInvalidConfig
 	}
 	var out map[string]any
-	if err := json.Unmarshal(rawBody, &out); err != nil || out == nil {
+	if err := json.Unmarshal(rawBody, &out); err != nil || out == nil || out["_multipart"] != nil {
 		return nil, domain.ErrInvalidConfig
 	}
 	return out, nil
 }
 
-func readMultimodalImageParts(r *http.Request, out map[string]any) error {
-	form := r.MultipartForm.File
-	imgs := append(append([]*multipart.FileHeader(nil), form["image"]...), form["image[]"]...)
-	if len(imgs) > 14 {
-		return domain.ErrInvalidConfig
-	}
-	if len(imgs) > 0 {
-		inputs := make([]string, 0, len(imgs))
-		for _, h := range imgs {
-			uri, err := imageFileDataURI(h)
-			if err != nil {
-				return err
-			}
-			inputs = append(inputs, uri)
-		}
-		out["image"] = inputs
-	}
-	for _, name := range []string{"mask", "input_reference"} {
-		if len(form[name]) > 1 {
-			return domain.ErrInvalidConfig
-		}
-		if len(form[name]) == 1 {
-			uri, err := imageFileDataURI(form[name][0])
-			if err != nil {
-				return err
-			}
-			out[name] = uri
-		}
-	}
-	return nil
-}
-
-func imageFileDataURI(h *multipart.FileHeader) (string, error) {
-	f, err := h.Open()
-	if err != nil {
-		return "", domain.ErrInvalidConfig
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxMultimodalBodyBytes+1))
-	if err != nil || len(raw) > maxMultimodalBodyBytes {
-		return "", domain.ErrInvalidConfig
-	}
-	kind := http.DetectContentType(raw)
-	switch kind {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(raw), nil
-	default:
-		return "", domain.ErrInvalidConfig
-	}
-}
-
 func validateMultimodalMedia(ctx context.Context, endpoint string, payload map[string]any) error {
-	if endpoint != "/v1/audio/generations" && endpoint != "/v1/images/edits" && endpoint != "/v1/videos" {
+	if endpoint != "/v1/audio/generations" && endpoint != "/v1/images/edits" && endpoint != "/v1/videos" && endpoint != "/v1/audio/music" && !isTranscription(endpoint) {
 		return nil
 	}
 	if endpoint == "/v1/audio/generations" {
-		content, ok := payload["content"].([]any)
-		if !ok || len(content) == 0 || len(content) > 64 {
-			return domain.ErrInvalidConfig
-		}
-		for _, item := range content {
-			if b, ok := item.(map[string]any); !ok || len(b) == 0 {
+		if value, exists := payload["content"]; exists {
+			content, ok := value.([]any)
+			if !ok || len(content) == 0 || len(content) > 64 {
+				return domain.ErrInvalidConfig
+			}
+			for _, item := range content {
+				if b, ok := item.(map[string]any); !ok || len(b) == 0 {
+					return domain.ErrInvalidConfig
+				}
+			}
+		} else {
+			prompt, _ := payload["prompt"].(string)
+			input, _ := payload["input"].(string)
+			text, _ := payload["text"].(string)
+			task, _ := payload["task_type"].(string)
+			if strings.TrimSpace(prompt+input+text) == "" && task != "voice_cloning" {
 				return domain.ErrInvalidConfig
 			}
 		}
@@ -355,7 +303,8 @@ func walkMediaReferences(ctx context.Context, v any, reference bool, checked map
 	case map[string]any:
 		for k, child := range value {
 			key := strings.ToLower(k)
-			isRef := key == "url" || key == "image" || key == "images" || key == "mask" || key == "input_reference" ||
+			isRef := key == "url" || key == "image" || key == "images" || key == "mask" || key == "input_reference" || key == "first_frame_image" || key == "last_frame_image" ||
+				key == "image_tail" || key == "image_list" || key == "video_list" || key == "reference_urls" ||
 				(strings.HasSuffix(key, "_url") && key != "webhook_url")
 			if err := walkMediaReferences(ctx, child, isRef, checked, depth+1); err != nil {
 				return err

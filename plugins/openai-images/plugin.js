@@ -1,9 +1,9 @@
 function manifest() {
   return {
     id: "openai-images",
-    version: "1.0.0",
+    version: "1.1.0",
     modality: "image",
-    endpoints: ["/v1/images/generations"],
+    endpoints: ["/v1/images/generations", "/v1/images/edits"],
     async: false,
     poll_interval_ms: 2000,
     timeout_sec: 120
@@ -13,6 +13,7 @@ function manifest() {
 function submit(ctx) {
   var req = ctx.request || {};
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
+  if (!/\/(?:v\d+|v\d+\/openai)$/.test(base)) base += "/v1";
   var headers = {
     "Authorization": "Bearer " + (ctx.provider.api_key || ""),
     "Content-Type": "application/json"
@@ -26,12 +27,33 @@ function submit(ctx) {
   if (req.quality) payload.quality = req.quality;
   if (req.style) payload.style = req.style;
 
-  var resp = host.http.request({
-    method: "POST",
-    url: base + "/images/generations",
-    headers: headers,
-    body: JSON.stringify(payload)
-  });
+  var edit = ctx.endpoint === "/v1/images/edits";
+  var outgoing = {method: "POST", url: base + (edit ? "/images/edits" : "/images/generations"), headers: headers};
+  if (edit) {
+    if (!req._multipart) {
+      var refs = req.images || req.image || [];
+      if (!Array.isArray(refs)) refs = [refs];
+      if (!refs.length && !req.previous_request_id) return {status: "failed", error_code: "missing_image"};
+      payload.images = refs.map(imageRef);
+      if (req.mask) payload.mask = imageRef(req.mask);
+      ["background", "input_fidelity", "output_format", "output_compression", "response_format", "user",
+        "previous_request_id", "encrypted_edit_state"].forEach(function (key) {
+        if (req[key] !== undefined) payload[key] = req[key];
+      });
+      outgoing.body = JSON.stringify(payload);
+    } else {
+      var form = req._multipart;
+      if (!form.files.some(function (part) {return part.field_name === "image" || part.field_name === "image[]";})) {
+        return {status: "failed", error_code: "missing_image"};
+      }
+      form.fields.model = [ctx.upstream_model];
+      delete form.fields.async;
+      outgoing.multipart = form;
+    }
+  } else {
+    outgoing.body = JSON.stringify(payload);
+  }
+  var resp = host.http.request(outgoing);
   if (resp.status < 200 || resp.status >= 300) {
     return {
       status: "failed",
@@ -67,6 +89,7 @@ function submit(ctx) {
     if (item.revised_prompt) entry.revised_prompt = item.revised_prompt;
     outData.push(entry);
   }
+  if (!outData.length) return {status: "failed", error_code: "missing_image"};
   return {
     status: "completed",
     result: {
@@ -78,6 +101,13 @@ function submit(ctx) {
       images: outData.length || 1
     }
   };
+}
+
+function imageRef(ref) {
+  if (typeof ref === "string") return {image_url: ref};
+  if (ref && typeof ref.image_url === "string" && !ref.file_id) return {image_url: ref.image_url};
+  if (ref && typeof ref.file_id === "string" && !ref.image_url) return {file_id: ref.file_id};
+  throw new Error("invalid image reference");
 }
 
 function poll() {

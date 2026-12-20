@@ -1,0 +1,21 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/images/generations",
+  "expected_status": "completed",
+  "upstream_model": "image-01",
+  "request": {
+    "prompt": "Clouds"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/image_generation",
+      "status": 200,
+      "body": "{\"data\":{\"image_urls\":[\"https://cdn.example.test/a.jpg\"]},\"base_resp\":{\"status_code\":0}}"
+    }
+  ],
+  "expected_usage": {
+    "images": 1
+  }
+}

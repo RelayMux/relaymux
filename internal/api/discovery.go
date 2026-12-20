@@ -95,6 +95,9 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "- `POST /v1/images/generations` — Image generation (sync or async)\n")
 	fmt.Fprintf(&b, "- `POST /v1/videos` — Async video generation (`202 Accepted`)\n")
 	fmt.Fprintf(&b, "- `POST /v1/audio/speech` & `POST /v1/audio/transcriptions` — Speech & transcription\n")
+	for _, entry := range discoveryOperations {
+		fmt.Fprintf(&b, "- `%s %s` - %s\n", strings.ToUpper(entry.Method), entry.Path, entry.Description)
+	}
 	fmt.Fprintf(&b, "- `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` — Async job lifecycle\n")
 	fmt.Fprintf(&b, "- `GET /v1/media/{id}?exp=&sig=` — Short-lived signed media download\n\n")
 
@@ -179,6 +182,15 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			},
 		},
 	}
+	paths := spec["paths"].(map[string]any)
+	for _, entry := range discoveryOperations {
+		methods, _ := paths[entry.Path].(map[string]any)
+		if methods == nil {
+			methods = map[string]any{}
+			paths[entry.Path] = methods
+		}
+		methods[entry.Method] = map[string]any{"summary": entry.Description}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, spec)
 }
@@ -259,6 +271,11 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 					},
 				},
 				{
+					"name":        "list_api_operations",
+					"description": "Discover API endpoints including /v1/rerank, /v1/images/edits and /v1/audio/translations.",
+					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+				},
+				{
 					"name":        "list_plans",
 					"description": "List active public subscription plans and rolling allowances (read-only).",
 					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
@@ -325,6 +342,8 @@ func (s *Server) handleMCPToolCall(
 		}
 		writeError(-32004, "model not found")
 
+	case "list_api_operations":
+		wrapPayload(map[string]any{"operations": discoveryOperations})
 	case "list_plans":
 		plans, cur := s.storefrontPlans(r.Context())
 		wrapPayload(map[string]any{"currency": cur, "plans": plans})
@@ -332,4 +351,24 @@ func (s *Server) handleMCPToolCall(
 	default:
 		writeError(-32601, "unknown tool: "+name)
 	}
+}
+
+var discoveryOperations = []struct {
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	Description string `json:"description"`
+}{
+	{"post", "/v1/rerank", "Rank documents by relevance"},
+	{"post", "/v1/embeddings", "Produce embeddings"},
+	{"post", "/v1beta/models/{model}:embedContent", "Produce a content embedding"},
+	{"post", "/v1beta/models/{model}:batchEmbedContents", "Produce multiple content embeddings"},
+	{"post", "/v1/images/edits", "Edit images using JSON or multipart form data"},
+	{"post", "/v1/audio/transcriptions", "Transcribe audio uploaded as multipart form data"},
+	{"post", "/v1/audio/translations", "Translate audio uploaded as multipart form data"},
+	{"post", "/v1/audio/generations", "Submit an asynchronous audio generation task"},
+	{"post", "/v1/audio/music", "Submit an asynchronous music generation task"},
+	{"get", "/v1/videos/{id}", "Get video generation status"},
+	{"delete", "/v1/videos/{id}", "Cancel active video generation"},
+	{"get", "/v1/videos/{id}/content", "Stream hosted video bytes"},
+	{"head", "/v1/videos/{id}/content", "Get hosted video metadata"},
 }

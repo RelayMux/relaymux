@@ -1,0 +1,33 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/videos",
+  "expected_status": "completed",
+  "upstream_model": "MiniMax-Hailuo-2.3",
+  "request": {
+    "prompt": "Clouds"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/video_generation",
+      "status": 200,
+      "body": "{\"task_id\":\"mm-task\",\"base_resp\":{\"status_code\":0}}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/query/video_generation",
+      "status": 200,
+      "body": "{\"status\":\"Success\",\"file_id\":\"mm-file\",\"duration\":6,\"base_resp\":{\"status_code\":0}}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/files/retrieve",
+      "status": 200,
+      "body": "{\"file\":{\"download_url\":\"https://cdn.example.test/a.mp4\"},\"base_resp\":{\"status_code\":0}}"
+    }
+  ],
+  "expected_usage": {
+    "output_video_ms": 6000
+  }
+}

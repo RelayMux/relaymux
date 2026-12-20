@@ -1,0 +1,22 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/audio/speech",
+  "expected_status": "completed",
+  "upstream_model": "speech-2.8-hd",
+  "request": {
+    "input": "Example",
+    "voice": "example"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/t2a_v2",
+      "status": 200,
+      "body": "{\"data\":{\"audio\":\"494433030000000000\"},\"base_resp\":{\"status_code\":0},\"extra_info\":{\"usage_characters\":7}}"
+    }
+  ],
+  "expected_usage": {
+    "characters": 7
+  }
+}

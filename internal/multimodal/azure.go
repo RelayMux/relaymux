@@ -46,6 +46,24 @@ func (s *Service) azurePluginContext(task domain.AsyncTask, p domain.Provider, m
 			if req.Method != http.MethodPost || req.URL != expected || req.BodyBase64 != "" || task.Endpoint == "/v1/audio/speech" {
 				return pluginrt.HTTPResponseOutput{}, domain.ErrUnsupportedProtocol
 			}
+			if req.Multipart != nil {
+				if task.Endpoint != "/v1/audio/transcriptions" && task.Endpoint != "/v1/audio/translations" {
+					return pluginrt.HTTPResponseOutput{}, domain.ErrUnsupportedProtocol
+				}
+				delete(req.Multipart.Fields, "model")
+				if !p.OutboundProfile.AzureDeploymentMode() {
+					if req.Multipart.Fields == nil {
+						req.Multipart.Fields = map[string][]string{}
+					}
+					req.Multipart.Fields["model"] = []string{p.OutboundProfile.DeploymentModel(model)}
+				}
+				stream, kind, err := pluginrt.OpenMultipart(req.Multipart)
+				if err != nil {
+					return pluginrt.HTTPResponseOutput{}, err
+				}
+				defer stream.Close()
+				return s.azureMediaPOST(ctx, p, opts, target, kind, stream)
+			}
 			var fields map[string]any
 			if err := json.Unmarshal([]byte(req.Body), &fields); err != nil || fields == nil {
 				return pluginrt.HTTPResponseOutput{}, domain.ErrInvalidConfig
@@ -54,7 +72,7 @@ func (s *Service) azurePluginContext(task domain.AsyncTask, p domain.Provider, m
 			if err != nil {
 				return pluginrt.HTTPResponseOutput{}, err
 			}
-			return s.azureMediaPOST(ctx, p, opts, target, kind, body)
+			return s.azureMediaPOST(ctx, p, opts, target, kind, bytes.NewReader(body))
 		},
 		MediaStager: func(ctx context.Context, input pluginrt.StageMediaInput, _ egress.RequestOptions) (pluginrt.StageMediaOutput, error) {
 			if input.PostJSON == "" {
@@ -99,8 +117,8 @@ func (s *Service) azurePluginContext(task domain.AsyncTask, p domain.Provider, m
 	}, nil
 }
 
-func (s *Service) azureMediaPOST(ctx context.Context, p domain.Provider, opts egress.RequestOptions, target, kind string, body []byte) (pluginrt.HTTPResponseOutput, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+func (s *Service) azureMediaPOST(ctx context.Context, p domain.Provider, opts egress.RequestOptions, target, kind string, body io.Reader) (pluginrt.HTTPResponseOutput, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, body)
 	if err != nil {
 		return pluginrt.HTTPResponseOutput{}, domain.ErrInvalidConfig
 	}
@@ -115,10 +133,10 @@ func (s *Service) azureMediaPOST(ctx context.Context, p domain.Provider, opts eg
 		return pluginrt.HTTPResponseOutput{Status: resp.StatusCode}, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAzureMediaResponse+1))
-	if err != nil || len(raw) > maxAzureMediaResponse || !json.Valid(raw) || !egress.CloudResponseGuard(p, resp.Request)(string(raw)) {
+	if err != nil || len(raw) > maxAzureMediaResponse || (!json.Valid(raw) && !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain")) || !egress.CloudResponseGuard(p, resp.Request)(string(raw)) {
 		return pluginrt.HTTPResponseOutput{}, domain.ErrMediaUnavailable
 	}
-	return pluginrt.HTTPResponseOutput{Status: resp.StatusCode, Body: string(raw)}, nil
+	return pluginrt.HTTPResponseOutput{Status: resp.StatusCode, Body: string(raw), Headers: map[string]string{"content-type": resp.Header.Get("Content-Type")}}, nil
 }
 
 func azureMediaBody(profile domain.OutboundProfile, endpoint, model string, fields map[string]any) ([]byte, string, error) {
@@ -176,65 +194,12 @@ func (s *Service) submitAzureImageEdit(ctx context.Context, task domain.AsyncTas
 	if err != nil {
 		return pluginrt.SubmitResult{}, err
 	}
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	p := cand.Provider.OutboundProfile
-	if !p.AzureDeploymentMode() {
-		if err := form.WriteField("model", p.DeploymentModel(cand.Route.UpstreamModel)); err != nil {
-			return pluginrt.SubmitResult{}, err
-		}
-	}
-	for _, key := range []string{"prompt", "size", "quality", "n", "output_format", "background", "input_fidelity"} {
-		switch value := payload[key].(type) {
-		case string:
-			err = form.WriteField(key, value)
-		case float64:
-			err = form.WriteField(key, fmt.Sprint(value))
-		}
-		if err != nil {
-			return pluginrt.SubmitResult{}, err
-		}
-	}
-	images := payload["image"]
-	if images == nil {
-		images = payload["images"]
-	}
-	var refs []string
-	switch value := images.(type) {
-	case string:
-		refs = []string{value}
-	case []string:
-		refs = value
-	case []any:
-		for _, raw := range value {
-			ref, ok := raw.(string)
-			if !ok {
-				return pluginrt.SubmitResult{}, domain.ErrInvalidConfig
-			}
-			refs = append(refs, ref)
-		}
-	}
-	if len(refs) == 0 || len(refs) > 14 {
-		return pluginrt.SubmitResult{}, domain.ErrInvalidConfig
-	}
-	field := "image"
-	if len(refs) > 1 {
-		field = "image[]"
-	}
-	for _, ref := range refs {
-		if err := s.azureImagePart(ctx, form, &body, field, ref, opts); err != nil {
-			return pluginrt.SubmitResult{}, err
-		}
-	}
-	if mask, ok := payload["mask"].(string); ok && mask != "" {
-		if err := s.azureImagePart(ctx, form, &body, "mask", mask, opts); err != nil {
-			return pluginrt.SubmitResult{}, err
-		}
-	}
-	if err := form.Close(); err != nil {
+	stream, kind, err := s.azureImageUpload(ctx, cand.Provider.OutboundProfile, cand.Route.UpstreamModel, payload, opts)
+	if err != nil {
 		return pluginrt.SubmitResult{}, err
 	}
-	resp, err := s.azureMediaPOST(ctx, cand.Provider, opts, target, form.FormDataContentType(), body.Bytes())
+	defer stream.Close()
+	resp, err := s.azureMediaPOST(ctx, cand.Provider, opts, target, kind, stream)
 	if err != nil || resp.Status < 200 || resp.Status >= 300 {
 		return pluginrt.SubmitResult{}, domain.ErrMediaUnavailable
 	}
@@ -260,6 +225,98 @@ func (s *Service) submitAzureImageEdit(ctx context.Context, task domain.AsyncTas
 	return pluginrt.SubmitResult{Status: "completed",
 		Result: map[string]any{"created": imageResult.Created, "model": task.ModelID, "data": items},
 		Usage:  map[string]any{"images": len(items)}}, nil
+}
+
+func azureImageReference(raw any) string {
+	switch ref := raw.(type) {
+	case string:
+		return ref
+	case map[string]any:
+		u, _ := ref["image_url"].(string)
+		return u
+	}
+	return ""
+}
+
+func (s *Service) azureImageUpload(ctx context.Context, p domain.OutboundProfile, model string, payload map[string]any, opts egress.RequestOptions) (io.ReadCloser, string, error) {
+	if raw := payload["_multipart"]; raw != nil {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return nil, "", domain.ErrInvalidConfig
+		}
+		var form pluginrt.MultipartInput
+		if json.Unmarshal(encoded, &form) != nil {
+			return nil, "", domain.ErrInvalidConfig
+		}
+		if form.Fields == nil {
+			form.Fields = map[string][]string{}
+		}
+		delete(form.Fields, "model")
+		if !p.AzureDeploymentMode() {
+			form.Fields["model"] = []string{p.DeploymentModel(model)}
+		}
+		return pluginrt.OpenMultipart(&form)
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	var err error
+
+	if !p.AzureDeploymentMode() {
+		if err := form.WriteField("model", p.DeploymentModel(model)); err != nil {
+			return nil, "", err
+		}
+	}
+	for _, key := range []string{"prompt", "size", "quality", "n", "output_format", "background", "input_fidelity"} {
+		switch value := payload[key].(type) {
+		case string:
+			err = form.WriteField(key, value)
+		case float64:
+			err = form.WriteField(key, fmt.Sprint(value))
+		}
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	images := payload["image"]
+	if images == nil {
+		images = payload["images"]
+	}
+	var refs []string
+	switch value := images.(type) {
+	case string:
+		refs = []string{value}
+	case []string:
+		refs = value
+	case []any:
+		for _, raw := range value {
+			ref := azureImageReference(raw)
+			if ref == "" {
+				return nil, "", domain.ErrInvalidConfig
+			}
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 || len(refs) > 14 {
+		return nil, "", domain.ErrInvalidConfig
+	}
+	field := "image"
+	if len(refs) > 1 {
+		field = "image[]"
+	}
+	for _, ref := range refs {
+		if err := s.azureImagePart(ctx, form, &body, field, ref, opts); err != nil {
+			return nil, "", err
+		}
+	}
+	if mask := azureImageReference(payload["mask"]); mask != "" {
+		if err := s.azureImagePart(ctx, form, &body, "mask", mask, opts); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := form.Close(); err != nil {
+		return nil, "", err
+	}
+	return io.NopCloser(&body), form.FormDataContentType(), nil
 }
 
 func (s *Service) azureImagePart(ctx context.Context, form *multipart.Writer, body *bytes.Buffer, field, ref string, opts egress.RequestOptions) error {

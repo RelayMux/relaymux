@@ -93,6 +93,8 @@ func TestMultimodalEndpointsKeyless401AndSyncImageFlow(t *testing.T) {
 		{http.MethodPost, "/v1/audio/speech"},
 		{http.MethodPost, "/v1/audio/generations"},
 		{http.MethodPost, "/v1/audio/transcriptions"},
+		{http.MethodPost, "/v1/audio/translations"},
+		{http.MethodPost, "/v1/rerank"},
 		{http.MethodGet, "/v1/tasks"},
 		{http.MethodGet, "/v1/tasks/tsk_missing"},
 		{http.MethodPost, "/v1/tasks/tsk_missing/cancel"},

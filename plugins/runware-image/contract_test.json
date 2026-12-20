@@ -1,0 +1,35 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/images/edits",
+  "expected_status": "completed",
+  "upstream_model": "alibaba:qwen-image@layered",
+  "route_config": {
+    "operation": "layered"
+  },
+  "request": {
+    "image": [
+      "https://cdn.example.test/input.png"
+    ],
+    "layers": 4,
+    "prompt": "Separate the background"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1",
+      "status": 200,
+      "body": "{\"data\":[{\"taskType\":\"imageInference\",\"taskUUID\":\"b6eb1bae-5443-414f-8638-0e3a065c8331\",\"status\":\"processing\"}]}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1",
+      "status": 200,
+      "body": "{\"data\":[{\"taskType\":\"imageInference\",\"taskUUID\":\"b6eb1bae-5443-414f-8638-0e3a065c8331\",\"imageURL\":\"https://cdn.example.test/a.png\",\"cost\":0.014199}]}"
+    }
+  ],
+  "expected_usage": {
+    "images": 1,
+    "cost_micro": 14199
+  }
+}

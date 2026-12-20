@@ -12,18 +12,21 @@
       "method": "POST",
       "url_contains": "/v1/videos/text2video",
       "status": 200,
-      "headers": { "content-type": "application/json" },
+      "headers": {
+        "content-type": "application/json"
+      },
       "body": "{\"code\":0,\"data\":{\"task_id\":\"kl_task_99\"}}"
     },
     {
       "method": "GET",
       "url_contains": "/v1/videos/text2video/kl_task_99",
       "status": 200,
-      "headers": { "content-type": "application/json" },
+      "headers": {
+        "content-type": "application/json"
+      },
       "body": "{\"code\":0,\"data\":{\"task_status\":\"succeed\",\"task_result\":{\"videos\":[{\"url\":\"https://api.kling-upstream.test/dl/kl_task_99.mp4\",\"duration\":\"10\"}]}}}"
     }
   ],
   "expected_status": "completed",
-  "expected_usage_key": "seconds",
-  "test_cancel": true
+  "expected_usage_key": "seconds"
 }

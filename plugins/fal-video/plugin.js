@@ -1,7 +1,7 @@
 function manifest() {
   return {
     id: "fal-video",
-    version: "1.0.0",
+    version: "1.1.0",
     modality: "video",
     endpoints: ["/v1/videos"],
     async: true,
@@ -18,6 +18,10 @@ function submit(ctx) {
     prompt: req.prompt || "",
     duration: req.duration || 5
   };
+  ["image_url","start_image_url","end_image_url","video_url","audio_url","negative_prompt","generate_audio","seed"].forEach(function (k) {
+    if (req[k] !== undefined) body[k] = req[k];
+  });
+  if (req.input_reference && !body.image_url) body.image_url = req.input_reference;
   if (req.aspect_ratio) body.aspect_ratio = req.aspect_ratio;
   if (req.resolution) body.resolution = req.resolution;
 
@@ -54,12 +58,12 @@ function submit(ctx) {
 
 function poll(ctx) {
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
-  var modelPath = String(ctx.upstream_model || "").replace(/^\/+/, "");
+  var modelPath = queueModel(ctx);
   var headers = { "Authorization": "Key " + (ctx.provider.api_key || "") };
 
   var statusResp = host.http.request({
     method: "GET",
-    url: base + "/" + modelPath + "/requests/" + ctx.upstream_task_id + "/status",
+    url: base + "/" + modelPath + "/requests/" + encodeURIComponent(ctx.upstream_task_id) + "/status",
     headers: headers
   });
   if (statusResp.status < 200 || statusResp.status >= 300) {
@@ -83,7 +87,7 @@ function poll(ctx) {
 
   var resResp = host.http.request({
     method: "GET",
-    url: base + "/" + modelPath + "/requests/" + ctx.upstream_task_id,
+    url: base + "/" + modelPath + "/requests/" + encodeURIComponent(ctx.upstream_task_id),
     headers: headers
   });
   if (resResp.status < 200 || resResp.status >= 300) {
@@ -127,18 +131,21 @@ function poll(ctx) {
 
 function cancel(ctx) {
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
-  var modelPath = String(ctx.upstream_model || "").replace(/^\/+/, "");
+  var modelPath = queueModel(ctx);
   var resp = host.http.request({
     method: "PUT",
-    url: base + "/" + modelPath + "/requests/" + ctx.upstream_task_id + "/cancel",
+    url: base + "/" + modelPath + "/requests/" + encodeURIComponent(ctx.upstream_task_id) + "/cancel",
     headers: { "Authorization": "Key " + (ctx.provider.api_key || "") }
   });
   return {
-    cancelled: resp.status >= 200 && resp.status < 400,
-    message: resp.status < 400 ? "cancelled upstream" : "cancel rejected"
+    cancelled: resp.status >= 200 && resp.status < 300,
+    message: resp.status < 300 ? "cancelled upstream" : "cancel rejected"
   };
 }
 
+function queueModel(ctx) {
+  return String((ctx.route_config || {}).queue_model || ctx.upstream_model || "").replace(/^\/+/, "").split("/").slice(0, 2).join("/");
+}
 function normalizeUsage(ctx) {
   var raw = (ctx && ctx.raw_usage) || {};
   var secs = Number(raw.seconds || 0);

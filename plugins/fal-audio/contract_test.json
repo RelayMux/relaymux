@@ -1,0 +1,40 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/audio/generations",
+  "expected_status": "completed",
+  "upstream_model": "fal-ai/sound-effects",
+  "request": {
+    "prompt": "Rain"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/fal-ai/sound-effects",
+      "status": 200,
+      "body": "{\"request_id\":\"fal-job\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/requests/fal-job/status",
+      "status": 200,
+      "body": "{\"status\":\"COMPLETED\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/requests/fal-job",
+      "status": 200,
+      "body": "{\"audio\":{\"url\":\"https://cdn.example.test/f.mp3\",\"duration\":2.25}}"
+    },
+    {
+      "method": "PUT",
+      "url_contains": "/requests/fal-job/cancel",
+      "status": 200,
+      "body": "{\"status\":\"OK\"}"
+    }
+  ],
+  "test_cancel": true,
+  "expected_usage": {
+    "audio_ms": 2250
+  }
+}

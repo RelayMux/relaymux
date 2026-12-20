@@ -29,6 +29,7 @@ const (
 	InputMS    Meter = "input_video_ms"
 	OutputMS   Meter = "output_video_ms"
 	Searches   Meter = "searches"
+	Documents  Meter = "documents"
 )
 
 type Quantities map[Meter]int64
@@ -83,7 +84,7 @@ func decodeSpec(raw string, v any) error {
 
 func (m Meter) valid() bool {
 	switch m {
-	case Input, Output, Cached, Written, Write5m, Write1h, Reasoning, Calls, Images, Characters, AudioMS, InputMS, OutputMS, Searches:
+	case Input, Output, Cached, Written, Write5m, Write1h, Reasoning, Calls, Images, Characters, AudioMS, InputMS, OutputMS, Searches, Documents:
 		return true
 	}
 	return false

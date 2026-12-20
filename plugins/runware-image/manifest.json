@@ -1,0 +1,12 @@
+{
+  "id": "runware-image",
+  "version": "1.0.0",
+  "modality": "image",
+  "endpoints": [
+    "/v1/images/generations",
+    "/v1/images/edits"
+  ],
+  "async": true,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 900
+}

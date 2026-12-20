@@ -1,0 +1,29 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/videos",
+  "expected_status": "completed",
+  "upstream_model": "veo-test",
+  "request": {
+    "prompt": "An ink drawing",
+    "duration": 8
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": ":predictLongRunning",
+      "status": 200,
+      "body": "{\"name\":\"models/veo-test/operations/123\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/operations/123",
+      "status": 200,
+      "body": "{\"done\":true,\"response\":{\"generateVideoResponse\":{\"generatedSamples\":[{\"video\":{\"uri\":\"https://upstream.example.test/v1beta/files/abc:download?alt=media\",\"durationSeconds\":8}}]}}}"
+    }
+  ],
+  "expected_usage": {
+    "output_video_ms": 8000
+  },
+  "expected_media_auth": "x-goog-api-key"
+}

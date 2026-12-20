@@ -1,0 +1,20 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/audio/speech",
+  "expected_status": "completed",
+  "upstream_model": "cosyvoice-v3-flash",
+  "request": {
+    "input": "Read this",
+    "voice": "example-voice"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/SpeechSynthesizer",
+      "status": 200,
+      "body": "{\"output\":{\"audio\":{\"url\":\"https://cdn.example.test/a.mp3\"}}}"
+    }
+  ],
+  "expected_usage_key": "characters"
+}

@@ -2,6 +2,7 @@ package pluginrt
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -10,15 +11,20 @@ import (
 
 // Manifest is returned by a plugin's manifest() hook.
 type Manifest struct {
-	ID               string          `json:"id"`
-	Version          string          `json:"version"`
-	Modality         domain.Modality `json:"modality"`
-	Endpoints        []string        `json:"endpoints"`
-	Async            bool            `json:"async"`
-	PollIntervalMs   int             `json:"poll_interval_ms"`
-	TimeoutSec       int             `json:"timeout_sec"`
-	LongSubmit       bool            `json:"long_submit,omitempty"`
-	SubmitTimeoutSec int             `json:"submit_timeout_sec,omitempty"`
+	ID                  string          `json:"id"`
+	Version             string          `json:"version"`
+	Modality            domain.Modality `json:"modality"`
+	Endpoints           []string        `json:"endpoints"`
+	Async               bool            `json:"async"`
+	PollIntervalMs      int             `json:"poll_interval_ms"`
+	TimeoutSec          int             `json:"timeout_sec"`
+	LongSubmitEndpoints []string        `json:"long_submit_endpoints,omitempty"`
+	LongSubmit          bool            `json:"long_submit,omitempty"`
+	SubmitTimeoutSec    int             `json:"submit_timeout_sec,omitempty"`
+}
+
+func (m Manifest) LongSubmitFor(endpoint string) bool {
+	return m.LongSubmit || slices.Contains(m.LongSubmitEndpoints, endpoint)
 }
 
 // ProviderConfig is passed into plugin hooks; secrets are scrubbed from errors and output.
@@ -116,13 +122,15 @@ type NormalizedUsage map[string]int64
 
 // StageMediaInput is the payload passed from JS host.media.stage(opts).
 type StageMediaInput struct {
-	URL          string         `json:"url,omitempty"`
-	DataBase64   string         `json:"data_base64,omitempty"`
-	ContentType  string         `json:"content_type,omitempty"`
-	FilenameHint string         `json:"filename_hint,omitempty"`
-	AuthMode     string         `json:"auth_mode,omitempty"`
-	PostJSON     string         `json:"post_json,omitempty"`
-	Provider     ProviderConfig `json:"-"`
+	DataHex        string         `json:"data_hex,omitempty"`
+	URL            string         `json:"url,omitempty"`
+	DataBase64     string         `json:"data_base64,omitempty"`
+	ContentType    string         `json:"content_type,omitempty"`
+	FilenameHint   string         `json:"filename_hint,omitempty"`
+	AuthMode       string         `json:"auth_mode,omitempty"`
+	AuthHeaderName string         `json:"auth_header_name,omitempty"`
+	PostJSON       string         `json:"post_json,omitempty"`
+	Provider       ProviderConfig `json:"-"`
 }
 
 // StageMediaOutput is returned back to JS host.media.stage(opts) with strictly white-label paths.
@@ -135,14 +143,28 @@ type StageMediaOutput struct {
 }
 
 // HTTPRequestInput is the payload passed from JS host.http(req).
+type MultipartFile struct {
+	FieldName   string `json:"field_name"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	DataBase64  string `json:"data_base64"`
+}
+
+type MultipartInput struct {
+	Fields map[string][]string `json:"fields"`
+	Files  []MultipartFile     `json:"files"`
+}
+
 type HTTPRequestInput struct {
-	Method      string            `json:"method"`
-	URL         string            `json:"url"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Body        string            `json:"body,omitempty"`
-	BodyBase64  string            `json:"body_base64,omitempty"`
-	ContentType string            `json:"content_type,omitempty"`
-	TimeoutMs   int               `json:"timeout_ms,omitempty"`
+	Multipart           *MultipartInput   `json:"multipart,omitempty"`
+	PreserveJSONNumbers bool              `json:"preserve_json_numbers,omitempty"`
+	Method              string            `json:"method"`
+	URL                 string            `json:"url"`
+	Headers             map[string]string `json:"headers,omitempty"`
+	Body                string            `json:"body,omitempty"`
+	BodyBase64          string            `json:"body_base64,omitempty"`
+	ContentType         string            `json:"content_type,omitempty"`
+	TimeoutMs           int               `json:"timeout_ms,omitempty"`
 }
 
 // HTTPResponseOutput is returned to JS from host.http(req).
@@ -170,26 +192,30 @@ type ExecutionContext struct {
 
 // ContractFixture defines a Golden mock fixture for verifying a plugin's 5 hooks.
 type ContractFixture struct {
-	ProviderBaseURL  string             `json:"provider_base_url"`
-	ProviderAPIKey   string             `json:"provider_api_key"`
-	UpstreamModel    string             `json:"upstream_model"`
-	Endpoint         string             `json:"endpoint"`
-	RouteConfig      map[string]any     `json:"route_config,omitempty"`
-	Request          map[string]any     `json:"request"`
-	MockResponses    []MockHTTPResponse `json:"mock_responses"`
-	ExpectedStatus   string             `json:"expected_status"`
-	ExpectedUsageKey string             `json:"expected_usage_key,omitempty"`
-	TestCancel       bool               `json:"test_cancel,omitempty"`
+	ProviderBaseURL   string             `json:"provider_base_url"`
+	ProviderAPIKey    string             `json:"provider_api_key"`
+	UpstreamModel     string             `json:"upstream_model"`
+	Endpoint          string             `json:"endpoint"`
+	RouteConfig       map[string]any     `json:"route_config,omitempty"`
+	Request           map[string]any     `json:"request"`
+	MockResponses     []MockHTTPResponse `json:"mock_responses"`
+	ExpectedStatus    string             `json:"expected_status"`
+	ExpectedUsageKey  string             `json:"expected_usage_key,omitempty"`
+	ExpectedUsage     NormalizedUsage    `json:"expected_usage,omitempty"`
+	ExpectedMediaAuth string             `json:"expected_media_auth,omitempty"`
+	TestCancel        bool               `json:"test_cancel,omitempty"`
 }
 
 // MockHTTPResponse matches an outbound host.http request during contract verification.
 type MockHTTPResponse struct {
-	Method      string            `json:"method,omitempty"`
-	URLContains string            `json:"url_contains"`
-	Status      int               `json:"status"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Body        string            `json:"body,omitempty"`
-	BodyBase64  string            `json:"body_base64,omitempty"`
+	ExpectedMultipart *MultipartInput   `json:"expected_multipart,omitempty"`
+	ExpectedHeaders   map[string]string `json:"expected_headers,omitempty"`
+	Method            string            `json:"method,omitempty"`
+	URLContains       string            `json:"url_contains"`
+	Status            int               `json:"status"`
+	Headers           map[string]string `json:"headers,omitempty"`
+	Body              string            `json:"body,omitempty"`
+	BodyBase64        string            `json:"body_base64,omitempty"`
 }
 
 // ContractReport summarizes a sandboxed plugin verification run.

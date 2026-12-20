@@ -124,7 +124,7 @@ func TestLiveDiscoveryWhiteLabelFirewallAndBackupAdminAPI(t *testing.T) {
 		t.Fatalf("unexpected mcp initialize: %s", initResp)
 	}
 	toolsResp := callMCP(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	if !strings.Contains(toolsResp, "list_models") || !strings.Contains(toolsResp, "get_model_spec") || !strings.Contains(toolsResp, "list_plans") {
+	if !strings.Contains(toolsResp, "list_api_operations") || !strings.Contains(toolsResp, "list_models") || !strings.Contains(toolsResp, "get_model_spec") || !strings.Contains(toolsResp, "list_plans") {
 		t.Fatalf("unexpected mcp tools/list: %s", toolsResp)
 	}
 	modelsResp := callMCP(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_models","arguments":{"modality":"video"}}}`)
@@ -140,6 +140,14 @@ func TestLiveDiscoveryWhiteLabelFirewallAndBackupAdminAPI(t *testing.T) {
 		t.Fatalf("expected -32601 for unknown mcp tool, got %s", errResp)
 	}
 
+	operations := callMCP(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_api_operations"}}`)
+	for _, path := range []string{"/v1/rerank", "/v1/images/edits", "/v1/audio/translations", "/v1/audio/generations", "/v1/audio/music", "/v1/videos/{id}/content"} {
+		for _, content := range []string{llmsText, oaRaw, operations} {
+			if !strings.Contains(content, path) {
+				t.Fatalf("missing API discovery path %s", path)
+			}
+		}
+	}
 	// 4. Configure backup_s3 via Admin Settings and run manual backup via Admin API!
 	setPayload, _ := json.Marshal(map[string]any{
 		"revision": 0, "base_currency": "USD", "margin_floor_bps": 0, "sync_fx": false,

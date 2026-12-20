@@ -120,7 +120,7 @@ func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.Asyn
 		return
 	}
 	cand := router.Candidate{Route: route, Provider: prov}
-	if manifest.LongSubmit {
+	if manifest.LongSubmitFor(task.Endpoint) {
 		s.startLongSubmit(ctx, workers, task, bundle, cand, manifest)
 		return
 	}

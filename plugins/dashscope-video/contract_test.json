@@ -1,0 +1,38 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/videos",
+  "expected_status": "completed",
+  "upstream_model": "wan2.6-i2v",
+  "request": {
+    "prompt": "A river",
+    "input_reference": "https://cdn.example.test/in.png"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/video-synthesis",
+      "status": 200,
+      "body": "{\"output\":{\"task_id\":\"ds-task\"}}",
+      "expected_headers": {
+        "X-DashScope-Async": "enable"
+      }
+    },
+    {
+      "method": "GET",
+      "url_contains": "/tasks/ds-task",
+      "status": 200,
+      "body": "{\"output\":{\"task_status\":\"SUCCEEDED\",\"video_url\":\"https://cdn.example.test/a.mp4\"},\"usage\":{\"duration\":5}}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/cancel",
+      "status": 200,
+      "body": "\"mock-cancel-receipt\""
+    }
+  ],
+  "expected_usage": {
+    "output_video_ms": 5000
+  },
+  "test_cancel": true
+}

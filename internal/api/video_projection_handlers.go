@@ -106,7 +106,7 @@ func projectVideo(task multimodal.CustomerTaskView, submitted map[string]any) ma
 		}
 	}
 	if video, ok := task.Result["video"].(map[string]any); ok {
-		if seconds, ok := video["duration_sec"].(float64); ok {
+		if seconds, ok := video["duration_sec"].(float64); ok && seconds > 0 {
 			out["seconds"] = strconv.FormatFloat(seconds, 'f', -1, 64)
 		}
 	}

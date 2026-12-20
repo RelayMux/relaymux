@@ -1,0 +1,35 @@
+{
+  "provider_base_url": "https://upstream.example.test",
+  "provider_api_key": "synthetic-contract-key",
+  "endpoint": "/v1/images/generations",
+  "expected_status": "completed",
+  "upstream_model": "wanx-v1",
+  "request": {
+    "prompt": "A river"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/image-synthesis",
+      "status": 200,
+      "body": "{\"output\":{\"task_id\":\"ds-task\"}}",
+      "expected_headers": {
+        "X-DashScope-Async": "enable"
+      }
+    },
+    {
+      "method": "GET",
+      "url_contains": "/tasks/ds-task",
+      "status": 200,
+      "body": "{\"output\":{\"task_status\":\"SUCCEEDED\",\"results\":[{\"url\":\"https://cdn.example.test/a.png\"}]},\"usage\":{\"duration\":5}}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/cancel",
+      "status": 200,
+      "body": "\"mock-cancel-receipt\""
+    }
+  ],
+  "expected_usage_key": "images",
+  "test_cancel": true
+}

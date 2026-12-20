@@ -333,7 +333,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	if manifest.Async || manifest.LongSubmit || req.PreferAsync {
+	if manifest.Async || manifest.LongSubmitFor(req.Endpoint) || req.PreferAsync {
 		return SubmitResponse{
 			Async:                true,
 			Task:                 SanitizeTask(admittedTask),
