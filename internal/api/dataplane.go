@@ -289,23 +289,19 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 
 		var (
-			outBody   []byte
-			targetURL string
-			upHeaders http.Header
-			upOp      domain.OutboundOperation
+			outBody      []byte
+			targetURL    string
+			upHeaders    http.Header
+			upOp         domain.OutboundOperation
+			vertexBodies [][]byte
 		)
 		if canonReq.Embedding != nil {
 			outBody, targetURL, upHeaders, upOp, err = protocol.EncodeEmbeddingUpstream(cand.Provider, canonReq, cand.Route.UpstreamModel)
-		} else {
-			targetURL, upHeaders, err = protocol.ResolveUpstreamEndpoint(cand.Provider, cand.Route.UpstreamModel, canonReq.Stream)
-			if err == nil {
-				policy := cand.Provider.OutboundProfile.StreamIncludeUsagePolicy
-				if cand.Provider.ProtocolType == clientProto {
-					outBody, err = protocol.PrepareSameProtocolBody(clientProto, rawBody, cand.Route.UpstreamModel, canonReq.Stream, policy)
-				} else {
-					outBody, err = protocol.EncodeRequest(cand.Provider.ProtocolType, canonReq, cand.Route.UpstreamModel, policy)
-				}
+			if err == nil && upOp == domain.OpVertexPredict {
+				vertexBodies, err = protocol.VertexPredictionRequests(canonReq)
 			}
+		} else {
+			outBody, targetURL, upHeaders, err = protocol.PrepareInferenceUpstream(cand.Provider, canonReq, rawBody, cand.Route.UpstreamModel)
 		}
 		if err != nil {
 			releaseSlot()
@@ -359,11 +355,17 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			return
 		}
 		dispatched = true
-		resp, err := s.egress.Do(upReq, egress.RequestOptions{
+		opts := egress.RequestOptions{
 			Mode:         cand.Provider.EgressMode,
 			ProxyRecord:  proxyRec,
 			ExtraSecrets: []string{cand.Provider.APIKey},
-		})
+		}
+		var resp *http.Response
+		if len(vertexBodies) > 1 {
+			resp, err = s.dispatchVertexPredictions(upReq, cand.Provider, opts, vertexBodies)
+		} else {
+			resp, err = s.egress.DoProvider(upReq, cand.Provider, opts)
+		}
 		if err != nil {
 			cancel()
 			releaseSlot()
@@ -379,6 +381,13 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 
 		cls := router.ClassifyStatus(resp.StatusCode)
+		if cand.Provider.OutboundProfile.CloudProvider != "" && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			_ = resp.Body.Close()
+			cancel()
+			releaseSlot()
+			s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", nil)
+			continue
+		}
 		if cls == router.StatusRetryable || cls == router.StatusAuthCircuit {
 			retryAfter := resp.Header.Get("Retry-After")
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -395,13 +404,16 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			cancel()
 			releaseSlot()
 			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, resp.StatusCode, "upstream_client_error")
-			writeProtocolError(w, clientProto, resp.StatusCode, "upstream_invalid_request",
-				sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, model.ID), reqID)
+			message := "upstream rejected the request"
+			if cand.Provider.OutboundProfile.CloudProvider == "" {
+				message = sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, model.ID)
+			}
+			writeProtocolError(w, clientProto, resp.StatusCode, "upstream_invalid_request", message, reqID)
 			return
 		}
 
 		if canonReq.Embedding != nil {
-			body, usage, responseErr := readEmbeddingResponse(resp, canonReq, upOp, dispatch)
+			body, usage, responseErr := readEmbeddingResponse(resp, canonReq, upOp, dispatch, cand.Provider)
 			_ = resp.Body.Close()
 			cancel()
 			releaseSlot()

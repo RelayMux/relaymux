@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,6 +74,9 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 	}
 
 	probeURL, err := p.OutboundProfile.Endpoint(p.BaseURL, p.ProtocolType, domain.OpModels, "")
+	if errors.Is(err, domain.ErrUnsupportedProtocol) && p.OutboundProfile.CloudProvider != "" {
+		return ProbeResult{ProviderID: p.ID, Error: "zero-cost model probe unavailable for this cloud endpoint"}, nil
+	}
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -83,10 +87,12 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 	if err != nil {
 		return ProbeResult{ProviderID: p.ID, OK: false, Error: err.Error()}, nil
 	}
-	applyProviderProbeAuth(req, p)
+	if p.OutboundProfile.CloudProvider == "" {
+		applyProviderProbeAuth(req, p)
+	}
 
 	start := time.Now()
-	resp, err := s.egress.Do(req, egress.RequestOptions{
+	resp, err := s.egress.DoProvider(req, p, egress.RequestOptions{
 		Mode:         p.EgressMode,
 		ProxyRecord:  proxyRec,
 		ExtraSecrets: []string{p.APIKey},

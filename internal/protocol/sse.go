@@ -108,6 +108,7 @@ func RelayStreamWithGuard(
 	canonicalModel string,
 	startedAt time.Time,
 	onDelta func(deltaText string) error,
+	responseGuard ...func(string) bool,
 ) (StreamMetrics, error) {
 	metrics := StreamMetrics{ToolCalls: make(map[int]*ToolCallState)}
 	sameProto := clientProto == upstreamProto
@@ -130,6 +131,9 @@ func RelayStreamWithGuard(
 		if ctx.Err() != nil {
 			metrics.ClientAborted = true
 			return context.Canceled
+		}
+		if len(responseGuard) > 0 && responseGuard[0] != nil && !responseGuard[0](frame.Data) {
+			return io.ErrUnexpectedEOF
 		}
 		if strings.TrimSpace(frame.Data) == "[DONE]" {
 			metrics.DoneSeen = true
@@ -228,7 +232,7 @@ func RelayStreamWithGuard(
 	if err != nil && ctx.Err() != nil {
 		metrics.ClientAborted = true
 	}
-	if !sameProto && !metrics.ClientAborted && !metrics.GuardrailBlocked && writer != nil && !writer.finished {
+	if err == nil && !sameProto && !metrics.ClientAborted && !metrics.GuardrailBlocked && writer != nil && !writer.finished {
 		_ = writer.finish(metrics.Usage)
 	}
 	return metrics, err
@@ -285,6 +289,8 @@ func parseUpstreamSSEFrame(proto domain.ProtocolType, frame SSEFrame) []Canonica
 	}
 
 	switch proto {
+	case protocolBedrockConverse:
+		return bedrockStreamEvents(frame.Event, obj, events)
 	case domain.ProtocolOpenAIChat:
 		if choices, ok := obj["choices"].([]any); ok && len(choices) > 0 {
 			if c0, ok := choices[0].(map[string]any); ok {

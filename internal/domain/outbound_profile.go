@@ -39,6 +39,7 @@ const (
 	OpTranslate      OutboundOperation = "audio_translations"
 	OpVideos         OutboundOperation = "videos"
 	OpRerank         OutboundOperation = "rerank"
+	OpVertexPredict  OutboundOperation = "vertex_predict"
 
 	CloudAzure  CloudProvider = "azure"
 	CloudAWS    CloudProvider = "aws"
@@ -52,19 +53,22 @@ const (
 )
 
 type AzureOutbound struct {
+	API        string `json:"api,omitempty"`
 	Deployment string `json:"deployment,omitempty"`
 	APIVersion string `json:"api_version,omitempty"`
 }
 
 type AWSOutbound struct {
-	Region string `json:"region,omitempty"`
-	API    string `json:"api,omitempty"`
+	Region      string `json:"region,omitempty"`
+	API         string `json:"api,omitempty"`
+	SigningPath string `json:"signing_path,omitempty"`
 }
 
 type VertexOutbound struct {
 	Project   string `json:"project,omitempty"`
 	Location  string `json:"location,omitempty"`
 	Publisher string `json:"publisher,omitempty"`
+	Scope     string `json:"scope,omitempty"`
 }
 
 // OutboundProfile contains routing metadata only. Authentication material lives separately.
@@ -153,9 +157,20 @@ func (p OutboundProfile) validateCloud() error {
 	var labels []string
 	if p.Azure != nil {
 		labels = []string{p.Azure.Deployment, p.Azure.APIVersion}
+		if p.Azure.API != "" && p.Azure.API != "v1" && p.Azure.API != "deployment" {
+			return fmt.Errorf("%w: invalid Azure API mode", ErrInvalidConfig)
+		}
 	}
 	if p.AWS != nil {
 		labels = []string{p.AWS.Region, p.AWS.API}
+		switch p.AWS.API {
+		case "", "converse", "invoke", "invoke_model", "mantle", "runtime_openai":
+		default:
+			return fmt.Errorf("%w: invalid Bedrock API mode", ErrInvalidConfig)
+		}
+		if p.AWS.SigningPath != "" && p.AWS.SigningPath != "standard" && p.AWS.SigningPath != "double" {
+			return fmt.Errorf("%w: invalid AWS signing path mode", ErrInvalidConfig)
+		}
 	}
 	if p.Vertex != nil {
 		labels = []string{p.Vertex.Project, p.Vertex.Location, p.Vertex.Publisher}
@@ -173,13 +188,12 @@ func (p OutboundProfile) Endpoint(base string, proto ProtocolType, op OutboundOp
 	if err := p.Validate(); err != nil {
 		return "", err
 	}
-	// Native cloud authentication is reserved for the host implementations.
-	if p.CloudProvider != "" {
-		return "", fmt.Errorf("%w: outbound cloud authentication unavailable", ErrUnsupportedProtocol)
-	}
 	u, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", fmt.Errorf("%w: invalid outbound base URL", ErrInvalidConfig)
+	}
+	if p.CloudProvider != "" {
+		return p.cloudEndpoint(u, proto, op, model)
 	}
 	path := strings.TrimRight(u.EscapedPath(), "/")
 	if p.VersionPrefix != "" {

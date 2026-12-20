@@ -28,6 +28,7 @@ type Options struct {
 	SSRF        SSRFPolicy
 	DialTimeout time.Duration
 	TLSConfig   *tls.Config
+	Now         func() time.Time
 }
 
 // RequestOptions controls per-call egress isolation, proxy selection, and credential scrubbing.
@@ -36,6 +37,8 @@ type RequestOptions struct {
 	ProxyURL     string
 	ProxyRecord  *domain.EgressProxy
 	ExtraSecrets []string
+	NoRedirect   bool
+	oauthBound   *oauthEntry
 }
 
 type poolEntry struct {
@@ -52,12 +55,17 @@ type Pool struct {
 	directTr  *http.Transport
 	mu        sync.Mutex
 	proxyPool map[string]*poolEntry
+	oauthMu   sync.Mutex
+	oauth     map[[32]byte]*oauthEntry
 }
 
 // NewPool creates an isolated egress client pool.
 func NewPool(opts Options) *Pool {
 	if opts.DialTimeout <= 0 {
 		opts.DialTimeout = defaultDialTimeout
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
 	}
 	directDialer := &net.Dialer{
 		Timeout:   opts.DialTimeout,
@@ -79,6 +87,7 @@ func NewPool(opts Options) *Pool {
 		opts:      opts,
 		directTr:  directTr,
 		proxyPool: make(map[string]*poolEntry),
+		oauth:     make(map[[32]byte]*oauthEntry),
 	}
 }
 
@@ -137,6 +146,9 @@ func (p *Pool) Do(req *http.Request, opts RequestOptions) (*http.Response, error
 	client := &http.Client{
 		Transport: tr,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if opts.NoRedirect {
+				return http.ErrUseLastResponse
+			}
 			if len(via) > maxSameOriginRedirects {
 				return newBlockedError("egress_too_many_redirects", fmt.Sprintf("exceeded %d same-origin redirects", maxSameOriginRedirects), 502, false, nil, secrets...)
 			}

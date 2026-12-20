@@ -92,7 +92,7 @@ func (r usageCounts) normalized() Usage {
 		u.CacheWriteTokens = u.CacheWrite5m + u.CacheWrite1h
 	}
 	// Anthropic reports new input separately from cache reads and writes.
-	if r.proto != domain.ProtocolAnthropic {
+	if r.proto != domain.ProtocolAnthropic && r.proto != protocolBedrockConverse {
 		if !r.cached.present && r.uncached.present && r.input.present {
 			u.CachedInputTokens = max(0, r.input.value-r.uncached.value)
 		}
@@ -101,7 +101,7 @@ func (r usageCounts) normalized() Usage {
 			u.InputTokens = r.uncached.value
 		}
 	}
-	if r.proto == domain.ProtocolOpenAIChat || r.proto == domain.ProtocolOpenAIResponses {
+	if r.proto == domain.ProtocolOpenAIChat || r.proto == domain.ProtocolOpenAIResponses || r.proto == protocolBedrockConverse {
 		u.OutputTokens = max(0, u.OutputTokens-u.ReasoningTokens)
 	}
 	return u
@@ -111,6 +111,23 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 	r := usageCounts{proto: proto}
 	fields, _ := obj["usage"].(map[string]any)
 	switch proto {
+	case protocolBedrockConverse:
+		r.input = tokenCount(fields["inputTokens"])
+		r.output = tokenCount(fields["outputTokens"])
+		r.cached = tokenCount(fields["cacheReadInputTokens"])
+		r.written = tokenCount(fields["cacheWriteInputTokens"])
+		r.reasoning = tokenCount(fields["reasoningTokens"])
+		if details, ok := fields["cacheDetails"].([]any); ok {
+			for _, raw := range details {
+				row, _ := raw.(map[string]any)
+				switch strField(row["ttl"]) {
+				case "5m":
+					r.shortWrite = tokenCount(row["inputTokens"])
+				case "1h":
+					r.longWrite = tokenCount(row["inputTokens"])
+				}
+			}
+		}
 	case domain.ProtocolOpenAIChat, domain.ProtocolOpenAIResponses:
 		input, output := "prompt_tokens", "completion_tokens"
 		if proto == domain.ProtocolOpenAIResponses {
@@ -139,6 +156,14 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 		}
 		r.input = tokenCount(fields["input_tokens"])
 		r.output = tokenCount(fields["output_tokens"])
+		if metrics, ok := obj["amazon-bedrock-invocationMetrics"].(map[string]any); ok {
+			if !r.input.present {
+				r.input = tokenCount(metrics["inputTokenCount"])
+			}
+			if !r.output.present {
+				r.output = tokenCount(metrics["outputTokenCount"])
+			}
+		}
 		r.cached = tokenCount(fields["cache_read_input_tokens"])
 		r.written = tokenCount(fields["cache_creation_input_tokens"])
 		cache, _ := fields["cache_creation"].(map[string]any)

@@ -216,7 +216,11 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 			s.logger.Warn("skip invalid route plugin", "plugin_id", pid, "error", err)
 			continue
 		}
-		if m.Modality != req.Model.Modality || (len(m.Endpoints) > 0 && !slices.Contains(m.Endpoints, req.Endpoint)) ||
+		nativeAzure := cand.Provider.OutboundProfile.CloudProvider == domain.CloudAzure && azurePluginAllows(pid, req.Endpoint)
+		if cand.Provider.OutboundProfile.CloudProvider != "" && !nativeAzure {
+			continue
+		}
+		if m.Modality != req.Model.Modality || (!nativeAzure && len(m.Endpoints) > 0 && !slices.Contains(m.Endpoints, req.Endpoint)) ||
 			(req.Endpoint == "/v1/audio/speech" && len(m.Endpoints) == 0) {
 			continue
 		}
@@ -421,7 +425,7 @@ func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) 
 		return false
 	}
 	prov, err := s.store.GetProvider(ctx, task.ProviderID, true)
-	if err != nil {
+	if err != nil || prov.OutboundProfile.CloudProvider != "" {
 		return false
 	}
 	route, err := s.store.GetRoute(ctx, task.RouteID)

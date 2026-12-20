@@ -205,10 +205,17 @@ func EncodeEmbeddingUpstream(p domain.Provider, req CanonicalRequest, model stri
 	var body map[string]any
 	op := domain.OpEmbeddings
 	var err error
-	switch p.ProtocolType {
-	case domain.ProtocolOpenAIChat, domain.ProtocolOpenAIResponses:
+	model = p.OutboundProfile.DeploymentModel(model)
+	switch {
+	case p.OutboundProfile.CloudProvider == domain.CloudVertex:
+		op = domain.OpVertexPredict
+		body, err = vertexEmbeddingBody(req.Embedding.items[0])
+	case p.ProtocolType == domain.ProtocolOpenAIChat || p.ProtocolType == domain.ProtocolOpenAIResponses:
 		body, err = openAIEmbeddingBody(req, model)
-	case domain.ProtocolGemini:
+		if p.OutboundProfile.AzureDeploymentMode() {
+			delete(body, "model")
+		}
+	case p.ProtocolType == domain.ProtocolGemini:
 		body, op, err = geminiEmbeddingBody(req.Embedding, model)
 	default:
 		err = fmt.Errorf("%w: upstream protocol does not support embeddings", domain.ErrUnsupportedProtocol)
@@ -347,6 +354,9 @@ func RewriteEmbeddingResponse(req CanonicalRequest, op domain.OutboundOperation,
 }
 
 func readEmbeddingResponse(op domain.OutboundOperation, raw []byte, vectors []embeddingVector) (count, error) {
+	if op == domain.OpVertexPredict {
+		return readVertexEmbeddings(raw, vectors)
+	}
 	if op == domain.OpEmbeddings {
 		var response struct {
 			Data []struct {

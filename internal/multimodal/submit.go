@@ -161,14 +161,32 @@ func (s *Service) invokeSubmit(ctx context.Context, task domain.AsyncTask, bundl
 		return pluginrt.SubmitResult{}, err
 	}
 	opts := egress.RequestOptions{Mode: cand.Provider.EgressMode, ProxyRecord: proxy, ExtraSecrets: []string{cand.Provider.APIKey}}
-	result, err := s.plugins.Submit(ctx, bundle.ID, bundle.SourceJS, pluginrt.SubmitInput{
-		RequestID: task.RequestID, Request: payload, Model: task.ModelID, UpstreamModel: cand.Route.UpstreamModel, Endpoint: task.Endpoint,
-		Provider:    pluginrt.ProviderConfig{BaseURL: cand.Provider.BaseURL, APIKey: cand.Provider.APIKey, ExtraHeaders: cand.Provider.ExtraHeaders},
-		RouteConfig: parseJSONObject(cand.Route.PluginConfigJSON),
-	}, pluginrt.ExecutionContext{
+	view := pluginrt.ProviderConfig{BaseURL: cand.Provider.BaseURL, APIKey: cand.Provider.APIKey, ExtraHeaders: cand.Provider.ExtraHeaders}
+	exec := pluginrt.ExecutionContext{
 		EgressOpts: opts, MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID),
 		IOTimeout: time.Duration(manifest.SubmitTimeoutSec) * time.Second,
-	})
+	}
+	if cand.Provider.OutboundProfile.CloudProvider != "" {
+		if cand.Provider.OutboundProfile.CloudProvider != domain.CloudAzure || !azurePluginAllows(bundle.ID, task.Endpoint) {
+			return pluginrt.SubmitResult{}, domain.ErrUnsupportedProtocol
+		}
+		if task.Endpoint == "/v1/images/edits" {
+			return s.submitAzureImageEdit(ctx, task, cand, payload, opts)
+		}
+		exec, err = s.azurePluginContext(task, cand.Provider, cand.Route.UpstreamModel, opts)
+		if err != nil {
+			return pluginrt.SubmitResult{}, err
+		}
+		view = pluginrt.ProviderConfig{BaseURL: azurePluginBase}
+	}
+	result, err := s.plugins.Submit(ctx, bundle.ID, bundle.SourceJS, pluginrt.SubmitInput{
+		RequestID: task.RequestID, Request: payload, Model: task.ModelID, UpstreamModel: cand.Route.UpstreamModel, Endpoint: task.Endpoint,
+		Provider:    view,
+		RouteConfig: parseJSONObject(cand.Route.PluginConfigJSON),
+	}, exec)
+	if err == nil && cand.Provider.OutboundProfile.CloudProvider != "" && result.Status == "in_progress" {
+		return pluginrt.SubmitResult{}, domain.ErrUnsupportedProtocol
+	}
 	if err == nil && result.Status == "completed" {
 		result.Result, err = s.stagePendingMedia(ctx, task, cand.Provider, opts, result.Result, result.PendingMedia)
 		if err != nil {

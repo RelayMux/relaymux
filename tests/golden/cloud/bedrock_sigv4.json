@@ -1,0 +1,11 @@
+{
+  "url": "https://bedrock-runtime.us-west-2.amazonaws.com/model/arn%3Aaws%3Abedrock%3Aus-west-2%3A123456789012%3Ainference-profile%2Fus.anthropic.claude/converse?z=3&a=one%20two&a=early&a-=x",
+  "body": "{\"messages\":[{\"role\":\"user\",\"content\":[{\"text\":\"synthetic\"}]}]}",
+  "credentials": {
+    "access_key_id": "AKIDEXAMPLEFIXTURE",
+    "secret_access_key": "fixture-secret-for-offline-tests",
+    "session_token": "fixture-temporary-session"
+  },
+  "double_auth": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLEFIXTURE/20261220/us-west-2/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=72b8f2023ccdf0f65fb1777f67d36139b78dbc2f9f2360a457480119f0f91f2b",
+  "standard_auth": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLEFIXTURE/20261220/us-west-2/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=8cac15bbc0db5ec620b6f38e5437d4af19735a6148986b50737204babaa9aa66"
+}

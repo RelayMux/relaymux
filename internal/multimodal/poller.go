@@ -106,6 +106,11 @@ func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.Asyn
 		_ = s.finalizeFailed(ctx, task, "provider_missing", "upstream service unavailable", http.StatusBadGateway)
 		return
 	}
+	if prov.OutboundProfile.CloudProvider != "" &&
+		(prov.OutboundProfile.CloudProvider != domain.CloudAzure || !azurePluginAllows(bundle.ID, task.Endpoint)) {
+		_ = s.finalizeFailed(ctx, task, "unsupported_protocol", "cloud media operation unavailable", http.StatusBadGateway)
+		return
+	}
 	manifest, err := s.plugins.Manifest(ctx, bundle.ID, bundle.SourceJS)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "plugin_error", err.Error(), http.StatusBadGateway)
@@ -138,6 +143,10 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 	prov, err := s.store.GetProvider(ctx, task.ProviderID, true)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "provider_missing", "upstream service unavailable", http.StatusBadGateway)
+		return
+	}
+	if prov.OutboundProfile.CloudProvider != "" {
+		_ = s.finalizeFailed(ctx, task, "unsupported_protocol", "cloud media polling is unavailable", http.StatusBadGateway)
 		return
 	}
 	proxyRec, proxyErr := s.catalog.ResolveProxy(ctx, prov)

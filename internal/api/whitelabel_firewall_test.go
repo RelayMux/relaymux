@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,12 +16,13 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/media"
 	"github.com/RelayMux/relaymux/internal/payment"
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -35,6 +38,65 @@ func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	case []any:
 		for i, item := range x {
 			walkJSONKeys(t, endpoint, item, path+"["+string(rune('0'+i%10))+"]")
+		}
+	}
+}
+
+func TestCloudCredentialFirewall(t *testing.T) {
+	_, st := openM1TestServer(t)
+	var logs bytes.Buffer
+	server, err := NewServer(st, nil, "cloud-test", slog.New(slog.NewTextHandler(&logs, nil)),
+		WithEgressOptions(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: true}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key := p0aUser(t, server)
+	secret := []string{"aws-secret-sentinel", "aws-session-sentinel", "vertex-private-sentinel", "oauth-access-sentinel", "entra-access-sentinel"}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Simulate an upstream that includes private diagnostics in an error,
+		// and an Azure endpoint that echoes the authorization in a success body.
+		if strings.HasPrefix(r.URL.Path, "/openai/") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"`+secret[4]+`"}}],"usage":{"prompt_tokens":2,"completion_tokens":2}}`)
+			return
+		}
+		w.WriteHeader(400)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": strings.Join(secret, " ")}})
+	}))
+	defer up.Close()
+	cloudTestRoute(t, st, domain.Provider{BaseURL: up.URL, ProtocolType: domain.ProtocolOpenAIChat,
+		OutboundProfile: domain.OutboundProfile{CloudProvider: domain.CloudAWS, AuthMode: domain.AuthSigV4, AWS: &domain.AWSOutbound{API: "converse", Region: "us-east-1"}},
+		AuthConfigJSON:  `{"access_key_id":"offline-access","secret_access_key":"` + secret[0] + `","session_token":"` + secret[1] + `"}`},
+		"aws-firewall", "private-aws", "", domain.ModalityLLM)
+	cloudTestRoute(t, st, domain.Provider{BaseURL: up.URL, ProtocolType: domain.ProtocolOpenAIChat,
+		OutboundProfile: domain.OutboundProfile{CloudProvider: domain.CloudAzure, AuthMode: domain.AuthEntra},
+		AuthConfigJSON:  `{"access_token":"` + secret[4] + `"}`},
+		"azure-firewall", "private-azure", "", domain.ModalityLLM)
+	cloudTestRoute(t, st, domain.Provider{BaseURL: up.URL, ProtocolType: domain.ProtocolGemini,
+		OutboundProfile: domain.OutboundProfile{CloudProvider: domain.CloudVertex, AuthMode: domain.AuthServiceAccount,
+			Vertex: &domain.VertexOutbound{Project: "fixture"}},
+		AuthConfigJSON: `{"type":"service_account","client_email":"fixture@example.test","private_key":"` + secret[2] + `","access_token":"` + secret[3] + `"}`},
+		"vertex-firewall", "private-vertex", "", domain.ModalityLLM)
+	for _, tc := range []struct {
+		model string
+		want  int
+	}{{"aws-firewall", 400}, {"azure-firewall", 502}, {"vertex-firewall", 503}} {
+		w := p0aCall(t, server, key, "/v1/chat/completions", `{"model":"`+tc.model+`","messages":[{"role":"user","content":"hello"}]}`, tc.want)
+		var cipher string
+		if err := st.SQLDB().QueryRowContext(t.Context(), "SELECT auth_config_enc FROM providers WHERE name=?", tc.model).Scan(&cipher); err != nil || cipher == "" {
+			t.Fatal("cloud credential not persisted in ciphertext column", err)
+		}
+		providers, err := st.ListProviders(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		safe, _ := json.Marshal(providers)
+		for _, marker := range secret {
+			for _, scanned := range []string{w.Body.String(), string(safe), cipher, logs.String()} {
+				if strings.Contains(scanned, marker) {
+					t.Fatal("cloud credential crossed a response, storage, or error boundary")
+				}
+			}
 		}
 	}
 }

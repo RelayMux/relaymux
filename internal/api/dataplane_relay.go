@@ -10,6 +10,7 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/protocol"
@@ -42,7 +43,15 @@ func (s *Server) relayAndSettle(
 
 	grEvalCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID}
 
+	upstreamProto := protocol.ReplyProtocol(cand.Provider)
+	cloudGuard := egress.CloudResponseGuard(cand.Provider, resp.Request)
 	if isStream {
+		wire, err := protocol.InferenceStream(cand.Provider, resp.Body, resp.Header.Get("Content-Type"))
+		if err != nil {
+			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, true, startedAt, 502, "invalid_upstream_stream")
+			writeProtocolError(w, clientProto, 502, "upstream_error", "invalid upstream stream", reqID)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
@@ -57,12 +66,13 @@ func (s *Server) relayAndSettle(
 			r.Context(),
 			w,
 			flusher,
-			resp.Body,
+			wire,
 			clientProto,
-			cand.Provider.ProtocolType,
+			upstreamProto,
 			model.ID,
 			startedAt,
 			streamGuard,
+			cloudGuard,
 		)
 		ttftMs = metrics.TTFTMs
 		if metrics.GuardrailBlocked {
@@ -71,6 +81,12 @@ func (s *Server) relayAndSettle(
 		} else if metrics.ClientAborted || errors.Is(streamErr, context.Canceled) {
 			statusCode = 499
 			errCode = "client_aborted"
+		} else if streamErr != nil {
+			statusCode, errCode = http.StatusBadGateway, "upstream_stream_error"
+			_, _ = io.WriteString(w, "event: error\ndata: {\"error\":{\"code\":\"upstream_stream_error\",\"message\":\"upstream stream ended unexpectedly\"}}\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
 		}
 		finalUsage = protocol.FinalizeUsage(
 			metrics.Usage,
@@ -81,13 +97,13 @@ func (s *Server) relayAndSettle(
 		)
 	} else {
 		rawResp, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInferenceBodyBytes))
-		if readErr != nil {
+		if readErr != nil || (cloudGuard != nil && !cloudGuard(string(rawResp))) {
 			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadGateway, "upstream_read_error")
 			writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed reading upstream response", reqID)
 			return
 		}
 		var outBytes []byte
-		if cand.Provider.ProtocolType == clientProto {
+		if upstreamProto == clientProto {
 			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID)
 			outBytes = rewritten
 			var text, thinking string
@@ -101,7 +117,7 @@ func (s *Server) relayAndSettle(
 			}
 			finalUsage = protocol.FinalizeUsage(u, estInputTokens, text, thinking, "")
 		} else {
-			canonResp, decErr := protocol.DecodeResponse(cand.Provider.ProtocolType, rawResp)
+			canonResp, decErr := protocol.DecodeResponse(upstreamProto, rawResp)
 			if decErr != nil {
 				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadGateway, "decode_error")
 				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "failed decoding upstream response", reqID)

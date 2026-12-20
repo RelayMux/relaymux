@@ -51,6 +51,8 @@ func DecodeResponse(proto domain.ProtocolType, raw []byte) (CanonicalResponse, e
 	}
 
 	switch proto {
+	case protocolBedrockConverse:
+		return bedrockResponse(obj, resp)
 	case domain.ProtocolOpenAIChat:
 		if choices, ok := obj["choices"].([]any); ok && len(choices) > 0 {
 			if c0, ok := choices[0].(map[string]any); ok {
