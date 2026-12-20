@@ -1,4 +1,4 @@
-import { KeyRound, Pause, Play, Plus, Trash2, UserPlus } from "lucide-react";
+import { KeyRound, Pause, Pencil, Play, Plus, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import {
   Badge,
@@ -8,9 +8,11 @@ import {
   ModelScopeSummary,
   Panel,
   PanelHeader,
+  Tooltip,
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { AdminKeyEditModal } from "./AdminKeyEditModal";
 import { AdminKeyIssueModal } from "./AdminKeyIssueModal";
 import { adminEnumLabel } from "./adminEnums";
 import { useCommerceText } from "./commerceI18n";
@@ -38,6 +40,7 @@ export function TiersKeysPanel({
   const [editTier, setEditTier] = useState<AdminAccessTier | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
   const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [editingKey, setEditingKey] = useState<AdminApiKey | null>(null);
   const [mintedSecret, setMintedSecret] = useState("");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
@@ -104,6 +107,12 @@ export function TiersKeysPanel({
     setMsg(message);
     setErrMsg("");
     setKeyModalOpen(false);
+    await onReload();
+  }
+
+  async function handleKeySaved() {
+    setEditingKey(null);
+    setMsg(ta("commerceKeyUpdatedMsg"));
     await onReload();
   }
 
@@ -220,6 +229,15 @@ export function TiersKeysPanel({
       cell: (r) => `${r.key_prefix}...`,
     },
     {
+      key: "allowed_ips",
+      header: ta("commerceKeyIPAllowlist"),
+      cell: ({ allowed_ips }) => allowed_ips?.length ? (
+        <Tooltip content={ta("commerceKeyIPRuleCount").replace("{count}", String(allowed_ips.length))} trigger={["hover", "focus"]}>
+          <span className="tabular-mono" tabIndex={0}>{allowed_ips[0]}</span>
+        </Tooltip>
+      ) : <Badge>{ta("commerceKeyIPUnrestricted")}</Badge>,
+    },
+    {
       key: "budget",
       header: ta("spentCapCol"),
       mono: true,
@@ -261,6 +279,20 @@ export function TiersKeysPanel({
         const rowBusy = keyBusyId === r.id;
         return (
           <div className="flex items-center justify-end gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={keyBusyId !== null}
+              aria-label={ta("commerceKeyEditAria").replace("{name}", displayName)}
+              title={ta("edit")}
+              data-testid="admin-key-edit"
+              onClick={() => {
+                clearNotices();
+                setEditingKey(r);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -430,6 +462,16 @@ export function TiersKeysPanel({
         onClose={closeKeyModal}
         onIssued={handleKeyIssued}
       />
+      {editingKey ? (
+        <AdminKeyEditModal
+          key={editingKey.id}
+          keyItem={editingKey}
+          models={models}
+          currency={currency}
+          onClose={() => setEditingKey(null)}
+          onSaved={handleKeySaved}
+        />
+      ) : null}
     </div>
   );
 }

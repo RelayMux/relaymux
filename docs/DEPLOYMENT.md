@@ -134,6 +134,12 @@ RelayMux never bundles payment SDKs or processor credentials; `paymux` runs as i
 
 Terminate TLS at Nginx or Caddy on the same host and proxy to `127.0.0.1:8080`. RelayMux resolves white-label branding from `Host` with `X-Forwarded-Host` preferred, builds API base URLs from `X-Forwarded-Proto`, and marks session cookies `Secure` when TLS terminates upstream (`X-Forwarded-Proto: https`). Preserve these headers.
 
+`RELAYMUX_TRUSTED_PROXY_CIDRS` defaults to empty. RelayMux then uses the socket peer address and ignores `X-Forwarded-For` and `X-Real-IP`. This address drives authentication rate limits, session records, audit entries, and API key `allowed_ips` checks.
+
+When Nginx or Caddy and RelayMux run on the same host and connect directly over loopback, set `RELAYMUX_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`. With Docker port publishing or a containerized proxy, use the exact proxy peer IPs that reach the RelayMux container. Keep the list narrow and restrict direct access to the backend port. The setting accepts comma-separated IPv4 or IPv6 addresses and CIDRs. An invalid entry prevents startup.
+
+Once the socket peer matches the list, RelayMux walks `X-Forwarded-For` from right to left and selects the first address outside the trusted proxy ranges. It falls back to a valid `X-Real-IP` and then the socket peer. At the public edge, overwrite incoming forwarding headers with the observed client address. When using an upstream proxy chain, configure trust at each hop before passing the chain onward.
+
 ### 3.1 Nginx
 
 ```nginx
@@ -152,7 +158,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
 
@@ -173,6 +179,7 @@ server {
 gateway.example.com {
     reverse_proxy 127.0.0.1:8080 {
         flush_interval -1
+        header_up X-Real-IP {remote_host}
     }
 }
 ```
@@ -328,6 +335,7 @@ Notes: this is a single-node deployment, so recreating the container causes a br
 - [ ] After first login, remove `RELAYMUX_ADMIN_EMAIL` and `RELAYMUX_ADMIN_PASSWORD` from `.env` and recreate the container (`docker compose up -d --no-build relaymux`); the bootstrap only applies while the users table is empty, and leaving credentials in env exposes them via container inspect.
 - [ ] Enable Admin TOTP 2FA in the Admin Console (Settings → Admin TOTP 2FA; backed by `POST /api/v1/admin/auth/totp/setup` and `/api/v1/admin/auth/totp/enable`). Subsequent admin logins require the 6-digit code.
 - [ ] Bind RelayMux to `127.0.0.1` (`RELAYMUX_BIND`) and publish only the HTTPS reverse proxy; preserve `Host`, `X-Forwarded-Host`, and `X-Forwarded-Proto` so white-label SSR branding, API base URLs, and `Secure` cookies are correct. PostgreSQL publishes no host port.
+- [ ] Leave `RELAYMUX_TRUSTED_PROXY_CIDRS` empty for direct traffic. For same-host Nginx or Caddy connecting directly over loopback, set `127.0.0.1/32,::1/128`. On a container bridge, trust only the observed proxy peers and verify that session records and key IP restrictions use the real client address.
 - [ ] Enter `media_s3`, `backup_s3`, and `paymux` HMAC secrets through the Admin Console / `PUT /api/v1/admin/settings` so they are encrypted at rest; never bake payment processor credentials or S3 keys into images, Compose files, or `.env`. Keep `paymux` externally deployed.
 - [ ] Keep `RELAYMUX_EGRESS_ALLOW_CIDRS` empty unless a private-network integration (paymux or self-hosted S3) requires a narrowly scoped subnet; the default egress policy is fail-closed SSRF protection.
 - [ ] Enable scheduled S3 backups (`backup_s3.schedule_hours > 0`) with least-privilege bucket credentials, restrict bucket access, periodically verify SHA-256 records and run a restore drill; note that paymux webhook replay is idempotent and rejects clock skew over 300s.

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/api"
+	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/compute"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
@@ -49,6 +50,7 @@ type serverConfig struct {
 	AdminPassword          string
 	BrandSeedJSON          string
 	EgressAllowCIDR        string
+	TrustedProxyCIDRs      []netip.Prefix
 	Env                    string
 	ComputeEnabled         bool
 	ComputeModalRunner     string
@@ -83,6 +85,10 @@ func parseArgs(args []string) (serverConfig, error) {
 	if err != nil {
 		return serverConfig{}, err
 	}
+	trustedProxies, err := auth.ParseTrustedProxyCIDRs(os.Getenv("RELAYMUX_TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return serverConfig{}, fmt.Errorf("parse RELAYMUX_TRUSTED_PROXY_CIDRS: %w", err)
+	}
 
 	cfg := serverConfig{
 		Addr:                   envOrDefault("RELAYMUX_ADDR", ":8080"),
@@ -93,6 +99,7 @@ func parseArgs(args []string) (serverConfig, error) {
 		AdminPassword:          os.Getenv("RELAYMUX_ADMIN_PASSWORD"),
 		BrandSeedJSON:          os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
 		EgressAllowCIDR:        os.Getenv("RELAYMUX_EGRESS_ALLOW_CIDRS"),
+		TrustedProxyCIDRs:      trustedProxies,
 		Env:                    envName,
 		ComputeEnabled:         strings.EqualFold(strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")), "true") || strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")) == "1",
 		ComputeModalRunner:     strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_RUNNER")),
@@ -218,7 +225,7 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 		return fmt.Errorf("load embedded web assets: %w", err)
 	}
 
-	var srvOpts []api.Option
+	srvOpts := []api.Option{api.WithTrustedProxyCIDRs(cfg.TrustedProxyCIDRs)}
 	if rawCIDRs := strings.TrimSpace(cfg.EgressAllowCIDR); rawCIDRs != "" {
 		var prefixes []netip.Prefix
 		for _, part := range strings.Split(rawCIDRs, ",") {

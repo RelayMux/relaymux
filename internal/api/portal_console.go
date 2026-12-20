@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -205,17 +204,16 @@ func (s *Server) allowAuthAction(w http.ResponseWriter, r *http.Request) bool {
 	if s.authActionLimiter == nil {
 		return true
 	}
-	allowed, retryAfter := s.authActionLimiter.Allow(r.RemoteAddr)
+	allowed, retryAfter := s.authActionLimiter.Allow(s.clientIP(r))
 	if allowed {
 		return true
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-	writeProtocolError(w, "", http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; please retry later", "")
+	writeAuthRateLimit(w, retryAfter)
 	return false
 }
 
 func (s *Server) portalActor(r *http.Request) domain.Actor {
-	return domain.Actor{UserID: sessionUser(r.Context()).ID, IP: clientRemoteIP(r)}
+	return domain.Actor{UserID: sessionUser(r.Context()).ID, IP: requestClientIP(r)}
 }
 
 func (s *Server) handlePortalChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -269,8 +267,9 @@ func (s *Server) handlePortalTOTPEnable(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if err := s.auth.EnableTOTP(r.Context(), s.portalActor(r), sessionUser(r.Context()).ID, code); err != nil {
-		writeDomainError(w, "", err, "")
+	actor := s.portalActor(r)
+	if err := s.auth.EnableTOTP(r.Context(), actor, actor.UserID, code); err != nil {
+		s.writeTOTPActionError(w, r, actor, "portal_enable", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"totp_enabled": true})
@@ -284,8 +283,9 @@ func (s *Server) handlePortalTOTPDisable(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if err := s.auth.DisableTOTP(r.Context(), s.portalActor(r), sessionUser(r.Context()).ID, code); err != nil {
-		writeDomainError(w, "", err, "")
+	actor := s.portalActor(r)
+	if err := s.auth.DisableTOTP(r.Context(), actor, actor.UserID, code); err != nil {
+		s.writeTOTPActionError(w, r, actor, "portal_disable", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"totp_enabled": false})

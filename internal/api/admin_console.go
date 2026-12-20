@@ -413,6 +413,9 @@ func (s *Server) handleAdminTestProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminChangePassword(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAuthAction(w, r) {
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`

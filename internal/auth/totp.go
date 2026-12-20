@@ -66,21 +66,30 @@ func GenerateTOTPCode(secret string, at time.Time) (string, error) {
 	return fmt.Sprintf("%06d", code), nil
 }
 
-// VerifyTOTPCode verifies a 6-digit TOTP code against the current, previous, and next 30s steps in constant time.
+// VerifyTOTPCode verifies a 6-digit TOTP code in the accepted time window.
 func VerifyTOTPCode(secret, provided string, now time.Time) bool {
+	_, ok := VerifyTOTPCodeStep(secret, provided, now)
+	return ok
+}
+
+// VerifyTOTPCodeStep returns the newest matching step after comparing all three candidates.
+func VerifyTOTPCodeStep(secret, provided string, now time.Time) (int64, bool) {
 	provided = strings.TrimSpace(provided)
 	if len(provided) != totpDigits {
-		return false
+		return 0, false
 	}
+	var matchedStep int64
+	var matched int
 	for _, skew := range []int64{-1, 0, 1} {
 		t := now.UTC().Add(time.Duration(skew*totpPeriodSec) * time.Second)
 		expected, err := GenerateTOTPCode(secret, t)
 		if err != nil {
-			return false
+			return 0, false
 		}
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1 {
-			return true
-		}
+		equal := subtle.ConstantTimeCompare([]byte(provided), []byte(expected))
+		mask := -int64(equal)
+		matchedStep = (matchedStep &^ mask) | ((t.Unix() / totpPeriodSec) & mask)
+		matched |= equal
 	}
-	return false
+	return matchedStep, matched == 1
 }

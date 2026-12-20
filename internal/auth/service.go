@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,8 +30,10 @@ type AuthContext struct {
 
 // Service implements local account auth, cookie sessions, virtual API keys, and scope checks.
 type Service struct {
-	store      *store.Store
-	sessionTTL time.Duration
+	store          *store.Store
+	sessionTTL     time.Duration
+	trustedProxies []netip.Prefix
+	now            func() time.Time
 }
 
 // NewService creates an authentication service backed by Store.
@@ -37,7 +41,22 @@ func NewService(st *store.Store) *Service {
 	return &Service{
 		store:      st,
 		sessionTTL: defaultSessionTTL,
+		now:        time.Now,
 	}
+}
+
+// SetTrustedProxies configures trusted forwarding peers before the service begins handling requests.
+func (s *Service) SetTrustedProxies(prefixes []netip.Prefix) {
+	s.trustedProxies = slices.Clone(prefixes)
+}
+
+func (s *Service) ClientIP(r *http.Request) string {
+	return ClientIP(r, s.trustedProxies)
+}
+
+// SetClockForTest replaces the clock before the service begins handling requests.
+func (s *Service) SetClockForTest(now func() time.Time) {
+	s.now = now
 }
 
 // BootstrapAdmin creates the initial admin account when the users table is empty.
@@ -83,21 +102,37 @@ func (s *Service) Login(ctx context.Context, email, password, ipAddr, userAgent 
 // LoginWithTOTP validates email, password, and (when enabled) 6-digit RFC 6238 TOTP code.
 func (s *Service) LoginWithTOTP(ctx context.Context, email, password, totpCode, ipAddr, userAgent string) (domain.User, string, domain.Session, error) {
 	u, err := s.store.GetUserByEmail(ctx, email)
+	if errors.Is(err, domain.ErrNotFound) {
+		DummyVerifyPassword(password)
+		return domain.User{}, "", domain.Session{}, domain.ErrUnauthorized
+	}
 	if err != nil {
+		return domain.User{}, "", domain.Session{}, err
+	}
+	if !VerifyPassword(password, u.PasswordHash) {
 		return domain.User{}, "", domain.Session{}, domain.ErrUnauthorized
 	}
 	if u.Status != "active" {
 		return domain.User{}, "", domain.Session{}, domain.ErrAccountDisabled
 	}
-	if !VerifyPassword(password, u.PasswordHash) {
-		return domain.User{}, "", domain.Session{}, domain.ErrUnauthorized
-	}
+	now := s.now().UTC()
 	if u.TOTPEnabled {
 		if strings.TrimSpace(totpCode) == "" {
 			return domain.User{}, "", domain.Session{}, domain.ErrTOTPRequired
 		}
-		secret, _, err := s.store.GetUserTOTPSecret(ctx, u.ID)
-		if err != nil || !VerifyTOTPCode(secret, totpCode, time.Now().UTC()) {
+		state, err := s.store.GetUserTOTPState(ctx, u.ID)
+		if err != nil {
+			return domain.User{}, "", domain.Session{}, err
+		}
+		step, ok := VerifyTOTPCodeStep(state.Secret, totpCode, now)
+		if !ok || !state.Enabled {
+			return domain.User{}, "", domain.Session{}, domain.ErrInvalidTOTP
+		}
+		consumed, err := s.store.ConsumeVerifiedUserTOTPStep(ctx, state, step)
+		if err != nil {
+			return domain.User{}, "", domain.Session{}, err
+		}
+		if !consumed {
 			return domain.User{}, "", domain.Session{}, domain.ErrInvalidTOTP
 		}
 	}
@@ -113,7 +148,7 @@ func (s *Service) LoginWithTOTP(ctx context.Context, email, password, totpCode, 
 		UserID:    u.ID,
 		TokenHash: tokHash,
 		CSRFToken: csrfTok,
-		ExpiresAt: time.Now().UTC().Add(s.sessionTTL),
+		ExpiresAt: now.Add(s.sessionTTL),
 		IPAddr:    ipAddr,
 		UserAgent: userAgent,
 	})
@@ -137,32 +172,34 @@ func (s *Service) SetupTOTP(ctx context.Context, actor domain.Actor, u domain.Us
 
 // EnableTOTP verifies a live 6-digit code against the user's pending secret and activates 2FA.
 func (s *Service) EnableTOTP(ctx context.Context, actor domain.Actor, userID, code string) error {
-	secret, _, err := s.store.GetUserTOTPSecret(ctx, userID)
+	state, err := s.store.GetUserTOTPState(ctx, userID)
 	if err != nil {
 		return err
 	}
-	if secret == "" {
+	if state.Secret == "" {
 		return fmt.Errorf("%w: run totp setup first", domain.ErrInvalidConfig)
 	}
-	if !VerifyTOTPCode(secret, code, time.Now().UTC()) {
+	step, ok := VerifyTOTPCodeStep(state.Secret, code, s.now())
+	if !ok {
 		return domain.ErrInvalidTOTP
 	}
-	return s.store.SetUserTOTP(ctx, actor, userID, secret, true, "auth.totp.enable")
+	return s.store.EnableUserTOTP(ctx, actor, state, step)
 }
 
 // DisableTOTP verifies a live 6-digit code and clears 2FA for the user.
 func (s *Service) DisableTOTP(ctx context.Context, actor domain.Actor, userID, code string) error {
-	secret, enabled, err := s.store.GetUserTOTPSecret(ctx, userID)
+	state, err := s.store.GetUserTOTPState(ctx, userID)
 	if err != nil {
 		return err
 	}
-	if !enabled {
+	if !state.Enabled {
 		return nil
 	}
-	if !VerifyTOTPCode(secret, code, time.Now().UTC()) {
+	step, ok := VerifyTOTPCodeStep(state.Secret, code, s.now())
+	if !ok {
 		return domain.ErrInvalidTOTP
 	}
-	return s.store.SetUserTOTP(ctx, actor, userID, "", false, "auth.totp.disable")
+	return s.store.DisableUserTOTP(ctx, actor, state, step)
 }
 
 // Logout invalidates the session cookie token.
@@ -182,7 +219,7 @@ func (s *Service) AuthenticateSession(ctx context.Context, rawToken string) (dom
 	if err != nil {
 		return domain.User{}, domain.Session{}, domain.ErrUnauthorized
 	}
-	if time.Now().UTC().After(sess.ExpiresAt) {
+	if s.now().After(sess.ExpiresAt) {
 		_ = s.store.DeleteSessionByTokenHash(ctx, sess.TokenHash)
 		return domain.User{}, domain.Session{}, domain.ErrUnauthorized
 	}
@@ -201,6 +238,7 @@ type CreateAPIKeyInput struct {
 	UserID         string
 	Name           string
 	AllowedModels  []string
+	AllowedIPs     []string
 	RPMLimit       *int
 	MaxConcurrency *int
 	BudgetMicro    *int64
@@ -238,6 +276,7 @@ func (s *Service) CreateAPIKeyWithOptions(ctx context.Context, in CreateAPIKeyIn
 		KeyHash:        hash,
 		RawSecret:      rawKey,
 		AllowedModels:  in.AllowedModels,
+		AllowedIPs:     in.AllowedIPs,
 		RPMLimit:       in.RPMLimit,
 		MaxConcurrency: in.MaxConcurrency,
 		BudgetMicro:    in.BudgetMicro,
@@ -290,8 +329,11 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, r *http.Request) (Auth
 	if key.Status != "active" {
 		return AuthContext{}, domain.ErrUnauthorized
 	}
-	if key.ExpiresAt != nil && time.Now().UTC().After(*key.ExpiresAt) {
+	if key.ExpiresAt != nil && s.now().After(*key.ExpiresAt) {
 		return AuthContext{}, domain.ErrUnauthorized
+	}
+	if !domain.MatchAllowedIP(key.AllowedIPs, s.ClientIP(r)) {
+		return AuthContext{}, domain.ErrIPNotAllowed
 	}
 	user, err := s.store.GetUserByID(ctx, key.UserID)
 	if err != nil {

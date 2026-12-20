@@ -10,6 +10,7 @@ var (
 	ErrMarginInversion      = errors.New("route retail price violates gross margin floor")
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrForbidden            = errors.New("forbidden")
+	ErrIPNotAllowed         = errors.New("client IP is not allowed for this API key")
 	ErrAccountDisabled      = errors.New("account disabled")
 	ErrInsufficientBalance  = errors.New("insufficient balance")
 	ErrOutstandingDebt      = errors.New("outstanding account debt must be settled first")

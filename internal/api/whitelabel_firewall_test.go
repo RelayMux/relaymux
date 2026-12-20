@@ -104,6 +104,8 @@ func TestCloudCredentialFirewall(t *testing.T) {
 func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	srv, st := openM1TestServer(t)
 	ctx := t.Context()
+	authNow := time.Now().UTC().Truncate(30 * time.Second)
+	srv.auth.SetClockForTest(func() time.Time { return authNow })
 
 	adminPass := rand.Text() + "A1!"
 	admin, err := srv.AuthService().CreateUser(ctx, "wl-admin@example.test", adminPass, domain.RoleAdmin, 0)
@@ -356,7 +358,7 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		{"", "", "GET", "/api/v1/public/status", nil, 200},
 		{userTok, "", "GET", "/api/v1/portal/overview", nil, 200},
 		{userTok, "", "GET", "/api/v1/portal/models", nil, 200},
-		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/keys", map[string]any{"name": "walked-key", "budget_micro": 5_000_000}, 201},
+		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/keys", map[string]any{"name": "walked-key", "budget_micro": 5_000_000, "allowed_ips": []string{"192.0.2.0/24"}}, 201},
 		{userTok, "", "GET", "/api/v1/portal/keys", nil, 200},
 		{userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/keys/" + portalKey.ID, map[string]any{"name": "renamed-key", "budget_micro": 8_000_000}, 200},
 		{userTok, "", "GET", "/api/v1/portal/usage?days=30", nil, 200},
@@ -450,12 +452,12 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	if totpSetup.Secret == "" || !strings.HasPrefix(totpSetup.OTPAuthURI, "otpauth://totp/") {
 		t.Fatalf("invalid totp setup response: %+v", totpSetup)
 	}
-	code, err := auth.GenerateTOTPCode(totpSetup.Secret, time.Now().UTC())
+	code, err := auth.GenerateTOTPCode(totpSetup.Secret, authNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Wrong code must fail enable.
-	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/auth/totp/enable", map[string]any{"code": "000000"}, 401)
+	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/auth/totp/enable", map[string]any{"code": "xxxxxx"}, 401)
 	// Valid code enables 2FA.
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/auth/totp/enable", map[string]any{"code": code}, 200)
 
@@ -464,14 +466,23 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	if !strings.Contains(noCodeResp, "totp_required") {
 		t.Fatalf("expected totp_required, got %s", noCodeResp)
 	}
-	badCodeResp := call("", "", "POST", "/api/v1/auth/login", map[string]any{"email": admin.Email, "password": adminPass, "totp_code": "123456"}, 401)
+	badCodeResp := call("", "", "POST", "/api/v1/auth/login", map[string]any{"email": admin.Email, "password": adminPass, "totp_code": "xxxxxx"}, 401)
 	if !strings.Contains(badCodeResp, "invalid_totp") {
 		t.Fatalf("expected invalid_totp, got %s", badCodeResp)
 	}
-	code2, _ := auth.GenerateTOTPCode(totpSetup.Secret, time.Now().UTC())
+	authNow = authNow.Add(time.Minute)
+	code2, err := auth.GenerateTOTPCode(totpSetup.Secret, authNow)
+	if err != nil {
+		t.Fatal(err)
+	}
 	call("", "", "POST", "/api/v1/auth/login", map[string]any{"email": admin.Email, "password": adminPass, "totp_code": code2}, 200)
 
 	// Disable TOTP and verify password-only login works again.
-	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/auth/totp/disable", map[string]any{"code": code2}, 200)
+	authNow = authNow.Add(time.Minute)
+	code3, err := auth.GenerateTOTPCode(totpSetup.Secret, authNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/auth/totp/disable", map[string]any{"code": code3}, 200)
 	call("", "", "POST", "/api/v1/auth/login", map[string]any{"email": admin.Email, "password": adminPass}, 200)
 }

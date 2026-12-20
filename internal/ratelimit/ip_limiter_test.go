@@ -6,6 +6,18 @@ import (
 	"time"
 )
 
+func TestIPLimiterBoundsLiveBuckets(t *testing.T) {
+	lim := NewIPLimiter(1, time.Hour)
+	for i := 0; i < 16400; i++ {
+		if ok, _ := lim.Allow(fmt.Sprintf("192.0.%d.%d", i/256, i%256)); !ok {
+			t.Fatal("new IP unexpectedly denied")
+		}
+	}
+	if len(lim.hits) > 16384 {
+		t.Fatalf("retained %d live buckets, want at most 16384", len(lim.hits))
+	}
+}
+
 func TestIPLimiterPerIPIsolationAndWindowExpiry(t *testing.T) {
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	lim := NewIPLimiter(2, time.Minute)
@@ -70,20 +82,18 @@ func TestIPLimiterSweepsStaleIPs(t *testing.T) {
 	lim := NewIPLimiter(1, time.Second)
 	lim.nowFn = func() time.Time { return now }
 
-	for i := 0; i < ipLimiterMapSweepThreshold+10; i++ {
+	for i := 0; i < 100; i++ {
 		if ok, _ := lim.Allow(fmt.Sprintf("10.0.%d.%d:1000", i/250, i%250)); !ok {
 			t.Fatalf("unique IP %d unexpectedly denied", i)
 		}
 	}
-	if len(lim.hits) <= ipLimiterMapSweepThreshold {
-		t.Fatalf("test setup expected > %d buckets, got %d", ipLimiterMapSweepThreshold, len(lim.hits))
+	if len(lim.hits) != 100 {
+		t.Fatalf("test setup expected 100 buckets, got %d", len(lim.hits))
 	}
 
 	now = now.Add(2 * time.Second)
-	for i := 0; i < ipLimiterSweepEvery; i++ {
-		_, _ = lim.Allow(fmt.Sprintf("10.9.0.%d:1000", i%250))
-	}
-	if len(lim.hits) > ipLimiterMapSweepThreshold {
+	_, _ = lim.Allow("10.9.0.1:1000")
+	if len(lim.hits) != 1 {
 		t.Fatalf("stale IP buckets were not swept: len=%d", len(lim.hits))
 	}
 }

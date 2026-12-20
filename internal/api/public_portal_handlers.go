@@ -1,8 +1,7 @@
 package api
 
 import (
-	"encoding/json"
-	"io"
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -202,30 +201,42 @@ func (s *Server) handlePortalListKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": items})
 }
 
-func (s *Server) handlePortalCreateKey(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name           string     `json:"name"`
-		AllowedModels  []string   `json:"allowed_models"`
-		RPMLimit       *int       `json:"rpm_limit"`
-		MaxConcurrency *int       `json:"max_concurrency"`
-		BudgetMicro    *int64     `json:"budget_micro"`
-		ExpiresAt      *time.Time `json:"expires_at"`
+type apiKeyFields struct {
+	Name           string     `json:"name"`
+	AllowedModels  []string   `json:"allowed_models"`
+	AllowedIPs     *[]string  `json:"allowed_ips"`
+	RPMLimit       *int       `json:"rpm_limit"`
+	MaxConcurrency *int       `json:"max_concurrency"`
+	BudgetMicro    *int64     `json:"budget_micro"`
+	ExpiresAt      *time.Time `json:"expires_at"`
+}
+
+func (f apiKeyFields) key(id, userID string) domain.APIKey {
+	key := domain.APIKey{
+		ID: id, UserID: userID, Name: f.Name, AllowedModels: f.AllowedModels,
+		RPMLimit: f.RPMLimit, MaxConcurrency: f.MaxConcurrency, BudgetMicro: f.BudgetMicro, ExpiresAt: f.ExpiresAt,
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
+	if f.AllowedIPs != nil {
+		key.AllowedIPs = *f.AllowedIPs
+	}
+	return key
+}
+
+func (s *Server) createKey(ctx context.Context, userID string, fields apiKeyFields) (domain.APIKey, string, error) {
+	k := fields.key("", userID)
+	return s.auth.CreateAPIKeyWithOptions(ctx, auth.CreateAPIKeyInput{
+		UserID: k.UserID, Name: k.Name, AllowedModels: k.AllowedModels, AllowedIPs: k.AllowedIPs,
+		RPMLimit: k.RPMLimit, MaxConcurrency: k.MaxConcurrency, BudgetMicro: k.BudgetMicro, ExpiresAt: k.ExpiresAt,
+	})
+}
+
+func (s *Server) handlePortalCreateKey(w http.ResponseWriter, r *http.Request) {
+	var body apiKeyFields
+	if err := decodeStrictJSONBody(w, r, &body, 16<<10); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid key payload", "")
 		return
 	}
-	rec, secret, err := s.auth.CreateAPIKeyWithOptions(r.Context(), auth.CreateAPIKeyInput{
-		UserID:         sessionUser(r.Context()).ID,
-		Name:           body.Name,
-		AllowedModels:  body.AllowedModels,
-		RPMLimit:       body.RPMLimit,
-		MaxConcurrency: body.MaxConcurrency,
-		BudgetMicro:    body.BudgetMicro,
-		ExpiresAt:      body.ExpiresAt,
-	})
+	rec, secret, err := s.createKey(r.Context(), sessionUser(r.Context()).ID, body)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -235,30 +246,12 @@ func (s *Server) handlePortalCreateKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePortalUpdateKey(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name           string     `json:"name"`
-		AllowedModels  []string   `json:"allowed_models"`
-		RPMLimit       *int       `json:"rpm_limit"`
-		MaxConcurrency *int       `json:"max_concurrency"`
-		BudgetMicro    *int64     `json:"budget_micro"`
-		ExpiresAt      *time.Time `json:"expires_at"`
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
+	var body apiKeyFields
+	if err := decodeStrictJSONBody(w, r, &body, 16<<10); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid key update payload", "")
 		return
 	}
-	updated, err := s.fullStore.UpdateAPIKey(r.Context(), domain.APIKey{
-		ID:             r.PathValue("id"),
-		UserID:         sessionUser(r.Context()).ID,
-		Name:           body.Name,
-		AllowedModels:  body.AllowedModels,
-		RPMLimit:       body.RPMLimit,
-		MaxConcurrency: body.MaxConcurrency,
-		BudgetMicro:    body.BudgetMicro,
-		ExpiresAt:      body.ExpiresAt,
-	})
+	updated, err := s.fullStore.UpdateAPIKey(r.Context(), body.key(r.PathValue("id"), sessionUser(r.Context()).ID))
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

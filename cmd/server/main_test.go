@@ -22,6 +22,23 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+func TestTrustedProxyConfigAtStartup(t *testing.T) {
+	t.Setenv("RELAYMUX_TRUSTED_PROXY_CIDRS", "")
+	if cfg, err := parseArgs(nil); err != nil || len(cfg.TrustedProxyCIDRs) != 0 {
+		t.Fatalf("default trusted proxies: %v, %v", cfg.TrustedProxyCIDRs, err)
+	}
+	t.Setenv("RELAYMUX_TRUSTED_PROXY_CIDRS", "127.0.0.1, 2001:db8::3/64")
+	if cfg, err := parseArgs(nil); err != nil || len(cfg.TrustedProxyCIDRs) != 2 ||
+		cfg.TrustedProxyCIDRs[0].String() != "127.0.0.1/32" || cfg.TrustedProxyCIDRs[1].String() != "2001:db8::/64" {
+		t.Fatalf("configured proxies: %v, %v", cfg.TrustedProxyCIDRs, err)
+	}
+	t.Setenv("RELAYMUX_TRUSTED_PROXY_CIDRS", "127.0.0.1,")
+	err := run(t.Context(), []string{"serve"}, discardLogger(), func(string) { t.Error("invalid trusted proxies reached the listener") })
+	if err == nil || !strings.Contains(err.Error(), "RELAYMUX_TRUSTED_PROXY_CIDRS") {
+		t.Fatalf("invalid proxy configuration did not stop startup: %v", err)
+	}
+}
+
 func startTestServer(t *testing.T, ctx context.Context, args []string, logger *slog.Logger) (string, <-chan error) {
 	t.Helper()
 	addrCh := make(chan string, 1)

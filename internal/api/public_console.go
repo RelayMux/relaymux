@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -27,16 +26,6 @@ func (s *Server) versionOrDefault() string {
 		return v
 	}
 	return "dev"
-}
-
-// clientRemoteIP extracts the transport peer host strictly from RemoteAddr.
-// Forwarded headers are intentionally ignored so per-IP limits cannot be spoofed.
-func clientRemoteIP(r *http.Request) string {
-	trimmed := strings.TrimSpace(r.RemoteAddr)
-	if host, _, err := net.SplitHostPort(trimmed); err == nil {
-		return host
-	}
-	return trimmed
 }
 
 func (s *Server) handlePublicConsoleConfig(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +92,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusServiceUnavailable, "auth_unavailable", "auth service unavailable", "")
 		return
 	}
-	if allowed, retryAfter := s.registerLimiter.Allow(r.RemoteAddr); !allowed {
+	ip := s.clientIP(r)
+	if allowed, retryAfter := s.registerLimiter.Allow(ip); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeProtocolError(w, "", http.StatusTooManyRequests, "rate_limit_exceeded", "too many registration attempts; please retry later", "")
 		return
@@ -125,7 +115,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid registration payload", "")
 		return
 	}
-	user, rawToken, sess, err := s.auth.RegisterUser(r.Context(), req.Email, req.Password, clientRemoteIP(r), r.UserAgent())
+	user, rawToken, sess, err := s.auth.RegisterUser(r.Context(), req.Email, req.Password, ip, r.UserAgent())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

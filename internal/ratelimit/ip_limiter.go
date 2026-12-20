@@ -1,27 +1,31 @@
 package ratelimit
 
 import (
+	"container/list"
 	"math"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 )
 
-const (
-	ipLimiterMapSweepThreshold = 4096
-	ipLimiterSweepEvery        = 128
-)
+const ipLimiterMaxBuckets = 16384
 
-// IPLimiter is a thread-safe per-IP sliding-window limiter keyed strictly on the
-// transport peer address. Callers must pass RemoteAddr; forwarded headers are never trusted.
+// IPLimiter is a thread-safe sliding-window limiter. Callers supply a transport
+// peer address or an IP already resolved through their trusted proxy policy.
 type IPLimiter struct {
 	mu     sync.Mutex
 	maxReq int
 	window time.Duration
 	nowFn  func() time.Time
-	hits   map[string][]time.Time
-	calls  int
+	hits   map[string]*list.Element
+	recent list.List
+}
+
+type ipBucket struct {
+	ip   string
+	hits []time.Time
 }
 
 // NewIPLimiter creates a per-IP limiter allowing maxReq attempts per window.
@@ -36,7 +40,7 @@ func NewIPLimiter(maxReq int, window time.Duration) *IPLimiter {
 		maxReq: maxReq,
 		window: window,
 		nowFn:  func() time.Time { return time.Now().UTC() },
-		hits:   make(map[string][]time.Time),
+		hits:   make(map[string]*list.Element),
 	}
 }
 
@@ -49,51 +53,54 @@ func (l *IPLimiter) Allow(remoteAddr string) (allowed bool, retryAfterSec int) {
 
 	now := l.nowFn()
 	cutoff := now.Add(-l.window)
-	l.calls++
-	if len(l.hits) > ipLimiterMapSweepThreshold && l.calls%ipLimiterSweepEvery == 0 {
-		l.sweepLocked(cutoff)
-	}
-
-	entries := l.hits[ip]
-	kept := entries[:0]
-	for _, ts := range entries {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
+	for oldest := l.recent.Back(); oldest != nil; oldest = l.recent.Back() {
+		bucket := oldest.Value.(*ipBucket)
+		if bucket.hits[len(bucket.hits)-1].After(cutoff) {
+			break
 		}
+		l.removeBucket(oldest)
 	}
-	if len(kept) >= l.maxReq {
-		l.hits[ip] = kept
-		wait := kept[0].Add(l.window).Sub(now)
-		sec := int(math.Ceil(wait.Seconds()))
-		if sec < 1 {
-			sec = 1
+	e := l.hits[ip]
+	if e == nil {
+		if len(l.hits) == ipLimiterMaxBuckets {
+			l.removeBucket(l.recent.Back())
 		}
-		return false, sec
+		l.hits[ip] = l.recent.PushFront(&ipBucket{ip: ip, hits: []time.Time{now}})
+		return true, 0
 	}
-	l.hits[ip] = append(kept, now)
+	bucket := e.Value.(*ipBucket)
+	bucket.hits = recentAttempts(bucket.hits, cutoff)
+	if len(bucket.hits) >= l.maxReq {
+		return false, retrySeconds(bucket.hits[0].Add(l.window).Sub(now))
+	}
+	bucket.hits = append(bucket.hits, now)
+	l.recent.MoveToFront(e)
 	return true, 0
 }
 
-func (l *IPLimiter) sweepLocked(cutoff time.Time) {
-	for ip, entries := range l.hits {
-		kept := entries[:0]
-		for _, ts := range entries {
-			if ts.After(cutoff) {
-				kept = append(kept, ts)
-			}
-		}
-		if len(kept) == 0 {
-			delete(l.hits, ip)
-			continue
-		}
-		l.hits[ip] = kept
+func (l *IPLimiter) removeBucket(e *list.Element) {
+	delete(l.hits, e.Value.(*ipBucket).ip)
+	l.recent.Remove(e)
+}
+
+func recentAttempts(entries []time.Time, cutoff time.Time) []time.Time {
+	for len(entries) > 0 && !entries[0].After(cutoff) {
+		entries = entries[1:]
 	}
+	return entries
+}
+
+func retrySeconds(wait time.Duration) int {
+	return max(1, int(math.Ceil(wait.Seconds())))
 }
 
 func extractRemoteIP(remoteAddr string) string {
 	trimmed := strings.TrimSpace(remoteAddr)
 	if host, _, err := net.SplitHostPort(trimmed); err == nil {
-		return host
+		trimmed = host
 	}
-	return trimmed
+	if ip, err := netip.ParseAddr(trimmed); err == nil {
+		return ip.WithZone("").Unmap().String()
+	}
+	return ""
 }

@@ -132,6 +132,7 @@ export interface AdminApiKey {
   name: string;
   key_prefix: string;
   allowed_models: string[];
+  allowed_ips?: string[];
   rpm_limit: number | null;
   max_concurrency: number | null;
   budget_micro: number | null;

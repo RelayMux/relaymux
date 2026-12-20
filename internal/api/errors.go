@@ -196,6 +196,8 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "media_unavailable", "hosted media is temporarily unavailable", reqID)
 	case errors.Is(err, domain.ErrAccountDisabled):
 		writeProtocolError(w, proto, http.StatusForbidden, "account_disabled", "account is disabled", reqID)
+	case errors.Is(err, domain.ErrIPNotAllowed):
+		writeProtocolError(w, proto, http.StatusForbidden, "ip_not_allowed", "request IP is not allowed for this API key", reqID)
 	case errors.Is(err, domain.ErrForbidden):
 		writeProtocolError(w, proto, http.StatusForbidden, "model_not_allowed", "access to requested resource or model is forbidden", reqID)
 	case errors.Is(err, domain.ErrNotFound):

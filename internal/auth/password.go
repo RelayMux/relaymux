@@ -65,6 +65,17 @@ func VerifyPassword(password, encoded string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
+// DummyVerifyPassword performs the same derivation as a current account hash for a missing account.
+func DummyVerifyPassword(password string) {
+	var salt [pbkdf2SaltBytes]byte
+	_, _ = pbkdf2.Key(sha256.New, password, salt[:], pbkdf2Iterations, pbkdf2KeyBytes)
+}
+
+// VerifyCSRFToken checks that both tokens are present and compares their contents in constant time.
+func VerifyCSRFToken(got, expected string) bool {
+	return got != "" && expected != "" && subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+}
+
 // HashSecret returns a lowercase SHA-256 hex digest for API keys and session tokens.
 func HashSecret(raw string) string {
 	sum := sha256.Sum256([]byte(raw))

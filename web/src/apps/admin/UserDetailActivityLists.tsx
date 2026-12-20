@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
-import { useAdminText } from "./i18n";
+import { useCommerceText } from "./commerceI18n";
 import type { AdminUserDetailResponse } from "./types";
 
 export function UserDetailActivityLists({
@@ -11,7 +11,7 @@ export function UserDetailActivityLists({
   detail: AdminUserDetailResponse;
   currency: string;
 }) {
-  const ta = useAdminText();
+  const ta = useCommerceText();
   const keys = detail.keys ?? [];
   const subscriptions = detail.subscriptions ?? [];
   const ledger = detail.recent_ledger ?? [];
@@ -31,9 +31,14 @@ export function UserDetailActivityLists({
                 <span className="truncate text-arco-text-1">
                   {k.name || ta("untitled")} · <span className="tabular-mono">{k.key_prefix}...</span>
                 </span>
-                <Badge tone={k.status === "active" ? "healthy" : "neutral"}>
-                  {adminEnumLabel(ta, k.status)}
-                </Badge>
+                <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                  {k.allowed_ips?.length ? (
+                    <Badge>{ta("commerceKeyIPRuleCount").replace("{count}", String(k.allowed_ips.length))}</Badge>
+                  ) : null}
+                  <Badge tone={k.status === "active" ? "healthy" : "neutral"}>
+                    {adminEnumLabel(ta, k.status)}
+                  </Badge>
+                </div>
               </li>
             ))}
           </ul>

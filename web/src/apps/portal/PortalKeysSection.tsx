@@ -9,6 +9,7 @@ import {
   ModelScopePicker,
   ModelScopeSummary,
   StatusDot,
+  TextArea,
   Tooltip,
   useToast,
   type ColumnDef,
@@ -18,6 +19,7 @@ import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { parseAllowedIPsInput } from "@/lib/ip-allowlist";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
 import { PortalMintedKeyDialog } from "./PortalMintedKeyDialog";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
@@ -40,6 +42,7 @@ export function PortalKeysSection({
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [allowedModels, setAllowedModels] = useState<string[]>(["*"]);
+  const [allowedIPs, setAllowedIPs] = useState("");
   const [budgetInput, setBudgetInput] = useState("");
   const [rpmInput, setRpmInput] = useState("");
   const [mintedSecret, setMintedSecret] = useState<string | null>(null);
@@ -103,6 +106,7 @@ export function PortalKeysSection({
         body: {
           name: name.trim() || "default-key",
           allowed_models: allowedModels.length > 0 ? allowedModels : ["*"],
+          allowed_ips: parseAllowedIPsInput(allowedIPs),
           rpm_limit: rpmLimit && rpmLimit > 0 ? rpmLimit : null,
           budget_micro: budgetMicro !== null && budgetMicro >= 0 ? budgetMicro : null,
         },
@@ -111,6 +115,7 @@ export function PortalKeysSection({
       setCreateOpen(false);
       setName("");
       setAllowedModels(["*"]);
+      setAllowedIPs("");
       setBudgetInput("");
       setRpmInput("");
       try {
@@ -119,7 +124,11 @@ export function PortalKeysSection({
         // Key issuance succeeded and the one-time secret is already shown; don't misreport a list refresh failure.
       }
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : t("portal.keyCreateFailed"));
+      if (err instanceof ApiError && err.status === 400 && err.message.includes("allowed_ips")) {
+        setErrorMsg(t("portal.keyAllowedIPsInvalid"));
+      } else {
+        setErrorMsg(err instanceof ApiError ? err.message : t("portal.keyCreateFailed"));
+      }
     } finally {
       creatingRef.current = false;
       setBusy(false);
@@ -258,6 +267,15 @@ export function PortalKeysSection({
       sortable: true,
       sortValue: (r) => r.allowed_models.join(","),
       cell: (r) => <ModelScopeSummary patterns={r.allowed_models} />,
+    },
+    {
+      key: "allowed_ips",
+      header: t("portal.keyIPAllowlist"),
+      cell: ({ allowed_ips }) => allowed_ips?.length ? (
+        <Tooltip content={t("portal.keyIPRuleCount").replace("{count}", String(allowed_ips.length))} trigger={["hover", "focus"]}>
+          <span className="tabular-mono" tabIndex={0}>{allowed_ips[0]}</span>
+        </Tooltip>
+      ) : <Badge>{t("portal.keyIPUnrestricted")}</Badge>,
     },
     {
       key: "budget",
@@ -430,6 +448,21 @@ export function PortalKeysSection({
               onChange={setAllowedModels}
               disabled={busy}
             />
+            <div className="space-y-1.5">
+              <TextArea
+                id="portal-key-allowed-ips"
+                label={t("portal.keyAllowedIPs")}
+                value={allowedIPs}
+                onChange={(e) => setAllowedIPs(e.target.value)}
+                placeholder={t("portal.keyAllowedIPsPlaceholder")}
+                aria-describedby="portal-key-allowed-ips-hint"
+                rows={3}
+                className="tabular-mono"
+              />
+              <p id="portal-key-allowed-ips-hint" className="text-[13px] text-arco-text-2">
+                {t("portal.keyAllowedIPsHint")}
+              </p>
+            </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Input
                 id="portal-key-budget"

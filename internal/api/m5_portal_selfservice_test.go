@@ -185,6 +185,8 @@ func TestM5SelfRegistrationDisabledByDefaultAndPerIPLimited(t *testing.T) {
 func TestM5PortalPasswordAndTOTPRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	srv, _ := openM5PortalTestServer(t)
+	now := time.Now().UTC().Truncate(30 * time.Second)
+	srv.auth.SetClockForTest(func() time.Time { return now })
 	const (
 		email   = "m5-portal-totp@example.test"
 		oldPass = "OldPassword123!"
@@ -231,14 +233,11 @@ func TestM5PortalPasswordAndTOTPRoundTrip(t *testing.T) {
 	if setup.Secret == "" || !strings.HasPrefix(setup.OTPAuthURI, "otpauth://totp/") {
 		t.Fatalf("invalid TOTP setup response: %+v", setup)
 	}
-	code, err := auth.GenerateTOTPCode(setup.Secret, time.Now().UTC())
+	code, err := auth.GenerateTOTPCode(setup.Secret, now)
 	if err != nil {
 		t.Fatalf("generate TOTP code: %v", err)
 	}
-	wrongCode := "000000"
-	if wrongCode == code {
-		wrongCode = "111111"
-	}
+	wrongCode := "xxxxxx"
 	m5PortalRequest(t, srv, http.MethodPost, "/api/v1/portal/auth/totp/enable", `{"code":"`+wrongCode+`"}`,
 		tokA, sessA.CSRFToken, "", nil, http.StatusUnauthorized)
 	m5PortalRequest(t, srv, http.MethodPost, "/api/v1/portal/auth/totp/enable", `{"code":"`+code+`"}`,
@@ -249,14 +248,16 @@ func TestM5PortalPasswordAndTOTPRoundTrip(t *testing.T) {
 	if !strings.Contains(noTOTP.Body.String(), "totp_required") {
 		t.Fatalf("login without TOTP = %s, want totp_required", noTOTP.Body.String())
 	}
-	code2, err := auth.GenerateTOTPCode(setup.Secret, time.Now().UTC())
+	now = now.Add(time.Minute)
+	code2, err := auth.GenerateTOTPCode(setup.Secret, now)
 	if err != nil {
 		t.Fatalf("generate TOTP code 2: %v", err)
 	}
 	m5PortalRequest(t, srv, http.MethodPost, "/api/v1/auth/login",
 		m5JSON(t, map[string]any{"email": email, "password": newPass, "totp_code": code2}), "", "", "", nil, http.StatusOK)
 
-	code3, err := auth.GenerateTOTPCode(setup.Secret, time.Now().UTC())
+	now = now.Add(time.Minute)
+	code3, err := auth.GenerateTOTPCode(setup.Secret, now)
 	if err != nil {
 		t.Fatalf("generate TOTP code 3: %v", err)
 	}

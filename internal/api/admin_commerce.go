@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"time"
 
@@ -95,11 +94,7 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 }
 
 func adminActor(r *http.Request) domain.Actor {
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		ip = r.RemoteAddr
-	}
-	return domain.Actor{UserID: sessionUser(r.Context()).ID, IP: ip}
+	return domain.Actor{UserID: sessionUser(r.Context()).ID, IP: requestClientIP(r)}
 }
 
 func (s *Server) handleSyncFX(w http.ResponseWriter, r *http.Request) {

@@ -65,13 +65,13 @@ func checkProviderOutboundMigration(t *testing.T, driver Driver, dsn string, upg
 	}
 
 	const legacy = "legacy"
+	files, err := migrations.ForDialect(string(driver))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if upgrade {
-		files, err := migrations.ForDialect(string(driver))
-		if err != nil {
-			t.Fatal(err)
-		}
 		exec("CREATE TABLE schema_migrations(version TEXT PRIMARY KEY)")
-		for _, m := range files[:len(files)-1] {
+		for _, m := range files[:10] {
 			exec(m.SQL)
 			exec("INSERT INTO schema_migrations(version) VALUES(?)", m.Version)
 		}
@@ -151,7 +151,7 @@ func checkProviderOutboundMigration(t *testing.T, driver Driver, dsn string, upg
 	if driver == DriverSQLite {
 		backup := filepath.Join(t.TempDir(), "after-0011.db")
 		exec("VACUUM INTO ?", backup)
-		restored := assertSQLiteProviderBackup(t, backup, p.ID, 11, st.secretKey)
+		restored := assertSQLiteProviderBackup(t, backup, p.ID, len(files), st.secretKey)
 		if restored.AuthConfigJSON != secret || restored.OutboundProfile.VersionPrefix != "/api/v3" {
 			t.Fatal("restored profile or secret changed")
 		}

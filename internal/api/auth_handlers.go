@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/ratelimit"
 )
 
 type ctxKey int
@@ -14,11 +17,15 @@ type ctxKey int
 const (
 	ctxKeyUser ctxKey = iota
 	ctxKeySession
+	ctxKeyClientIP
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.auth == nil {
 		writeProtocolError(w, "", http.StatusServiceUnavailable, "auth_unavailable", "auth service unavailable", "")
+		return
+	}
+	if !s.allowAuthAction(w, r) {
 		return
 	}
 	var req struct {
@@ -30,11 +37,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid login payload", "")
 		return
 	}
-	user, rawToken, sess, err := s.auth.LoginWithTOTP(r.Context(), req.Email, req.Password, req.TOTPCode, clientRemoteIP(r), r.UserAgent())
-	if err != nil {
-		writeDomainError(w, "", err, "")
+	ip := s.clientIP(r)
+	attempt, retryAfter := s.loginGuard.Begin(req.Email, ip)
+	if attempt == nil {
+		writeAuthRateLimit(w, retryAfter)
 		return
 	}
+	defer attempt.Cancel()
+	user, rawToken, sess, err := s.auth.LoginWithTOTP(r.Context(), req.Email, req.Password, req.TOTPCode, ip, r.UserAgent())
+	if err != nil {
+		s.handleLoginFailure(w, r, attempt, err)
+		return
+	}
+	attempt.Success()
+	s.recordAuthEvent(r, domain.Actor{UserID: user.ID, IP: ip}, "auth.login.succeeded", "authenticated", 0)
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.SessionCookieName,
 		Value:    rawToken,
@@ -51,7 +67,61 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleLoginFailure(w http.ResponseWriter, r *http.Request, attempt *ratelimit.LoginAttempt, err error) {
+	reason := "invalid_credentials"
+	switch {
+	case errors.Is(err, domain.ErrInvalidTOTP):
+		reason = "invalid_totp"
+	case errors.Is(err, domain.ErrUnauthorized), errors.Is(err, domain.ErrAccountDisabled):
+	default:
+		writeDomainError(w, "", err, "")
+		return
+	}
+	actor := domain.Actor{IP: s.clientIP(r)}
+	allowed, retryAfter := attempt.Fail()
+	s.recordAuthEvent(r, actor, "auth.login.failed", reason, 0)
+	if !allowed {
+		s.recordAuthEvent(r, actor, "auth.login.locked", "failure_limit", retryAfter)
+		writeAuthRateLimit(w, retryAfter)
+		return
+	}
+	if reason == "invalid_credentials" {
+		writeProtocolError(w, "", http.StatusUnauthorized, reason, "invalid email or password", "")
+		return
+	}
+	writeDomainError(w, "", err, "")
+}
+
+func writeAuthRateLimit(w http.ResponseWriter, retryAfter int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	writeProtocolError(w, "", http.StatusTooManyRequests, "rate_limit_exceeded", "too many authentication attempts; please retry later", "")
+}
+
+func (s *Server) recordAuthEvent(r *http.Request, actor domain.Actor, action, reason string, retryAfter int) {
+	if actor.UserID == "" {
+		actor.UserID = "anonymous"
+	}
+	detail := map[string]any{"reason": reason}
+	if retryAfter > 0 {
+		detail["retry_after_sec"] = retryAfter
+	}
+	s.logger.InfoContext(r.Context(), action, "actor_user_id", actor.UserID, "ip", actor.IP, "reason", reason, "retry_after_sec", retryAfter)
+	if err := s.fullStore.RecordSecurityAudit(r.Context(), actor, action, actor.UserID, detail); err != nil {
+		s.logger.ErrorContext(r.Context(), "security audit write failed", "action", action, "actor_user_id", actor.UserID)
+	}
+}
+
+func (s *Server) writeTOTPActionError(w http.ResponseWriter, r *http.Request, actor domain.Actor, action string, err error) {
+	if errors.Is(err, domain.ErrInvalidTOTP) {
+		s.recordAuthEvent(r, actor, "auth.totp.failed", action, 0)
+	}
+	writeDomainError(w, "", err, "")
+}
+
 func (s *Server) handleAdminTOTPSetup(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAuthAction(w, r) {
+		return
+	}
 	u := sessionUser(r.Context())
 	brand := s.resolveBrandForRequest(r)
 	secret, uri, err := s.auth.SetupTOTP(r.Context(), adminActor(r), u, brand.BrandName)
@@ -66,30 +136,32 @@ func (s *Server) handleAdminTOTPSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminTOTPEnable(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := decodeJSONBody(r, &body); err != nil || strings.TrimSpace(body.Code) == "" {
-		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "6-digit code is required", "")
+	if !s.allowAuthAction(w, r) {
 		return
 	}
-	if err := s.auth.EnableTOTP(r.Context(), adminActor(r), sessionUser(r.Context()).ID, body.Code); err != nil {
-		writeDomainError(w, "", err, "")
+	code, ok := decodeTOTPCode(w, r)
+	if !ok {
+		return
+	}
+	actor := adminActor(r)
+	if err := s.auth.EnableTOTP(r.Context(), actor, actor.UserID, code); err != nil {
+		s.writeTOTPActionError(w, r, actor, "admin_enable", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"totp_enabled": true})
 }
 
 func (s *Server) handleAdminTOTPDisable(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := decodeJSONBody(r, &body); err != nil || strings.TrimSpace(body.Code) == "" {
-		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "6-digit code is required", "")
+	if !s.allowAuthAction(w, r) {
 		return
 	}
-	if err := s.auth.DisableTOTP(r.Context(), adminActor(r), sessionUser(r.Context()).ID, body.Code); err != nil {
-		writeDomainError(w, "", err, "")
+	code, ok := decodeTOTPCode(w, r)
+	if !ok {
+		return
+	}
+	actor := adminActor(r)
+	if err := s.auth.DisableTOTP(r.Context(), actor, actor.UserID, code); err != nil {
+		s.writeTOTPActionError(w, r, actor, "admin_disable", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"totp_enabled": false})
@@ -184,7 +256,7 @@ func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.Hand
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if strings.TrimSpace(r.Header.Get(auth.CSRFHeaderName)) != sess.CSRFToken {
+			if !auth.VerifyCSRFToken(strings.TrimSpace(r.Header.Get(auth.CSRFHeaderName)), sess.CSRFToken) {
 				writeProtocolError(w, "", http.StatusForbidden, "csrf_invalid", "missing or invalid CSRF token", "")
 				return
 			}

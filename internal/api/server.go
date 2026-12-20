@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -51,6 +52,10 @@ type serverOptions struct {
 	proxyProbeURL     string
 	registerMaxReq    int
 	registerWindow    time.Duration
+	authActionMaxReq  int
+	authActionWindow  time.Duration
+	loginGuardClock   func() time.Time
+	trustedProxies    []netip.Prefix
 	probeBatchTimeout time.Duration
 }
 
@@ -128,6 +133,8 @@ type Server struct {
 	ratelimit         *ratelimit.Enforcer
 	registerLimiter   *ratelimit.IPLimiter
 	authActionLimiter *ratelimit.IPLimiter
+	loginGuard        *ratelimit.LoginGuard
+	trustedProxies    []netip.Prefix
 	catalog           *catalog.Service
 	router            *router.Router
 	ledger            *ledger.Service
@@ -167,6 +174,8 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		holdConfig:        ledger.DefaultHoldConfig(),
 		registerMaxReq:    5,
 		registerWindow:    10 * time.Minute,
+		authActionMaxReq:  30,
+		authActionWindow:  time.Minute,
 		probeBatchTimeout: probeBatchMaxTimeout,
 	}
 	for _, opt := range opts {
@@ -194,7 +203,9 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		logger:            logger,
 		mux:               http.NewServeMux(),
 		registerLimiter:   ratelimit.NewIPLimiter(so.registerMaxReq, so.registerWindow),
-		authActionLimiter: ratelimit.NewIPLimiter(20, time.Minute),
+		authActionLimiter: ratelimit.NewIPLimiter(so.authActionMaxReq, so.authActionWindow),
+		loginGuard:        ratelimit.NewLoginGuard(so.loginGuardClock),
+		trustedProxies:    so.trustedProxies,
 	}
 	if so.proxyProbeURL != "" {
 		s.proxyProbeURL = so.proxyProbeURL
@@ -215,6 +226,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		}
 		s.guardrails = guardrails.NewEvaluator(grHook, logger)
 		s.auth = auth.NewService(full)
+		s.auth.SetTrustedProxies(so.trustedProxies)
 		s.ratelimit = ratelimit.NewEnforcer()
 		s.catalog = catalog.NewService(full, pool)
 		s.router = router.New(full)
@@ -243,7 +255,8 @@ func (s *Server) AuthService() *auth.Service {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	ctx := context.WithValue(r.Context(), ctxKeyClientIP, s.clientIP(r))
+	s.mux.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (s *Server) registerRoutes() {
@@ -331,6 +344,7 @@ func (s *Server) registerRoutes() {
 
 		s.mux.HandleFunc("GET /api/v1/admin/keys", s.requireAdmin(s.handleAdminListKeys))
 		s.mux.HandleFunc("POST /api/v1/admin/keys", s.requireAdmin(s.handleAdminCreateKey))
+		s.mux.HandleFunc("PUT /api/v1/admin/keys/{id}", s.requireAdmin(s.handleAdminUpdateKey))
 		s.mux.HandleFunc("DELETE /api/v1/admin/keys/{id}", s.requireAdmin(s.handleAdminRevokeKey))
 
 		s.mux.HandleFunc("GET /api/v1/admin/plugins", s.requireAdmin(s.handleAdminListPlugins))

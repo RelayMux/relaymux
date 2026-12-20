@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"time"
 
-	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
@@ -218,35 +216,37 @@ func (s *Server) handleAdminListKeys(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminCreateKey(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		UserID         string     `json:"user_id"`
-		Name           string     `json:"name"`
-		AllowedModels  []string   `json:"allowed_models"`
-		RPMLimit       *int       `json:"rpm_limit"`
-		MaxConcurrency *int       `json:"max_concurrency"`
-		BudgetMicro    *int64     `json:"budget_micro"`
-		ExpiresAt      *time.Time `json:"expires_at"`
+		UserID string `json:"user_id"`
+		apiKeyFields
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid api key payload", "")
 		return
 	}
-	rec, rawSecret, err := s.auth.CreateAPIKeyWithOptions(r.Context(), auth.CreateAPIKeyInput{
-		UserID:         body.UserID,
-		Name:           body.Name,
-		AllowedModels:  body.AllowedModels,
-		RPMLimit:       body.RPMLimit,
-		MaxConcurrency: body.MaxConcurrency,
-		BudgetMicro:    body.BudgetMicro,
-		ExpiresAt:      body.ExpiresAt,
-	})
+	rec, rawSecret, err := s.createKey(r.Context(), body.UserID, body.apiKeyFields)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"key":    rec,
 		"secret": rawSecret,
 	})
+}
+
+func (s *Server) handleAdminUpdateKey(w http.ResponseWriter, r *http.Request) {
+	var body apiKeyFields
+	if err := decodeStrictJSONBody(w, r, &body, 16<<10); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid key update payload", "")
+		return
+	}
+	updated, err := s.fullStore.AdminUpdateAPIKey(r.Context(), adminActor(r), body.key(r.PathValue("id"), ""))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleAdminRevokeKey(w http.ResponseWriter, r *http.Request) {

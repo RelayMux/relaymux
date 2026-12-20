@@ -145,6 +145,7 @@ type APIKey struct {
 	RawSecret      string     `json:"-"`
 	Copyable       bool       `json:"copyable"`
 	AllowedModels  []string   `json:"allowed_models"`
+	AllowedIPs     []string   `json:"allowed_ips"`
 	RPMLimit       *int       `json:"rpm_limit"`
 	MaxConcurrency *int       `json:"max_concurrency"`
 	BudgetMicro    *int64     `json:"budget_micro"`

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,6 +17,10 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	}
 	if k.BudgetMicro != nil && *k.BudgetMicro < 0 {
 		return domain.APIKey{}, fmt.Errorf("%w: budget_micro cannot be negative", domain.ErrInvalidConfig)
+	}
+	allowedIPs, err := domain.NormalizeAllowedIPs(k.AllowedIPs)
+	if err != nil {
+		return domain.APIKey{}, err
 	}
 	if k.ID == "" {
 		k.ID = newID("key")
@@ -34,17 +39,17 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 		}
 	}
 	q := s.rebind(`
-		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, key_ciphertext, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, key_ciphertext, allowed_models_json, allowed_ips_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
 	`)
-	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON,
+	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON, marshalStringSlice(allowedIPs, []string{}),
 		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.APIKey{}, classifyDBErr(err)
 	}
 	return s.GetAPIKeyByHash(ctx, k.KeyHash)
 }
 
-const apiKeySelectCols = `id, user_id, name, key_prefix, key_hash, CASE WHEN key_ciphertext <> '' THEN 1 ELSE 0 END, allowed_models_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at`
+const apiKeySelectCols = `id, user_id, name, key_prefix, key_hash, CASE WHEN key_ciphertext <> '' THEN 1 ELSE 0 END, allowed_models_json, allowed_ips_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, last_used_at, created_at, updated_at`
 
 func (s *Store) GetAPIKeyByID(ctx context.Context, id string) (domain.APIKey, error) {
 	q := s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE id = ?`)
@@ -84,24 +89,73 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey
 
 // UpdateAPIKey keeps paused ("disabled") keys editable while revoked keys remain immutable.
 func (s *Store) UpdateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKey, error) {
+	if strings.TrimSpace(k.UserID) == "" {
+		return domain.APIKey{}, domain.ErrNotFound
+	}
+	return s.updateAPIKey(ctx, s.db, k, strings.TrimSpace(k.UserID))
+}
+
+// AdminUpdateAPIKey updates a key and writes its audit entry in the same transaction.
+func (s *Store) AdminUpdateAPIKey(ctx context.Context, actor domain.Actor, k domain.APIKey) (domain.APIKey, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	updated, err := s.updateAPIKey(ctx, tx, k, "")
+	if errors.Is(err, domain.ErrNotFound) {
+		current, getErr := s.getAPIKeyForUpdateTx(ctx, tx, k.ID, "")
+		if getErr != nil {
+			return domain.APIKey{}, getErr
+		}
+		if current.Status == domain.APIKeyStatusRevoked {
+			return domain.APIKey{}, fmt.Errorf("%w: revoked API key is immutable", domain.ErrConflict)
+		}
+		return domain.APIKey{}, domain.ErrConflict
+	}
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	if err := s.audit(ctx, tx, actor, "api_key.update", updated.ID, map[string]any{"allowed_ips": updated.AllowedIPs}); err != nil {
+		return domain.APIKey{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.APIKey{}, err
+	}
+	return updated, nil
+}
+
+func (s *Store) updateAPIKey(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, k domain.APIKey, ownerID string) (domain.APIKey, error) {
 	if k.BudgetMicro != nil && *k.BudgetMicro < 0 {
 		return domain.APIKey{}, fmt.Errorf("%w: budget_micro cannot be negative", domain.ErrInvalidConfig)
 	}
-	now := time.Now().UTC()
-	q := s.rebind(`
+	var allowedIPsJSON any
+	// Existing callers can omit the list. An explicit empty list clears it.
+	if k.AllowedIPs != nil {
+		allowedIPs, err := domain.NormalizeAllowedIPs(k.AllowedIPs)
+		if err != nil {
+			return domain.APIKey{}, err
+		}
+		allowedIPsJSON = marshalStringSlice(allowedIPs, []string{})
+	}
+	q := `
 		UPDATE api_keys
-		SET name = ?, allowed_models_json = ?, rpm_limit = ?, max_concurrency = ?, budget_micro = ?, expires_at = ?, updated_at = ?
-		WHERE id = ? AND user_id = ? AND status IN ('active', 'disabled')
-	`)
-	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(k.Name), marshalStringSlice(k.AllowedModels, []string{"*"}),
-		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), strings.TrimSpace(k.ID), strings.TrimSpace(k.UserID))
+		SET name = ?, allowed_models_json = ?, allowed_ips_json = COALESCE(?, allowed_ips_json), rpm_limit = ?, max_concurrency = ?, budget_micro = ?, expires_at = ?, updated_at = ?
+		WHERE id = ? AND status IN ('active', 'disabled')`
+	args := []any{strings.TrimSpace(k.Name), marshalStringSlice(k.AllowedModels, []string{"*"}), allowedIPsJSON,
+		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, s.nullableTimeParam(k.ExpiresAt), s.nowParam(time.Now().UTC()), strings.TrimSpace(k.ID)}
+	if ownerID != "" {
+		q += ` AND user_id = ?`
+		args = append(args, ownerID)
+	}
+	q += ` RETURNING ` + apiKeySelectCols
+	updated, err := scanAPIKey(db.QueryRowContext(ctx, s.rebind(q), args...))
 	if err != nil {
 		return domain.APIKey{}, classifyDBErr(err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.APIKey{}, domain.ErrNotFound
-	}
-	return s.GetAPIKeyByID(ctx, k.ID)
+	return updated, nil
 }
 
 func (s *Store) RevokeAPIKey(ctx context.Context, id string) error {
@@ -154,15 +208,15 @@ func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
 
 func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
 	var (
-		k           domain.APIKey
-		hasCipher   int
-		allowedJSON string
-		rpm, conc   sql.NullInt64
-		budget      sql.NullInt64
-		ea, lu      any
-		ca, ua      any
+		k                           domain.APIKey
+		hasCipher                   int
+		allowedJSON, allowedIPsJSON string
+		rpm, conc                   sql.NullInt64
+		budget                      sql.NullInt64
+		ea, lu                      any
+		ca, ua                      any
 	)
-	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &hasCipher, &allowedJSON, &rpm, &conc, &budget, &k.HeldMicro, &k.SpentMicro, &k.Status, &ea, &lu, &ca, &ua)
+	err := sc.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &hasCipher, &allowedJSON, &allowedIPsJSON, &rpm, &conc, &budget, &k.HeldMicro, &k.SpentMicro, &k.Status, &ea, &lu, &ca, &ua)
 	if err == sql.ErrNoRows {
 		return domain.APIKey{}, domain.ErrNotFound
 	}
@@ -171,6 +225,11 @@ func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
 	}
 	k.Copyable = hasCipher == 1 && k.Status != domain.APIKeyStatusRevoked
 	k.AllowedModels = unmarshalStringSlice(allowedJSON, []string{"*"})
+	k.AllowedIPs = unmarshalStrictStringSlice(allowedIPsJSON)
+	// Only the canonical empty array written by the store or migration is unrestricted.
+	if len(k.AllowedIPs) == 0 && allowedIPsJSON != "[]" {
+		return domain.APIKey{}, fmt.Errorf("%w: corrupt API key allowlist", domain.ErrInvalidConfig)
+	}
 	if rpm.Valid {
 		v := int(rpm.Int64)
 		k.RPMLimit = &v

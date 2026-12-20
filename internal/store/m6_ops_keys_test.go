@@ -28,6 +28,57 @@ func m6OpsAuditCount(t *testing.T, st *Store, action string) int64 {
 	return n
 }
 
+func TestAPIKeyAllowlistAndAdminEdit(t *testing.T) {
+	ctx := t.Context()
+	st := openM6OpsStore(t)
+	u, err := st.CreateUser(ctx, domain.User{Email: "allowlist@example.test", PasswordHash: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := domain.APIKey{UserID: u.ID, KeyPrefix: "fixture-prefix", KeyHash: "fixture-hash", AllowedIPs: []string{"bad"}}
+	if _, err := st.CreateAPIKey(ctx, key); !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("invalid create: %v", err)
+	}
+	key.AllowedIPs = nil
+	key, err = st.CreateAPIKey(ctx, key)
+	if err != nil || key.AllowedIPs == nil || len(key.AllowedIPs) != 0 {
+		t.Fatalf("empty allowlist did not round-trip: %v", err)
+	}
+	actor := domain.Actor{UserID: "admin", IP: "192.0.2.1"}
+	key, err = st.AdminSetAPIKeyStatus(ctx, actor, key.ID, domain.APIKeyStatusDisabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.AllowedIPs = []string{"2001:db8::3/64"}
+	if _, err := st.AdminUpdateAPIKey(ctx, domain.Actor{}, key); !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("update without audit actor: %v", err)
+	}
+	if got, err := st.GetAPIKeyByID(ctx, key.ID); err != nil || len(got.AllowedIPs) != 0 {
+		t.Fatalf("failed audit did not roll back allowlist: %v", err)
+	}
+	key, err = st.AdminUpdateAPIKey(ctx, actor, key)
+	if err != nil || key.Status != domain.APIKeyStatusDisabled || len(key.AllowedIPs) != 1 || key.AllowedIPs[0] != "2001:db8::/64" || m6OpsAuditCount(t, st, "api_key.update") != 1 {
+		t.Fatalf("admin edit did not persist normalized IPs and audit: %v", err)
+	}
+	key.AllowedIPs = []string{"203.0.113.5:80"}
+	if _, err := st.UpdateAPIKey(ctx, key); !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("invalid owner update: %v", err)
+	}
+	key.AllowedIPs = nil
+	if got, err := st.UpdateAPIKey(ctx, key); err != nil || len(got.AllowedIPs) != 1 {
+		t.Fatalf("omitting the allowlist removed the restriction: %v", err)
+	}
+	if err := st.RevokeAPIKey(ctx, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AdminUpdateAPIKey(ctx, actor, key); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("admin edit of revoked key: %v", err)
+	}
+	if _, err := st.AdminUpdateAPIKey(ctx, actor, domain.APIKey{ID: "missing"}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("admin edit of missing key: %v", err)
+	}
+}
+
 func TestM6KeyStatusOwnedPauseEditResumeAndRevoked(t *testing.T) {
 	ctx := t.Context()
 	st := openM6OpsStore(t)

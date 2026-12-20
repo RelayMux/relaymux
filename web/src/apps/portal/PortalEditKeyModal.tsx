@@ -4,11 +4,13 @@ import {
   Input,
   Modal,
   ModelScopePicker,
+  TextArea,
   useToast,
   type ModelScopeOption,
 } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { ApiError, apiRequest } from "@/lib/api";
+import { formatAllowedIPsInput, parseAllowedIPsInput } from "@/lib/ip-allowlist";
 import type { PortalApiKey, PortalPublicModel } from "./types";
 
 function toLocalDateTimeInput(iso?: string | null): string {
@@ -45,6 +47,7 @@ export function PortalEditKeyModal({
   const [allowedModels, setAllowedModels] = useState<string[]>(
     keyItem.allowed_models.length > 0 ? keyItem.allowed_models : ["*"],
   );
+  const [allowedIPs, setAllowedIPs] = useState(() => formatAllowedIPsInput(keyItem.allowed_ips));
   const modelOptions = useMemo<ModelScopeOption[]>(
     () =>
       models.map((m) => ({
@@ -81,6 +84,7 @@ export function PortalEditKeyModal({
         body: {
           name: name.trim() || keyItem.name,
           allowed_models: allowedModels.length > 0 ? allowedModels : ["*"],
+          allowed_ips: parseAllowedIPsInput(allowedIPs),
           rpm_limit: parseNullableInt(rpm),
           max_concurrency: parseNullableInt(conc),
           budget_micro: budgetMicro !== null && budgetMicro >= 0 ? budgetMicro : null,
@@ -91,7 +95,11 @@ export function PortalEditKeyModal({
       onClose();
       await onSaved();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t("portal.keyUpdateFailed"));
+      if (err instanceof ApiError && err.status === 400 && err.message.includes("allowed_ips")) {
+        setError(t("portal.keyAllowedIPsInvalid"));
+      } else {
+        setError(err instanceof ApiError ? err.message : t("portal.keyUpdateFailed"));
+      }
     } finally {
       setBusy(false);
     }
@@ -139,6 +147,21 @@ export function PortalEditKeyModal({
           onChange={setAllowedModels}
           disabled={busy}
         />
+        <div className="space-y-1.5">
+          <TextArea
+            id="portal-edit-key-allowed-ips"
+            label={t("portal.keyAllowedIPs")}
+            value={allowedIPs}
+            onChange={(e) => setAllowedIPs(e.target.value)}
+            placeholder={t("portal.keyAllowedIPsPlaceholder")}
+            aria-describedby="portal-edit-key-allowed-ips-hint"
+            rows={3}
+            className="tabular-mono"
+          />
+          <p id="portal-edit-key-allowed-ips-hint" className="text-[13px] text-arco-text-2">
+            {t("portal.keyAllowedIPsHint")}
+          </p>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Input
             id="portal-edit-key-rpm"

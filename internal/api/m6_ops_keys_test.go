@@ -253,3 +253,52 @@ func TestM6KeyStatusAdminAuditCSRFAndRevoked(t *testing.T) {
 		t.Fatalf("conflict transitions wrote audit rows: total=%d err=%v", total, err)
 	}
 }
+
+func TestM6KeyAllowlistCreateAndEdit(t *testing.T) {
+	srv, st := openM6APITestServer(t)
+	admin, adminTok, adminCSRF := m6APIUser(t, srv, "allowlist-admin@example.test", domain.RoleAdmin)
+	owner, ownerTok, ownerCSRF := m6APIUser(t, srv, "allowlist-owner@example.test", domain.RoleUser)
+	const portal = "/api/v1/portal/keys"
+	const adminKeys = "/api/v1/admin/keys"
+	invalid := `{"name":"fixture","allowed_ips":["192.0.2.1:80"]}`
+	m6APICall(t, srv, http.MethodPost, portal, invalid, ownerTok, ownerCSRF, 400)
+	adminInvalid := `{"user_id":"` + owner.ID + `","allowed_ips":["fe80::1%eth0"]}`
+	m6APICall(t, srv, http.MethodPost, adminKeys, adminInvalid, adminTok, adminCSRF, 400)
+	created := m6APICall(t, srv, http.MethodPost, portal, `{"name":"fixture","allowed_ips":["::ffff:192.0.2.5/120"]}`, ownerTok, ownerCSRF, 201)
+	var payload struct {
+		Key domain.APIKey `json:"key"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &payload); err != nil || len(payload.Key.AllowedIPs) != 1 || payload.Key.AllowedIPs[0] != "192.0.2.0/24" {
+		t.Fatalf("portal create did not normalize allowlist: %v", err)
+	}
+	adminPath, portalPath := adminKeys+"/"+payload.Key.ID, portal+"/"+payload.Key.ID
+	edit := `{"name":"edited","allowed_models":["fixture"],"allowed_ips":["2001:db8::5/64"],"rpm_limit":4,"max_concurrency":2,"budget_micro":1200,"expires_at":"2099-01-01T00:00:00Z"}`
+	m6APICall(t, srv, http.MethodPut, adminPath, edit, ownerTok, ownerCSRF, 403)
+	m6APICall(t, srv, http.MethodPut, adminPath, edit, "", "", 401)
+	m6APICall(t, srv, http.MethodPut, adminPath, edit, adminTok, "", 403)
+	m6APICall(t, srv, http.MethodPut, adminPath, invalid, adminTok, adminCSRF, 400)
+	m6APICall(t, srv, http.MethodPut, portalPath, invalid, ownerTok, ownerCSRF, 400)
+	updated := m6APICall(t, srv, http.MethodPut, adminPath, edit, adminTok, adminCSRF, 200)
+	var key domain.APIKey
+	if err := json.Unmarshal(updated.Body.Bytes(), &key); err != nil || key.Name != "edited" || len(key.AllowedIPs) != 1 || key.AllowedIPs[0] != "2001:db8::/64" ||
+		len(key.AllowedModels) != 1 || key.AllowedModels[0] != "fixture" || key.RPMLimit == nil || *key.RPMLimit != 4 ||
+		key.MaxConcurrency == nil || *key.MaxConcurrency != 2 || key.BudgetMicro == nil || *key.BudgetMicro != 1200 || key.ExpiresAt == nil || key.ExpiresAt.Year() != 2099 {
+		t.Fatalf("admin update did not apply all fields: %v", err)
+	}
+	logs, total, err := st.ListAuditLogsFiltered(t.Context(), domain.AuditLogFilter{Action: "api_key.update", Limit: 10})
+	if err != nil || total != 1 || len(logs) != 1 || logs[0].ActorID != admin.ID || logs[0].Target != key.ID {
+		t.Fatalf("admin update did not audit exactly once: %v", err)
+	}
+	for _, route := range []struct{ path, token, csrf string }{{adminPath, adminTok, adminCSRF}, {portalPath, ownerTok, ownerCSRF}} {
+		kept := m6APICall(t, srv, http.MethodPut, route.path, `{"name":"omitted"}`, route.token, route.csrf, 200)
+		if !strings.Contains(kept.Body.String(), `"allowed_ips":["2001:db8::/64"]`) {
+			t.Fatal("omitting allowed_ips changed the stored restriction")
+		}
+	}
+	cleared := m6APICall(t, srv, http.MethodPut, portalPath, `{"name":"cleared","allowed_ips":[]}`, ownerTok, ownerCSRF, 200)
+	if !strings.Contains(cleared.Body.String(), `"allowed_ips":[]`) {
+		t.Fatal("explicit empty allowlist did not clear the restriction")
+	}
+	m6APICall(t, srv, http.MethodDelete, adminPath, "", adminTok, adminCSRF, 200)
+	m6APICall(t, srv, http.MethodPut, adminPath, edit, adminTok, adminCSRF, 409)
+}

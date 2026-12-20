@@ -1,8 +1,9 @@
 import { KeyRound } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { Button, Input, Modal, ModelScopePicker, type ModelScopeOption } from "@/components/ui";
+import { Button, Input, Modal, ModelScopePicker, TextArea, type ModelScopeOption } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
+import { parseAllowedIPsInput } from "@/lib/ip-allowlist";
 import { useCommerceText } from "./commerceI18n";
 import type { AdminModel, AdminUser } from "./types";
 
@@ -25,6 +26,7 @@ export function AdminKeyIssueModal({
   const [userId, setUserId] = useState("");
   const [name, setName] = useState("");
   const [allowedModels, setAllowedModels] = useState<string[]>(["*"]);
+  const [allowedIPs, setAllowedIPs] = useState("");
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
@@ -44,6 +46,7 @@ export function AdminKeyIssueModal({
     setUserId(users[0]?.id ?? "");
     setName("");
     setAllowedModels(["*"]);
+    setAllowedIPs("");
     setBudget("");
     setErrMsg("");
     setBusy(false);
@@ -72,12 +75,17 @@ export function AdminKeyIssueModal({
           user_id: uid,
           name: name.trim() || ta("commerceKeyDefaultName"),
           allowed_models: allowedModels.length ? allowedModels : ["*"],
+          allowed_ips: parseAllowedIPsInput(allowedIPs),
           budget_micro: budgetMicro,
         },
       });
       await onIssued(res.secret, ta("keyIssuedMsg"));
     } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : ta("keyIssueFailed"));
+      if (err instanceof ApiError && err.status === 400 && err.message.includes("allowed_ips")) {
+        setErrMsg(ta("commerceKeyAllowedIPsInvalid"));
+      } else {
+        setErrMsg(err instanceof ApiError ? err.message : ta("keyIssueFailed"));
+      }
     } finally {
       setBusy(false);
     }
@@ -101,6 +109,7 @@ export function AdminKeyIssueModal({
             variant="primary"
             loading={busy}
             disabled={!userId}
+            data-testid="admin-issue-key-submit"
           >
             <KeyRound className="h-3.5 w-3.5" />
             <span>{ta("issueKeyBtn")}</span>
@@ -147,6 +156,21 @@ export function AdminKeyIssueModal({
           disabled={busy}
           className="sm:col-span-2"
         />
+        <div className="sm:col-span-2">
+          <TextArea
+            id="admin-key-allowed-ips"
+            label={ta("commerceKeyAllowedIPs")}
+            value={allowedIPs}
+            onChange={(e) => setAllowedIPs(e.target.value)}
+            placeholder={ta("commerceKeyAllowedIPsPlaceholder")}
+            aria-describedby="admin-key-allowed-ips-hint"
+            rows={3}
+            className="tabular-mono"
+          />
+          <p id="admin-key-allowed-ips-hint" className="mt-1.5 text-[13px] text-arco-text-2">
+            {ta("commerceKeyAllowedIPsHint")}
+          </p>
+        </div>
         <Input
           id="admin-key-budget"
           label={ta("budgetCapLabel").replace("{cur}", currency || ta("currencyBase"))}
