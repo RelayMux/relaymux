@@ -392,11 +392,8 @@ func (r *Router) applySticky(model domain.Model, sessionHash string, safe, cooli
 
 // AcquireProviderSlot enforces providers.max_concurrency; returns nil when saturated.
 func (r *Router) AcquireProviderSlot(providerID string, maxConcurrency int) func() {
-	if maxConcurrency <= 0 {
-		maxConcurrency = 20
-	}
 	r.mu.Lock()
-	if r.inFlight[providerID] >= maxConcurrency {
+	if r.inFlight[providerID] >= providerSlotLimit(maxConcurrency) {
 		r.mu.Unlock()
 		return nil
 	}
@@ -416,6 +413,20 @@ func (r *Router) AcquireProviderSlot(providerID string, maxConcurrency int) func
 			}
 		})
 	}
+}
+
+// ProviderSlotAvailable is an admission hint for work that will acquire a slot when dispatched.
+func (r *Router) ProviderSlotAvailable(providerID string, maxConcurrency int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inFlight[providerID] < providerSlotLimit(maxConcurrency)
+}
+
+func providerSlotLimit(maxConcurrency int) int {
+	if maxConcurrency <= 0 {
+		return 20
+	}
+	return maxConcurrency
 }
 
 // RecordSuccess resets provider circuit state and binds sticky affinity when eligible.

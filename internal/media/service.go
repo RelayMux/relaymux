@@ -267,21 +267,29 @@ func (s *Service) StageBytes(ctx context.Context, req StageBytesRequest) (Staged
 
 // VerifyAndOpen validates a signed white-label media request and opens a streaming S3/R2 reader.
 func (s *Service) VerifyAndOpen(ctx context.Context, assetID string, expUnix int64, sigHex string) (*OpenedAsset, error) {
+	return s.VerifyAndOpenRange(ctx, assetID, expUnix, sigHex, "")
+}
+
+func (s *Service) VerifyAndOpenRange(ctx context.Context, assetID string, expUnix int64, sigHex, rangeHeader string) (*OpenedAsset, error) {
 	if err := s.VerifySignature(assetID, expUnix, sigHex); err != nil {
 		return nil, err
 	}
-	return s.openAsset(ctx, assetID, "", expUnix)
+	return s.openAsset(ctx, assetID, "", expUnix, rangeHeader)
 }
 
 // OpenAssetForUser opens private custody using the authenticated owner instead of a URL signature.
 func (s *Service) OpenAssetForUser(ctx context.Context, assetID, userID string) (*OpenedAsset, error) {
+	return s.OpenAssetForUserRange(ctx, assetID, userID, "")
+}
+
+func (s *Service) OpenAssetForUserRange(ctx context.Context, assetID, userID, rangeHeader string) (*OpenedAsset, error) {
 	if userID == "" {
 		return nil, domain.ErrNotFound
 	}
-	return s.openAsset(ctx, assetID, userID, 0)
+	return s.openAsset(ctx, assetID, userID, 0, rangeHeader)
 }
 
-func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix int64) (*OpenedAsset, error) {
+func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix int64, rangeHeader string) (*OpenedAsset, error) {
 	asset, err := s.store.GetMediaAsset(ctx, assetID)
 	if err != nil {
 		return nil, err
@@ -290,11 +298,23 @@ func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix
 	if (userID != "" && asset.UserID != userID) || asset.Status != domain.MediaReady || !asset.ExpiresAt.After(now) {
 		return nil, domain.ErrNotFound
 	}
+	opened := &OpenedAsset{Asset: asset, ContentType: asset.ContentType}
+	size := asset.SizeBytes
+	if size == 0 && asset.SHA256 == "" {
+		size = -1
+	}
+	if err := ops.ValidateByteRangeBounds(rangeHeader, size); err != nil {
+		return opened, err
+	}
 	_, client, err := s.s3Client(ctx)
 	if err != nil {
 		return nil, err
 	}
-	stream, err := client.GetObject(ctx, asset.StorageKey)
+	stream, err := client.GetObjectRange(ctx, asset.StorageKey, rangeHeader)
+	opened.Stream = stream
+	if errors.Is(err, domain.ErrRangeNotSatisfiable) {
+		return opened, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -312,13 +332,10 @@ func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	return &OpenedAsset{
-		Asset:           asset,
-		Stream:          stream,
-		ContentType:     ct,
-		ForceAttachment: mustForceAttachment(ct),
-		CacheMaxAgeSec:  remaining,
-	}, nil
+	opened.ContentType = ct
+	opened.ForceAttachment = mustForceAttachment(ct)
+	opened.CacheMaxAgeSec = remaining
+	return opened, nil
 }
 
 // CleanupExpired deletes expired media objects from S3/R2 and marks them deleted in DB.

@@ -112,6 +112,7 @@ func RelayStreamWithGuard(
 ) (StreamMetrics, error) {
 	metrics := StreamMetrics{ToolCalls: make(map[int]*ToolCallState)}
 	sameProto := clientProto == upstreamProto
+	var frameBuffer bytes.Buffer
 	var writer *crossStreamWriter
 	if !sameProto {
 		writer = newCrossStreamWriter(w, flusher, clientProto, canonicalModel)
@@ -154,14 +155,22 @@ func RelayStreamWithGuard(
 			return nil
 		}
 
-		events := parseUpstreamSSEFrame(upstreamProto, frame)
+		var obj map[string]any
+		var events []CanonicalEvent
+		if json.Unmarshal([]byte(frame.Data), &obj) == nil {
+			events = parseUpstreamSSEObject(upstreamProto, frame.Event, obj)
+		} else {
+			obj = nil
+		}
 		var deltaText strings.Builder
 		for _, ev := range events {
 			switch ev.Kind {
 			case EventTextDelta:
 				markTTFT()
 				metrics.EmittedText.WriteString(ev.Text)
-				deltaText.WriteString(ev.Text)
+				if onDelta != nil {
+					deltaText.WriteString(ev.Text)
+				}
 			case EventThinkingDelta:
 				markTTFT()
 				metrics.EmittedThinking.WriteString(ev.Text)
@@ -181,7 +190,9 @@ func RelayStreamWithGuard(
 				if ev.ToolArgs != "" {
 					tc.Arguments += ev.ToolArgs
 					metrics.EmittedToolArgs.WriteString(ev.ToolArgs)
-					deltaText.WriteString(ev.ToolArgs)
+					if onDelta != nil {
+						deltaText.WriteString(ev.ToolArgs)
+					}
 				}
 			case EventUsage:
 				metrics.Usage.Merge(ev.Usage)
@@ -200,17 +211,9 @@ func RelayStreamWithGuard(
 		}
 
 		if sameProto {
-			outData := restoreModelInSSEJSON(frame.Data, canonicalModel)
-			var buf bytes.Buffer
-			if frame.Event != "" {
-				buf.WriteString("event: ")
-				buf.WriteString(frame.Event)
-				buf.WriteByte('\n')
-			}
-			buf.WriteString("data: ")
-			buf.WriteString(outData)
-			buf.WriteString("\n\n")
-			if _, werr := w.Write(buf.Bytes()); werr != nil {
+			outData := restoreModelInSSEObject(frame.Data, obj, canonicalModel)
+			writeSSEFrame(&frameBuffer, frame.Event, outData)
+			if _, werr := w.Write(frameBuffer.Bytes()); werr != nil {
 				metrics.ClientAborted = true
 				return werr
 			}
@@ -238,31 +241,42 @@ func RelayStreamWithGuard(
 	return metrics, err
 }
 
-func restoreModelInSSEJSON(data, canonicalModel string) string {
+func writeSSEFrame(buf *bytes.Buffer, event, data string) {
+	buf.Reset()
+	if event != "" {
+		buf.WriteString("event: ")
+		buf.WriteString(event)
+		buf.WriteByte('\n')
+	}
+	for line := range strings.SplitSeq(data, "\n") {
+		buf.WriteString("data: ")
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
+	buf.WriteByte('\n')
+}
+
+func restoreModelInSSEObject(data string, obj map[string]any, canonicalModel string) string {
 	if canonicalModel == "" {
 		return data
 	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(data), &obj); err != nil {
-		return data
-	}
 	changed := false
-	if _, ok := obj["model"]; ok {
+	if value, ok := obj["model"]; ok && value != canonicalModel {
 		obj["model"] = canonicalModel
 		changed = true
 	}
-	if _, ok := obj["modelVersion"]; ok {
+	if value, ok := obj["modelVersion"]; ok && value != canonicalModel {
 		obj["modelVersion"] = canonicalModel
 		changed = true
 	}
 	if msg, ok := obj["message"].(map[string]any); ok {
-		if _, has := msg["model"]; has {
+		if value, has := msg["model"]; has && value != canonicalModel {
 			msg["model"] = canonicalModel
 			changed = true
 		}
 	}
 	if respObj, ok := obj["response"].(map[string]any); ok {
-		if _, has := respObj["model"]; has {
+		if value, has := respObj["model"]; has && value != canonicalModel {
 			respObj["model"] = canonicalModel
 			changed = true
 		}
@@ -277,11 +291,7 @@ func restoreModelInSSEJSON(data, canonicalModel string) string {
 	return string(b)
 }
 
-func parseUpstreamSSEFrame(proto domain.ProtocolType, frame SSEFrame) []CanonicalEvent {
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(frame.Data), &obj); err != nil {
-		return nil
-	}
+func parseUpstreamSSEObject(proto domain.ProtocolType, event string, obj map[string]any) []CanonicalEvent {
 	var events []CanonicalEvent
 
 	if u := ExtractUsageFromMap(proto, obj); u.Observed {
@@ -290,7 +300,7 @@ func parseUpstreamSSEFrame(proto domain.ProtocolType, frame SSEFrame) []Canonica
 
 	switch proto {
 	case protocolBedrockConverse:
-		return bedrockStreamEvents(frame.Event, obj, events)
+		return bedrockStreamEvents(event, obj, events)
 	case domain.ProtocolOpenAIChat:
 		if choices, ok := obj["choices"].([]any); ok && len(choices) > 0 {
 			if c0, ok := choices[0].(map[string]any); ok {
@@ -327,7 +337,7 @@ func parseUpstreamSSEFrame(proto domain.ProtocolType, frame SSEFrame) []Canonica
 	case domain.ProtocolOpenAIResponses:
 		evType := strField(obj["type"])
 		if evType == "" {
-			evType = frame.Event
+			evType = event
 		}
 		switch evType {
 		case "response.output_text.delta":
@@ -360,7 +370,7 @@ func parseUpstreamSSEFrame(proto domain.ProtocolType, frame SSEFrame) []Canonica
 	case domain.ProtocolAnthropic:
 		evType := strField(obj["type"])
 		if evType == "" {
-			evType = frame.Event
+			evType = event
 		}
 		switch evType {
 		case "content_block_start":

@@ -36,15 +36,17 @@ func (s *Service) claimSubmit(ctx context.Context, task *domain.AsyncTask) (bool
 	return claimed, err
 }
 
-func (s *Service) startLongSubmit(tick, workers context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest) {
+func (s *Service) startLongSubmit(tick, workers context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest, slot func()) {
+	started := false
+	defer func() {
+		if !started {
+			slot()
+		}
+	}()
 	select {
 	case s.longSubmit <- struct{}{}:
 	default:
-		if task.LeaseUntil != nil {
-			if err := s.store.ReleaseQueuedTaskLease(tick, task.ID, *task.LeaseUntil); err != nil {
-				s.logger.Error("release queued submit lease failed", "task", task.ID, "error", err)
-			}
-		}
+		s.releaseQueuedLease(tick, task)
 		return
 	}
 	claimed, err := s.claimSubmit(tick, &task)
@@ -55,8 +57,10 @@ func (s *Service) startLongSubmit(tick, workers context.Context, task domain.Asy
 		}
 		return
 	}
+	started = true
 	go func() {
 		defer func() { <-s.longSubmit }()
+		defer slot()
 		ctx, cancel := context.WithDeadline(workers, task.TimeoutAt)
 		defer cancel()
 		stop := make(chan struct{})

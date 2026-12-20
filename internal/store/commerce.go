@@ -34,7 +34,9 @@ func loadCommerce(ctx context.Context, db rowReader) (domain.CommerceSettings, e
 }
 
 func (s *Store) CommerceSettings(ctx context.Context) (domain.CommerceSettings, error) {
-	return loadCommerce(ctx, s.db)
+	return readHotConfig(ctx, s.hot, hotCommerce, hotKey{}, nil, func() (domain.CommerceSettings, error) {
+		return loadCommerce(ctx, s.db)
+	})
 }
 
 // SaveCommerceSettings applies an optimistic revision and the audit record in one transaction.
@@ -96,7 +98,11 @@ func (s *Store) SaveCommerceSettings(ctx context.Context, a domain.Actor, cfg do
 	if err = s.audit(ctx, tx, a, "settings.update", "commerce", map[string]domain.CommerceSettings{"before": old, "after": cfg}); err != nil {
 		return cfg, err
 	}
-	return cfg, tx.Commit()
+	err = tx.Commit()
+	if err == nil {
+		s.invalidateHot(hotCommerce)
+	}
+	return cfg, err
 }
 
 func (s *Store) audit(ctx context.Context, tx *sql.Tx, a domain.Actor, action, target string, detail any) error {
@@ -157,10 +163,21 @@ func (s *Store) RecordFX(ctx context.Context, a domain.Actor, q domain.FXQuote) 
 	if err = s.audit(ctx, tx, a, "fx.sync", "USD/CNY", q); err != nil {
 		return q, err
 	}
-	return q, tx.Commit()
+	err = tx.Commit()
+	if err == nil {
+		// The current exchange quote and base-currency settings form the pricing inputs.
+		s.invalidateHot(hotFX, hotCommerce)
+	}
+	return q, err
 }
 
 func (s *Store) LatestFX(ctx context.Context) (domain.FXQuote, error) {
+	return readHotConfig(ctx, s.hot, hotFX, hotKey{}, nil, func() (domain.FXQuote, error) {
+		return s.latestFX(ctx)
+	})
+}
+
+func (s *Store) latestFX(ctx context.Context) (domain.FXQuote, error) {
 	var q domain.FXQuote
 	var quoted, fetched any
 	err := s.db.QueryRowContext(ctx, `SELECT id,rate_ppm,source,quoted_at,fetched_at FROM fx_rates

@@ -52,11 +52,12 @@ func (s *Store) CreateProxy(ctx context.Context, p domain.EgressProxy) (domain.E
 	p.HasPassword = p.Password != ""
 	p.CreatedAt = now
 	p.UpdatedAt = now
+	s.invalidateHot(hotProxy)
 	return p, nil
 }
 
 func (s *Store) UpdateProxy(ctx context.Context, p domain.EgressProxy, keepPassword bool) (domain.EgressProxy, error) {
-	existing, err := s.GetProxy(ctx, p.ID, true)
+	existing, err := s.getProxy(ctx, p.ID, true)
 	if err != nil {
 		return domain.EgressProxy{}, err
 	}
@@ -87,6 +88,7 @@ func (s *Store) UpdateProxy(ctx context.Context, p domain.EgressProxy, keepPassw
 	if _, err := s.db.ExecContext(ctx, q, p.Name, p.Protocol, p.Host, p.Port, p.Username, encPass, p.Enabled, s.nowParam(now), p.ID); err != nil {
 		return domain.EgressProxy{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotProxy)
 	return s.GetProxy(ctx, p.ID, false)
 }
 
@@ -99,10 +101,18 @@ func (s *Store) DeleteProxy(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotProxy, hotProvider, hotRoutes)
 	return nil
 }
 
 func (s *Store) GetProxy(ctx context.Context, id string, includeSecret bool) (domain.EgressProxy, error) {
+	id = strings.TrimSpace(id)
+	return readHotConfig(ctx, s.hot, hotProxy, hotKey{id: id, option: includeSecret}, nil, func() (domain.EgressProxy, error) {
+		return s.getProxy(ctx, id, includeSecret)
+	})
+}
+
+func (s *Store) getProxy(ctx context.Context, id string, includeSecret bool) (domain.EgressProxy, error) {
 	q := s.rebind(`
 		SELECT id, name, protocol, host, port, username, password_enc, enabled, created_at, updated_at
 		FROM egress_proxies WHERE id = ?

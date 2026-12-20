@@ -346,6 +346,12 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 	if err := tx.Commit(); err != nil {
 		return domain.SettingsSnapshot{}, err
 	}
+	if patch.Commerce != nil {
+		s.invalidateHot(hotCommerce)
+	}
+	if patch.Guardrails != nil {
+		s.invalidateHot(hotGuardrails)
+	}
 	return snap, nil
 }
 

@@ -194,6 +194,10 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusBadGateway, "plugin_error", err.Error(), reqID)
 	case errors.Is(err, domain.ErrMediaUnavailable):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "media_unavailable", "hosted media is temporarily unavailable", reqID)
+	case errors.Is(err, domain.ErrRangeNotSatisfiable):
+		writeProtocolError(w, proto, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "requested media range is not satisfiable", reqID)
+	case errors.Is(err, domain.ErrConcurrencyLimited):
+		writeProtocolError(w, proto, http.StatusTooManyRequests, "concurrency_limited", "upstream concurrency limit exceeded", reqID)
 	case errors.Is(err, domain.ErrAccountDisabled):
 		writeProtocolError(w, proto, http.StatusForbidden, "account_disabled", "account is disabled", reqID)
 	case errors.Is(err, domain.ErrIPNotAllowed):

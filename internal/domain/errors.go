@@ -16,6 +16,7 @@ var (
 	ErrOutstandingDebt      = errors.New("outstanding account debt must be settled first")
 	ErrRateLimited          = errors.New("rate limit exceeded")
 	ErrConcurrencyLimited   = errors.New("concurrency limit exceeded")
+	ErrRangeNotSatisfiable  = errors.New("range not satisfiable")
 	ErrNoRoutes             = errors.New("no routes configured for model")
 	ErrUpstreamUnavailable  = errors.New("upstream service unavailable")
 	ErrEgressBlocked        = errors.New("egress request blocked")

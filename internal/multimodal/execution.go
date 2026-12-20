@@ -24,16 +24,19 @@ func binaryMediaPlugin(id string) bool {
 	return id == "ace-step-music" || id == "managed-music" || id == "managed-video"
 }
 
-func (s *Service) dispatchWorkflow(ctx context.Context, t domain.AsyncTask, b domain.PluginBundle, c router.Candidate, e store.Execution, target domain.DeploymentTarget) {
+func (s *Service) dispatchWorkflow(ctx context.Context, t domain.AsyncTask, b domain.PluginBundle, c router.Candidate, e store.Execution, target domain.DeploymentTarget, slot func()) {
 	select {
 	case s.dispatch <- struct{}{}:
 	default:
+		defer slot()
+		s.releaseQueuedLease(ctx, t)
 		return
 	}
 	started := false
 	defer func() {
 		if !started {
 			<-s.dispatch
+			slot()
 		}
 	}()
 	a, err := s.store.GetPendingSupplierAttempt(ctx, t.RequestID)
@@ -91,7 +94,10 @@ func (s *Service) dispatchWorkflow(ctx context.Context, t domain.AsyncTask, b do
 		return
 	}
 	started = true
-	go s.sendWorkflow(context.WithoutCancel(ctx), d, *t.LeaseUntil)
+	go func() {
+		defer slot()
+		s.sendWorkflow(context.WithoutCancel(ctx), d, *t.LeaseUntil)
+	}()
 }
 
 func aceStepDispatch(payload, request map[string]any, model string) {
@@ -390,18 +396,19 @@ func pollLease(t domain.AsyncTask) *time.Time {
 	return nil
 }
 
-func (s *Service) dispatchManaged(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, c router.Candidate) bool {
+func (s *Service) dispatchManaged(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, c router.Candidate, slot func()) bool {
 	if !durableMediaPlugin(task.PluginID) {
 		return false
 	}
 	e, target, err := s.store.ManagedTarget(ctx, task.RouteID, "")
 	if err != nil {
+		defer slot()
 		s.logger.Error("managed target lookup failed", "task", task.ID)
 		return true
 	}
 	if !target.Durable() {
 		return false
 	}
-	s.dispatchWorkflow(ctx, task, bundle, c, e, target)
+	s.dispatchWorkflow(ctx, task, bundle, c, e, target, slot)
 	return true
 }

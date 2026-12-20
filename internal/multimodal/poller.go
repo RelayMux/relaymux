@@ -33,6 +33,25 @@ var webhookBackoff = []time.Duration{
 
 // Run executes the background Poller, customer webhook Outbox dispatcher, and expired media cleanup loop.
 func (s *Service) Run(ctx context.Context) {
+	submissionsDone := make(chan struct{})
+	go func() {
+		defer close(submissionsDone)
+		ticker := time.NewTicker(s.pollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				stepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+				if err := s.processQueued(stepCtx, ctx); err != nil && ctx.Err() == nil {
+					s.logger.Error("multimodal submit pass failed", "error", err)
+				}
+				cancel()
+			}
+		}
+	}()
+	defer func() { <-submissionsDone }()
 	ticker := time.NewTicker(s.pollInterval)
 	defer ticker.Stop()
 	cleanupCounter := 0
@@ -42,7 +61,7 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			stepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			if err := s.processOnce(stepCtx, ctx); err != nil && ctx.Err() == nil {
+			if err := s.processPolling(stepCtx); err != nil && ctx.Err() == nil {
 				s.logger.Error("multimodal poller pass failed", "error", err)
 			}
 			if err := s.DeliverWebhooksOnce(stepCtx); err != nil && ctx.Err() == nil {
@@ -59,35 +78,68 @@ func (s *Service) Run(ctx context.Context) {
 
 // ProcessOnce runs a single deterministic pass of the leased Poller and timeout enforcer.
 func (s *Service) ProcessOnce(ctx context.Context) error {
-	return s.processOnce(ctx, ctx)
+	pass, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	return s.processOnce(pass, ctx)
 }
 
 func (s *Service) processOnce(ctx, workers context.Context) error {
-	now := s.nowFn()
-	tasks, err := s.store.LeaseDueTasks(ctx, now, s.leaseDuration, 20)
+	queuedDone := make(chan error, 1)
+	go func() { queuedDone <- s.processQueued(ctx, workers) }()
+	err := s.processPolling(ctx)
+	return errors.Join(err, <-queuedDone)
+}
+
+func (s *Service) processQueued(ctx, workers context.Context) error {
+	s.queuedPass.Lock()
+	defer s.queuedPass.Unlock()
+	tasks, err := s.store.LeaseTaskLane(ctx, s.nowFn(), s.leaseDuration, max(20, s.pollConcurrency), true)
 	if err != nil {
 		return err
 	}
+	runTaskLane(ctx, tasks, s.pollConcurrency, func(task domain.AsyncTask) {
+		if !s.nowFn().Before(task.TimeoutAt) {
+			_ = s.finalizeFailed(ctx, task, "task_timeout", "async task exceeded execution timeout", http.StatusGatewayTimeout)
+			return
+		}
+		if task.Status == domain.TaskQueued {
+			s.driveQueuedTask(ctx, workers, task)
+		}
+	})
+	return nil
+}
+
+func (s *Service) processPolling(ctx context.Context) error {
+	s.pollPass.Lock()
+	defer s.pollPass.Unlock()
+	now := s.nowFn()
+	tasks, err := s.store.LeaseTaskLane(ctx, now, s.leaseDuration, max(20, s.pollConcurrency), false)
+	if err != nil {
+		return err
+	}
+	var polling []domain.AsyncTask
+	var renewErr error
 	for _, task := range tasks {
 		if !now.Before(task.TimeoutAt) {
 			_ = s.finalizeFailed(ctx, task, "task_timeout", "async task exceeded execution timeout", http.StatusGatewayTimeout)
 			continue
 		}
 		switch task.Status {
-		case domain.TaskQueued:
-			s.driveQueuedTask(ctx, workers, task)
 		case domain.TaskSubmitting:
 			if task.LeaseUntil != nil {
 				err := s.store.RenewDispatch(ctx, store.Execution{Owner: task.ID}, *task.LeaseUntil, now, true)
 				if err != nil && !errors.Is(err, domain.ErrConflict) {
-					return err
+					renewErr = errors.Join(renewErr, err)
 				}
 			}
 		case domain.TaskInProgress:
-			s.drivePollingTask(ctx, task)
+			polling = append(polling, task)
 		}
 	}
-	return s.reconcileExecutions(ctx, now)
+	runTaskLane(ctx, polling, s.pollConcurrency, func(task domain.AsyncTask) {
+		s.drivePollingTask(ctx, task)
+	})
+	return errors.Join(renewErr, s.reconcileExecutions(ctx, now))
 }
 
 func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.AsyncTask) {
@@ -116,14 +168,20 @@ func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.Asyn
 		_ = s.finalizeFailed(ctx, task, "plugin_error", err.Error(), http.StatusBadGateway)
 		return
 	}
-	if s.dispatchManaged(ctx, task, bundle, router.Candidate{Route: route, Provider: prov}) {
+	slot := s.router.AcquireProviderSlot(prov.ID, prov.MaxConcurrency)
+	if slot == nil {
+		s.releaseQueuedLease(ctx, task)
 		return
 	}
 	cand := router.Candidate{Route: route, Provider: prov}
-	if manifest.LongSubmitFor(task.Endpoint) {
-		s.startLongSubmit(ctx, workers, task, bundle, cand, manifest)
+	if s.dispatchManaged(ctx, task, bundle, cand, slot) {
 		return
 	}
+	if manifest.LongSubmitFor(task.Endpoint) {
+		s.startLongSubmit(ctx, workers, task, bundle, cand, manifest, slot)
+		return
+	}
+	defer slot()
 	if _, err := s.submitClaimedTask(ctx, task, bundle, cand, manifest, parseJSONObject(task.RequestJSON)); err != nil {
 		s.logger.Error("task submission failed", "task", task.ID, "error", err)
 	}

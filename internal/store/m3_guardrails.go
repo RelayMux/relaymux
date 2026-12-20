@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,7 @@ func (s *Store) CreateGuardrailRule(ctx context.Context, actor domain.Actor, r d
 	if err := tx.Commit(); err != nil {
 		return domain.GuardrailRule{}, err
 	}
+	s.invalidateHot(hotRules)
 	return s.GetGuardrailRule(ctx, r.ID)
 }
 
@@ -154,6 +156,7 @@ func (s *Store) BatchCreateGuardrailRules(ctx context.Context, actor domain.Acto
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.invalidateHot(hotRules)
 	return out, nil
 }
 
@@ -203,6 +206,7 @@ func (s *Store) UpdateGuardrailRule(ctx context.Context, actor domain.Actor, r d
 	if err := tx.Commit(); err != nil {
 		return domain.GuardrailRule{}, err
 	}
+	s.invalidateHot(hotRules)
 	return s.GetGuardrailRule(ctx, r.ID)
 }
 
@@ -234,7 +238,11 @@ func (s *Store) DeleteGuardrailRule(ctx context.Context, actor domain.Actor, id 
 			return err
 		}
 	}
-	return tx.Commit()
+	err = tx.Commit()
+	if err == nil {
+		s.invalidateHot(hotRules)
+	}
+	return err
 }
 
 func (s *Store) GetGuardrailRule(ctx context.Context, id string) (domain.GuardrailRule, error) {
@@ -246,6 +254,12 @@ func (s *Store) GetGuardrailRule(ctx context.Context, id string) (domain.Guardra
 }
 
 func (s *Store) ListGuardrailRules(ctx context.Context, enabledOnly bool) ([]domain.GuardrailRule, error) {
+	return readHotConfig(ctx, s.hot, hotRules, hotKey{option: enabledOnly}, slices.Clone[[]domain.GuardrailRule], func() ([]domain.GuardrailRule, error) {
+		return s.listGuardrailRules(ctx, enabledOnly)
+	})
+}
+
+func (s *Store) listGuardrailRules(ctx context.Context, enabledOnly bool) ([]domain.GuardrailRule, error) {
 	q := `SELECT id, name, kind, pattern, category, scope, action, enabled, created_at, updated_at FROM guardrail_rules`
 	if enabledOnly {
 		if s.driver == DriverPostgres {

@@ -36,6 +36,7 @@ type Store struct {
 	driver    Driver
 	dsn       string
 	secretKey [32]byte
+	hot       *hotConfig
 }
 
 // ParseDriver normalizes driver names such as "sqlite", "sqlite3", "postgres", "postgresql".
@@ -117,6 +118,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		driver:    driver,
 		dsn:       dsn,
 		secretKey: deriveSecretKey(cfg.SecretKey),
+		hot:       &hotConfig{},
 	}
 
 	if err := s.PingContext(ctx); err != nil {
@@ -155,7 +157,63 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	s.hot.close()
 	return s.db.Close()
+}
+
+// LeaseTaskLane gives submissions and polls independent batches while using the
+// same lease token as LeaseDueTasks and the existing task transition methods.
+func (s *Store) LeaseTaskLane(ctx context.Context, now time.Time, leaseDuration time.Duration, limit int, queued bool) ([]domain.AsyncTask, error) {
+	nowValue := s.nowParam(now)
+	args := []any{s.nowParam(now.Add(leaseDuration)), nowValue, nowValue}
+	due := "status = 'queued'"
+	if !queued {
+		due = `(
+			(status = 'in_progress' AND (next_poll_at IS NULL OR next_poll_at <= ?))
+			OR (status = 'submitting' AND EXISTS(SELECT 1 FROM compute_executions x WHERE x.owner_id = async_tasks.id))
+			OR (status IN ('submitting', 'in_progress') AND timeout_at <= ?)
+		)`
+		args = append(args, nowValue, nowValue)
+	}
+	args = append(args, min(max(limit, 1), 100))
+	lock := ""
+	if s.driver == DriverPostgres {
+		lock = " FOR UPDATE SKIP LOCKED"
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`
+		UPDATE async_tasks SET lease_until = ?, updated_at = ?
+		WHERE id IN (
+			SELECT id FROM async_tasks WHERE (lease_until IS NULL OR lease_until <= ?) AND `+due+`
+			ORDER BY created_at ASC, id ASC LIMIT ?`+lock+`
+		) RETURNING id
+	`), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	tasks := make([]domain.AsyncTask, 0, len(ids))
+	for _, id := range ids {
+		task, err := s.GetAsyncTask(ctx, id, false)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, nil
 }
 
 func (s *Store) rebind(query string) string {

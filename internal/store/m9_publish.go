@@ -93,6 +93,9 @@ func (s *Store) activateRevision(ctx context.Context, tx *sql.Tx, a domain.Actor
 
 func (s *Store) DeleteUnusedModel(ctx context.Context, m domain.Model) error {
 	_, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM models WHERE id=? AND retail_revision=? AND NOT EXISTS (SELECT 1 FROM model_routes WHERE model_id=models.id)`), m.ID, m.RetailRevision)
+	if err == nil {
+		s.invalidateHot(hotModel, hotRoutes)
+	}
 	return err
 }
 

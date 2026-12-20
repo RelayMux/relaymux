@@ -216,3 +216,13 @@ func TestGoldenSSEFixtures(t *testing.T) {
 		}
 	})
 }
+
+func TestM10SameProtocolPreservesMatchingFrame(t *testing.T) {
+	const wire = "event: chunk\ndata: { \"model\" : \"public\",\ndata:   \"choices\":[{\"delta\":{\"content\":\"分片\"}}]}\n\ndata: [DONE]\n\n"
+	var out bytes.Buffer
+	metrics, err := RelayStream(t.Context(), &out, nil, strings.NewReader(wire),
+		domain.ProtocolOpenAIChat, domain.ProtocolOpenAIChat, "public", time.Now())
+	if err != nil || out.String() != wire || metrics.EmittedText.String() != "分片" || !metrics.DoneSeen {
+		t.Fatalf("same-protocol pass-through changed frame: %q, %v", out.String(), err)
+	}
+}

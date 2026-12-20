@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ type ObjectStream struct {
 	Body          io.ReadCloser
 	ContentType   string
 	ContentLength int64
+	StatusCode    int
+	ContentRange  string
+	AcceptRanges  string
 }
 
 // S3Client is a pure-Go AWS Signature Version 4 client for S3/R2 object storage.
@@ -116,6 +120,14 @@ func (c *S3Client) PutObject(ctx context.Context, key string, body io.Reader, si
 
 // GetObject opens a streaming download from S3/R2. Caller must close Body.
 func (c *S3Client) GetObject(ctx context.Context, key string) (*ObjectStream, error) {
+	return c.GetObjectRange(ctx, key, "")
+}
+
+// GetObjectRange forwards a single byte range on a signed streaming request.
+func (c *S3Client) GetObjectRange(ctx context.Context, key, rangeHeader string) (*ObjectStream, error) {
+	if err := ValidateByteRangeHeader(rangeHeader); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(key) == "" {
 		return nil, fmt.Errorf("%w: object key is required", domain.ErrInvalidConfig)
 	}
@@ -126,6 +138,9 @@ func (c *S3Client) GetObject(ctx context.Context, key string) (*ObjectStream, er
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return nil, err
+	}
+	if rangeHeader != "" {
+		req.Header.Set("Range", rangeHeader)
 	}
 	c.signRequest(req, emptyPayloadSHA256)
 
@@ -140,16 +155,129 @@ func (c *S3Client) GetObject(ctx context.Context, key string) (*ObjectStream, er
 		_ = resp.Body.Close()
 		return nil, domain.ErrNotFound
 	}
+	contentRange := resp.Header.Get("Content-Range")
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && rangeHeader != "" {
+		_ = resp.Body.Close()
+		out := &ObjectStream{StatusCode: resp.StatusCode, AcceptRanges: "bytes"}
+		if total, ok := strings.CutPrefix(contentRange, "bytes */"); ok && len(resp.Header.Values("Content-Range")) == 1 {
+			if size, ok := byteRangeNumber(total); ok {
+				out.ContentRange = fmt.Sprintf("bytes */%d", size)
+			}
+		}
+		return out, domain.ErrRangeNotSatisfiable
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("%w: s3 get status %d: %s", domain.ErrMediaUnavailable, resp.StatusCode, strings.TrimSpace(string(snippet)))
 	}
-	return &ObjectStream{
-		Body:          resp.Body,
-		ContentType:   resp.Header.Get("Content-Type"),
-		ContentLength: resp.ContentLength,
-	}, nil
+	out := &ObjectStream{
+		Body: resp.Body, ContentType: resp.Header.Get("Content-Type"), ContentLength: resp.ContentLength,
+		StatusCode: resp.StatusCode, AcceptRanges: "bytes",
+	}
+	if rangeHeader != "" {
+		start, end, size, ok := parseContentRange(contentRange)
+		requested, _ := parseByteRange(rangeHeader)
+		startWant, endWant, fits := requested.resolve(size)
+		length := end - start + 1
+		if resp.StatusCode != http.StatusPartialContent || !ok || !fits || start != startWant || end != endWant ||
+			len(resp.Header.Values("Content-Range")) != 1 || (resp.ContentLength >= 0 && resp.ContentLength != length) {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("%w: invalid range response from object storage", domain.ErrMediaUnavailable)
+		}
+		out.ContentRange = fmt.Sprintf("bytes %d-%d/%d", start, end, size)
+		out.ContentLength = length
+	} else if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("%w: unexpected partial response from object storage", domain.ErrMediaUnavailable)
+	}
+	return out, nil
+}
+
+type byteRange struct {
+	start  int64
+	end    int64
+	suffix bool
+}
+
+// ValidateByteRangeHeader allows an absent range or a single closed, open, or suffix byte range.
+func ValidateByteRangeHeader(header string) error {
+	if header == "" {
+		return nil
+	}
+	_, err := parseByteRange(header)
+	return err
+}
+
+// ValidateByteRangeBounds also rejects ranges that do not overlap a known object size.
+func ValidateByteRangeBounds(header string, size int64) error {
+	if header == "" || size < 0 {
+		return ValidateByteRangeHeader(header)
+	}
+	r, err := parseByteRange(header)
+	if err != nil {
+		return err
+	}
+	if _, _, ok := r.resolve(size); !ok {
+		return domain.ErrRangeNotSatisfiable
+	}
+	return nil
+}
+
+func byteRangeNumber(value string) (int64, bool) {
+	for i := range len(value) {
+		if value[i] < '0' || value[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	return n, err == nil
+}
+
+func parseByteRange(header string) (byteRange, error) {
+	value, ok := strings.CutPrefix(header, "bytes=")
+	if !ok || len(value) > 40 {
+		return byteRange{}, domain.ErrRangeNotSatisfiable
+	}
+	first, last, ok := strings.Cut(value, "-")
+	if !ok {
+		return byteRange{}, domain.ErrRangeNotSatisfiable
+	}
+	end, endOK := byteRangeNumber(last)
+	if first == "" && endOK && end > 0 {
+		return byteRange{end: end, suffix: true}, nil
+	}
+	start, startOK := byteRangeNumber(first)
+	if startOK && last == "" {
+		return byteRange{start: start, end: -1}, nil
+	}
+	if !startOK || !endOK || end < start {
+		return byteRange{}, domain.ErrRangeNotSatisfiable
+	}
+	return byteRange{start: start, end: end}, nil
+}
+
+func (r byteRange) resolve(size int64) (int64, int64, bool) {
+	if size <= 0 || r.start >= size {
+		return 0, 0, false
+	}
+	if r.suffix {
+		return max(0, size-r.end), size - 1, true
+	}
+	if r.end < 0 {
+		return r.start, size - 1, true
+	}
+	return r.start, min(r.end, size-1), true
+}
+
+func parseContentRange(header string) (start, end, size int64, valid bool) {
+	value, prefix := strings.CutPrefix(header, "bytes ")
+	interval, total, slash := strings.Cut(value, "/")
+	first, last, dash := strings.Cut(interval, "-")
+	start, startOK := byteRangeNumber(first)
+	end, endOK := byteRangeNumber(last)
+	size, sizeOK := byteRangeNumber(total)
+	return start, end, size, prefix && slash && dash && startOK && endOK && sizeOK && start <= end && end < size
 }
 
 // DeleteObject removes an object from S3/R2 (treating 404 as idempotent success).
@@ -218,6 +346,9 @@ func (c *S3Client) signRequest(req *http.Request, payloadHash string) {
 	}
 	if ct := strings.TrimSpace(req.Header.Get("Content-Type")); ct != "" {
 		headersToSign["content-type"] = ct
+	}
+	if value := req.Header.Get("Range"); value != "" {
+		headersToSign["range"] = value
 	}
 
 	authHeader := BuildSigV4Authorization(

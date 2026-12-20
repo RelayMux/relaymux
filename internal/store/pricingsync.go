@@ -54,6 +54,7 @@ func (s *Store) UpdateProviderPricingSync(ctx context.Context, providerID, syncJ
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return nil
 }
 
@@ -113,5 +114,6 @@ func (s *Store) ApplySyncedRoutes(ctx context.Context, actor domain.Actor, provi
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return len(applied), nil
 }

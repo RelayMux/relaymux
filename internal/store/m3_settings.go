@@ -167,7 +167,9 @@ type storedGuardrailsSettings struct {
 }
 
 func (s *Store) GuardrailsSettingsWithSecret(ctx context.Context, includeSecret bool) (domain.GuardrailsSettings, error) {
-	return s.loadGuardrailsSettingFrom(ctx, s.db, includeSecret)
+	return readHotConfig(ctx, s.hot, hotGuardrails, hotKey{option: includeSecret}, cloneHotGuardrails, func() (domain.GuardrailsSettings, error) {
+		return s.loadGuardrailsSettingFrom(ctx, s.db, includeSecret)
+	})
 }
 
 func (s *Store) loadGuardrailsSettingFrom(ctx context.Context, db rowReader, includeSecret bool) (domain.GuardrailsSettings, error) {
@@ -222,7 +224,7 @@ func (s *Store) loadGuardrailsSettingFrom(ctx context.Context, db rowReader, inc
 }
 
 func (s *Store) SaveGuardrailsSettingsWithSecret(ctx context.Context, actor domain.Actor, cfg domain.GuardrailsSettings, keepKey bool) (domain.GuardrailsSettings, error) {
-	existing, err := s.GuardrailsSettingsWithSecret(ctx, true)
+	existing, err := s.loadGuardrailsSettingFrom(ctx, s.db, true)
 	if err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
@@ -282,6 +284,7 @@ func (s *Store) SaveGuardrailsSettingsWithSecret(ctx context.Context, actor doma
 	if err := tx.Commit(); err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
+	s.invalidateHot(hotGuardrails)
 	return s.GuardrailsSettingsWithSecret(ctx, false)
 }
 

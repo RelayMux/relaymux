@@ -117,6 +117,7 @@ func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	if err = tx.Commit(); err != nil {
 		return domain.ModelRoute{}, err
 	}
+	s.invalidateHot(hotRoutes)
 	return s.GetRoute(ctx, r.ID)
 }
 
@@ -129,6 +130,7 @@ func (s *Store) DeleteRoute(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotRoutes)
 	return nil
 }
 
@@ -186,6 +188,13 @@ func (s *Store) ListAllRoutes(ctx context.Context) ([]domain.ModelRoute, error) 
 }
 
 func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeSecrets bool) ([]domain.RouteWithProvider, error) {
+	modelID = strings.TrimSpace(modelID)
+	return readHotConfig(ctx, s.hot, hotRoutes, hotKey{id: modelID, option: includeSecrets}, cloneHotRoutes, func() ([]domain.RouteWithProvider, error) {
+		return s.listRoutesForModel(ctx, modelID, includeSecrets)
+	})
+}
+
+func (s *Store) listRoutesForModel(ctx context.Context, modelID string, includeSecrets bool) ([]domain.RouteWithProvider, error) {
 	q := s.rebind(`
 		SELECT r.id, r.model_id, r.provider_id, r.upstream_model, r.priority, r.weight, r.zone,
 		       r.cost_spec_json, r.plugin_id, r.plugin_config_json, r.allow_lossy_failover, r.drain_state, r.enabled, r.created_at, r.updated_at, r.cost_revision,

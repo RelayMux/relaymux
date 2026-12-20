@@ -58,6 +58,7 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return s.GetProvider(ctx, p.ID, false)
 }
 
@@ -69,7 +70,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	if managed != 0 {
 		return domain.Provider{}, domain.ErrConflict
 	}
-	existing, err := s.GetProvider(ctx, p.ID, true)
+	existing, err := s.getProvider(ctx, p.ID, true)
 	if err != nil {
 		return domain.Provider{}, err
 	}
@@ -120,6 +121,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return s.GetProvider(ctx, p.ID, false)
 }
 
@@ -132,10 +134,18 @@ func (s *Store) DeleteProvider(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return nil
 }
 
 func (s *Store) GetProvider(ctx context.Context, id string, includeSecret bool) (domain.Provider, error) {
+	id = strings.TrimSpace(id)
+	return readHotConfig(ctx, s.hot, hotProvider, hotKey{id: id, option: includeSecret}, cloneHotProvider, func() (domain.Provider, error) {
+		return s.getProvider(ctx, id, includeSecret)
+	})
+}
+
+func (s *Store) getProvider(ctx context.Context, id string, includeSecret bool) (domain.Provider, error) {
 	q := s.rebind(`
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
@@ -171,6 +181,9 @@ func (s *Store) RecordProviderHealth(ctx context.Context, providerID, healthStat
 	now := time.Now().UTC()
 	q := s.rebind(`UPDATE providers SET health_status = ?, last_error = ?, circuit_open_until = ?, updated_at = ? WHERE id = ?`)
 	_, err := s.db.ExecContext(ctx, q, healthStatus, lastError, s.nullableTimeParam(circuitOpenUntil), s.nowParam(now), providerID)
+	if err == nil {
+		s.invalidateHot(hotProvider, hotRoutes)
+	}
 	return err
 }
 
@@ -184,6 +197,7 @@ func (s *Store) ResetProviderCircuit(ctx context.Context, providerID string) err
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return nil
 }
 
@@ -335,10 +349,18 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 	if n != 1 {
 		return domain.Model{}, domain.ErrConflict
 	}
+	s.invalidateHot(hotModel)
 	return s.GetModel(ctx, m.ID)
 }
 
 func (s *Store) GetModel(ctx context.Context, id string) (domain.Model, error) {
+	id = strings.TrimSpace(id)
+	return readHotConfig(ctx, s.hot, hotModel, hotKey{id: id}, nil, func() (domain.Model, error) {
+		return s.getModel(ctx, id)
+	})
+}
+
+func (s *Store) getModel(ctx context.Context, id string) (domain.Model, error) {
 	q := s.rebind(`
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
@@ -388,6 +410,7 @@ func (s *Store) DeleteModel(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotModel, hotRoutes)
 	return nil
 }
 

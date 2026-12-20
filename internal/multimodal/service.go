@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/auth"
@@ -123,6 +124,9 @@ type Service struct {
 	logger           *slog.Logger
 	pollInterval     time.Duration
 	leaseDuration    time.Duration
+	pollConcurrency  int
+	queuedPass       sync.Mutex
+	pollPass         sync.Mutex
 	allowHTTPWebhook bool
 	beforeAdmitHook  func(ctx context.Context, routeID string)
 	nowFn            func() time.Time
@@ -144,19 +148,20 @@ func NewService(
 		logger = slog.Default()
 	}
 	s := &Service{
-		dispatch:      make(chan struct{}, 8),
-		longSubmit:    make(chan struct{}, 8),
-		store:         st,
-		egress:        pool,
-		catalog:       cat,
-		router:        rt,
-		ledger:        ldg,
-		media:         med,
-		plugins:       plug,
-		logger:        logger,
-		pollInterval:  2 * time.Second,
-		leaseDuration: 30 * time.Second,
-		nowFn:         func() time.Time { return time.Now().UTC() },
+		dispatch:        make(chan struct{}, 8),
+		longSubmit:      make(chan struct{}, 8),
+		store:           st,
+		egress:          pool,
+		catalog:         cat,
+		router:          rt,
+		ledger:          ldg,
+		media:           med,
+		plugins:         plug,
+		logger:          logger,
+		pollInterval:    2 * time.Second,
+		leaseDuration:   30 * time.Second,
+		pollConcurrency: 8,
+		nowFn:           func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -192,11 +197,6 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	type eligibleCandidate struct {
-		cand     router.Candidate
-		bundle   domain.PluginBundle
-		manifest pluginrt.Manifest
-	}
 	var eligible []eligibleCandidate
 	for _, cand := range candidates {
 		pid := strings.TrimSpace(cand.Route.PluginID)
@@ -252,80 +252,13 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	var (
-		chosen       router.Candidate
-		bundle       domain.PluginBundle
-		manifest     pluginrt.Manifest
-		admittedTask domain.AsyncTask
-		holdRec      domain.Hold
-		admitted     bool
-		sawDraining  bool
-	)
-	for _, item := range eligible {
-		if s.beforeAdmitHook != nil {
-			s.beforeAdmitHook(ctx, item.cand.Route.ID)
-		}
-		timeoutSec := item.manifest.TimeoutSec
-		if durableMediaPlugin(item.bundle.ID) {
-			_, target, err := s.store.ManagedTarget(ctx, item.cand.Route.ID, "")
-			if err != nil {
-				return SubmitResponse{}, err
-			}
-			if target.Durable() {
-				timeoutSec = domain.ExecutionSeconds
-			}
-		}
-		if timeoutSec <= 0 {
-			timeoutSec = 600
-		}
-		now := s.nowFn()
-		task, hold, admitErr := s.store.AdmitAsyncTask(ctx, store.AdmitTaskRequest{
-			Task: domain.AsyncTask{
-				UserID:        req.Auth.User.ID,
-				APIKeyID:      req.Auth.Key.ID,
-				ModelID:       req.Model.ID,
-				ProviderID:    item.cand.Provider.ID,
-				RouteID:       item.cand.Route.ID,
-				PluginID:      item.bundle.ID,
-				Modality:      req.Model.Modality,
-				Endpoint:      req.Endpoint,
-				RequestJSON:   string(reqJSONBytes),
-				WebhookURL:    strings.TrimSpace(req.WebhookURL),
-				WebhookSecret: req.WebhookSecret,
-				TimeoutAt:     now.Add(time.Duration(timeoutSec) * time.Second),
-			},
-			Hold: store.HoldRequest{
-				Claim:          req.Claim,
-				RequestID:      req.RequestID,
-				UserID:         req.Auth.User.ID,
-				APIKeyID:       req.Auth.Key.ID,
-				ModelID:        req.Model.ID,
-				Endpoint:       req.Endpoint,
-				HoldMicro:      holdMicro,
-				RetailSnapshot: string(retailSnap),
-				RetailRevision: req.Model.RetailRevision,
-				Now:            now,
-			},
-			MaxAsyncTasks:    req.Auth.Limits.MaxAsyncTasks,
-			BypassRateLimits: req.Auth.Limits.BypassRateLimits,
-		})
-		if errors.Is(admitErr, domain.ErrRouteDraining) {
-			sawDraining = true
-			continue
-		}
-		if admitErr != nil {
-			return SubmitResponse{}, admitErr
-		}
-		chosen, bundle, manifest = item.cand, item.bundle, item.manifest
-		admittedTask, holdRec, admitted = task, hold, true
-		break
+	admission, err := s.admitCandidate(ctx, req, eligible, holdMicro, string(retailSnap), string(reqJSONBytes))
+	if err != nil {
+		return SubmitResponse{}, err
 	}
-	if !admitted {
-		if sawDraining {
-			return SubmitResponse{}, domain.ErrRouteDraining
-		}
-		return SubmitResponse{}, domain.ErrNoRoutes
-	}
+	defer admission.release()
+	chosen, bundle, manifest := admission.cand, admission.bundle, admission.manifest
+	admittedTask, holdRec := admission.task, admission.hold
 
 	// Pin procurement snapshot before any upstream dispatch.
 	if err := s.recordSupplierAttempt(ctx, admittedTask.RequestID, chosen.Route, cfg, fx); err != nil {
