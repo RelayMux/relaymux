@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -21,6 +21,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[ ]` | **M7 · Arco Design Pro frontend rebuild** | `Mod 7` Arco React components and Pro layouts for Admin, Portal and Docs; review against the existing Docker Desktop Mock dataset | M6 | [subsystems/m7-arco.md](subsystems/m7-arco.md) | In progress (`work/m7-arco`) |
 | `[x]` | **M8 · Managed Model Deployment & GPU Compute Control Plane** | `Mod 9 compute` (`internal/compute`, `L4`) + `L5` Admin/composition & `Mod 2/5` integration | Human spec approval; M3 async/Poller + unified catalog | [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md) | `6953da8` + `0d83879` + `f344abf` (`work/m8-compute`, awaiting merge review) |
 | `[ ]` | **M9 · Multi-cloud workloads and GPU resources** | `Mod 9 compute` + Admin, catalog, routing and media tasks | M8, approved plan B | [subsystems/m9-multi-cloud-compute.md](subsystems/m9-multi-cloud-compute.md) | M9.1 accepted · M9.2 `d91ec98` offline · A live inference 3/3 · cross-cloud switch and rollback verified · [M9.2.5](subsystems/m9-gpu-cold-start.md) offline `730cb50` · Modal GPU snapshot B0→0→B1 restore verified (`bb8ba79`, 146.3s→27.5s) |
+| `[x]` | **M10 · Pricing Visibility, Guardrails & Transport Performance** | `Mod 0` hot configuration and signed object ranges + `Mod 4` single-pass SSE + `Mod 5` concurrent Poller and failover + `Mod 6` keyword and external moderation + `Mod 7` Admin pricing and moderation | M8 pins, existing M9 workload contracts, approved M10 spec | [subsystems/m10-pricing-guardrails-perf.md](subsystems/m10-pricing-guardrails-perf.md) | A `2323bfd` · B `90f3b43` · C `acf662d` |
 
 ---
 
@@ -117,3 +118,9 @@ The [M9 implementation record](subsystems/m9-multi-cloud-compute.md) tracks appr
   - Batch 2 adds ACE-Step 1.5, MiniMax-Music3 and FlashVSR+ with durable audio and video delivery, media disclosure and resource checks.
   - Batch 3 adds H3 Lite, Highspeed and Pro and YuE2 with CPU dispatch. The H3 pipeline gates FlashVSR+ on independent release of the original GPU lease. YuE2 gates generation on a valid SheetSage2 score for reference requests and retains explicit non-commercial, zero-price whitelist policy. Commissioning the GPU stage brokers and preparing approved weights remain live prerequisites.
 - **M9.4** remains outside this scope. Paid validation and changes to live deployments require separate approval.
+
+### `[x]` M10 · Pricing Visibility, Guardrails & Transport Performance
+
+- **Scope.** Deliver structured route procurement costs and model margin states (A `2323bfd`), keyword rules and optional external moderation with asynchronous post-stream audit (B `90f3b43`), and short-lived configuration caching, single-pass SSE, concurrent multimodal polling and dispatch, and signed media byte ranges (C `acf662d`).
+- **Pass Gate.** Confirm constant-query model margins, route cost round trips, zero streaming guardrail DB and synchronous HTTP calls, Golden SSE and measured allocation savings, task lease and provider failover, and white-label `206` and `416`. Run Go format and both OS vet targets, full SQLite and PostgreSQL 16 regression, Linux race checks, all 27 plugin contracts, and all eight web gates including desktop light, desktop dark, and 390px mobile. [Local verification record](subsystems/m10-pricing-guardrails-perf.md#6-实施提交与本地验证)
+- **Non-Goals.** No SQL migrations, Redis dependency, embedded guard-model weights, paid cloud validation, or companion-repository changes. Preserve both public protocol tracks, all 13 M8 artifacts, and existing M9 workloads.
