@@ -1,19 +1,38 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Button, Drawer, Input } from "@/components/ui";
+import { Accordion, Badge, Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
-import { useAdminText } from "./i18n";
-import type { AdminProvider, AdminRouteWithProvider } from "./types";
+import { buildCostSpecJSON, costMeters, costModes, estimateRouteMargin, parseCostSpecJSON, type CostSpecForm } from "./costSpecForm";
+import { useAdminText, type AdminMessageKey } from "./i18n";
+import { marginPresentation } from "./adminEnums";
+import type { AdminModel, AdminProvider, AdminRouteWithProvider } from "./types";
 
-const DEFAULT_COST_SPEC =
-  '{"v":1,"currency":"CNY","items":[{"meter":"input_tokens","basis":1000000,"tiers":[{"price_micro":5000000}]},{"meter":"output_tokens","basis":1000000,"tiers":[{"price_micro":20000000}]}]}';
+const MODE_LABELS = {
+  token: "routeModeToken",
+  call: "routeModeFixed",
+  metered: "routeCostMetered",
+  monthly: "routeModeMonthly",
+} satisfies Record<CostSpecForm["mode"], AdminMessageKey>;
 
-type CostBuilderMode = "token" | "fixed" | "monthly";
+const METER_LABELS = {
+  input_tokens: "inputPriceLabel",
+  output_tokens: "outputPriceLabel",
+  cache_read_tokens: "cacheReadPriceLabel",
+  cache_write_tokens: "cacheWritePriceLabel",
+  calls: "routeFixedPerCall",
+  images: "routeCostPerImage",
+  output_video_ms: "routeCostPerVideoSecond",
+  audio_ms: "routeCostPerAudioSecond",
+  characters: "routeCostPer1KCharacters",
+} satisfies Record<keyof CostSpecForm["prices"], AdminMessageKey>;
 
 export function RouteFormPanel({
   open,
-  modelId,
+  model,
+  baseCurrency,
+  fxRatePPM,
+  marginFloorBPS,
   providers,
   defaultProviderId,
   editing,
@@ -21,7 +40,10 @@ export function RouteFormPanel({
   onClose,
 }: {
   open: boolean;
-  modelId: string;
+  model: AdminModel;
+  baseCurrency: string;
+  fxRatePPM: number;
+  marginFloorBPS: number;
   providers: AdminProvider[];
   defaultProviderId: string;
   editing: AdminRouteWithProvider["route"] | null;
@@ -38,25 +60,19 @@ export function RouteFormPanel({
   const [zone, setZone] = useState("");
   const [pluginId, setPluginId] = useState("");
   const [pluginConfig, setPluginConfig] = useState("{}");
-  const [costSpec, setCostSpec] = useState(DEFAULT_COST_SPEC);
+  const [cost, setCost] = useState(() => parseCostSpecJSON(editing?.cost_spec_json ?? "", model.modality, baseCurrency));
+  const [advancedOnOpen, setAdvancedOnOpen] = useState(cost.isAdvanced);
   const [allowLossy, setAllowLossy] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Structured procurement cost builder (keeps raw JSON editable for advanced tiered specs).
-  const [builderMode, setBuilderMode] = useState<CostBuilderMode>("token");
-  const [builderCurrency, setBuilderCurrency] = useState<"CNY" | "USD">("CNY");
-  const [inputPrice, setInputPrice] = useState("5");
-  const [outputPrice, setOutputPrice] = useState("20");
-  const [fixedPrice, setFixedPrice] = useState("1");
-  const [monthlyFee, setMonthlyFee] = useState("4800");
-  const [builderMsg, setBuilderMsg] = useState("");
-
   useEffect(() => {
     setErrMsg("");
-    setBuilderMsg("");
     if (!open) return;
+    const initial = parseCostSpecJSON(editing?.cost_spec_json ?? "", model.modality, baseCurrency);
+    setCost(initial);
+    setAdvancedOnOpen(initial.isAdvanced);
     if (editing) {
       setProviderId(editing.provider_id);
       setUpstreamModel(editing.upstream_model);
@@ -65,7 +81,6 @@ export function RouteFormPanel({
       setZone(editing.zone ?? "");
       setPluginId(editing.plugin_id ?? "");
       setPluginConfig(editing.plugin_config_json || "{}");
-      setCostSpec(editing.cost_spec_json || DEFAULT_COST_SPEC);
       setAllowLossy(editing.allow_lossy_failover ?? false);
       setEnabled(editing.enabled ?? true);
     } else {
@@ -76,56 +91,21 @@ export function RouteFormPanel({
       setZone("");
       setPluginId("");
       setPluginConfig("{}");
-      setCostSpec(DEFAULT_COST_SPEC);
       setAllowLossy(false);
       setEnabled(true);
     }
-    setBuilderMode("token");
-    setBuilderCurrency("CNY");
-    setInputPrice("5");
-    setOutputPrice("20");
-    setFixedPrice("1");
-    setMonthlyFee("4800");
-  }, [open, editing, defaultProviderId]);
+  }, [open, editing, defaultProviderId, model.modality, baseCurrency]);
 
-  function applyBuilder() {
-    setErrMsg("");
-    setBuilderMsg("");
-    const toMicro = (raw: string) => Math.round(Number(raw) * 1_000_000);
-    const rawValues =
-      builderMode === "token"
-        ? [inputPrice, outputPrice]
-        : builderMode === "fixed"
-          ? [fixedPrice]
-          : [monthlyFee];
-    if (rawValues.some((v) => v.trim() === "" || !Number.isFinite(Number(v)) || Number(v) < 0)) {
-      setErrMsg(ta("routeBuilderInvalid"));
-      return;
-    }
-    let spec: Record<string, unknown>;
-    if (builderMode === "monthly") {
-      spec = { v: 1, currency: builderCurrency, monthly_fee_micro: toMicro(monthlyFee) };
-    } else if (builderMode === "fixed") {
-      spec = {
-        v: 1,
-        currency: builderCurrency,
-        items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: toMicro(fixedPrice) }] }],
-      };
-    } else {
-      spec = {
-        v: 1,
-        currency: builderCurrency,
-        items: [
-          { meter: "input_tokens", basis: 1_000_000, tiers: [{ price_micro: toMicro(inputPrice) }] },
-          { meter: "output_tokens", basis: 1_000_000, tiers: [{ price_micro: toMicro(outputPrice) }] },
-        ],
-      };
-    }
-    setCostSpec(JSON.stringify(spec));
-    setBuilderMsg(ta("routeBuilderApplied"));
+  function updateCost(patch: Partial<CostSpecForm>) {
+    setCost((previous) => {
+      if (previous.isAdvanced) return previous;
+      const next = { ...previous, ...patch };
+      return { ...next, raw: buildCostSpecJSON(next) };
+    });
   }
 
   const routeCanSubmit = Boolean(editing) || providers.some((p) => p.id === providerId);
+  const costSpec = cost.raw.trim();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -134,6 +114,10 @@ export function RouteFormPanel({
       return;
     }
     if (busyRef.current) return;
+    if (!costSpec || (!cost.isAdvanced && !buildCostSpecJSON(cost))) {
+      setErrMsg(ta("routeCostInvalid"));
+      return;
+    }
     setErrMsg("");
     busyRef.current = true;
     setBusy(true);
@@ -149,13 +133,13 @@ export function RouteFormPanel({
             zone: zone.trim(),
             plugin_id: pluginId.trim(),
             plugin_config_json: pluginConfig.trim() || "{}",
-            cost_spec_json: costSpec.trim(),
+            cost_spec_json: costSpec,
             allow_lossy_failover: allowLossy,
             enabled,
           },
         });
       } else {
-        await apiRequest(`/api/v1/admin/models/${encodeURIComponent(modelId)}/routes`, {
+        await apiRequest(`/api/v1/admin/models/${encodeURIComponent(model.id)}/routes`, {
           method: "POST",
           body: {
             provider_id: providerId,
@@ -165,7 +149,7 @@ export function RouteFormPanel({
             zone: zone.trim(),
             plugin_id: pluginId.trim(),
             plugin_config_json: pluginConfig.trim() || "{}",
-            cost_spec_json: costSpec.trim(),
+            cost_spec_json: costSpec,
             allow_lossy_failover: allowLossy,
             enabled,
           },
@@ -189,7 +173,7 @@ export function RouteFormPanel({
       title={
         editing
           ? ta("routeEditTitle").replace("{id}", editing.id).replace("{rev}", String(editing.cost_revision))
-          : ta("routeAttachTitle").replace("{model}", modelId)
+          : ta("routeAttachTitle").replace("{model}", model.id)
       }
       subtitle={tc("catalogRouteFormSubtitle")}
       className="max-w-[680px]"
@@ -295,86 +279,125 @@ export function RouteFormPanel({
           </Checkbox>
         </div>
 
-        <div className="rounded-arco-medium bg-arco-fill-1 p-4 sm:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[14px] font-medium text-arco-text-1">{ta("routeBuilderTitle")}</span>
-            <span className="text-[12px] text-arco-text-3">{ta("routeBuilderHint")}</span>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Select
-              id="cost-builder-mode"
-              label={ta("routeBuilderMode")}
-              value={builderMode}
-              onChange={(value) => setBuilderMode(value as CostBuilderMode)}
-            >
-              <SelectOption value="token">{ta("routeModeToken")}</SelectOption>
-              <SelectOption value="fixed">{ta("routeModeFixed")}</SelectOption>
-              <SelectOption value="monthly">{ta("routeModeMonthly")}</SelectOption>
-            </Select>
-            <Select
-              id="cost-builder-currency"
-              label={ta("currencyLabel")}
-              value={builderCurrency}
-              onChange={(value) => setBuilderCurrency(value as "CNY" | "USD")}
-            >
-              <SelectOption value="CNY">CNY</SelectOption>
-              <SelectOption value="USD">USD</SelectOption>
-            </Select>
-            {builderMode === "token" ? (
-              <>
+        <section className="space-y-3 rounded-arco-medium bg-arco-fill-1 p-4 sm:col-span-2">
+          <h3 className="text-[14px] font-medium text-arco-text-1">{ta("routeCostFormTitle")}</h3>
+          {cost.isAdvanced ? (
+            <p className="text-[13px] text-arco-warning-6">{ta("routeCostAdvancedProtected")}</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Select
+                id="cost-builder-mode"
+                label={ta("routeBuilderMode")}
+                value={cost.mode}
+                onChange={(value) => updateCost({ mode: value as CostSpecForm["mode"] })}
+              >
+                {costModes(model.modality).map((mode) => (
+                  <SelectOption key={mode} value={mode}>{ta(MODE_LABELS[mode])}</SelectOption>
+                ))}
+              </Select>
+              <Select
+                id="cost-builder-currency"
+                label={ta("currencyLabel")}
+                value={cost.currency}
+                onChange={(value) => updateCost({ currency: value as CostSpecForm["currency"] })}
+              >
+                <SelectOption value="CNY">CNY</SelectOption>
+                <SelectOption value="USD">USD</SelectOption>
+              </Select>
+              {costMeters(model.modality, cost.mode).map((meter) => (
                 <Input
-                  id="cost-builder-input"
-                  label={ta("inputPriceLabel").replace("{cur}", builderCurrency)}
-                  value={inputPrice}
-                  onChange={(e) => setInputPrice(e.target.value)}
+                  key={meter}
+                  id={`cost-builder-${meter}`}
+                  label={ta(METER_LABELS[meter]).replace("{cur}", cost.currency)}
+                  inputMode="decimal"
+                  value={cost.prices[meter] ?? ""}
+                  onChange={(e) => updateCost({ prices: { ...cost.prices, [meter]: e.target.value } })}
                   className="tabular-mono"
                 />
+              ))}
+              {cost.mode === "monthly" ? (
                 <Input
-                  id="cost-builder-output"
-                  label={ta("outputPriceLabel").replace("{cur}", builderCurrency)}
-                  value={outputPrice}
-                  onChange={(e) => setOutputPrice(e.target.value)}
+                  id="cost-builder-monthly"
+                  label={`${ta("analyticsMonthlyFee")} (${cost.currency})`}
+                  inputMode="decimal"
+                  value={cost.monthlyFee}
+                  onChange={(e) => updateCost({ monthlyFee: e.target.value })}
                   className="tabular-mono"
                 />
-              </>
-            ) : builderMode === "fixed" ? (
-              <Input
-                id="cost-builder-fixed"
-                label={ta("routeFixedPerCall").replace("{cur}", builderCurrency)}
-                value={fixedPrice}
-                onChange={(e) => setFixedPrice(e.target.value)}
-                className="tabular-mono"
-              />
-            ) : (
-              <Input
-                id="cost-builder-monthly"
-                label={`${ta("analyticsMonthlyFee")} (${builderCurrency})`}
-                value={monthlyFee}
-                onChange={(e) => setMonthlyFee(e.target.value)}
-                className="tabular-mono"
-              />
-            )}
-          </div>
-          <div className="mt-3 flex justify-end">
-            <Button type="button" size="sm" variant="secondary" data-testid="apply-cost-builder-btn" onClick={applyBuilder}>
-              {ta("routeBuilderApply")}
-            </Button>
-          </div>
-          {builderMsg ? <div className="mt-2 text-[12px] text-arco-success-6">{builderMsg}</div> : null}
-        </div>
+              ) : null}
+            </div>
+          )}
+        </section>
 
-        <div className="sm:col-span-2">
-          <TextArea
-            id="route-cost-spec"
-            label={ta("routeCostSpecLabel")}
-            rows={4}
-            value={costSpec}
-            onChange={(e) => setCostSpec(e.target.value)}
-            className="tabular-mono"
-            required
+        {open ? (
+          <Accordion
+            key={String(advancedOnOpen)}
+            className="min-w-0 sm:col-span-2"
+            defaultOpenIds={advancedOnOpen ? ["cost-json"] : []}
+            items={[{
+              id: "cost-json",
+              title: ta("routeCostAdvanced"),
+              content: (
+                <TextArea
+                  id="route-cost-spec"
+                  label={ta("routeCostSpecLabel")}
+                  rows={4}
+                  value={cost.raw}
+                  onChange={(e) => setCost(parseCostSpecJSON(e.target.value, model.modality, baseCurrency))}
+                  className="tabular-mono"
+                />
+              ),
+            }]}
           />
-        </div>
+        ) : null}
+
+        <RouteMarginPreview model={model} cost={cost} baseCurrency={baseCurrency} fxRatePPM={fxRatePPM} marginFloorBPS={marginFloorBPS} />
       </form>
     </Drawer>
+  );
+}
+
+function RouteMarginPreview({
+  model, cost, baseCurrency, fxRatePPM, marginFloorBPS,
+}: {
+  model: AdminModel;
+  cost: CostSpecForm;
+  baseCurrency: string;
+  fxRatePPM: number;
+  marginFloorBPS: number;
+}) {
+  const ta = useAdminText();
+  const estimate = estimateRouteMargin(model, cost.raw, baseCurrency, fxRatePPM, marginFloorBPS);
+  const amount = (micro: number) => formatMicroAmount(micro, baseCurrency);
+  let detail = ta(cost.isAdvanced || model.billing_mode === "items" ? "routeMarginAdvancedUnavailable" : "routeMarginUnavailable");
+  let badge = null;
+  let background = "bg-arco-fill-1";
+  if (estimate.status === "monthly") {
+    detail = ta("routeMarginMonthly").replace("{cost}", amount(estimate.costMicro));
+  } else if (estimate.status !== "cost_unknown") {
+    const { tone, label } = marginPresentation(estimate.status, estimate.marginBps, ta);
+    background = {
+      healthy: "bg-arco-success-light-1",
+      warning: "bg-arco-warning-light-1",
+      danger: "bg-arco-danger-light-1",
+      neutral: "bg-arco-fill-1",
+    }[tone];
+    badge = <Badge tone={tone} className="tabular-mono">{label}</Badge>;
+    detail = ta("routeMarginSamplePrices")
+      .replace("{retail}", amount(estimate.retailMicro))
+      .replace("{cost}", amount(estimate.costMicro));
+  }
+  return (
+    <div
+      aria-live="polite"
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-arco-medium p-3 sm:col-span-2 ${background}`}
+      data-testid="route-margin-preview"
+    >
+      <div className="min-w-0">
+        <div className="text-[14px] font-medium text-arco-text-1">{ta("routeMarginPreview")}</div>
+        <div className="tabular-mono text-[12px] text-arco-text-2">{detail}</div>
+      </div>
+      {badge}
+    </div>
   );
 }

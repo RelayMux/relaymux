@@ -138,19 +138,20 @@ func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, err
 		       cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, drain_state, enabled, created_at, updated_at, cost_revision
 		FROM model_routes WHERE id = ?
 	`)
-	var (
-		r          domain.ModelRoute
-		drainState string
-		ca, ua     any
-	)
-	err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)).Scan(
-		&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
-		&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &ca, &ua, &r.CostRevision,
-	)
+	r, err := scanModelRoute(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
 	if err == sql.ErrNoRows {
 		return domain.ModelRoute{}, domain.ErrNotFound
 	}
-	if err != nil {
+	return r, err
+}
+
+func scanModelRoute(row rowScanner) (r domain.ModelRoute, err error) {
+	var drainState string
+	var ca, ua any
+	if err = row.Scan(
+		&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
+		&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &ca, &ua, &r.CostRevision,
+	); err != nil {
 		return domain.ModelRoute{}, err
 	}
 	r.DrainState = domain.RouteDrainState(drainState)
@@ -160,6 +161,28 @@ func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, err
 	r.CreatedAt = parseSQLTime(ca)
 	r.UpdatedAt = parseSQLTime(ua)
 	return r, nil
+}
+
+// ListAllRoutes reads the catalog without joining provider credentials.
+func (s *Store) ListAllRoutes(ctx context.Context) ([]domain.ModelRoute, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, model_id, provider_id, upstream_model, priority, weight, zone,
+		       cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, drain_state, enabled, created_at, updated_at, cost_revision
+		FROM model_routes ORDER BY model_id ASC, priority ASC, id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.ModelRoute{}
+	for rows.Next() {
+		r, err := scanModelRoute(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeSecrets bool) ([]domain.RouteWithProvider, error) {

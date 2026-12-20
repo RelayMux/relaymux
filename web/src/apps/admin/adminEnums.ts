@@ -1,4 +1,5 @@
 import type { AdminMessageKey } from "./i18n";
+import type { ModelMarginStatus } from "./types";
 
 const ENUM_KEYS: Record<string, AdminMessageKey> = {
   active: "statusActive",
@@ -81,4 +82,27 @@ export function adminModalityLabel(
 ): string {
   const key = MODALITY_KEYS[value.toLowerCase()];
   return key ? ta(key) : value.toUpperCase();
+}
+
+export const MARGIN_FILTERS = [
+  { value: "all", key: "modalityAll" },
+  { value: "healthy", key: "marginFilterHealthy" },
+  { value: "low_margin", key: "marginStatusLow" },
+  { value: "lossy", key: "marginStatusLossy" },
+  { value: "needs_setup", key: "marginFilterNeedsSetup" },
+] as const satisfies ReadonlyArray<{ value: string; key: AdminMessageKey }>;
+
+export function marginPresentation(status: ModelMarginStatus, bps: number | null | undefined, ta: (key: AdminMessageKey) => string) {
+  const percent = typeof bps === "number" ? new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 1,
+    minimumFractionDigits: 1,
+    signDisplay: "exceptZero",
+  }).format(bps / 100) + "%" : "";
+  switch (status) {
+    case "healthy": return { tone: "healthy", label: percent || ta("marginFilterHealthy") } as const;
+    case "low_margin": return { tone: "warning", label: [ta("marginStatusLow"), percent].filter(Boolean).join(" ") } as const;
+    case "lossy": return { tone: "danger", label: [ta("marginStatusLossy"), (bps ?? 0) < 0 ? percent : ""].filter(Boolean).join(" ") } as const;
+    case "cost_unknown": return { tone: "neutral", label: ta("marginCostUnknown") } as const;
+    case "no_routes": return { tone: "neutral", label: ta("marginStatusNoRoutes") } as const;
+  }
 }

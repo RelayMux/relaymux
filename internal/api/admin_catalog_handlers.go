@@ -249,7 +249,7 @@ func (s *Server) handleAdminResetProviderCircuit(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleAdminListModels(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListModels(r.Context(), false)
+	items, err := s.adminModelsWithMargins(r.Context())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

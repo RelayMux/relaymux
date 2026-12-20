@@ -146,12 +146,13 @@ export function currencySymbol(currency?: string): string {
   return "";
 }
 
-export function formatMicroAmount(micro: number, currency?: string, digits = 2): string {
+export function formatMicroAmount(micro: number, currency?: string, digits?: number): string {
   const units = micro / 1_000_000;
   const sym = currencySymbol(currency);
+  const precision = digits ?? (units !== 0 && Math.abs(units) < 0.10 ? 4 : 2);
   const abs = Math.abs(units).toLocaleString("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
+    minimumFractionDigits: precision,
+    maximumFractionDigits: precision,
   });
   const sign = micro < 0 ? "-" : "";
   return sym ? `${sign}${sym}${abs}` : `${sign}${abs}`;

@@ -1,3 +1,16 @@
+export type ModelMarginStatus = "healthy" | "low_margin" | "lossy" | "cost_unknown" | "no_routes";
+
+export interface ModelMarginSummary {
+  status: ModelMarginStatus;
+  route_count: number;
+  enabled_route_count: number;
+  primary_cost_currency?: string;
+  primary_cost_summary?: string;
+  min_margin_bps?: number;
+  max_margin_bps?: number;
+  has_lossy_override: boolean;
+}
+
 export interface AdminModel {
   id: string;
   display_name: string;
@@ -18,6 +31,7 @@ export interface AdminModel {
   visible_in_storefront: boolean;
   enabled: boolean;
   sort_order: number;
+  margin_summary?: ModelMarginSummary;
 }
 
 export interface ProviderOutboundProfile {

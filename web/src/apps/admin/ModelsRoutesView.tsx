@@ -1,7 +1,6 @@
-import { Activity, Calculator, GitBranch, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Activity, Calculator, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Badge,
   Button,
   DataTable,
   Drawer,
@@ -12,13 +11,12 @@ import {
   Radio,
   Select,
   SelectOption,
-  StatusDot,
-  type ColumnDef,
 } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
-import { adminEnumLabel, adminModalityLabel } from "./adminEnums";
+import { adminEnumLabel, MARGIN_FILTERS } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
+import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
 import { ModelRoutesTable } from "./ModelRoutesTable";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
@@ -47,9 +45,12 @@ export function ModelsRoutesView({
   const [models, setModels] = useState<AdminModel[]>([]);
   const [providers, setProviders] = useState<AdminProvider[]>([]);
   const [currency, setCurrency] = useState("");
+  const [fxRatePPM, setFxRatePPM] = useState(0);
+  const [marginFloorBPS, setMarginFloorBPS] = useState(0);
   const [modelQuery, setModelQuery] = useState("");
   const [modality, setModality] = useState("All");
   const [accessFilter, setAccessFilter] = useState("all");
+  const [marginFilter, setMarginFilter] = useState("all");
   const [selectedModelId, setSelectedModelId] = useState("");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [routes, setRoutes] = useState<AdminRouteWithProvider[]>([]);
@@ -70,12 +71,14 @@ export function ModelsRoutesView({
     const [mRes, pRes, sRes] = await Promise.all([
       apiRequest<{ data: AdminModel[] }>("/api/v1/admin/models"),
       apiRequest<{ data: AdminProvider[] }>("/api/v1/admin/providers"),
-      apiRequest<{ settings: { base_currency: string } }>("/api/v1/admin/settings"),
+      apiRequest<{ settings: { base_currency: string; margin_floor_bps: number }; usd_cny?: { rate_ppm: number } }>("/api/v1/admin/settings"),
     ]);
     const list = mRes.data ?? [];
     setModels(list);
     setProviders(pRes.data ?? []);
     setCurrency(sRes.settings?.base_currency || "");
+    setMarginFloorBPS(sRes.settings?.margin_floor_bps ?? 0);
+    setFxRatePPM(sRes.usd_cny?.rate_ppm ?? 0);
     setSelectedModelId((prev) => {
       if (prev && list.some((m) => m.id === prev)) return prev;
       return "";
@@ -128,30 +131,22 @@ export function ModelsRoutesView({
     return models.filter((m) => {
       const modMatch = modality === "All" || m.modality.toLowerCase() === modality.toLowerCase();
       const accessMatch = accessFilter === "all" || m.access_mode === accessFilter;
+      const margin = m.margin_summary?.status ?? "cost_unknown";
+      const marginMatch = marginFilter === "all" || marginFilter === margin ||
+        (marginFilter === "needs_setup" && (margin === "cost_unknown" || margin === "no_routes"));
       const qMatch = !q || m.id.toLowerCase().includes(q) || m.display_name.toLowerCase().includes(q);
-      return modMatch && accessMatch && qMatch;
+      return modMatch && accessMatch && marginMatch && qMatch;
     });
-  }, [models, modelQuery, modality, accessFilter]);
+  }, [models, modelQuery, modality, accessFilter, marginFilter]);
 
   const activeModel = models.find((m) => m.id === selectedModelId) ?? null;
-  const hasActiveFilters = modelQuery.trim() !== "" || modality !== "All" || accessFilter !== "all";
+  const hasActiveFilters = modelQuery.trim() !== "" || modality !== "All" || accessFilter !== "all" || marginFilter !== "all";
 
   function resetFilters() {
     setModelQuery("");
     setModality("All");
     setAccessFilter("all");
-  }
-
-  function formatRetailPricing(model: AdminModel): string {
-    if (model.billing_mode === "per_call") {
-      return ta("pricingPerCall").replace("{amount}", formatMicroAmount(model.fixed_micro, currency));
-    }
-    if (model.billing_mode === "items") {
-      return ta("pricingTieredSpec");
-    }
-    return ta("pricingTokenSummary")
-      .replace("{input}", formatMicroAmount(model.input_micro_per_1m, currency))
-      .replace("{output}", formatMicroAmount(model.output_micro_per_1m, currency));
+    setMarginFilter("all");
   }
 
   function openRoutesInspector(model: AdminModel) {
@@ -209,7 +204,11 @@ export function ModelsRoutesView({
     const activeId = activeModel?.id;
     closeRouteDrawer();
     setStatusMsg(ta("routeSavedMsg"));
-    if (activeId) await loadRoutes(activeId);
+    try {
+      await Promise.all([loadCatalog(), activeId && loadRoutes(activeId)]);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : ta("catalogMarginRefreshFailed"));
+    }
   }
 
   async function handleDeleteModel(id: string) {
@@ -235,9 +234,14 @@ export function ModelsRoutesView({
     setErrorMsg("");
     try {
       await apiRequest(`/api/v1/admin/routes/${routeId}`, { method: "DELETE" });
-      await loadRoutes(activeModel.id);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : ta("routeDeleteFailed"));
+      return;
+    }
+    try {
+      await Promise.all([loadCatalog(), loadRoutes(activeModel.id)]);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : ta("catalogMarginRefreshFailed"));
     }
   }
 
@@ -265,101 +269,8 @@ export function ModelsRoutesView({
     }
   }
 
-  const modelColumns: ColumnDef<AdminModel>[] = [
-    {
-      key: "model",
-      header: ta("catalogColModel"),
-      sortable: true,
-      sortValue: (r) => r.id,
-      cell: (r) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium text-arco-text-1">{r.id}</div>
-          {r.display_name && r.display_name !== r.id ? (
-            <div className="truncate text-[12px] text-arco-text-3">{r.display_name}</div>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      key: "modality",
-      header: ta("modalityLabel"),
-      cell: (r) => <Badge>{adminModalityLabel(ta, r.modality)}</Badge>,
-    },
-    {
-      key: "pricing",
-      header: ta("catalogColRetailPricing"),
-      mono: true,
-      cell: (r) => <span className="text-[13px] text-arco-text-2">{formatRetailPricing(r)}</span>,
-    },
-    {
-      key: "routing",
-      header: ta("catalogColRouting"),
-      cell: (r) => (
-        <span className="text-[13px] text-arco-text-2">
-          {r.sticky_enabled
-            ? `${adminEnumLabel(ta, r.routing_strategy)}${ta("routingStickySuffix")}`
-            : adminEnumLabel(ta, r.routing_strategy)}
-        </span>
-      ),
-    },
-    {
-      key: "access",
-      header: ta("catalogColAccess"),
-      cell: (r) => (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusDot
-            tone={r.enabled ? "healthy" : "neutral"}
-            label={r.enabled ? ta("enabledLabel") : ta("disabledLabel")}
-          />
-          {r.access_mode === "whitelist_only" ? (
-            <Badge tone="warning" className="text-[12px]">
-              {adminEnumLabel(ta, r.access_mode)}
-            </Badge>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      key: "actions",
-      header: "",
-      align: "right",
-      hideable: false,
-      cell: (r) => (
-        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            data-testid="manage-model-routes"
-            onClick={() => openRoutesInspector(r)}
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            <span>{ta("catalogManageRoutes")}</span>
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label={`${ta("editRetailPricing")} ${r.id}`}
-            onClick={() => openEditModel(r)}
-          >
-            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label={`${ta("modelsDeleteModelBtn")} ${r.id}`}
-            onClick={() => void handleDeleteModel(r.id)}
-          >
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
-          </Button>
-        </div>
-      ),
-    },
-  ];
-
-  const activeRetailSummary = activeModel ? formatRetailPricing(activeModel) : "";
+  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel);
+  const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta) : "";
 
   return (
     <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
@@ -431,6 +342,17 @@ export function ModelsRoutesView({
                 <SelectOption value="all">{ta("modalityAll")}</SelectOption>
                 <SelectOption value="public">{adminEnumLabel(ta, "public")}</SelectOption>
                 <SelectOption value="whitelist_only">{adminEnumLabel(ta, "whitelist_only")}</SelectOption>
+              </Select>
+              <Select
+                id="models-filter-margin"
+                aria-label={ta("marginStatusFilter")}
+                value={marginFilter}
+                onChange={setMarginFilter}
+                className="w-[170px]"
+              >
+                {MARGIN_FILTERS.map(({ value, key }) => (
+                  <SelectOption key={value} value={value}>{value === "all" ? ta("marginStatusFilter") : ta(key)}</SelectOption>
+                ))}
               </Select>
               <span className="text-[12px] text-arco-text-3 tabular-mono">
                 {ta("catalogModelCount").replace("{count}", String(filteredModels.length))}
@@ -572,15 +494,20 @@ export function ModelsRoutesView({
         onSaved={handleModelSaved}
         onClose={closeModelDrawer}
       />
-      <RouteFormPanel
-        open={routeDrawerOpen && Boolean(activeModel)}
-        modelId={activeModel?.id ?? ""}
-        providers={providers}
-        defaultProviderId={providers[0]?.id ?? ""}
-        editing={editingRoute}
-        onSaved={handleRouteSaved}
-        onClose={closeRouteDrawer}
-      />
+      {activeModel ? (
+        <RouteFormPanel
+          open={routeDrawerOpen}
+          model={activeModel}
+          baseCurrency={currency}
+          fxRatePPM={fxRatePPM}
+          marginFloorBPS={marginFloorBPS}
+          providers={providers}
+          defaultProviderId={providers[0]?.id ?? ""}
+          editing={editingRoute}
+          onSaved={handleRouteSaved}
+          onClose={closeRouteDrawer}
+        />
+      ) : null}
     </div>
   );
 }
