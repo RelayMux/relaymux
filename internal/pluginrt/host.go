@@ -123,7 +123,24 @@ func DefaultMediaStager(mediaSvc *media.Service, taskID, userID string) MediaSta
 			staged media.StagedAsset
 			err    error
 		)
-		if strings.TrimSpace(input.DataBase64) != "" {
+		if input.PostJSON != "" {
+			if input.DataBase64 != "" || (input.AuthMode != "provider_bearer" && input.AuthMode != "none") ||
+				len(input.PostJSON) > 1<<20 || !json.Valid([]byte(input.PostJSON)) || !strings.HasPrefix(input.ContentType, "audio/") {
+				return StageMediaOutput{}, fmt.Errorf("%w: invalid authenticated audio staging request", domain.ErrPluginError)
+			}
+			var authorization string
+			if input.AuthMode == "provider_bearer" {
+				if input.Provider.APIKey == "" {
+					return StageMediaOutput{}, fmt.Errorf("%w: audio provider credential unavailable", domain.ErrPluginError)
+				}
+				authorization = "Bearer " + input.Provider.APIKey
+			}
+			staged, err = mediaSvc.StageFromURL(ctx, media.StageURLRequest{
+				TaskID: taskID, UserID: userID, SourceURL: input.URL, ContentType: input.ContentType,
+				PostJSON: input.PostJSON, AllowedOrigin: input.Provider.BaseURL,
+				AuthHeader: authorization, EgressOpts: opts,
+			})
+		} else if strings.TrimSpace(input.DataBase64) != "" {
 			raw, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(input.DataBase64))
 			if decErr != nil {
 				return StageMediaOutput{}, fmt.Errorf("%w: invalid media data_base64", domain.ErrPluginError)
@@ -240,8 +257,7 @@ func scanValueForLeaks(key string, v any, forbidden []string) error {
 			}
 		}
 		if (key == "url" || strings.HasSuffix(key, "_url")) &&
-			(strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")) &&
-			!strings.Contains(lower, "/v1/media/") {
+			(strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "//")) {
 			return fmt.Errorf("%w: plugin returned un-staged external media URL", domain.ErrPluginError)
 		}
 	}

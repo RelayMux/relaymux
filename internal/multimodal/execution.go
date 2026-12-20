@@ -384,7 +384,7 @@ func (s *Service) reconcileExecutions(ctx context.Context, now time.Time) error 
 }
 
 func pollLease(t domain.AsyncTask) *time.Time {
-	if durableMediaPlugin(t.PluginID) && t.Status == domain.TaskInProgress {
+	if t.Status == domain.TaskSubmitting || (durableMediaPlugin(t.PluginID) && t.Status == domain.TaskInProgress) {
 		return t.LeaseUntil
 	}
 	return nil

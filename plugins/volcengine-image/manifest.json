@@ -1,0 +1,11 @@
+{
+  "id": "volcengine-image",
+  "version": "1.0.0",
+  "modality": "image",
+  "endpoints": [
+    "/v1/images/generations",
+    "/v1/images/edits"
+  ],
+  "async": false,
+  "timeout_sec": 180
+}

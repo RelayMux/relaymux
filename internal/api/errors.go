@@ -193,7 +193,7 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 	case errors.Is(err, domain.ErrPluginError):
 		writeProtocolError(w, proto, http.StatusBadGateway, "plugin_error", err.Error(), reqID)
 	case errors.Is(err, domain.ErrMediaUnavailable):
-		writeProtocolError(w, proto, http.StatusServiceUnavailable, "media_unavailable", err.Error(), reqID)
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "media_unavailable", "hosted media is temporarily unavailable", reqID)
 	case errors.Is(err, domain.ErrAccountDisabled):
 		writeProtocolError(w, proto, http.StatusForbidden, "account_disabled", "account is disabled", reqID)
 	case errors.Is(err, domain.ErrForbidden):

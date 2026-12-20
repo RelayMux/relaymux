@@ -14,6 +14,13 @@ import (
 
 const pendingMediaStageTimeout = 60 * time.Second
 
+// ResultAssetID retrieves the internal custody reference for a single media result.
+func ResultAssetID(result map[string]any, key string) string {
+	asset, _ := result[key].(map[string]any)
+	id, _ := asset["asset_id"].(string)
+	return id
+}
+
 // stagePendingMedia streams large or protected upstream media outputs into S3/R2 custody
 // outside the 5-second Goja hook interrupt window, using the same provider egress options
 // and strict same-origin bearer authentication when requested.
@@ -30,6 +37,9 @@ func (s *Service) stagePendingMedia(
 	}
 	if s.media == nil {
 		return nil, domain.ErrMediaUnavailable
+	}
+	if len(items) > 64 {
+		return nil, fmt.Errorf("%w: too many media artifacts", domain.ErrPluginError)
 	}
 	out := make(map[string]any, len(result)+len(items))
 	for k, v := range result {
@@ -53,27 +63,38 @@ func (s *Service) stagePendingMedia(
 			EgressOpts:   egressOpts,
 			MaxBytes:     item.MaxBytes,
 		}
-		if strings.EqualFold(strings.TrimSpace(item.AuthMode), "provider_bearer") {
-			if strings.TrimSpace(prov.APIKey) != "" {
-				req.AuthHeader = "Bearer " + strings.TrimSpace(prov.APIKey)
+		mode := strings.TrimSpace(item.AuthMode)
+		switch mode {
+		case "", "none":
+			if item.AuthHeaderName != "" {
+				return nil, fmt.Errorf("%w: media authentication mode required", domain.ErrPluginError)
+			}
+		case "provider_bearer", "provider_api_key":
+			req.AuthHeader = strings.TrimSpace(prov.APIKey)
+			if req.AuthHeader == "" {
+				return nil, fmt.Errorf("%w: media credential unavailable", domain.ErrPluginError)
+			}
+			req.AuthHeaderName = item.AuthHeaderName
+			if mode == "provider_bearer" {
+				req.AuthHeader = "Bearer " + req.AuthHeader
+			} else if req.AuthHeaderName == "" {
+				return nil, fmt.Errorf("%w: media authentication header required", domain.ErrPluginError)
 			}
 			req.AllowedOrigin = prov.BaseURL
+		default:
+			return nil, fmt.Errorf("%w: invalid media authentication mode", domain.ErrPluginError)
 		}
 
 		staged, err := s.media.StageFromURL(ioCtx, req)
 		if err != nil {
 			return nil, err
 		}
-		key := strings.TrimSpace(item.ResultKey)
-		if key == "" {
-			key = "media"
-		}
-		out[key] = map[string]any{
-			"asset_id":     staged.Asset.ID,
-			"url":          staged.SignedPath,
-			"content_type": staged.Asset.ContentType,
-			"size_bytes":   staged.Asset.SizeBytes,
-			"sha256":       staged.Asset.SHA256,
+		err = pluginrt.AddPendingAsset(out, item, pluginrt.StageMediaOutput{
+			AssetID: staged.Asset.ID, URL: staged.SignedPath, ContentType: staged.Asset.ContentType,
+			SizeBytes: staged.Asset.SizeBytes, SHA256: staged.Asset.SHA256,
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 

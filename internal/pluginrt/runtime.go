@@ -3,7 +3,6 @@ package pluginrt
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -104,6 +103,9 @@ func (r *Runtime) Manifest(ctx context.Context, pluginID, sourceJS string) (Mani
 	}
 	if m.TimeoutSec <= 0 {
 		m.TimeoutSec = 600
+	}
+	if m.LongSubmit && (!m.Async || m.SubmitTimeoutSec <= 0 || m.SubmitTimeoutSec > maxSubmitTimeoutSec || m.TimeoutSec <= m.SubmitTimeoutSec) {
+		return Manifest{}, fmt.Errorf("%w: invalid long submit timeout or async configuration", domain.ErrPluginError)
 	}
 	return m, nil
 }
@@ -241,7 +243,13 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 		}
 		return HTTPResponseOutput{}, fmt.Errorf("no matching mock HTTP response for %s %s", req.Method, req.URL)
 	}
-	stager := func(_ context.Context, input StageMediaInput, _ egress.RequestOptions) (StageMediaOutput, error) {
+	stager := func(ctx context.Context, input StageMediaInput, opts egress.RequestOptions) (StageMediaOutput, error) {
+		if input.PostJSON != "" {
+			resp, err := httpExec(ctx, HTTPRequestInput{Method: "POST", URL: input.URL, Body: input.PostJSON}, opts)
+			if err != nil || resp.Status < 200 || resp.Status >= 300 {
+				return StageMediaOutput{}, fmt.Errorf("mock audio staging response failed")
+			}
+		}
 		mu.Lock()
 		stagedCnt++
 		id := fmt.Sprintf("med_contract_%d", stagedCnt)
@@ -269,7 +277,10 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 	if provider.APIKey == "" {
 		provider.APIKey = "sk-contract-test-secret"
 	}
-	execCtx := ExecutionContext{Provider: provider, HTTPExec: httpExec, MediaStager: stager}
+	execCtx := ExecutionContext{
+		Provider: provider, HTTPExec: httpExec, MediaStager: stager,
+		IOTimeout: time.Duration(manifest.SubmitTimeoutSec) * time.Second,
+	}
 
 	subRes, err := r.Submit(ctx, pluginID, sourceJS, SubmitInput{
 		Request:       fixture.Request,
@@ -288,6 +299,7 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 	finalStatus := subRes.Status
 	finalResult := subRes.Result
 	finalUsageRaw := subRes.Usage
+	pending := subRes.PendingMedia
 
 	if subRes.Status == "in_progress" {
 		for attempt := 1; attempt <= 5; attempt++ {
@@ -308,34 +320,27 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 			if pollRes.Status != "in_progress" {
 				finalResult = pollRes.Result
 				finalUsageRaw = pollRes.Usage
-				for _, pm := range pollRes.PendingMedia {
-					staged, sErr := stager(ctx, StageMediaInput{
-						URL:          pm.URL,
-						ContentType:  pm.ContentType,
-						FilenameHint: pm.FilenameHint,
-						AuthMode:     pm.AuthMode,
-					}, execCtx.EgressOpts)
-					if sErr != nil {
-						return fail("pending_media stage failed: " + sErr.Error())
-					}
-					if finalResult == nil {
-						finalResult = map[string]any{}
-					}
-					key := strings.TrimSpace(pm.ResultKey)
-					if key == "" {
-						key = "media"
-					}
-					finalResult[key] = map[string]any{
-						"asset_id":     staged.AssetID,
-						"url":          staged.URL,
-						"content_type": staged.ContentType,
-						"size_bytes":   staged.SizeBytes,
-					}
-				}
+				pending = pollRes.PendingMedia
 				break
 			}
 		}
 		report.Checks = append(report.Checks, "poll:"+finalStatus)
+	}
+
+	for _, pm := range pending {
+		staged, err := stager(ctx, StageMediaInput{URL: pm.URL, ContentType: pm.ContentType, FilenameHint: pm.FilenameHint}, execCtx.EgressOpts)
+		if err != nil {
+			return fail("pending media staging failed: " + err.Error())
+		}
+		if finalResult == nil {
+			finalResult = map[string]any{}
+		}
+		if err := AddPendingAsset(finalResult, pm, staged); err != nil {
+			return fail("pending media projection failed: " + err.Error())
+		}
+	}
+	if err := ValidateNoUpstreamLeak(finalResult, provider); err != nil {
+		return fail("pending media firewall failed: " + err.Error())
 	}
 
 	if fixture.ExpectedStatus != "" && finalStatus != fixture.ExpectedStatus {
@@ -394,16 +399,21 @@ func (r *Runtime) callHook(
 	vm := goja.New()
 	vm.SetMaxCallStackSize(256)
 
-	hookCtx, cancel := context.WithTimeout(ctx, r.hookTimeout)
+	ioLimit := execCtx.IOTimeout
+	if ioLimit <= 0 || ioLimit > maxSubmitTimeoutSec*time.Second {
+		ioLimit = defaultIOTimeout
+	}
+	ioCtx, cancel := context.WithTimeout(ctx, ioLimit)
 	defer cancel()
-
-	// Hard CPU interrupt guard when hookTimeout expires or parent ctx cancels.
-	stopInterrupt := context.AfterFunc(hookCtx, func() {
-		vm.Interrupt("plugin hook cpu timeout exceeded")
+	stopInterrupt := context.AfterFunc(ioCtx, func() {
+		vm.Interrupt("plugin hook deadline exceeded")
 	})
 	defer stopInterrupt()
+	budget := hookBudget{vm: vm, remaining: r.hookTimeout}
+	budget.resume()
+	defer budget.pause()
 
-	if err := r.bindHost(vm, hookCtx, hookName, execCtx); err != nil {
+	if err := r.bindHost(vm, ioCtx, &budget, hookName, execCtx); err != nil {
 		return nil, err
 	}
 
@@ -459,87 +469,6 @@ func (r *Runtime) callHook(
 		return nil, nil
 	}
 	return resVal.Export(), nil
-}
-
-func (r *Runtime) bindHost(vm *goja.Runtime, ctx context.Context, hookName string, execCtx ExecutionContext) error {
-	pureHook := hookName == "manifest" || hookName == "normalizeUsage"
-
-	httpExec := execCtx.HTTPExec
-	if httpExec == nil {
-		httpExec = DefaultHTTPExecutor(r.egress)
-	}
-	egressOpts := execCtx.EgressOpts
-	if execCtx.Provider.APIKey != "" {
-		egressOpts.ExtraSecrets = append(egressOpts.ExtraSecrets, execCtx.Provider.APIKey)
-	}
-
-	doHTTP := func(call goja.FunctionCall) goja.Value {
-		if pureHook {
-			panic(vm.NewGoError(fmt.Errorf("%w: host.http is forbidden in pure hook %s", domain.ErrPluginError, hookName)))
-		}
-		if len(call.Arguments) < 1 {
-			panic(vm.NewGoError(fmt.Errorf("%w: host.http requires request object", domain.ErrPluginError)))
-		}
-		var reqIn HTTPRequestInput
-		if err := remarshal(call.Arguments[0].Export(), &reqIn); err != nil {
-			panic(vm.NewGoError(fmt.Errorf("%w: invalid host.http arguments: %v", domain.ErrPluginError, err)))
-		}
-		resp, err := httpExec(ctx, reqIn, egressOpts)
-		if err != nil {
-			panic(vm.NewGoError(err))
-		}
-		return toPlainJSValue(vm, resp)
-	}
-
-	httpObj := vm.NewObject()
-	_ = httpObj.Set("request", doHTTP)
-
-	cryptoObj := vm.NewObject()
-	_ = cryptoObj.Set("sha256Hex", func(s string) string { return cryptoSHA256Hex(s) })
-	_ = cryptoObj.Set("hmacSha256Hex", func(key, data string) string { return cryptoHMACSHA256Hex(key, data) })
-	_ = cryptoObj.Set("base64Encode", func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) })
-	_ = cryptoObj.Set("base64Decode", func(s string) string {
-		b, err := base64.StdEncoding.DecodeString(s)
-		if err != nil {
-			panic(vm.NewGoError(err))
-		}
-		return string(b)
-	})
-	_ = cryptoObj.Set("jwtHS256", func(secret string, header map[string]any, payload map[string]any) string {
-		tok, err := cryptoJWTHS256(secret, header, payload)
-		if err != nil {
-			panic(vm.NewGoError(err))
-		}
-		return tok
-	})
-
-	mediaObj := vm.NewObject()
-	_ = mediaObj.Set("stage", func(call goja.FunctionCall) goja.Value {
-		if pureHook {
-			panic(vm.NewGoError(fmt.Errorf("%w: host.media.stage is forbidden in pure hook %s", domain.ErrPluginError, hookName)))
-		}
-		if execCtx.MediaStager == nil {
-			panic(vm.NewGoError(domain.ErrMediaUnavailable))
-		}
-		if len(call.Arguments) < 1 {
-			panic(vm.NewGoError(fmt.Errorf("%w: host.media.stage requires options object", domain.ErrPluginError)))
-		}
-		var stageIn StageMediaInput
-		if err := remarshal(call.Arguments[0].Export(), &stageIn); err != nil {
-			panic(vm.NewGoError(fmt.Errorf("%w: invalid host.media.stage arguments", domain.ErrPluginError)))
-		}
-		staged, err := execCtx.MediaStager(ctx, stageIn, egressOpts)
-		if err != nil {
-			panic(vm.NewGoError(err))
-		}
-		return toPlainJSValue(vm, staged)
-	})
-
-	hostObj := vm.NewObject()
-	_ = hostObj.Set("http", httpObj)
-	_ = hostObj.Set("crypto", cryptoObj)
-	_ = hostObj.Set("media", mediaObj)
-	return vm.Set("host", hostObj)
 }
 
 func toPlainJSValue(vm *goja.Runtime, v any) goja.Value {

@@ -263,13 +263,19 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)
 		s.mux.HandleFunc("GET /v1/usage", s.handleDataUsage)
 		s.mux.HandleFunc("POST /v1/images/generations", s.handleImagesGenerations)
+		s.mux.HandleFunc("POST /v1/images/edits", s.handleImagesEdits)
 		for _, endpoint := range []string{"/v1/images/upscale", "/v1/images/layer-split", "/v1/cv/infer"} {
 			s.mux.HandleFunc("POST "+endpoint, func(w http.ResponseWriter, r *http.Request) {
 				s.handleMultimodalSubmit(w, r, domain.ModalityImage, endpoint, true)
 			})
 		}
 		s.mux.HandleFunc("POST /v1/videos", s.handleVideosCreate)
+		s.mux.HandleFunc("GET /v1/videos/{id}", s.handleGetVideo)
+		s.mux.HandleFunc("GET /v1/videos/{id}/content", s.handleVideoContent)
+		s.mux.HandleFunc("HEAD /v1/videos/{id}/content", s.handleVideoContent)
+		s.mux.HandleFunc("DELETE /v1/videos/{id}", s.handleDeleteVideo)
 		s.mux.HandleFunc("POST /v1/audio/speech", s.handleAudioSpeech)
+		s.mux.HandleFunc("POST /v1/audio/generations", s.handleAudioGenerations)
 		s.mux.HandleFunc("POST /v1/audio/transcriptions", s.handleAudioTranscriptions)
 		s.mux.HandleFunc("POST /v1/audio/music", s.handleAudioMusic)
 		s.mux.HandleFunc("GET /v1/tasks", s.handleListTasks)

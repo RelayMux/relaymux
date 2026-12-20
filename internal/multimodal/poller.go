@@ -42,7 +42,7 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			stepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			if err := s.ProcessOnce(stepCtx); err != nil && ctx.Err() == nil {
+			if err := s.processOnce(stepCtx, ctx); err != nil && ctx.Err() == nil {
 				s.logger.Error("multimodal poller pass failed", "error", err)
 			}
 			if err := s.DeliverWebhooksOnce(stepCtx); err != nil && ctx.Err() == nil {
@@ -59,6 +59,10 @@ func (s *Service) Run(ctx context.Context) {
 
 // ProcessOnce runs a single deterministic pass of the leased Poller and timeout enforcer.
 func (s *Service) ProcessOnce(ctx context.Context) error {
+	return s.processOnce(ctx, ctx)
+}
+
+func (s *Service) processOnce(ctx, workers context.Context) error {
 	now := s.nowFn()
 	tasks, err := s.store.LeaseDueTasks(ctx, now, s.leaseDuration, 20)
 	if err != nil {
@@ -71,7 +75,7 @@ func (s *Service) ProcessOnce(ctx context.Context) error {
 		}
 		switch task.Status {
 		case domain.TaskQueued:
-			s.driveQueuedTask(ctx, task)
+			s.driveQueuedTask(ctx, workers, task)
 		case domain.TaskSubmitting:
 			if task.LeaseUntil != nil {
 				err := s.store.RenewDispatch(ctx, store.Execution{Owner: task.ID}, *task.LeaseUntil, now, true)
@@ -86,7 +90,7 @@ func (s *Service) ProcessOnce(ctx context.Context) error {
 	return s.reconcileExecutions(ctx, now)
 }
 
-func (s *Service) driveQueuedTask(ctx context.Context, task domain.AsyncTask) {
+func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.AsyncTask) {
 	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "plugin_missing", "bound plugin no longer available", http.StatusBadGateway)
@@ -110,92 +114,14 @@ func (s *Service) driveQueuedTask(ctx context.Context, task domain.AsyncTask) {
 	if s.dispatchManaged(ctx, task, bundle, router.Candidate{Route: route, Provider: prov}) {
 		return
 	}
-	payload := parseJSONObject(task.RequestJSON)
-	_, _ = s.submitClaimedTask(ctx, task, bundle, router.Candidate{Route: route, Provider: prov}, manifest, payload)
-}
-
-func (s *Service) submitClaimedTask(
-	ctx context.Context,
-	task domain.AsyncTask,
-	bundle domain.PluginBundle,
-	cand router.Candidate,
-	manifest pluginrt.Manifest,
-	payload map[string]any,
-) (domain.AsyncTask, error) {
-	claimed, err := s.store.TransitionTaskSubmitting(ctx, task.ID, s.nowFn().Add(s.leaseDuration))
-	if err != nil {
-		return domain.AsyncTask{}, err
+	cand := router.Candidate{Route: route, Provider: prov}
+	if manifest.LongSubmit {
+		s.startLongSubmit(ctx, workers, task, bundle, cand, manifest)
+		return
 	}
-	if !claimed {
-		return s.store.GetAsyncTask(ctx, task.ID, false)
+	if _, err := s.submitClaimedTask(ctx, task, bundle, cand, manifest, parseJSONObject(task.RequestJSON)); err != nil {
+		s.logger.Error("task submission failed", "task", task.ID, "error", err)
 	}
-
-	proxyRec, proxyErr := s.catalog.ResolveProxy(ctx, cand.Provider)
-	if proxyErr != nil {
-		_ = s.finalizeFailed(ctx, task, "egress_proxy_blocked", "isolated egress proxy unavailable", http.StatusServiceUnavailable)
-		return s.store.GetAsyncTask(ctx, task.ID, false)
-	}
-	egressOpts := egress.RequestOptions{
-		Mode:         cand.Provider.EgressMode,
-		ProxyRecord:  proxyRec,
-		ExtraSecrets: []string{cand.Provider.APIKey},
-	}
-
-	subRes, err := s.plugins.Submit(ctx, bundle.ID, bundle.SourceJS, pluginrt.SubmitInput{
-		RequestID:     task.RequestID,
-		Request:       payload,
-		Model:         task.ModelID,
-		UpstreamModel: cand.Route.UpstreamModel,
-		Endpoint:      task.Endpoint,
-		Provider: pluginrt.ProviderConfig{
-			BaseURL:      cand.Provider.BaseURL,
-			APIKey:       cand.Provider.APIKey,
-			ExtraHeaders: cand.Provider.ExtraHeaders,
-		},
-		RouteConfig: parseJSONObject(cand.Route.PluginConfigJSON),
-	}, pluginrt.ExecutionContext{
-		EgressOpts:  egressOpts,
-		MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID),
-	})
-	if err != nil {
-		_ = s.finalizeFailed(ctx, task, "plugin_submit_error", err.Error(), http.StatusBadGateway)
-		return s.store.GetAsyncTask(ctx, task.ID, false)
-	}
-
-	switch subRes.Status {
-	case "in_progress":
-		delayMs := subRes.PollAfterMs
-		if delayMs <= 0 {
-			delayMs = manifest.PollIntervalMs
-		}
-		if delayMs <= 0 {
-			delayMs = 2000
-		}
-		_, err = s.store.TransitionTaskInProgress(ctx, task.ID, subRes.UpstreamTaskID, s.nowFn().Add(time.Duration(delayMs)*time.Millisecond))
-		if err != nil {
-			return domain.AsyncTask{}, err
-		}
-	case "completed":
-		result, stageErr := s.stagePendingMedia(ctx, task, cand.Provider, egressOpts, subRes.Result, subRes.PendingMedia)
-		if stageErr != nil {
-			_ = s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", http.StatusBadGateway)
-			return s.store.GetAsyncTask(ctx, task.ID, false)
-		}
-		if err := s.finalizeCompleted(ctx, task, bundle, cand.Route.UpstreamModel, payload, result, subRes.Usage); err != nil {
-			return domain.AsyncTask{}, err
-		}
-	default:
-		code := subRes.ErrorCode
-		if code == "" {
-			code = "upstream_failed"
-		}
-		msg := subRes.ErrorMessage
-		if msg == "" {
-			msg = "multimodal task submission failed"
-		}
-		_ = s.finalizeFailed(ctx, task, code, msg, http.StatusBadGateway)
-	}
-	return s.store.GetAsyncTask(ctx, task.ID, false)
 }
 
 func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
@@ -301,7 +227,7 @@ func (s *Service) finalizeCompleted(
 		Modality: task.Modality,
 	})
 	if err != nil {
-		normUsage = pluginrt.NormalizedUsage{}
+		return s.finalizeFailed(ctx, task, "usage_invalid", "upstream usage could not be normalized", http.StatusBadGateway)
 	}
 
 	quantities := normalizedToQuantities(normUsage, task.Modality)
@@ -376,6 +302,8 @@ func (s *Service) finalizeCompleted(
 			UpstreamModel: upstreamModel,
 			Protocol:      domain.ProtocolType("multimodal_" + string(task.Modality)),
 			Endpoint:      task.Endpoint,
+			InputTokens:   quantities[pricing.Input],
+			OutputTokens:  quantities[pricing.Output],
 			ChargeMicro:   chargeMicro,
 			LineItems:     lineItems,
 			DurationMs:    int(now.Sub(task.CreatedAt).Milliseconds()),
@@ -568,8 +496,13 @@ func normalizedToQuantities(u pluginrt.NormalizedUsage, modality domain.Modality
 	if v := u["output_tokens"]; v > 0 {
 		q[pricing.Output] = v
 	}
-	if v := u["audio_ms"]; v > 0 {
-		q[pricing.AudioMS] = v
+	if modality == domain.ModalityAudio {
+		for _, key := range []string{"audio_ms", "final_duration_ms", "duration_ms"} {
+			if v, exists := u[key]; exists {
+				q[pricing.AudioMS] = v
+				break
+			}
+		}
 	}
 	if v := u["output_video_ms"]; v > 0 {
 		q[pricing.OutputMS] = v
@@ -580,7 +513,7 @@ func normalizedToQuantities(u pluginrt.NormalizedUsage, modality domain.Modality
 	if secs := u["seconds"]; secs > 0 {
 		ms := secs * 1000
 		if modality == domain.ModalityAudio {
-			if q[pricing.AudioMS] == 0 {
+			if _, measured := q[pricing.AudioMS]; !measured {
 				q[pricing.AudioMS] = ms
 			}
 		} else {

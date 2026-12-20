@@ -14,6 +14,7 @@ function submit(ctx) {
   var req = ctx.request || {};
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
   var endpoint = String(ctx.endpoint || "/v1/audio/speech");
+  if (!/\/(?:v\d+|v\d+\/openai)$/.test(base)) base += "/v1";
 
   if (endpoint === "/v1/audio/transcriptions") {
     var trResp = host.http.request({
@@ -52,34 +53,23 @@ function submit(ctx) {
     };
   }
 
+  if (endpoint !== "/v1/audio/speech") return {status: "failed", error_code: "unsupported_endpoint"};
   var inputText = String(req.input || "");
   var format = String(req.response_format || "mp3");
-  var spResp = host.http.request({
-    method: "POST",
-    url: base + "/audio/speech",
-    headers: {
-      "Authorization": "Bearer " + (ctx.provider.api_key || ""),
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      model: ctx.upstream_model,
-      input: inputText,
-      voice: req.voice || "alloy",
-      response_format: format
-    })
-  });
-  if (spResp.status < 200 || spResp.status >= 300) {
-    return {
-      status: "failed",
-      error_code: "upstream_http_" + spResp.status,
-      error_message: "audio speech synthesis failed"
-    };
+  var audioTypes = {mp3: "audio/mpeg", opus: "audio/ogg", aac: "audio/aac",
+    flac: "audio/flac", wav: "audio/wav", pcm: "audio/pcm"};
+  if (!inputText || !audioTypes[format] || (req.stream_format && req.stream_format !== "audio")) {
+    return {status: "failed", error_code: "invalid_speech_request"};
   }
-  var ct = (spResp.headers && spResp.headers["content-type"]) || "audio/mpeg";
-  var b64 = spResp.body_base64 || host.crypto.base64Encode(spResp.body || "");
+  var body = {model: ctx.upstream_model, input: inputText, voice: req.voice || "alloy", response_format: format};
+  ["speed", "instructions", "stream_format"].forEach(function (key) {
+    if (req[key] !== undefined) body[key] = req[key];
+  });
   var staged = host.media.stage({
-    data_base64: b64,
-    content_type: ct
+    url: base + "/audio/speech",
+    post_json: JSON.stringify(body),
+    auth_mode: ctx.provider.api_key ? "provider_bearer" : "none",
+    content_type: audioTypes[format]
   });
   return {
     status: "completed",

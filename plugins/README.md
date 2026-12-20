@@ -8,6 +8,16 @@ First-wave Goja adapter plugins embedded into the single static RelayMux binary:
 | `fal-video` | `video` | Async (6-state) | `/v1/videos` |
 | `kling-video` | `video` | Async (6-state + HS256 JWT) | `/v1/videos` |
 | `openai-audio` | `audio` | Sync | `/v1/audio/speech`, `/v1/audio/transcriptions` |
+| `volcengine-image` | `image` | Sync | `/v1/images/generations`, `/v1/images/edits` |
+| `volcengine-video` | `video` | Async (6-state) | `/v1/videos`, status and content |
+| `volcengine-audio` | `audio` | Async (long submit) | `/v1/audio/generations` |
+
+## Configure and verify Ark routes
+
+1. Set the Provider base URL to `https://ark.cn-beijing.volces.com/api/v3` in Admin. Store your own Ark key in the Provider API key field. For Ark Chat, Responses, and Embeddings set `outbound_profile: {"path_mode":"prefix","version_prefix":"/api/v3"}` and use the corresponding protocol and model modalities.
+2. Create public catalog models and map each to its Ark model or endpoint ID. Bind Seedream to `volcengine-image`, Seedance to `volcengine-video`, and Seed Audio 1.5 to `volcengine-audio`. Enable private media storage. Use item pricing with the applicable `images`, `output_tokens`, `output_video_ms`, or `audio_ms` meters. Seed Audio customer billing uses `final_duration_ms` when supplied, then `duration_ms`.
+3. Use a RelayMux client key for calls to the gateway. Seedream accepts one or several reference images through JSON or multipart edits. A mask request requires an adapter with mask support. Seedance returns a video ID for GET status and GET/HEAD content. DELETE cancels active queued work when Ark acknowledges it. Seed Audio returns a task ID for polling `GET /v1/tasks/{id}`. Use native `content[].role` values to select reference audio/video, stem separation, or translation. Speech through `openai-audio` returns audio bytes by default and a signed RelayMux media URL with explicit `Accept: application/json`.
+4. Run `go test -count=1 -run TestArk ./internal/api` and `go run ./cmd/adapter-cli verify ./plugins/` for loopback verification. To exercise your own Ark account, submit one small request per enabled route and retrieve the hosted result. Ark bills inference requests according to your account and model. [Ark image generation](https://docs.volcengine.com/docs/ark/image-generation-api), [Ark video generation](https://docs.volcengine.com/docs/ark/video-generation-tutorial), [Seed Audio 1.5](https://console.volcengine.com/ark/region:cn-beijing/docs/seed-audio-1-5).
 
 ---
 

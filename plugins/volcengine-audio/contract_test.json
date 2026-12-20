@@ -1,0 +1,26 @@
+{
+  "provider_base_url": "https://ark.example.test/api/v3",
+  "provider_api_key": "fixture-ark-key",
+  "upstream_model": "doubao-seed-audio",
+  "endpoint": "/v1/audio/generations",
+  "request": {
+    "content": [
+      {
+        "type": "text",
+        "text": "Rain"
+      }
+    ],
+    "output_format": "wav"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/api/v3/contents/generations",
+      "status": 200,
+      "body": "{\"output_format\":\"wav\",\"usage\":{\"duration_ms\":2019,\"final_duration_ms\":1991},\"content\":{\"audios\":[{\"url\":\"https://storage.example.test/voice.wav\",\"type\":\"speaker\"},{\"url\":\"https://storage.example.test/bgm.wav\",\"type\":\"bgm\"}],\"videos\":[{\"url\":\"https://storage.example.test/video.mp4\"}]}}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "audio_ms",
+  "test_cancel": false
+}

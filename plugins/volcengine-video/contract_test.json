@@ -1,0 +1,48 @@
+{
+  "provider_base_url": "https://ark.example.test/api/v3",
+  "provider_api_key": "fixture-ark-key",
+  "upstream_model": "seedance",
+  "endpoint": "/v1/videos",
+  "request": {
+    "prompt": "City at sunrise",
+    "content": [
+      {
+        "type": "image_url",
+        "image_url": {
+          "url": "https://storage.example.test/ref.png"
+        },
+        "role": "first_frame"
+      }
+    ],
+    "seconds": "5"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/api/v3/contents/generations/tasks",
+      "status": 200,
+      "body": "{\"id\":\"seedance-task\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/tasks/seedance-task",
+      "status": 200,
+      "body": "{\"status\":\"running\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/tasks/seedance-task",
+      "status": 200,
+      "body": "{\"status\":\"succeeded\",\"duration\":5,\"usage\":{\"completion_tokens\":1234},\"content\":{\"video_url\":\"https://storage.example.test/video.mp4\"}}"
+    },
+    {
+      "method": "DELETE",
+      "url_contains": "/tasks/seedance-task",
+      "status": 200,
+      "body": "{}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "output_tokens",
+  "test_cancel": true
+}

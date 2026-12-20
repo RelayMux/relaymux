@@ -24,7 +24,7 @@ func TestAllBuiltinFirstWavePluginsPassContract(t *testing.T) {
 	for _, bp := range builtins {
 		ids[bp.ID] = true
 	}
-	for _, id := range []string{"ace-step-music", "openai-images", "openai-audio", "kling-video", "fal-video", "managed-image", "managed-video", "managed-music"} {
+	for _, id := range []string{"ace-step-music", "openai-images", "openai-audio", "kling-video", "fal-video", "managed-image", "managed-video", "managed-music", "volcengine-image", "volcengine-video", "volcengine-audio"} {
 		if !ids[id] {
 			t.Errorf("missing built-in plugin %q", id)
 		}
@@ -45,6 +45,41 @@ func TestAllBuiltinFirstWavePluginsPassContract(t *testing.T) {
 				t.Fatalf("manifest mismatch: got %+v", report.Manifest)
 			}
 		})
+	}
+}
+
+func TestHookIOPausesCPUDeadlineButLoopStillInterrupts(t *testing.T) {
+	rt := NewRuntime(nil, WithHookTimeout(100*time.Millisecond))
+	src := `module.exports.submit = function(ctx) {
+	  host.http.request({url:"https://example.test", timeout_ms:750});
+	  host.media.stage({url:"https://example.test/media"});
+	  if (ctx.request && ctx.request.loop) while(true) {}
+	  return {status:"completed"};
+	};`
+	exec := ExecutionContext{
+		HTTPExec: func(ctx context.Context, _ HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+			select {
+			case <-time.After(150 * time.Millisecond):
+				return HTTPResponseOutput{Status: 200}, nil
+			case <-ctx.Done():
+				return HTTPResponseOutput{}, ctx.Err()
+			}
+		},
+		MediaStager: func(ctx context.Context, _ StageMediaInput, _ egress.RequestOptions) (StageMediaOutput, error) {
+			select {
+			case <-time.After(150 * time.Millisecond):
+				return StageMediaOutput{}, nil
+			case <-ctx.Done():
+				return StageMediaOutput{}, ctx.Err()
+			}
+		},
+	}
+	if out, err := rt.Submit(t.Context(), "io-test", src, SubmitInput{}, exec); err != nil || out.Status != "completed" {
+		t.Fatalf("trusted host I/O exhausted the CPU budget: %+v %v", out, err)
+	}
+	_, err := rt.Submit(t.Context(), "io-test", src, SubmitInput{Request: map[string]any{"loop": true}}, exec)
+	if err == nil || !strings.Contains(err.Error(), "cpu timeout") {
+		t.Fatalf("JS loop survived resumed budget: %v", err)
 	}
 }
 

@@ -1,0 +1,26 @@
+{
+  "provider_base_url": "https://ark.example.test/api/v3",
+  "provider_api_key": "fixture-ark-key",
+  "upstream_model": "seedream",
+  "endpoint": "/v1/images/edits",
+  "request": {
+    "prompt": "Change the background",
+    "image": [
+      "https://storage.example.test/one.png",
+      "https://storage.example.test/two.png"
+    ],
+    "size": "2K",
+    "n": 2
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/api/v3/images/generations",
+      "status": 200,
+      "body": "{\"created\":1770000010,\"data\":[{\"url\":\"https://storage.example.test/one.png\"},{\"url\":\"https://storage.example.test/two.png\"}]}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "images",
+  "test_cancel": false
+}

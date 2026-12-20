@@ -213,13 +213,17 @@ func (s *Store) CountActiveAsyncTasks(ctx context.Context, userID string) (int, 
 }
 
 // TransitionTaskSubmitting atomically moves a task from queued -> submitting with a worker lease.
-func (s *Store) TransitionTaskSubmitting(ctx context.Context, id string, leaseUntil time.Time) (bool, error) {
+func (s *Store) TransitionTaskSubmitting(ctx context.Context, id string, leaseUntil time.Time, expected ...*time.Time) (bool, error) {
 	now := time.Now().UTC()
+	var leased *time.Time
+	if len(expected) > 0 {
+		leased = expected[0]
+	}
 	res, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE async_tasks
 		SET status = 'submitting', lease_until = ?, updated_at = ?
-		WHERE id = ? AND status = 'queued'
-	`), s.nowParam(leaseUntil), s.nowParam(now), strings.TrimSpace(id))
+		WHERE id = ? AND status = 'queued' AND (? OR (lease_until IS NULL AND ?) OR lease_until = ?)
+	`), s.nowParam(leaseUntil), s.nowParam(now), strings.TrimSpace(id), len(expected) == 0, leased == nil, s.nullableTimeParam(leased))
 	if err != nil {
 		return false, err
 	}
@@ -228,18 +232,44 @@ func (s *Store) TransitionTaskSubmitting(ctx context.Context, id string, leaseUn
 }
 
 // TransitionTaskInProgress atomically moves submitting -> in_progress, pinning upstream_task_id & next_poll_at.
-func (s *Store) TransitionTaskInProgress(ctx context.Context, id, upstreamTaskID string, nextPollAt time.Time) (bool, error) {
+func (s *Store) TransitionTaskInProgress(ctx context.Context, id, upstreamTaskID string, nextPollAt time.Time, expected ...*time.Time) (bool, error) {
 	now := time.Now().UTC()
+	var leased *time.Time
+	if len(expected) > 0 {
+		leased = expected[0]
+	}
 	res, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE async_tasks
 		SET status = 'in_progress', upstream_task_id = ?, next_poll_at = ?, lease_until = NULL, updated_at = ?
-		WHERE id = ? AND status = 'submitting'
-	`), strings.TrimSpace(upstreamTaskID), s.nowParam(nextPollAt), s.nowParam(now), strings.TrimSpace(id))
+		WHERE id = ? AND status = 'submitting' AND (? OR lease_until = ?)
+	`), strings.TrimSpace(upstreamTaskID), s.nowParam(nextPollAt), s.nowParam(now), strings.TrimSpace(id), leased == nil, s.nullableTimeParam(leased))
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// RenewTaskLease extends only the live submitting lease held by this worker.
+func (s *Store) RenewTaskLease(ctx context.Context, id string, expected, next, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, s.rebind(`
+		UPDATE async_tasks SET lease_until = ?, updated_at = ?
+		WHERE id = ? AND status = 'submitting' AND lease_until = ?
+		  AND lease_until > ? AND timeout_at > ?
+	`), s.nowParam(next), s.nowParam(now), id, s.nowParam(expected), s.nowParam(now), s.nowParam(now))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (s *Store) ReleaseQueuedTaskLease(ctx context.Context, id string, expected time.Time) error {
+	_, err := s.db.ExecContext(ctx, s.rebind(`
+		UPDATE async_tasks SET lease_until = NULL
+		WHERE id = ? AND status = 'queued' AND lease_until = ?
+	`), id, s.nowParam(expected))
+	return err
 }
 
 // UpdateTaskPollProgress increments poll_attempts, clears lease_until, and schedules next_poll_at.

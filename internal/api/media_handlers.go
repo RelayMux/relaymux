@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/media"
 )
 
@@ -22,6 +24,26 @@ func (s *Server) handleGetMedia(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
+	writeMediaStream(w, r, opened)
+}
+
+func (s *Server) writeOwnedMedia(w http.ResponseWriter, r *http.Request, reqID, assetID, userID, taskID, typePrefix string) {
+	opened, err := s.media.OpenAssetForUser(r.Context(), assetID, userID)
+	if err != nil {
+		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
+		return
+	}
+	if opened.Asset.TaskID == nil || *opened.Asset.TaskID != taskID || !strings.HasPrefix(opened.ContentType, typePrefix) {
+		_ = opened.Stream.Body.Close()
+		writeDomainError(w, domain.ProtocolOpenAIChat, domain.ErrNotFound, reqID)
+		return
+	}
+	w.Header().Set("X-RelayMux-Request-Id", reqID)
+	writeMediaStream(w, r, opened)
+}
+
+func writeMediaStream(w http.ResponseWriter, r *http.Request, opened *media.OpenedAsset) {
+	assetID := opened.Asset.ID
 	defer func() { _ = opened.Stream.Body.Close() }()
 
 	w.Header().Set("Content-Type", opened.ContentType)

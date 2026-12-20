@@ -82,6 +82,7 @@ type SubmitResponse struct {
 	Async                bool
 	Task                 CustomerTaskView
 	Result               map[string]any
+	AudioAssetID         string `json:"-"`
 	FundingSource        string
 	WalletFallbackNotice bool
 }
@@ -111,6 +112,7 @@ func WithBeforeAdmitHook(fn func(ctx context.Context, routeID string)) Option {
 // Service orchestrates the 6-state multimodal async engine, Poller, and signed webhooks.
 type Service struct {
 	dispatch         chan struct{}
+	longSubmit       chan struct{}
 	store            *store.Store
 	egress           *egress.Pool
 	catalog          *catalog.Service
@@ -143,6 +145,7 @@ func NewService(
 	}
 	s := &Service{
 		dispatch:      make(chan struct{}, 8),
+		longSubmit:    make(chan struct{}, 8),
 		store:         st,
 		egress:        pool,
 		catalog:       cat,
@@ -213,7 +216,8 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 			s.logger.Warn("skip invalid route plugin", "plugin_id", pid, "error", err)
 			continue
 		}
-		if m.Modality != req.Model.Modality || (len(m.Endpoints) > 0 && !slices.Contains(m.Endpoints, req.Endpoint)) {
+		if m.Modality != req.Model.Modality || (len(m.Endpoints) > 0 && !slices.Contains(m.Endpoints, req.Endpoint)) ||
+			(req.Endpoint == "/v1/audio/speech" && len(m.Endpoints) == 0) {
 			continue
 		}
 		if endpoint, _ := parseJSONObject(cand.Route.PluginConfigJSON)["endpoint"].(string); endpoint != "" && endpoint != req.Endpoint {
@@ -325,7 +329,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	if manifest.Async || req.PreferAsync {
+	if manifest.Async || manifest.LongSubmit || req.PreferAsync {
 		return SubmitResponse{
 			Async:                true,
 			Task:                 SanitizeTask(admittedTask),
@@ -340,7 +344,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 	view := SanitizeTask(updatedTask)
-	if updatedTask.Status == domain.TaskInProgress {
+	if updatedTask.Status.IsActive() {
 		return SubmitResponse{
 			Async:                true,
 			Task:                 view,
@@ -349,19 +353,35 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		}, nil
 	}
 	if updatedTask.Status == domain.TaskFailed {
+		switch updatedTask.ErrorCode {
+		case "unsupported_mask":
+			return SubmitResponse{}, fmt.Errorf("%w: the image route does not support masks", domain.ErrUnsupportedProtocol)
+		case "unsupported_video_size":
+			return SubmitResponse{}, fmt.Errorf("%w: the video route does not support the requested size", domain.ErrUnsupportedProtocol)
+		case "invalid_image_request", "invalid_video_request", "invalid_audio_request", "invalid_speech_request":
+			return SubmitResponse{}, domain.ErrInvalidConfig
+		}
 		return SubmitResponse{}, fmt.Errorf("%w: %s", domain.ErrPluginError, updatedTask.ErrorMessage)
+	}
+	var audioAssetID string
+	if req.Endpoint == "/v1/audio/speech" {
+		audioAssetID = ResultAssetID(view.Result, "audio")
+		if audioAssetID == "" {
+			return SubmitResponse{}, fmt.Errorf("%w: speech result missing a hosted audio asset", domain.ErrPluginError)
+		}
 	}
 	return SubmitResponse{
 		Async:                false,
 		Task:                 view,
 		Result:               view.Result,
+		AudioAssetID:         audioAssetID,
 		FundingSource:        holdRec.FundingSource,
 		WalletFallbackNotice: holdRec.WalletFallbackNotice,
 	}, nil
 }
 
 // Cancel terminates an active task, invokes plugin.cancel best-effort, and releases 100% of its hold.
-func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin bool) (domain.AsyncTask, error) {
+func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin bool, requireAcknowledgement ...bool) (domain.AsyncTask, error) {
 	task, err := s.store.GetAsyncTask(ctx, taskID, false)
 	if err != nil {
 		return domain.AsyncTask{}, err
@@ -373,8 +393,14 @@ func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin boo
 		return task, nil
 	}
 
+	strict := len(requireAcknowledgement) > 0 && requireAcknowledgement[0]
+	if strict && task.Status == domain.TaskSubmitting {
+		return domain.AsyncTask{}, fmt.Errorf("%w: video submission is still being acknowledged", domain.ErrConflict)
+	}
 	if task.Status == domain.TaskInProgress && task.UpstreamTaskID != "" {
-		s.tryUpstreamCancel(ctx, task)
+		if ok := s.tryUpstreamCancel(ctx, task); !ok && strict {
+			return domain.AsyncTask{}, fmt.Errorf("%w: upstream did not confirm video cancellation", domain.ErrConflict)
+		}
 	}
 
 	if err := s.finalizeCancelled(ctx, task); err != nil {
@@ -383,26 +409,29 @@ func (s *Service) Cancel(ctx context.Context, taskID, userID string, isAdmin boo
 	return s.store.GetAsyncTask(ctx, task.ID, false)
 }
 
-func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) {
+func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) bool {
 	if durableMediaPlugin(task.PluginID) {
 		_, t, err := s.store.ManagedTarget(ctx, task.RouteID, "")
 		if err != nil || t.Durable() {
-			return
+			return false
 		}
 	}
 	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
-		return
+		return false
 	}
 	prov, err := s.store.GetProvider(ctx, task.ProviderID, true)
 	if err != nil {
-		return
+		return false
 	}
 	route, err := s.store.GetRoute(ctx, task.RouteID)
 	if err != nil {
-		return
+		return false
 	}
-	proxyRec, _ := s.catalog.ResolveProxy(ctx, prov)
+	proxyRec, err := s.catalog.ResolveProxy(ctx, prov)
+	if err != nil {
+		return false
+	}
 	egressOpts := egress.RequestOptions{
 		Mode:         prov.EgressMode,
 		ProxyRecord:  proxyRec,
@@ -410,7 +439,7 @@ func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) 
 	}
 	cancelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_, _ = s.plugins.Cancel(cancelCtx, bundle.ID, bundle.SourceJS, pluginrt.CancelInput{
+	out, err := s.plugins.Cancel(cancelCtx, bundle.ID, bundle.SourceJS, pluginrt.CancelInput{
 		UpstreamTaskID: task.UpstreamTaskID,
 		Model:          task.ModelID,
 		UpstreamModel:  route.UpstreamModel,
@@ -421,6 +450,7 @@ func (s *Service) tryUpstreamCancel(ctx context.Context, task domain.AsyncTask) 
 		},
 		RouteConfig: parseJSONObject(route.PluginConfigJSON),
 	}, pluginrt.ExecutionContext{EgressOpts: egressOpts})
+	return err == nil && out.Cancelled
 }
 
 func (s *Service) validateWebhookURL(raw string) error {

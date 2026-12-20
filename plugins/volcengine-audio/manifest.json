@@ -1,0 +1,12 @@
+{
+  "id": "volcengine-audio",
+  "version": "1.0.0",
+  "modality": "audio",
+  "endpoints": [
+    "/v1/audio/generations"
+  ],
+  "async": true,
+  "long_submit": true,
+  "submit_timeout_sec": 240,
+  "timeout_sec": 360
+}

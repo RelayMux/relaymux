@@ -2,6 +2,7 @@ package pluginrt
 
 import (
 	"context"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
@@ -9,13 +10,15 @@ import (
 
 // Manifest is returned by a plugin's manifest() hook.
 type Manifest struct {
-	ID             string          `json:"id"`
-	Version        string          `json:"version"`
-	Modality       domain.Modality `json:"modality"`
-	Endpoints      []string        `json:"endpoints"`
-	Async          bool            `json:"async"`
-	PollIntervalMs int             `json:"poll_interval_ms"`
-	TimeoutSec     int             `json:"timeout_sec"`
+	ID               string          `json:"id"`
+	Version          string          `json:"version"`
+	Modality         domain.Modality `json:"modality"`
+	Endpoints        []string        `json:"endpoints"`
+	Async            bool            `json:"async"`
+	PollIntervalMs   int             `json:"poll_interval_ms"`
+	TimeoutSec       int             `json:"timeout_sec"`
+	LongSubmit       bool            `json:"long_submit,omitempty"`
+	SubmitTimeoutSec int             `json:"submit_timeout_sec,omitempty"`
 }
 
 // ProviderConfig is passed into plugin hooks; secrets are scrubbed from errors and output.
@@ -39,12 +42,16 @@ type SubmitInput struct {
 // PendingMediaItem declares an upstream media artifact that Go should stream into white-label
 // custody outside the 5-second Goja hook interrupt window (supporting same-origin provider bearer auth).
 type PendingMediaItem struct {
-	ResultKey    string `json:"result_key"`
-	URL          string `json:"url"`
-	ContentType  string `json:"content_type,omitempty"`
-	FilenameHint string `json:"filename_hint,omitempty"`
-	AuthMode     string `json:"auth_mode,omitempty"` // "" | "none" | "provider_bearer"
-	MaxBytes     int64  `json:"max_bytes,omitempty"`
+	ResultKey      string         `json:"result_key"`
+	URL            string         `json:"url"`
+	ContentType    string         `json:"content_type,omitempty"`
+	FilenameHint   string         `json:"filename_hint,omitempty"`
+	AuthMode       string         `json:"auth_mode,omitempty"` // "" | "none" | "provider_bearer"
+	MaxBytes       int64          `json:"max_bytes,omitempty"`
+	ArrayMode      bool           `json:"array_mode,omitempty"`
+	URLOnly        bool           `json:"url_only,omitempty"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+	AuthHeaderName string         `json:"auth_header_name,omitempty"`
 }
 
 // SubmitResult is returned by plugin.submit(ctx).
@@ -109,11 +116,13 @@ type NormalizedUsage map[string]int64
 
 // StageMediaInput is the payload passed from JS host.media.stage(opts).
 type StageMediaInput struct {
-	URL          string `json:"url,omitempty"`
-	DataBase64   string `json:"data_base64,omitempty"`
-	ContentType  string `json:"content_type,omitempty"`
-	FilenameHint string `json:"filename_hint,omitempty"`
-	AuthMode     string `json:"auth_mode,omitempty"`
+	URL          string         `json:"url,omitempty"`
+	DataBase64   string         `json:"data_base64,omitempty"`
+	ContentType  string         `json:"content_type,omitempty"`
+	FilenameHint string         `json:"filename_hint,omitempty"`
+	AuthMode     string         `json:"auth_mode,omitempty"`
+	PostJSON     string         `json:"post_json,omitempty"`
+	Provider     ProviderConfig `json:"-"`
 }
 
 // StageMediaOutput is returned back to JS host.media.stage(opts) with strictly white-label paths.
@@ -133,6 +142,7 @@ type HTTPRequestInput struct {
 	Body        string            `json:"body,omitempty"`
 	BodyBase64  string            `json:"body_base64,omitempty"`
 	ContentType string            `json:"content_type,omitempty"`
+	TimeoutMs   int               `json:"timeout_ms,omitempty"`
 }
 
 // HTTPResponseOutput is returned to JS from host.http(req).
@@ -155,6 +165,7 @@ type ExecutionContext struct {
 	Provider    ProviderConfig
 	HTTPExec    HTTPExecutor
 	MediaStager MediaStager
+	IOTimeout   time.Duration
 }
 
 // ContractFixture defines a Golden mock fixture for verifying a plugin's 5 hooks.

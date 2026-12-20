@@ -84,8 +84,14 @@ func TestMultimodalEndpointsKeyless401AndSyncImageFlow(t *testing.T) {
 	// 1. Keyless 401 probe guard on EVERY M3 data-plane endpoint.
 	for _, ep := range [][2]string{
 		{http.MethodPost, "/v1/images/generations"},
+		{http.MethodPost, "/v1/images/edits"},
 		{http.MethodPost, "/v1/videos"},
+		{http.MethodGet, "/v1/videos/unknown"},
+		{http.MethodGet, "/v1/videos/unknown/content"},
+		{http.MethodHead, "/v1/videos/unknown/content"},
+		{http.MethodDelete, "/v1/videos/unknown"},
 		{http.MethodPost, "/v1/audio/speech"},
+		{http.MethodPost, "/v1/audio/generations"},
 		{http.MethodPost, "/v1/audio/transcriptions"},
 		{http.MethodGet, "/v1/tasks"},
 		{http.MethodGet, "/v1/tasks/tsk_missing"},

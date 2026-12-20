@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -32,15 +33,17 @@ const (
 
 // StageURLRequest describes an upstream vendor media URL to stage into private S3/R2 custody.
 type StageURLRequest struct {
-	TaskID        string
-	UserID        string
-	SourceURL     string
-	ContentType   string
-	FilenameHint  string
-	AuthHeader    string
-	AllowedOrigin string
-	EgressOpts    egress.RequestOptions
-	MaxBytes      int64
+	TaskID         string
+	UserID         string
+	SourceURL      string
+	ContentType    string
+	FilenameHint   string
+	AuthHeader     string
+	AuthHeaderName string
+	AllowedOrigin  string
+	PostJSON       string
+	EgressOpts     egress.RequestOptions
+	MaxBytes       int64
 }
 
 // StageBytesRequest describes in-memory media bytes (e.g. b64_json image or TTS audio) to stage.
@@ -138,16 +141,39 @@ func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (Staged
 		maxBytes = req.MaxBytes
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(req.SourceURL), nil)
+	method := http.MethodGet
+	var body io.Reader
+	if req.PostJSON != "" {
+		if !sameOriginURL(req.SourceURL, req.AllowedOrigin) {
+			return StagedAsset{}, fmt.Errorf("%w: audio POST must use provider origin", domain.ErrEgressBlocked)
+		}
+		method, body = http.MethodPost, strings.NewReader(req.PostJSON)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, method, strings.TrimSpace(req.SourceURL), body)
 	if err != nil {
 		return StagedAsset{}, fmt.Errorf("%w: invalid source media url", domain.ErrInvalidConfig)
 	}
+	if method == http.MethodPost {
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Accept", "audio/*, application/octet-stream")
+	}
 	egressOpts := req.EgressOpts
+	if httpReq.URL.User != nil {
+		return StagedAsset{}, fmt.Errorf("%w: credentials in media URL", domain.ErrEgressBlocked)
+	}
 	if authHeader := strings.TrimSpace(req.AuthHeader); authHeader != "" {
 		if strings.TrimSpace(req.AllowedOrigin) == "" || !sameOriginURL(req.SourceURL, req.AllowedOrigin) {
 			return StagedAsset{}, fmt.Errorf("%w: protected media download refused across origins", domain.ErrEgressBlocked)
 		}
-		httpReq.Header.Set("Authorization", authHeader)
+		name := http.CanonicalHeaderKey(strings.TrimSpace(req.AuthHeaderName))
+		switch name {
+		case "", "Authorization":
+			name = "Authorization"
+		case "Api-Key", "X-Api-Key", "X-Goog-Api-Key", "Xi-Api-Key", "X-Ark-Api-Key":
+		default:
+			return StagedAsset{}, fmt.Errorf("%w: unsupported media authentication header", domain.ErrEgressBlocked)
+		}
+		httpReq.Header.Set(name, authHeader)
 		egressOpts.ExtraSecrets = append([]string{}, egressOpts.ExtraSecrets...)
 		egressOpts.ExtraSecrets = append(egressOpts.ExtraSecrets, authHeader)
 		if tok := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer ")); tok != "" && tok != authHeader {
@@ -164,6 +190,14 @@ func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (Staged
 	}
 	if resp.ContentLength > maxBytes {
 		return StagedAsset{}, fmt.Errorf("%w: media exceeds %d byte staging cap", domain.ErrInvalidConfig, maxBytes)
+	}
+	if method == http.MethodPost {
+		kind := sanitizeContentType(resp.Header.Get("Content-Type"), "", "")
+		if strings.HasPrefix(kind, "audio/") {
+			req.ContentType = kind
+		} else if kind != "application/octet-stream" {
+			return StagedAsset{}, fmt.Errorf("%w: speech response is not audio", domain.ErrMediaUnavailable)
+		}
 	}
 
 	// Spool to a private temp file so large videos use O(1) memory while producing exact size + SHA-256 for SigV4.
@@ -236,12 +270,24 @@ func (s *Service) VerifyAndOpen(ctx context.Context, assetID string, expUnix int
 	if err := s.VerifySignature(assetID, expUnix, sigHex); err != nil {
 		return nil, err
 	}
+	return s.openAsset(ctx, assetID, "", expUnix)
+}
+
+// OpenAssetForUser opens private custody using the authenticated owner instead of a URL signature.
+func (s *Service) OpenAssetForUser(ctx context.Context, assetID, userID string) (*OpenedAsset, error) {
+	if userID == "" {
+		return nil, domain.ErrNotFound
+	}
+	return s.openAsset(ctx, assetID, userID, 0)
+}
+
+func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix int64) (*OpenedAsset, error) {
 	asset, err := s.store.GetMediaAsset(ctx, assetID)
 	if err != nil {
 		return nil, err
 	}
 	now := s.nowFn()
-	if asset.Status != domain.MediaReady || !asset.ExpiresAt.After(now) {
+	if (userID != "" && asset.UserID != userID) || asset.Status != domain.MediaReady || !asset.ExpiresAt.After(now) {
 		return nil, domain.ErrNotFound
 	}
 	_, client, err := s.s3Client(ctx)
@@ -326,8 +372,8 @@ func (s *Service) uploadAndPersist(
 		taskPtr = &t
 	}
 	expiresAt := now.Add(time.Duration(cfg.RetentionDays) * 24 * time.Hour)
-	// Generate unique storage key under assets/YYYY/MM/<sha12>-<unixnano><ext>.
-	relKey := path.Join("assets", now.Format("2006"), now.Format("01"), fmt.Sprintf("%s-%d%s", shaHex[:12], now.UnixNano(), ext))
+	// Workers can upload identical bytes during the same clock tick.
+	relKey := path.Join("assets", now.Format("2006"), now.Format("01"), shaHex[:12]+"-"+rand.Text()+ext)
 	storageKey := client.BuildKey(relKey)
 
 	created, err := s.store.CreateMediaAsset(ctx, domain.MediaAsset{
