@@ -1392,7 +1392,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Guardrails");
-    await expect(page.getByText("Content Guardrails RE2 Ruleset", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Content Guardrails Keyword Ruleset", { exact: true }).first()).toBeVisible();
     await assertCreateCtaFlow(page, "create-rule");
     await assertNoHorizontalOverflow(page);
 

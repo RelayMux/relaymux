@@ -148,6 +148,7 @@ type Server struct {
 	compute           *compute.Service
 	backup            *ops.BackupService
 	guardrails        *guardrails.Evaluator
+	guardrailEngine   *guardrails.Engine
 	webFS             fs.FS
 	indexHTML         []byte
 	version           string
@@ -220,9 +221,10 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		s.payment = payment.NewService(full, payment.NewPaymuxAdapter(pool))
 		s.media = media.NewService(full, pool)
 		s.plugins = pluginrt.NewRuntime(pool)
+		s.guardrailEngine = guardrails.NewEngine(full, pool, logger)
 		grHook := so.guardrailsHook
 		if grHook == nil {
-			grHook = guardrails.NewEngine(full, pool, logger)
+			grHook = s.guardrailEngine
 		}
 		s.guardrails = guardrails.NewEvaluator(grHook, logger)
 		s.auth = auth.NewService(full)
@@ -357,6 +359,9 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /api/v1/admin/tasks/{id}/cancel", s.requireAdmin(s.handleAdminCancelTask))
 
 		s.mux.HandleFunc("GET /api/v1/admin/guardrails/rules", s.requireAdmin(s.handleAdminListGuardrailRules))
+		s.mux.HandleFunc("GET /api/v1/admin/guardrails/stats", s.requireAdmin(s.handleAdminGuardrailStats))
+		s.mux.HandleFunc("POST /api/v1/admin/guardrails/test", s.requireAdmin(s.handleAdminTestGuardrails))
+		s.mux.HandleFunc("POST /api/v1/admin/guardrails/rules/batch", s.requireAdmin(s.handleAdminBatchCreateGuardrailRules))
 		s.mux.HandleFunc("POST /api/v1/admin/guardrails/rules", s.requireAdmin(s.handleAdminCreateGuardrailRule))
 		s.mux.HandleFunc("PUT /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminUpdateGuardrailRule))
 		s.mux.HandleFunc("DELETE /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminDeleteGuardrailRule))

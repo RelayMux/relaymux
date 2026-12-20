@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -150,14 +151,19 @@ func (s *Store) SaveBackupS3Settings(ctx context.Context, actor domain.Actor, cf
 }
 
 type storedGuardrailsSettings struct {
-	Mode              string   `json:"mode"`
-	FailurePolicy     string   `json:"failure_policy"`
-	ExternalURL       string   `json:"external_url,omitempty"`
-	ExternalModel     string   `json:"external_model,omitempty"`
-	ExternalAPIKeyEnc string   `json:"external_api_key_enc,omitempty"`
-	ExternalTimeoutMs int      `json:"external_timeout_ms,omitempty"`
-	ExemptTiers       []string `json:"exempt_tiers,omitempty"`
-	ExemptModels      []string `json:"exempt_models,omitempty"`
+	ExternalProvider    *string  `json:"external_provider,omitempty"`
+	ExternalStage       *string  `json:"external_stage,omitempty"`
+	CheckLatestUserOnly *bool    `json:"check_latest_user_only,omitempty"`
+	CacheTTLSec         *int     `json:"cache_ttl_sec,omitempty"`
+	BlockControversial  *bool    `json:"block_controversial,omitempty"`
+	Mode                string   `json:"mode"`
+	FailurePolicy       string   `json:"failure_policy"`
+	ExternalURL         string   `json:"external_url,omitempty"`
+	ExternalModel       string   `json:"external_model,omitempty"`
+	ExternalAPIKeyEnc   string   `json:"external_api_key_enc,omitempty"`
+	ExternalTimeoutMs   int      `json:"external_timeout_ms,omitempty"`
+	ExemptTiers         []string `json:"exempt_tiers,omitempty"`
+	ExemptModels        []string `json:"exempt_models,omitempty"`
 }
 
 func (s *Store) GuardrailsSettingsWithSecret(ctx context.Context, includeSecret bool) (domain.GuardrailsSettings, error) {
@@ -191,6 +197,17 @@ func (s *Store) loadGuardrailsSettingFrom(ctx context.Context, db rowReader, inc
 		ExemptTiers:       st.ExemptTiers,
 		ExemptModels:      st.ExemptModels,
 	}
+	defaults := domain.DefaultGuardrailsSettings()
+	out.ExternalProvider = defaults.ExternalProvider
+	out.ExternalStage = defaults.ExternalStage
+	out.CheckLatestUserOnly = defaults.CheckLatestUserOnly
+	out.CacheTTLSec = defaults.CacheTTLSec
+	copyPatch(&out.ExternalProvider, st.ExternalProvider)
+	copyPatch(&out.ExternalStage, st.ExternalStage)
+	copyPatch(&out.CheckLatestUserOnly, st.CheckLatestUserOnly)
+	copyPatch(&out.CacheTTLSec, st.CacheTTLSec)
+	copyPatch(&out.BlockControversial, st.BlockControversial)
+	normalizeGuardrailsExternal(&out)
 	if includeSecret && st.ExternalAPIKeyEnc != "" {
 		plain, err := s.decryptSecret(st.ExternalAPIKeyEnc)
 		if err != nil {
@@ -209,31 +226,22 @@ func (s *Store) SaveGuardrailsSettingsWithSecret(ctx context.Context, actor doma
 	if err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
-	if keepKey {
-		cfg.ExternalAPIKey = existing.ExternalAPIKey
-	}
 	if cfg.ExternalTimeoutMs <= 0 {
 		cfg.ExternalTimeoutMs = 2000
 	}
 	cfg.ExternalURL = strings.TrimSpace(cfg.ExternalURL)
 	cfg.ExternalModel = strings.TrimSpace(cfg.ExternalModel)
+	if keepKey {
+		cfg.ExternalAPIKey = ""
+		if sameGuardrailsOrigin(existing.ExternalURL, cfg.ExternalURL) {
+			cfg.ExternalAPIKey = existing.ExternalAPIKey
+		}
+	}
+	normalizeGuardrailsExternal(&cfg)
 	if err := cfg.Validate(); err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
-	encKey, err := s.encryptSecret(cfg.ExternalAPIKey)
-	if err != nil {
-		return domain.GuardrailsSettings{}, err
-	}
-	payload, err := json.Marshal(storedGuardrailsSettings{
-		Mode:              cfg.Mode,
-		FailurePolicy:     cfg.FailurePolicy,
-		ExternalURL:       cfg.ExternalURL,
-		ExternalModel:     cfg.ExternalModel,
-		ExternalAPIKeyEnc: encKey,
-		ExternalTimeoutMs: cfg.ExternalTimeoutMs,
-		ExemptTiers:       cfg.ExemptTiers,
-		ExemptModels:      cfg.ExemptModels,
-	})
+	encKey, payload, err := s.guardrailsSettingPayload(cfg)
 	if err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
@@ -251,18 +259,23 @@ func (s *Store) SaveGuardrailsSettingsWithSecret(ctx context.Context, actor doma
 			revision = settings.revision + 1,
 			updated_by = excluded.updated_by,
 			updated_at = excluded.updated_at
-	`), string(payload), actor.UserID, now); err != nil {
+	`), payload, actor.UserID, now); err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
 	if err := s.audit(ctx, tx, actor, "settings.guardrails.update", "guardrails", map[string]any{
-		"mode":                cfg.Mode,
-		"failure_policy":      cfg.FailurePolicy,
-		"external_url":        cfg.ExternalURL,
-		"external_model":      cfg.ExternalModel,
-		"has_external_key":    encKey != "",
-		"external_timeout_ms": cfg.ExternalTimeoutMs,
-		"exempt_tiers":        cfg.ExemptTiers,
-		"exempt_models":       cfg.ExemptModels,
+		"mode":                   cfg.Mode,
+		"failure_policy":         cfg.FailurePolicy,
+		"external_url":           cfg.ExternalURL,
+		"external_model":         cfg.ExternalModel,
+		"has_external_key":       encKey != "",
+		"external_timeout_ms":    cfg.ExternalTimeoutMs,
+		"external_provider":      cfg.ExternalProvider,
+		"external_stage":         cfg.ExternalStage,
+		"check_latest_user_only": cfg.CheckLatestUserOnly,
+		"cache_ttl_sec":          cfg.CacheTTLSec,
+		"block_controversial":    cfg.BlockControversial,
+		"exempt_tiers":           cfg.ExemptTiers,
+		"exempt_models":          cfg.ExemptModels,
 	}); err != nil {
 		return domain.GuardrailsSettings{}, err
 	}
@@ -270,4 +283,19 @@ func (s *Store) SaveGuardrailsSettingsWithSecret(ctx context.Context, actor doma
 		return domain.GuardrailsSettings{}, err
 	}
 	return s.GuardrailsSettingsWithSecret(ctx, false)
+}
+
+func sameGuardrailsOrigin(a, b string) bool {
+	first, firstErr := url.Parse(a)
+	second, secondErr := url.Parse(b)
+	return firstErr == nil && secondErr == nil && first.Scheme == second.Scheme && strings.EqualFold(first.Host, second.Host)
+}
+
+func normalizeGuardrailsExternal(cfg *domain.GuardrailsSettings) {
+	if cfg.ExternalProvider == "" {
+		cfg.ExternalProvider = domain.GuardrailsOpenAIModeration
+	}
+	if cfg.ExternalStage == "" {
+		cfg.ExternalStage = domain.GuardrailsPreOnly
+	}
 }

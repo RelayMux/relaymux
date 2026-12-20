@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -47,6 +48,7 @@ func (s *Server) handleAdminCreateGuardrailRule(w http.ResponseWriter, r *http.R
 		writeDomainError(w, "", err, "")
 		return
 	}
+	s.guardrailEngine.InvalidateRules(r.Context())
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -82,6 +84,7 @@ func (s *Server) handleAdminUpdateGuardrailRule(w http.ResponseWriter, r *http.R
 		writeDomainError(w, "", err, "")
 		return
 	}
+	s.guardrailEngine.InvalidateRules(r.Context())
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -90,5 +93,62 @@ func (s *Server) handleAdminDeleteGuardrailRule(w http.ResponseWriter, r *http.R
 		writeDomainError(w, "", err, "")
 		return
 	}
+	s.guardrailEngine.InvalidateRules(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAdminBatchCreateGuardrailRules(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Keywords string `json:"keywords"`
+		Category string `json:"category"`
+		Scope    string `json:"scope"`
+		Action   string `json:"action"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid keyword import payload", "")
+		return
+	}
+	created, err := s.fullStore.BatchCreateGuardrailRules(r.Context(), adminActor(r), body.Keywords, domain.GuardrailRule{
+		Scope: body.Scope, Action: body.Action, Category: body.Category, Enabled: true,
+	})
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	if len(created) > 0 {
+		s.guardrailEngine.InvalidateRules(r.Context())
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"data": created, "created_count": len(created)})
+}
+
+func (s *Server) handleAdminGuardrailStats(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.guardrailEngine.Stats())
+}
+
+func (s *Server) handleAdminTestGuardrails(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Stage  string   `json:"stage"`
+		Text   string   `json:"text"`
+		Images []string `json:"images"`
+	}
+	if err := decodeJSONBody(r, &body); err != nil || (body.Stage != "pre" && body.Stage != "post") ||
+		(strings.TrimSpace(body.Text) == "" && len(body.Images) == 0) || len(body.Images) > 16 {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "provide pre or post stage and text or up to 16 images", "")
+		return
+	}
+	cfg, err := s.fullStore.GuardrailsSettingsWithSecret(r.Context(), true)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	result, err := s.guardrailEngine.TestModeration(r.Context(), cfg, body.Stage, body.Text, body.Images)
+	if err != nil {
+		if errors.Is(err, domain.ErrInvalidConfig) {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		writeProtocolError(w, "", http.StatusBadGateway, "moderation_failed", err.Error(), "")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

@@ -128,6 +128,9 @@ func (s *Server) handleAdminSettingsUpdate(w http.ResponseWriter, r *http.Reques
 		writeDomainError(w, "", err, "")
 		return
 	}
+	if patch.Guardrails != nil {
+		s.guardrailEngine.InvalidateCache()
+	}
 	writeJSON(w, http.StatusOK, adminSettingsResponse{
 		CommerceSettings: snap.Settings,
 		Settings:         snap.Settings,

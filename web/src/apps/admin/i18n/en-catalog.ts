@@ -50,7 +50,7 @@ export const adminEnCatalog = {
   catalogRuleNewTitle: "Add Guardrail Rule",
   catalogRuleEditTitle: "Edit Guardrail Rule — {name}",
   catalogRuleCategoryPlaceholder: "policy / pii",
-  catalogRuleFormSubtitle: "RE2 keyword or regex rule with scope, action, and enabled state.",
+  catalogRuleFormSubtitle: "Configure the keyword, scope, and action.",
   catalogAnnFormSubtitle: "Banner content, severity, pinning, and optional active window.",
   catalogPluginNewTitle: "New Plugin Bundle",
   catalogPluginEditTitle: "Edit Plugin — {id}",

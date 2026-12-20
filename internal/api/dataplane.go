@@ -188,8 +188,12 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 	defer lease.Release()
 
 	// 4b. Pre-dispatch content guardrails hook (default off; respects tier/model exemptions).
-	grCfg, _ := s.fullStore.GuardrailsSettingsWithSecret(r.Context(), true)
-	grCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID}
+	grCfg, err := s.fullStore.GuardrailsSettingsWithSecret(r.Context(), true)
+	if err != nil {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
+	grCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID, RequestID: reqID}
 	if err := s.guardrails.CheckPreWithContext(r.Context(), grCfg, grCtx, canonReq); err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return

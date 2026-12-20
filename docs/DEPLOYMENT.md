@@ -352,3 +352,38 @@ RelayMux keeps AI-assisted evolution **outside** CI: GitHub Actions runs determi
 3. **Lessons review cursor and 3-day promotion loop.** `LESSONS.md` starts with `<!-- reviewed-through: d02f78f (2026-12-16) -->`. A nightly/weekly review Agent reads only commits after that cursor, and appends a dated entry (Symptom, Root Cause, Structural Fix, Occurrences) whenever a merged commit caused rework, a CI failure, or a production defect. When the same mistake class recurs on 3 distinct days, promote it out of `LESSONS.md` into `docs/code-standards.md` and encode it as an automated check (Go test, ESLint rule, script, or CI step). After review, advance the cursor SHA/date in the same PR.
 4. **PR governance.** Agents open branches and pull requests; they never push to `main` directly. Human maintainers review any diff touching `.github/CODEOWNERS` redlines (`internal/ledger/`, `internal/auth/`, `internal/egress/`, `migrations/`, `internal/router/`, `internal/archtest/`, `.github/`, `LICENSE`, `AGENTS.md`, `docs/ROADMAP.md`, `docs/code-standards.md`) and apply the "look for harm first" checklist in [contributors.md](contributors.md) (CI/workflow tampering, hidden egress, credential/environment access, supply-chain risk, license contamination). No unattended auto-merge to `main`. All PRs must pass the `CI Iron Gate` and relevant M4 workflows before merge; plugin pilot PRs remain scoped to `plugins/<adapter>/{plugin.js,manifest.json,contract_test.json}`.
 5. **No secrets in agent output.** Agents run against isolated sandboxes without host credentials, never commit `.env` files or real keys, and report evidence from real local commands rather than assumptions.
+
+---
+
+## 8. Same-DC Self-Hosted Guardrails Reference
+
+Run the classifier on a private service reachable from RelayMux. Keep the service off public ingress and allow only the gateway to connect. Use HTTPS or an authenticated private service mesh, and restrict any `RELAYMUX_EGRESS_ALLOW_CIDRS` exception to the classifier's address. Store the moderator's bearer credential in Admin → Guardrails. The gateway sends the selected text and any image URLs or data URIs to this service, so configure the classifier's request logging and retention accordingly.
+
+Changing the moderator's scheme, host, or port clears the stored bearer credential unless you supply a replacement.
+
+### Qwen3Guard-Gen-0.6B with vLLM
+
+Pin a vLLM release and the model revision. An example service command for a host with the model already available is below. Adjust the context limit to the largest request the service should classify.
+
+```bash
+vllm serve Qwen/Qwen3Guard-Gen-0.6B \
+  --revision "$QWEN_GUARD_REVISION" \
+  --host "$GUARD_PRIVATE_IP" --port 8000 --max-model-len 4096
+```
+
+Use `openai_chat_guard` with the full `https://guard.example.net/v1/chat/completions` URL and model `Qwen/Qwen3Guard-Gen-0.6B`. Keep the model's moderation chat template. Qwen returns a safety label and category, and **Block Controversial Verdicts** controls the intermediate label. Llama Guard 4 can use the same contract with its moderation chat template. For ShieldGemma, configure the serving endpoint's policy guideline as described in its model card and return a Yes/No decision or normalize it to an unsafe/safe label. Qwen3Guard-Gen and ShieldGemma text deployments should reject requests containing unsupported images so RelayMux can apply its configured failure policy. [vLLM Qwen3Guard recipe](https://docs.vllm.ai/projects/recipes/en/stable/Qwen/Qwen3Guard-Gen.html) · [Qwen model card](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) · [Llama Guard 4 model card](https://huggingface.co/meta-llama/Llama-Guard-4-12B) · [ShieldGemma model card](https://huggingface.co/google/shieldgemma-2b)
+
+### Prompt Guard 2 in a classifier container
+
+Use a pinned container with Transformers, PyTorch, and a volume containing an approved revision of `meta-llama/Llama-Prompt-Guard-2-86M` or `meta-llama/Llama-Prompt-Guard-2-22M`. Load the model once per worker and keep the HTTP service on a private port, for example `8080`. Expose `POST /classify` with the following adapter contract.
+
+| Direction | JSON fields |
+| --- | --- |
+| Request | `stage` (`pre` or `post`), `text`, `images` (array of URL or data URI strings), `model` |
+| Response | `flagged` (boolean), optional `score`, `threshold`, `category`, and `reason` |
+
+Map the model's malicious label or a calibrated malicious-class score to `flagged`. Reject unsupported image input with a non-2xx response. Apply explicit input and context limits in the classifier. In RelayMux choose `custom_classifier`, point it at the full private `/classify` URL, and set the same model name. Prompt Guard 2 classifies prompt attacks. Use a content moderator when you also need general safety categories or image moderation. [Prompt Guard 2 model card](https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-86M)
+
+### Starting settings and verification
+
+Start in shadow mode with `pre_only`, latest-user-only enabled, a 300-second cache TTL, and a 2,000 ms timeout. Use **Test Moderation** with a benign sample and a known policy fixture, then set enforcement and choose `fail_closed` if moderator outages must block eligible requests. Select `pre_and_post_async` for output auditing or `pre_and_post_sync` for synchronous review of non-stream output. Both post modes audit completed streams asynchronously. The audit queue has 256 slots, four workers, and a 256 KiB input limit per job. Over-limit and saturated submissions increment the dropped counter. Use the performance panel to verify audit outcomes and observe latency on your own deployment.

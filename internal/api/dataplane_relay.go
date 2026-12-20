@@ -41,7 +41,7 @@ func (s *Server) relayAndSettle(
 
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 
-	grEvalCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID}
+	grEvalCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID, RequestID: reqID}
 
 	upstreamProto := protocol.ReplyProtocol(cand.Provider)
 	cloudGuard := egress.CloudResponseGuard(cand.Provider, resp.Request)
@@ -87,6 +87,9 @@ func (s *Server) relayAndSettle(
 			if flusher != nil {
 				flusher.Flush()
 			}
+		}
+		if errCode == "" {
+			s.guardrails.AuditStreamOutput(grCfg, grEvalCtx, metrics.EmittedText.String(), metrics.EmittedToolArgs.String())
 		}
 		finalUsage = protocol.FinalizeUsage(
 			metrics.Usage,

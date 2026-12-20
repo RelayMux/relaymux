@@ -14,25 +14,42 @@ const (
 
 	GuardrailsFailOpen   = "fail_open"
 	GuardrailsFailClosed = "fail_closed"
+
+	GuardrailsOpenAIModeration = "openai_moderation"
+	GuardrailsOpenAIChatGuard  = "openai_chat_guard"
+	GuardrailsCustomClassifier = "custom_classifier"
+
+	GuardrailsPreOnly   = "pre_only"
+	GuardrailsPostAsync = "pre_and_post_async"
+	GuardrailsPostSync  = "pre_and_post_sync"
 )
 
 type GuardrailsSettings struct {
-	Mode              string   `json:"mode"`
-	FailurePolicy     string   `json:"failure_policy"`
-	ExternalURL       string   `json:"external_url,omitempty"`
-	ExternalModel     string   `json:"external_model,omitempty"`
-	ExternalAPIKey    string   `json:"-"`
-	HasExternalAPIKey bool     `json:"has_external_api_key,omitempty"`
-	ExternalTimeoutMs int      `json:"external_timeout_ms,omitempty"`
-	ExemptTiers       []string `json:"exempt_tiers,omitempty"`
-	ExemptModels      []string `json:"exempt_models,omitempty"`
+	Mode                string   `json:"mode"`
+	FailurePolicy       string   `json:"failure_policy"`
+	ExternalURL         string   `json:"external_url,omitempty"`
+	ExternalModel       string   `json:"external_model,omitempty"`
+	ExternalAPIKey      string   `json:"-"`
+	HasExternalAPIKey   bool     `json:"has_external_api_key,omitempty"`
+	ExternalTimeoutMs   int      `json:"external_timeout_ms,omitempty"`
+	ExternalProvider    string   `json:"external_provider"`
+	ExternalStage       string   `json:"external_stage"`
+	CheckLatestUserOnly bool     `json:"check_latest_user_only"`
+	CacheTTLSec         int      `json:"cache_ttl_sec"`
+	BlockControversial  bool     `json:"block_controversial"`
+	ExemptTiers         []string `json:"exempt_tiers,omitempty"`
+	ExemptModels        []string `json:"exempt_models,omitempty"`
 }
 
 func DefaultGuardrailsSettings() GuardrailsSettings {
 	return GuardrailsSettings{
-		Mode:              GuardrailsOff,
-		FailurePolicy:     GuardrailsFailOpen,
-		ExternalTimeoutMs: 2000,
+		Mode:                GuardrailsOff,
+		FailurePolicy:       GuardrailsFailOpen,
+		ExternalTimeoutMs:   2000,
+		ExternalProvider:    GuardrailsOpenAIModeration,
+		ExternalStage:       GuardrailsPreOnly,
+		CheckLatestUserOnly: true,
+		CacheTTLSec:         300,
 	}
 }
 
@@ -49,12 +66,25 @@ func (g GuardrailsSettings) Validate() error {
 	}
 	if ep := strings.TrimSpace(g.ExternalURL); ep != "" {
 		u, err := url.Parse(ep)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 			return fmt.Errorf("%w: valid http/https external moderation url required", ErrInvalidConfig)
 		}
 	}
 	if g.ExternalTimeoutMs < 0 || g.ExternalTimeoutMs > 10_000 {
 		return fmt.Errorf("%w: external_timeout_ms must be between 0 and 10000", ErrInvalidConfig)
+	}
+	switch g.ExternalProvider {
+	case "", GuardrailsOpenAIModeration, GuardrailsOpenAIChatGuard, GuardrailsCustomClassifier:
+	default:
+		return fmt.Errorf("%w: invalid guardrails external_provider", ErrInvalidConfig)
+	}
+	switch g.ExternalStage {
+	case "", GuardrailsPreOnly, GuardrailsPostAsync, GuardrailsPostSync:
+	default:
+		return fmt.Errorf("%w: invalid guardrails external_stage", ErrInvalidConfig)
+	}
+	if g.CacheTTLSec < 0 || g.CacheTTLSec > 3600 {
+		return fmt.Errorf("%w: cache_ttl_sec must be between 0 and 3600", ErrInvalidConfig)
 	}
 	return nil
 }

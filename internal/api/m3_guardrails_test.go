@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -42,8 +44,8 @@ func TestAdminGuardrailsRulesCRUDAndStreamingPostAbort(t *testing.T) {
 	}
 	cookies, csrf := loginAdminHelper(t, srv)
 
-	// 1. Invalid regex rejected via Admin API (400).
-	badRec := doAdminReq(t, srv, cookies, csrf, http.MethodPost, "/api/v1/admin/guardrails/rules", `{"name":"Bad","kind":"regex","pattern":"[bad","scope":"post","action":"enforce"}`)
+	// 1. The Admin API rejects well-formed regex rules (400).
+	badRec := doAdminReq(t, srv, cookies, csrf, http.MethodPost, "/api/v1/admin/guardrails/rules", `{"name":"Bad","kind":"regex","pattern":"^sample$","scope":"post","action":"enforce"}`)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid regex rule = %d, want 400", badRec.Code)
 	}
@@ -101,5 +103,72 @@ func TestAdminGuardrailsRulesCRUDAndStreamingPostAbort(t *testing.T) {
 	delRec := doAdminReq(t, srv, cookies, csrf, http.MethodDelete, "/api/v1/admin/guardrails/rules/"+created.ID, "")
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("delete rule = %d", delRec.Code)
+	}
+
+	// A completed stream is audited after the last chunk even when synchronous post is enabled.
+	seenOutput := make(chan string, 1)
+	release := make(chan struct{})
+	var closeRelease sync.Once
+	moderator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Input string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if strings.HasPrefix(body.Input, "Safe intro ") {
+			seenOutput <- body.Input
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			_, _ = w.Write([]byte(`{"results":[{"flagged":true}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"flagged":false}]}`))
+	}))
+	defer moderator.Close()
+	defer srv.guardrailEngine.Close()
+	defer closeRelease.Do(func() { close(release) })
+	patch := m5JSON(t, map[string]any{"guardrails": map[string]any{
+		"external_url": moderator.URL, "external_stage": "pre_and_post_sync", "external_timeout_ms": 5000,
+	}})
+	if rec := doAdminReq(t, srv, cookies, csrf, http.MethodPut, "/api/v1/admin/settings", patch); rec.Code != http.StatusOK {
+		t.Fatalf("save async audit settings: HTTP %d", rec.Code)
+	}
+	completed := make(chan string, 1)
+	go func() {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		r.Header.Set("Authorization", "Bearer "+rawKey)
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		completed <- rec.Body.String()
+	}()
+	select {
+	case output := <-completed:
+		if !strings.Contains(output, "trailing should not appear") || !strings.Contains(output, "[DONE]") {
+			t.Fatalf("stream did not complete after keyword deletion: %s", output)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream awaited external moderation")
+	}
+	select {
+	case audited := <-seenOutput:
+		if !strings.Contains(audited, "TOP_SECRET_LEAK trailing should not appear") {
+			t.Fatalf("async moderator did not receive full emitted text: %q", audited)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("completed stream was not passed to audit worker")
+	}
+	closeRelease.Do(func() { close(release) })
+	deadline := time.After(3 * time.Second)
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for srv.guardrailEngine.Stats().AuditViolations == 0 {
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			t.Fatal("async rejection was not recorded")
+		}
 	}
 }

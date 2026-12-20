@@ -1,15 +1,11 @@
 package guardrails
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -18,19 +14,16 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-const (
-	defaultExternalTimeoutMs = 2000
-	maxModerationBodyBytes   = 1 << 20 // 1 MiB
-)
-
-// Engine implements the M3 RE2 keyword/regex rule engine + external OpenAI-compatible moderation engine.
 type Engine struct {
-	store  *store.Store
-	egress *egress.Pool
-	logger *slog.Logger
+	store     *store.Store
+	egress    *egress.Pool
+	logger    *slog.Logger
+	index     atomic.Pointer[compiledKeywordIndex]
+	refreshMu sync.Mutex
+	cache     verdictCache
+	audit     auditQueue
 }
 
-// NewEngine creates an L4 moderation engine backed by Store rules and isolated Egress.
 func NewEngine(st *store.Store, pool *egress.Pool, logger *slog.Logger) *Engine {
 	if pool == nil {
 		pool = egress.NewPool(egress.Options{})
@@ -38,7 +31,9 @@ func NewEngine(st *store.Store, pool *egress.Pool, logger *slog.Logger) *Engine 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Engine{store: st, egress: pool, logger: logger}
+	e := &Engine{store: st, egress: pool, logger: logger}
+	e.refreshRules(context.Background(), true)
+	return e
 }
 
 func (e *Engine) Pre(ctx context.Context, req protocol.CanonicalRequest) (Verdict, error) {
@@ -46,7 +41,12 @@ func (e *Engine) Pre(ctx context.Context, req protocol.CanonicalRequest) (Verdic
 	if err != nil {
 		return Verdict{}, err
 	}
-	return e.CheckText(ctx, "pre", cfg, extractRequestText(req), true)
+	return e.pre(ctx, cfg, req)
+}
+
+func (e *Engine) pre(ctx context.Context, cfg domain.GuardrailsSettings, req protocol.CanonicalRequest) (Verdict, error) {
+	v, _, err := e.evaluate(ctx, "pre", cfg, requestInput(req, cfg.CheckLatestUserOnly), true)
+	return v, err
 }
 
 func (e *Engine) Post(ctx context.Context, resp protocol.CanonicalResponse) (Verdict, error) {
@@ -54,146 +54,75 @@ func (e *Engine) Post(ctx context.Context, resp protocol.CanonicalResponse) (Ver
 	if err != nil {
 		return Verdict{}, err
 	}
-	return e.CheckText(ctx, "post", cfg, extractResponseText(resp), true)
+	return e.post(ctx, cfg, EvalContext{}, resp)
 }
 
-// CheckText evaluates enabled RE2 keyword/regex rules followed by optional external moderation.
+func (e *Engine) post(ctx context.Context, cfg domain.GuardrailsSettings, ec EvalContext, resp protocol.CanonicalResponse) (Verdict, error) {
+	b := inputBuilder{}
+	b.addParts(resp.Parts, false)
+	input := b.input()
+	v, _, err := e.evaluate(ctx, "post", cfg, input, cfg.ExternalStage == domain.GuardrailsPostSync)
+	if err == nil && (v.Allowed || v.Shadow || cfg.Mode == domain.GuardrailsShadow) && cfg.ExternalStage == domain.GuardrailsPostAsync {
+		e.enqueueAudit(cfg, ec, input)
+	}
+	return v, err
+}
+
+// CheckText evaluates the current keyword snapshot and optionally the configured moderator.
 func (e *Engine) CheckText(ctx context.Context, stage string, cfg domain.GuardrailsSettings, text string, checkExternal bool) (Verdict, error) {
-	if strings.TrimSpace(text) == "" {
-		return Verdict{Allowed: true}, nil
-	}
-
-	// 1. Local RE2 keyword & regex rules (linear time, zero ReDoS).
-	if e.store != nil {
-		rules, err := e.store.ListGuardrailRules(ctx, true)
-		if err != nil {
-			return Verdict{}, fmt.Errorf("load guardrail rules: %w", err)
-		}
-		var shadowHit *Verdict
-		lowerText := strings.ToLower(text)
-		for _, rule := range rules {
-			if rule.Scope != "both" && rule.Scope != stage {
-				continue
-			}
-			matched := false
-			switch rule.Kind {
-			case "keyword":
-				matched = strings.Contains(lowerText, strings.ToLower(rule.Pattern))
-			case "regex":
-				re, err := regexp.Compile(rule.Pattern)
-				if err == nil {
-					matched = re.MatchString(text)
-				}
-			}
-			if !matched {
-				continue
-			}
-			v := Verdict{
-				Allowed:  false,
-				Category: rule.Category,
-				Reason:   "matched rule: " + rule.Name,
-				Shadow:   rule.Action == "shadow",
-			}
-			if !v.Shadow {
-				return v, nil
-			}
-			if shadowHit == nil {
-				cp := v
-				shadowHit = &cp
-			}
-		}
-		if shadowHit != nil && (!checkExternal || strings.TrimSpace(cfg.ExternalURL) == "") {
-			return *shadowHit, nil
-		}
-	}
-
-	// 2. Optional external OpenAI-compatible moderation API via internal/egress (strict 2s default timeout).
-	if checkExternal && strings.TrimSpace(cfg.ExternalURL) != "" {
-		return e.checkExternalModeration(ctx, cfg, text)
-	}
-	return Verdict{Allowed: true}, nil
+	v, _, err := e.evaluate(ctx, stage, cfg, moderationInput{Text: text}, checkExternal)
+	return v, err
 }
 
-func (e *Engine) checkExternalModeration(ctx context.Context, cfg domain.GuardrailsSettings, text string) (Verdict, error) {
-	timeoutMs := cfg.ExternalTimeoutMs
-	if timeoutMs <= 0 {
-		timeoutMs = defaultExternalTimeoutMs
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
-
-	bodyObj := map[string]any{"input": text}
-	if strings.TrimSpace(cfg.ExternalModel) != "" {
-		bodyObj["model"] = strings.TrimSpace(cfg.ExternalModel)
-	}
-	rawBody, err := json.Marshal(bodyObj)
-	if err != nil {
-		return Verdict{}, err
-	}
-
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimSpace(cfg.ExternalURL), bytes.NewReader(rawBody))
-	if err != nil {
-		return Verdict{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if strings.TrimSpace(cfg.ExternalAPIKey) != "" {
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.ExternalAPIKey))
-	}
-
-	resp, err := e.egress.Do(req, egress.RequestOptions{
-		Mode:         domain.EgressDirect,
-		ExtraSecrets: []string{cfg.ExternalAPIKey},
-	})
-	if err != nil {
-		return Verdict{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Verdict{}, fmt.Errorf("external moderation returned status %d", resp.StatusCode)
-	}
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, maxModerationBodyBytes))
-	if err != nil {
-		return Verdict{}, err
-	}
-
-	// Support OpenAI /v1/moderations shape AND flat {flagged, category, reason} shape.
-	var parsed struct {
-		Flagged  bool   `json:"flagged"`
-		Category string `json:"category"`
-		Reason   string `json:"reason"`
-		Results  []struct {
-			Flagged    bool            `json:"flagged"`
-			Categories map[string]bool `json:"categories"`
-		} `json:"results"`
-	}
-	if err := json.Unmarshal(rawResp, &parsed); err != nil {
-		return Verdict{}, fmt.Errorf("decode external moderation response: %w", err)
-	}
-	if parsed.Flagged {
-		cat := parsed.Category
-		if cat == "" {
-			cat = "external_moderation"
+func (e *Engine) evaluate(ctx context.Context, stage string, cfg domain.GuardrailsSettings, input moderationInput, checkExternal bool) (Verdict, bool, error) {
+	local := Verdict{Allowed: true}
+	if strings.TrimSpace(input.Text) != "" {
+		stageIndex := 0
+		if stage == "post" {
+			stageIndex = 1
 		}
-		reason := parsed.Reason
-		if reason == "" {
-			reason = "flagged by external moderation service"
+		var err error
+		state := 0
+		local, err = e.index.Load().match(stageIndex, input.Text, &state)
+		if err != nil || (!local.Allowed && !local.Shadow) {
+			return local, false, err
 		}
-		return Verdict{Allowed: false, Category: cat, Reason: reason}, nil
 	}
-	for _, res := range parsed.Results {
-		if !res.Flagged {
-			continue
-		}
-		cat := "external_moderation"
-		for k, flagged := range res.Categories {
-			if flagged {
-				cat = k
-				break
-			}
-		}
-		return Verdict{Allowed: false, Category: cat, Reason: "flagged by external moderation service"}, nil
+	if !checkExternal || strings.TrimSpace(cfg.ExternalURL) == "" || (strings.TrimSpace(input.Text) == "" && len(input.Images) == 0) {
+		return local, false, nil
 	}
-	return Verdict{Allowed: true}, nil
+	v, hit, err := e.externalVerdict(ctx, cfg, stage, input)
+	if err == nil && v.Allowed && local.Shadow {
+		return local, hit, nil
+	}
+	return v, hit, err
+}
+
+type ModerationTestResult struct {
+	Verdict   string  `json:"verdict"`
+	Source    string  `json:"source"`
+	Category  string  `json:"category,omitempty"`
+	Reason    string  `json:"reason,omitempty"`
+	CacheHit  bool    `json:"cache_hit"`
+	LatencyMs float64 `json:"latency_ms"`
+}
+
+func (e *Engine) TestModeration(ctx context.Context, cfg domain.GuardrailsSettings, stage, text string, images []string) (ModerationTestResult, error) {
+	started := time.Now()
+	v, hit, err := e.evaluate(ctx, stage, cfg, moderationInput{Text: text, Images: images}, true)
+	if err != nil {
+		return ModerationTestResult{}, err
+	}
+	out := ModerationTestResult{Verdict: "allowed", Source: v.Source, Category: v.Category, Reason: v.Reason, CacheHit: hit, LatencyMs: float64(time.Since(started)) / float64(time.Millisecond)}
+	if out.Source == "" {
+		out.Source = "keyword"
+	}
+	if v.Shadow {
+		out.Verdict = "shadow"
+	} else if !v.Allowed {
+		out.Verdict = "blocked"
+	}
+	return out, nil
 }
 
 func (e *Engine) loadSettings(ctx context.Context) (domain.GuardrailsSettings, error) {
@@ -203,38 +132,60 @@ func (e *Engine) loadSettings(ctx context.Context) (domain.GuardrailsSettings, e
 	return e.store.GuardrailsSettingsWithSecret(ctx, true)
 }
 
-func extractRequestText(req protocol.CanonicalRequest) string {
-	var b strings.Builder
-	if req.System != "" {
-		b.WriteString(req.System)
-		b.WriteByte('\n')
-	}
-	for _, msg := range req.Messages {
-		for _, p := range msg.Parts {
-			if p.Text != "" {
-				b.WriteString(p.Text)
-				b.WriteByte('\n')
-			}
-			if p.Arguments != "" {
-				b.WriteString(p.Arguments)
-				b.WriteByte('\n')
-			}
-		}
-	}
-	return b.String()
+type inputBuilder struct {
+	text   strings.Builder
+	images []string
 }
 
-func extractResponseText(resp protocol.CanonicalResponse) string {
-	var b strings.Builder
-	for _, p := range resp.Parts {
-		if p.Text != "" {
-			b.WriteString(p.Text)
-			b.WriteByte('\n')
+func (b *inputBuilder) write(s string) {
+	if s != "" {
+		b.text.WriteString(s)
+		b.text.WriteByte('\n')
+	}
+}
+
+func (b *inputBuilder) addParts(parts []protocol.CanonicalPart, argsOnly bool) {
+	for _, part := range parts {
+		b.write(part.Arguments)
+		if argsOnly {
+			continue
 		}
-		if p.Arguments != "" {
-			b.WriteString(p.Arguments)
-			b.WriteByte('\n')
+		b.write(part.Text)
+		switch {
+		case part.ImageURL != "":
+			b.images = append(b.images, part.ImageURL)
+		case part.ImageBase64 != "":
+			b.images = append(b.images, "data:"+part.MediaType+";base64,"+part.ImageBase64)
+		case part.ImageFileID != "":
+			// File identifiers require upstream authorization and cannot be sent as image URLs.
+			b.images = append(b.images, "")
 		}
 	}
-	return b.String()
+}
+
+func (b *inputBuilder) input() moderationInput {
+	return moderationInput{Text: b.text.String(), Images: b.images}
+}
+
+func requestInput(req protocol.CanonicalRequest, latestOnly bool) moderationInput {
+	b := inputBuilder{}
+	if latestOnly {
+		for i := len(req.Messages) - 1; i >= 0; i-- {
+			if req.Messages[i].Role == "user" {
+				b.addParts(req.Messages[i].Parts, false)
+				for _, related := range req.Messages[i+1:] {
+					if related.Role == "assistant" || related.Role == "tool" {
+						b.addParts(related.Parts, true)
+					}
+				}
+				break
+			}
+		}
+	} else {
+		b.write(req.System)
+		for _, msg := range req.Messages {
+			b.addParts(msg.Parts, false)
+		}
+	}
+	return b.input()
 }

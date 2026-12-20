@@ -1,9 +1,10 @@
-import { Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
   Button,
   DataTable,
+  MetricStrip,
   Panel,
   PanelHeader,
   type ColumnDef,
@@ -13,7 +14,9 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
 import { RuleFormDrawer } from "./RuleFormDrawer";
+import { RuleBatchModal } from "./RuleBatchModal";
 import type { AdminGuardrailRule } from "./types";
+import type { AdminGuardrailStats } from "./types-ops";
 
 export function GuardrailsRulesPanel() {
   const ta = useAdminText();
@@ -24,6 +27,8 @@ export function GuardrailsRulesPanel() {
   const [scopeFilter, setScopeFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [stats, setStats] = useState<AdminGuardrailStats | null>(null);
 
   const loadRules = useCallback(async () => {
     const res = await apiRequest<{ data: AdminGuardrailRule[] }>("/api/v1/admin/guardrails/rules");
@@ -31,8 +36,22 @@ export function GuardrailsRulesPanel() {
   }, []);
 
   useEffect(() => {
-    void loadRules();
-  }, [loadRules]);
+    void loadRules().catch((error: unknown) => setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsLoadFailed")));
+  }, [loadRules, ta]);
+
+  const loadStats = useCallback(async () => {
+    try {
+      setStats(await apiRequest<AdminGuardrailStats>("/api/v1/admin/guardrails/stats"));
+    } catch {
+      setStats(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStats();
+    const timer = window.setInterval(() => void loadStats(), 5000);
+    return () => window.clearInterval(timer);
+  }, [loadStats]);
 
   function openCreate() {
     setEditingRule(null);
@@ -61,7 +80,15 @@ export function GuardrailsRulesPanel() {
   async function handleSaved(editing: boolean) {
     closeDrawer();
     setMsg(ta(editing ? "ruleUpdatedMsg" : "ruleCreatedMsg"));
-    await loadRules();
+    await refreshRules();
+  }
+
+  async function refreshRules() {
+    try {
+      await Promise.all([loadRules(), loadStats()]);
+    } catch (error) {
+      setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsLoadFailed"));
+    }
   }
 
   async function handleDeleteRule(id: string) {
@@ -73,7 +100,7 @@ export function GuardrailsRulesPanel() {
       });
       setMsg(ta("ruleDeletedMsg"));
       if (editingRule?.id === id) closeDrawer();
-      await loadRules();
+      await refreshRules();
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("ruleDeleteFailed"));
     }
@@ -101,7 +128,7 @@ export function GuardrailsRulesPanel() {
       header: ta("kindLabel"),
       sortable: true,
       sortValue: (r) => r.kind,
-      cell: (r) => <Badge tone="neutral">{adminEnumLabel(ta, r.kind)}</Badge>,
+      cell: (r) => <Badge tone={r.kind === "regex" ? "warning" : "neutral"}>{adminEnumLabel(ta, r.kind)}</Badge>,
     },
     { key: "pattern", header: ta("patternCol"), mono: true, cell: (r) => r.pattern },
     {
@@ -136,10 +163,10 @@ export function GuardrailsRulesPanel() {
             size="sm"
             variant="ghost"
             onClick={() => openEdit(r)}
-            aria-label={`${ta("ruleEdit")} ${r.name}`}
+            aria-label={`${ta(r.kind === "regex" ? "guardrailsViewLegacy" : "ruleEdit")} ${r.name}`}
             data-testid="edit-guardrail-rule-btn"
           >
-            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+            {r.kind === "regex" ? <Eye className="h-3.5 w-3.5 text-arco-text-2" /> : <Pencil className="h-3.5 w-3.5 text-arco-text-2" />}
           </Button>
           <Button
             size="sm"
@@ -161,10 +188,13 @@ export function GuardrailsRulesPanel() {
           title={ta("guardrailsRulesTitle")}
           action={
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="accent">
-                <ShieldAlert className="h-3 w-3" />
-                {ta("guardrailsLinearRe2")}
-              </Badge>
+              <Button size="sm" variant="secondary" onClick={() => {
+                setErrMsg("");
+                setMsg("");
+                setBatchOpen(true);
+              }}>
+                {ta("guardrailsBatchTitle")}
+              </Button>
               <Button size="sm" variant="primary" data-testid="create-rule" onClick={openCreate}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>{ta("addRuleBtn")}</span>
@@ -173,6 +203,20 @@ export function GuardrailsRulesPanel() {
           }
         />
         <div className="space-y-4 p-4 md:p-5">
+          <section aria-label={ta("guardrailsPerformance")} data-testid="guardrails-performance">
+            {stats?.rules_ready ? (
+              <MetricStrip compact items={[
+                { label: ta("guardrailsKeywordCount"), value: String(stats.keyword_count) },
+                { label: ta("guardrailsCacheHitRate"), value: stats.cache_hits + stats.cache_misses > 0
+                  ? `${(100 * stats.cache_hits / (stats.cache_hits + stats.cache_misses)).toFixed(1)}%` : "—" },
+                { label: ta("guardrailsAuditPending"), value: String(stats.audit_queue_depth) },
+                { label: ta("guardrailsAuditCompleted"), value: String(stats.audit_completed) },
+                { label: ta("guardrailsAuditViolations"), value: String(stats.audit_violations) },
+                { label: ta("guardrailsAuditFailures"), value: String(stats.audit_failures) },
+                { label: ta("guardrailsAuditDropped"), value: String(stats.audit_dropped) },
+              ]} />
+            ) : <p className="text-[13px] text-arco-warning-6">{ta("guardrailsStatsUnavailable")}</p>}
+          </section>
           {msg ? (
             <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">
               {msg}
@@ -222,6 +266,14 @@ export function GuardrailsRulesPanel() {
           />
         </div>
       </Panel>
+      {batchOpen ? <RuleBatchModal
+        onClose={() => setBatchOpen(false)}
+        onSaved={async (count) => {
+          setBatchOpen(false);
+          setMsg(ta("guardrailsBatchImported").replace("{count}", String(count)));
+          await refreshRules();
+        }}
+      /> : null}
       <RuleFormDrawer
         open={drawerOpen}
         editing={editingRule}

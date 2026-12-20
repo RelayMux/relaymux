@@ -261,6 +261,11 @@ export interface AdminSettingsPayload {
     external_model?: string;
     has_external_api_key?: boolean;
     external_timeout_ms?: number;
+    external_provider?: string;
+    external_stage?: string;
+    check_latest_user_only?: boolean;
+    cache_ttl_sec?: number;
+    block_controversial?: boolean;
     exempt_tiers?: string[];
     exempt_models?: string[];
   };
@@ -345,6 +350,29 @@ export interface AdminGuardrailRule {
   action: "shadow" | "enforce";
   enabled: boolean;
   created_at: string;
+}
+
+export interface AdminGuardrailStats {
+  keyword_count: number;
+  rules_ready: boolean;
+  cache_entries: number;
+  cache_hits: number;
+  cache_misses: number;
+  audit_queue_depth: number;
+  audit_queued: number;
+  audit_completed: number;
+  audit_violations: number;
+  audit_failures: number;
+  audit_dropped: number;
+}
+
+export interface AdminModerationTestResult {
+  verdict: "allowed" | "blocked" | "shadow";
+  source: string;
+  category?: string;
+  reason?: string;
+  cache_hit: boolean;
+  latency_ms: number;
 }
 
 export interface AdminBackupRun {

@@ -50,14 +50,19 @@ type CommerceSettingsPatch struct {
 }
 
 type GuardrailsSettingsPatch struct {
-	Mode              *string   `json:"mode"`
-	FailurePolicy     *string   `json:"failure_policy"`
-	ExternalURL       *string   `json:"external_url"`
-	ExternalModel     *string   `json:"external_model"`
-	ExternalAPIKey    *string   `json:"external_api_key"`
-	ExternalTimeoutMs *int      `json:"external_timeout_ms"`
-	ExemptTiers       *[]string `json:"exempt_tiers"`
-	ExemptModels      *[]string `json:"exempt_models"`
+	ExternalProvider    *string   `json:"external_provider"`
+	ExternalStage       *string   `json:"external_stage"`
+	CheckLatestUserOnly *bool     `json:"check_latest_user_only"`
+	CacheTTLSec         *int      `json:"cache_ttl_sec"`
+	BlockControversial  *bool     `json:"block_controversial"`
+	Mode                *string   `json:"mode"`
+	FailurePolicy       *string   `json:"failure_policy"`
+	ExternalURL         *string   `json:"external_url"`
+	ExternalModel       *string   `json:"external_model"`
+	ExternalAPIKey      *string   `json:"external_api_key"`
+	ExternalTimeoutMs   *int      `json:"external_timeout_ms"`
+	ExemptTiers         *[]string `json:"exempt_tiers"`
+	ExemptModels        *[]string `json:"exempt_models"`
 }
 
 type PaymuxSettingsPatch struct {

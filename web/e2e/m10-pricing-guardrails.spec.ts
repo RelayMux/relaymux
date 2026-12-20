@@ -3,6 +3,91 @@ import { chooseSelectOption } from "./arco";
 import { uniqueToken } from "./m6-developer-fixtures";
 
 for (const theme of ["light", "dark"]) {
+  test(`M10 guardrails keyword import, configuration and test · ${theme}`, async ({ page }) => {
+    const login = await page.request.post("/api/v1/auth/login", {
+      data: {
+        email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
+        password: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
+      },
+    });
+    expect(login.ok()).toBeTruthy();
+    const { csrf_token } = await login.json();
+    const headers = { "X-CSRF-Token": csrf_token };
+    const settingsPath = "/api/v1/admin/settings";
+    const rulesPath = "/api/v1/admin/guardrails/rules";
+    const { guardrails } = await (await page.request.get(settingsPath)).json();
+    const previous = {
+      external_provider: guardrails.external_provider,
+      external_stage: guardrails.external_stage,
+      check_latest_user_only: guardrails.check_latest_user_only,
+      cache_ttl_sec: guardrails.cache_ttl_sec,
+      block_controversial: guardrails.block_controversial,
+    };
+    const keyword = uniqueToken("m10-policy");
+    const createdIds: string[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+
+    try {
+      await page.goto(`/admin/guardrails?theme=${theme}`);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      expect(await page.evaluate(() => Boolean(Reflect.get(window, "__BRAND__")))).toBeTruthy();
+      await expect(page.getByText("Content Guardrails Keyword Ruleset", { exact: true })).toBeVisible();
+      const performance = page.getByTestId("guardrails-performance");
+      await expect(performance).toContainText("In-Memory Keywords");
+      await expect(performance).toContainText("Cache Hit Rate");
+      await expect(performance).toContainText("Audits Dropped");
+
+      await page.getByTestId("create-rule").click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer.locator("#rule-kind")).toHaveCount(0);
+      await drawer.getByRole("button", { name: "Close drawer" }).click();
+
+      await page.getByRole("button", { name: "Add Keywords in Bulk" }).click();
+      await page.locator("#guardrails-batch-keywords").fill(`  ${keyword}  \n\n${keyword.toUpperCase()}`);
+      const imported = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === `${rulesPath}/batch` && response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Import Keywords" }).click();
+      const body = await (await imported).json() as { created_count: number; data: { id: string }[] };
+      createdIds.push(...body.data.map(({ id }) => id));
+      expect(body.created_count).toBe(1);
+      await expect(page.getByText("Imported 1 keyword rules.")).toBeVisible();
+      await expect(page.getByRole("row").filter({ hasText: keyword })).toHaveCount(1);
+
+      const backend = page.getByRole("combobox", { name: "Moderation Backend" });
+      await chooseSelectOption(page, backend, "Custom Classifier");
+      await chooseSelectOption(page, backend, "OpenAI-Compatible Chat Guard");
+      await page.getByText("Block Controversial Verdicts", { exact: true }).click();
+      await chooseSelectOption(page, page.getByRole("combobox", { name: "Moderation Stage", exact: true }).first(), "Input and asynchronous output audit");
+      await page.locator("#guardrails-cache-ttl").fill("0");
+      await page.getByTestId("save-guardrails-btn").click();
+      await expect(page.getByText("Guardrails configuration saved.", { exact: false })).toBeVisible();
+      await expect(page.locator("#guardrails-cache-ttl")).toHaveValue("0");
+
+      await page.locator("#guardrails-test-text").fill(keyword);
+      await page.getByRole("button", { name: "Run Moderation Test" }).click();
+      const result = page.getByTestId("guardrails-test-result");
+      await expect(result).toContainText("Blocked");
+      await expect(result).toContainText(/\d+\.\d{2} ms/);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
+        .toBeLessThanOrEqual(0);
+      expect(errors).toEqual([]);
+    } finally {
+      for (const id of createdIds) {
+        const deleted = await page.request.delete(`${rulesPath}/${id}`, { headers });
+        expect(deleted.ok()).toBeTruthy();
+      }
+      const restored = await page.request.put(settingsPath, { headers, data: { guardrails: previous } });
+      expect(restored.ok()).toBeTruthy();
+    }
+  });
+}
+
+for (const theme of ["light", "dark"]) {
   test(`M10 model margins and structured route costs · ${theme}`, async ({ page, baseURL }) => {
     const login = await page.request.post("/api/v1/auth/login", {
       data: {

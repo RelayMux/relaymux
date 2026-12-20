@@ -52,7 +52,7 @@ export const adminZhCatalog: Record<AdminCatalogKey, string> = {
   catalogRuleNewTitle: "新增护栏规则",
   catalogRuleEditTitle: "编辑护栏规则 — {name}",
   catalogRuleCategoryPlaceholder: "policy / pii",
-  catalogRuleFormSubtitle: "配置 RE2 关键词或正则规则的作用域、动作与启用状态。",
+  catalogRuleFormSubtitle: "配置关键词、作用域和命中动作。",
   catalogAnnFormSubtitle: "公告内容、级别、置顶与可选生效时间窗。",
   catalogPluginNewTitle: "新建插件包",
   catalogPluginEditTitle: "编辑插件 — {id}",

@@ -21,7 +21,6 @@ export function RuleFormDrawer({
   const tc = useAdminCatalogText();
   const busyRef = useRef(false);
   const [ruleName, setRuleName] = useState("");
-  const [ruleKind, setRuleKind] = useState<"keyword" | "regex">("keyword");
   const [rulePattern, setRulePattern] = useState("");
   const [ruleCategory, setRuleCategory] = useState("policy");
   const [ruleScope, setRuleScope] = useState<"pre" | "post" | "both">("both");
@@ -29,13 +28,13 @@ export function RuleFormDrawer({
   const [ruleEnabled, setRuleEnabled] = useState(true);
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const legacy = editing?.kind === "regex";
 
   useEffect(() => {
     setErrMsg("");
     if (!open) return;
     if (editing) {
       setRuleName(editing.name);
-      setRuleKind(editing.kind);
       setRulePattern(editing.pattern);
       setRuleCategory(editing.category);
       setRuleScope(editing.scope);
@@ -44,7 +43,6 @@ export function RuleFormDrawer({
       return;
     }
     setRuleName("");
-    setRuleKind("keyword");
     setRulePattern("");
     setRuleCategory("policy");
     setRuleScope("both");
@@ -54,14 +52,14 @@ export function RuleFormDrawer({
 
   async function handleSaveRule(e: FormEvent) {
     e.preventDefault();
-    if (busyRef.current) return;
+    if (busyRef.current || (legacy && !editing.enabled)) return;
     setErrMsg("");
     busyRef.current = true;
     setBusy(true);
     try {
       const body = {
         name: ruleName.trim(),
-        kind: ruleKind,
+        kind: "keyword",
         pattern: rulePattern.trim(),
         category: ruleCategory.trim() || "policy",
         scope: ruleScope,
@@ -71,7 +69,7 @@ export function RuleFormDrawer({
       if (editing) {
         await apiRequest(`/api/v1/admin/guardrails/rules/${encodeURIComponent(editing.id)}`, {
           method: "PUT",
-          body,
+          body: legacy ? { enabled: false } : body,
         });
       } else {
         await apiRequest("/api/v1/admin/guardrails/rules", { method: "POST", body });
@@ -92,13 +90,13 @@ export function RuleFormDrawer({
         if (!next) onClose();
       }}
       title={editing ? tc("catalogRuleEditTitle").replace("{name}", editing.name) : tc("catalogRuleNewTitle")}
-      subtitle={tc("catalogRuleFormSubtitle")}
+      subtitle={legacy ? undefined : tc("catalogRuleFormSubtitle")}
       footer={
         <>
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             {ta("cancel")}
           </Button>
-          <Button
+          {!legacy || editing.enabled ? <Button
             type="submit"
             form="rule-form"
             variant="primary"
@@ -106,8 +104,8 @@ export function RuleFormDrawer({
             loading={busy}
             disabled={busy}
           >
-            {editing ? ta("ruleUpdate") : ta("addRuleBtn")}
-          </Button>
+            {legacy ? ta("guardrailsDisableLegacy") : editing ? ta("ruleUpdate") : ta("addRuleBtn")}
+          </Button> : null}
         </>
       }
     >
@@ -116,6 +114,7 @@ export function RuleFormDrawer({
           {errMsg}
         </div>
       ) : null}
+      {legacy ? <p className="mb-3 text-[13px] text-arco-warning-6">{ta("guardrailsLegacyGuidance")}</p> : null}
       <form id="rule-form" onSubmit={handleSaveRule} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Input
           id="rule-name"
@@ -124,16 +123,9 @@ export function RuleFormDrawer({
           onChange={(e) => setRuleName(e.target.value)}
           placeholder={ta("ruleNamePlaceholder")}
           required
+          readOnly={legacy}
+          containerClassName="sm:col-span-2"
         />
-        <Select
-          id="rule-kind"
-          label={ta("kindLabel")}
-          value={ruleKind}
-          onChange={(value) => setRuleKind(value as "keyword" | "regex")}
-        >
-          <SelectOption value="keyword">{ta("ruleKindKeyword")}</SelectOption>
-          <SelectOption value="regex">{ta("ruleKindRegex")}</SelectOption>
-        </Select>
         <Input
           id="rule-pattern"
           label={ta("patternLabel")}
@@ -141,6 +133,7 @@ export function RuleFormDrawer({
           onChange={(e) => setRulePattern(e.target.value)}
           placeholder={ta("rulePatternPlaceholder")}
           required
+          readOnly={legacy}
           className="tabular-mono"
           containerClassName="sm:col-span-2"
         />
@@ -150,12 +143,14 @@ export function RuleFormDrawer({
           value={ruleCategory}
           onChange={(e) => setRuleCategory(e.target.value)}
           placeholder={tc("catalogRuleCategoryPlaceholder")}
+          readOnly={legacy}
         />
         <Select
           id="rule-scope"
           label={ta("scopeCol")}
           value={ruleScope}
           onChange={(value) => setRuleScope(value as "pre" | "post" | "both")}
+          disabled={legacy}
         >
           <SelectOption value="both">{ta("ruleScopeBoth")}</SelectOption>
           <SelectOption value="pre">{ta("ruleScopePre")}</SelectOption>
@@ -166,12 +161,13 @@ export function RuleFormDrawer({
           label={ta("actionCol")}
           value={ruleAction}
           onChange={(value) => setRuleAction(value as "shadow" | "enforce")}
+          disabled={legacy}
         >
           <SelectOption value="enforce">{ta("ruleActionEnforce")}</SelectOption>
           <SelectOption value="shadow">{ta("ruleActionShadow")}</SelectOption>
         </Select>
         <div className="flex items-end pb-2">
-          <Checkbox checked={ruleEnabled} onChange={(e) => setRuleEnabled(e.target.checked)}>
+          <Checkbox checked={ruleEnabled} onChange={(e) => setRuleEnabled(e.target.checked)} disabled={legacy}>
             {ta("ruleEnabled")}
           </Checkbox>
         </div>

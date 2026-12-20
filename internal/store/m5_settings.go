@@ -57,10 +57,19 @@ func mergeGuardrailsPatch(cur domain.GuardrailsSettings, p *domain.GuardrailsSet
 	copyPatch(&next.ExternalModel, p.ExternalModel)
 	copyPatch(&next.ExternalAPIKey, p.ExternalAPIKey)
 	copyPatch(&next.ExternalTimeoutMs, p.ExternalTimeoutMs)
+	copyPatch(&next.ExternalProvider, p.ExternalProvider)
+	copyPatch(&next.ExternalStage, p.ExternalStage)
+	copyPatch(&next.CheckLatestUserOnly, p.CheckLatestUserOnly)
+	copyPatch(&next.CacheTTLSec, p.CacheTTLSec)
+	copyPatch(&next.BlockControversial, p.BlockControversial)
 	copyPatch(&next.ExemptTiers, p.ExemptTiers)
 	copyPatch(&next.ExemptModels, p.ExemptModels)
 	next.ExternalURL = strings.TrimSpace(next.ExternalURL)
 	next.ExternalModel = strings.TrimSpace(next.ExternalModel)
+	if p.ExternalAPIKey == nil && !sameGuardrailsOrigin(cur.ExternalURL, next.ExternalURL) {
+		next.ExternalAPIKey = ""
+	}
+	normalizeGuardrailsExternal(&next)
 	if next.ExternalTimeoutMs <= 0 {
 		next.ExternalTimeoutMs = 2000
 	}
@@ -246,14 +255,19 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		}
 		nextGuardrails.HasExternalAPIKey = encKey != ""
 		if err := s.writeSimpleSettingTx(ctx, tx, actor, "guardrails", payload, "settings.guardrails.update", map[string]any{
-			"mode":                nextGuardrails.Mode,
-			"failure_policy":      nextGuardrails.FailurePolicy,
-			"external_url":        nextGuardrails.ExternalURL,
-			"external_model":      nextGuardrails.ExternalModel,
-			"has_external_key":    encKey != "",
-			"external_timeout_ms": nextGuardrails.ExternalTimeoutMs,
-			"exempt_tiers":        nextGuardrails.ExemptTiers,
-			"exempt_models":       nextGuardrails.ExemptModels,
+			"mode":                   nextGuardrails.Mode,
+			"failure_policy":         nextGuardrails.FailurePolicy,
+			"external_url":           nextGuardrails.ExternalURL,
+			"external_model":         nextGuardrails.ExternalModel,
+			"has_external_key":       encKey != "",
+			"external_timeout_ms":    nextGuardrails.ExternalTimeoutMs,
+			"external_provider":      nextGuardrails.ExternalProvider,
+			"external_stage":         nextGuardrails.ExternalStage,
+			"check_latest_user_only": nextGuardrails.CheckLatestUserOnly,
+			"cache_ttl_sec":          nextGuardrails.CacheTTLSec,
+			"block_controversial":    nextGuardrails.BlockControversial,
+			"exempt_tiers":           nextGuardrails.ExemptTiers,
+			"exempt_models":          nextGuardrails.ExemptModels,
 		}); err != nil {
 			return snap, err
 		}
@@ -380,14 +394,19 @@ func (s *Store) guardrailsSettingPayload(cfg domain.GuardrailsSettings) (string,
 		return "", "", err
 	}
 	payload, err := json.Marshal(storedGuardrailsSettings{
-		Mode:              cfg.Mode,
-		FailurePolicy:     cfg.FailurePolicy,
-		ExternalURL:       cfg.ExternalURL,
-		ExternalModel:     cfg.ExternalModel,
-		ExternalAPIKeyEnc: encKey,
-		ExternalTimeoutMs: cfg.ExternalTimeoutMs,
-		ExemptTiers:       cfg.ExemptTiers,
-		ExemptModels:      cfg.ExemptModels,
+		ExternalProvider:    &cfg.ExternalProvider,
+		ExternalStage:       &cfg.ExternalStage,
+		CheckLatestUserOnly: &cfg.CheckLatestUserOnly,
+		CacheTTLSec:         &cfg.CacheTTLSec,
+		BlockControversial:  &cfg.BlockControversial,
+		Mode:                cfg.Mode,
+		FailurePolicy:       cfg.FailurePolicy,
+		ExternalURL:         cfg.ExternalURL,
+		ExternalModel:       cfg.ExternalModel,
+		ExternalAPIKeyEnc:   encKey,
+		ExternalTimeoutMs:   cfg.ExternalTimeoutMs,
+		ExemptTiers:         cfg.ExemptTiers,
+		ExemptModels:        cfg.ExemptModels,
 	})
 	if err != nil {
 		return "", "", err

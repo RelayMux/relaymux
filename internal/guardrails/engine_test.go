@@ -15,7 +15,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-func TestEngineRE2RulesExemptionsAndStreamRollingWindow(t *testing.T) {
+func TestEngineKeywordRulesExemptionsAndSplitDeltas(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, store.Config{Driver: store.DriverSQLite, DSN: ":memory:", SecretKey: "gr-test"})
 	if err != nil {
@@ -25,11 +25,11 @@ func TestEngineRE2RulesExemptionsAndStreamRollingWindow(t *testing.T) {
 
 	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
 
-	// Invalid RE2 regex must be rejected on save.
+	// Even well-formed regex rules cannot be created.
 	if _, err := st.CreateGuardrailRule(ctx, actor, domain.GuardrailRule{
 		Name:    "Bad Regex",
 		Kind:    "regex",
-		Pattern: "[unclosed(",
+		Pattern: "^well-formed$",
 		Scope:   "both",
 		Action:  "enforce",
 		Enabled: true,
@@ -37,7 +37,6 @@ func TestEngineRE2RulesExemptionsAndStreamRollingWindow(t *testing.T) {
 		t.Fatalf("expected ErrInvalidConfig for bad regex, got %v", err)
 	}
 
-	// Valid keyword + regex rules.
 	if _, err := st.CreateGuardrailRule(ctx, actor, domain.GuardrailRule{
 		Name:     "Block Secret Phrase",
 		Kind:     "keyword",
@@ -50,15 +49,15 @@ func TestEngineRE2RulesExemptionsAndStreamRollingWindow(t *testing.T) {
 		t.Fatalf("create keyword rule: %v", err)
 	}
 	if _, err := st.CreateGuardrailRule(ctx, actor, domain.GuardrailRule{
-		Name:     "Shadow Credit Card",
-		Kind:     "regex",
-		Pattern:  `\b4[0-9]{12}(?:[0-9]{3})?\b`,
+		Name:     "Shadow Payment Marker",
+		Kind:     "keyword",
+		Pattern:  "trace-payment-marker",
 		Category: "pii",
 		Scope:    "pre",
 		Action:   "shadow",
 		Enabled:  true,
 	}); err != nil {
-		t.Fatalf("create regex rule: %v", err)
+		t.Fatalf("create shadow keyword rule: %v", err)
 	}
 
 	ev := NewEvaluator(NewEngine(st, egress.NewPool(egress.Options{}), nil), nil)
@@ -89,7 +88,7 @@ func TestEngineRE2RulesExemptionsAndStreamRollingWindow(t *testing.T) {
 	// 3. Rule-level shadow action logs without blocking even when global mode is enforce.
 	shadowReq := protocol.CanonicalRequest{
 		Model:    "gpt-4o",
-		Messages: []protocol.CanonicalMessage{{Role: "user", Parts: []protocol.CanonicalPart{{Type: "text", Text: "card 4111111111111111"}}}},
+		Messages: []protocol.CanonicalMessage{{Role: "user", Parts: []protocol.CanonicalPart{{Type: "text", Text: "example trace-payment-marker"}}}},
 	}
 	if err := ev.CheckPreWithContext(ctx, enforceCfg, EvalContext{TierSlug: "standard", ModelID: "gpt-4o"}, shadowReq); err != nil {
 		t.Fatalf("shadow-action rule should not block: %v", err)

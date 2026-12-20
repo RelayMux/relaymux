@@ -15,24 +15,20 @@ type Verdict struct {
 	Category string
 	Reason   string
 	Shadow   bool // Rule-level shadow action logs without blocking even in global enforce mode.
+	Source   string
 }
 
 // EvalContext supplies optional tier/model metadata for exemption checks.
 type EvalContext struct {
-	TierSlug string
-	ModelID  string
+	TierSlug  string
+	ModelID   string
+	RequestID string
 }
 
 // Hook defines the L4 Pre/Post content safety contract.
 type Hook interface {
 	Pre(ctx context.Context, req protocol.CanonicalRequest) (Verdict, error)
 	Post(ctx context.Context, resp protocol.CanonicalResponse) (Verdict, error)
-}
-
-// TextHook is an optional extension implemented by M3 Engine for config-aware & streaming evaluation.
-type TextHook interface {
-	Hook
-	CheckText(ctx context.Context, stage string, cfg domain.GuardrailsSettings, text string, checkExternal bool) (Verdict, error)
 }
 
 // NoopHook allows all requests and responses with zero overhead.
@@ -70,8 +66,8 @@ func (e *Evaluator) CheckPreWithContext(ctx context.Context, cfg domain.Guardrai
 	if cfg.Mode == "" || cfg.Mode == domain.GuardrailsOff || isExempt(cfg, ec) {
 		return nil
 	}
-	if th, ok := e.hook.(TextHook); ok {
-		v, err := th.CheckText(ctx, "pre", cfg, extractRequestText(req), true)
+	if engine, ok := e.hook.(*Engine); ok {
+		v, err := engine.pre(ctx, cfg, req)
 		return e.apply("pre", cfg, v, err)
 	}
 	v, err := e.hook.Pre(ctx, req)
@@ -86,56 +82,54 @@ func (e *Evaluator) CheckPostWithContext(ctx context.Context, cfg domain.Guardra
 	if cfg.Mode == "" || cfg.Mode == domain.GuardrailsOff || isExempt(cfg, ec) {
 		return nil
 	}
-	if th, ok := e.hook.(TextHook); ok {
-		v, err := th.CheckText(ctx, "post", cfg, extractResponseText(resp), true)
+	if engine, ok := e.hook.(*Engine); ok {
+		v, err := engine.post(ctx, cfg, ec, resp)
 		return e.apply("post", cfg, v, err)
 	}
 	v, err := e.hook.Post(ctx, resp)
 	return e.apply("post", cfg, v, err)
 }
 
-// NewStreamGuard returns a stateful SSE rolling-window Post delta inspector (nil if off or exempt).
-func (e *Evaluator) NewStreamGuard(ctx context.Context, cfg domain.GuardrailsSettings, ec EvalContext) func(delta string) error {
+// NewStreamGuard carries the keyword automaton state across deltas.
+func (e *Evaluator) NewStreamGuard(_ context.Context, cfg domain.GuardrailsSettings, ec EvalContext) func(delta string) error {
 	if cfg.Mode == "" || cfg.Mode == domain.GuardrailsOff || isExempt(cfg, ec) {
 		return nil
 	}
-	const (
-		maxWindowRunes    = 2048
-		externalStepChars = 256
-	)
-	var (
-		window       strings.Builder
-		sinceExtCall int
-	)
+	engine, ok := e.hook.(*Engine)
+	if !ok {
+		return nil
+	}
+	var index *compiledKeywordIndex
+	state := 0
 	return func(delta string) error {
 		if delta == "" {
 			return nil
 		}
-		window.WriteString(delta)
-		sinceExtCall += len(delta)
-		text := window.String()
-		if len(text) > maxWindowRunes*4 {
-			runes := []rune(text)
-			if len(runes) > maxWindowRunes {
-				text = string(runes[len(runes)-maxWindowRunes:])
-				window.Reset()
-				window.WriteString(text)
-			}
+		latest := engine.index.Load()
+		if index != latest {
+			index, state = latest, 0
 		}
-
-		checkExt := cfg.ExternalURL != "" && sinceExtCall >= externalStepChars
-		if checkExt {
-			sinceExtCall = 0
-		}
-
-		if th, ok := e.hook.(TextHook); ok {
-			v, err := th.CheckText(ctx, "post", cfg, text, checkExt)
-			return e.apply("post_stream", cfg, v, err)
-		}
-		v, err := e.hook.Post(ctx, protocol.CanonicalResponse{
-			Parts: []protocol.CanonicalPart{{Type: "text", Text: text}},
-		})
+		v, err := index.match(1, delta, &state)
 		return e.apply("post_stream", cfg, v, err)
+	}
+}
+
+// AuditStreamOutput submits completed SSE content to the optional external auditor.
+func (e *Evaluator) AuditStreamOutput(cfg domain.GuardrailsSettings, ec EvalContext, text, toolArgs string) {
+	if cfg.Mode == "" || cfg.Mode == domain.GuardrailsOff || isExempt(cfg, ec) ||
+		strings.TrimSpace(cfg.ExternalURL) == "" ||
+		(cfg.ExternalStage != domain.GuardrailsPostAsync && cfg.ExternalStage != domain.GuardrailsPostSync) {
+		return
+	}
+	if engine, ok := e.hook.(*Engine); ok {
+		if toolArgs != "" {
+			if len(text)+len(toolArgs)+1 > auditItemLimit {
+				engine.audit.dropped.Add(1)
+				return
+			}
+			text += "\n" + toolArgs
+		}
+		engine.enqueueAudit(cfg, ec, moderationInput{Text: text})
 	}
 }
 
@@ -150,12 +144,16 @@ func (e *Evaluator) apply(stage string, cfg domain.GuardrailsSettings, v Verdict
 	if v.Allowed {
 		return nil
 	}
+	details := []any{"stage", stage, "source", v.Source}
+	if v.Source == "keyword" {
+		details = append(details, "category", v.Category, "reason", v.Reason)
+	}
 	if cfg.Mode == domain.GuardrailsShadow || v.Shadow {
-		e.logger.Warn("guardrails shadow violation", "stage", stage, "category", v.Category, "reason", v.Reason)
+		e.logger.Warn("guardrails shadow violation", details...)
 		return nil
 	}
 	if cfg.Mode == domain.GuardrailsEnforce {
-		e.logger.Warn("guardrails enforced block", "stage", stage, "category", v.Category, "reason", v.Reason)
+		e.logger.Warn("guardrails enforced block", details...)
 		return domain.ErrContentBlocked
 	}
 	return nil

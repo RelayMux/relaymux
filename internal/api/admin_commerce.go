@@ -54,6 +54,13 @@ func (s *Server) registerCommerceRoutes() {
 }
 
 func (s *Server) RunCommerceWorkers(ctx context.Context) {
+	grDone := make(chan struct{})
+	go func() {
+		defer close(grDone)
+		if s.guardrailEngine != nil {
+			s.guardrailEngine.Run(ctx)
+		}
+	}()
 	fxDone := make(chan struct{})
 	go func() { defer close(fxDone); s.fx.Run(ctx) }()
 	mmDone := make(chan struct{})
@@ -74,6 +81,7 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 		<-fxDone
 		<-mmDone
 		<-bkpDone
+		<-grDone
 	}()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
