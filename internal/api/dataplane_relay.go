@@ -128,6 +128,14 @@ func (s *Server) relayAndSettle(
 		_, _ = w.Write(outBytes)
 	}
 
+	s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, isStream, startedAt, finalUsage, ttftMs, statusCode, errCode)
+}
+
+func (s *Server) settleInference(
+	r *http.Request, reqID string, ac auth.AuthContext, model domain.Model,
+	dispatch dispatchPrice, cand router.Candidate, clientProto domain.ProtocolType,
+	isStream bool, startedAt time.Time, finalUsage protocol.Usage, ttftMs, statusCode int, errCode string,
+) bool {
 	// Settle with an independent background timeout so client disconnect never aborts billing!
 	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -139,12 +147,12 @@ func (s *Server) relayAndSettle(
 	if err != nil {
 		s.logger.Error("invalid usage for settlement", "request_id", reqID, "error", err)
 		s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, isStream, startedAt, 502, "invalid_upstream_usage")
-		return
+		return false
 	}
 	lines, err := json.Marshal(quote.Lines)
 	if err != nil {
 		s.logger.Error("encode price lines", "request_id", reqID, "error", err)
-		return
+		return false
 	}
 	record := domain.UsageRecord{
 		LineItems:         lines,
@@ -177,7 +185,7 @@ func (s *Server) relayAndSettle(
 			s.logger.Error("purchase requires reconciliation", "request_id", reqID, "error", err)
 		}
 	}
-	s.finishUsage(settleCtx, record, false, cost)
+	return s.finishUsage(settleCtx, record, false, cost) == nil
 }
 
 func (s *Server) releaseAndRecordFailure(
@@ -212,8 +220,10 @@ func (s *Server) releaseAndRecordFailure(
 	s.finishUsage(ctx, record, true, nil)
 }
 
-func (s *Server) finishUsage(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) {
-	if err := s.ledger.FinalizeUsage(ctx, rec, release, cost); err != nil {
+func (s *Server) finishUsage(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) error {
+	err := s.ledger.FinalizeUsage(ctx, rec, release, cost)
+	if err != nil {
 		s.logger.Error("usage settlement failed", "request_id", rec.RequestID, "release", release, "error", err)
 	}
+	return err
 }

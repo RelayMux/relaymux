@@ -118,12 +118,20 @@ func (s *Server) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 		s.handleInference(w, r, domain.ProtocolGemini, modelID, false)
 	case "streamGenerateContent":
 		s.handleInference(w, r, domain.ProtocolGemini, modelID, true)
+	case "embedContent":
+		s.handleInferenceOperation(w, r, domain.ProtocolGemini, modelID, false, domain.OpEmbedContent)
+	case "batchEmbedContents":
+		s.handleInferenceOperation(w, r, domain.ProtocolGemini, modelID, false, domain.OpBatchEmbed)
 	default:
 		writeProtocolError(w, domain.ProtocolGemini, http.StatusBadRequest, "unsupported_protocol", "unsupported gemini action "+action, reqID)
 	}
 }
 
 func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientProto domain.ProtocolType, pathModel string, pathStream bool) {
+	s.handleInferenceOperation(w, r, clientProto, pathModel, pathStream, "")
+}
+
+func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request, clientProto domain.ProtocolType, pathModel string, pathStream bool, op domain.OutboundOperation) {
 	reqID := newRequestID()
 	startedAt := time.Now()
 
@@ -145,7 +153,16 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		writeProtocolError(w, clientProto, http.StatusRequestEntityTooLarge, "invalid_request", "request body exceeds size limit", reqID)
 		return
 	}
-	canonReq, err := protocol.DecodeRequest(clientProto, rawBody, pathModel, pathStream)
+	var canonReq protocol.CanonicalRequest
+	if op != "" {
+		canonReq, err = protocol.DecodeEmbeddingRequest(rawBody, pathModel, op)
+	} else {
+		canonReq, err = protocol.DecodeRequest(clientProto, rawBody, pathModel, pathStream)
+	}
+	if errors.Is(err, domain.ErrUnsupportedProtocol) || errors.Is(err, domain.ErrInvalidConfig) {
+		writeDomainError(w, clientProto, err, reqID)
+		return
+	}
 	if err != nil || canonReq.Model == "" {
 		writeProtocolError(w, clientProto, http.StatusBadRequest, "invalid_request", "valid JSON body with model is required", reqID)
 		return
@@ -153,7 +170,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 
 	// 3. Model lookup & AccessTier ∩ KeyScope enforcement (whitelist_only ignores bare "*").
 	model, err := s.fullStore.GetModel(r.Context(), canonReq.Model)
-	if err != nil || !model.Enabled {
+	if err != nil || !model.Enabled || (model.Modality == domain.ModalityEmbedding) != (op != "") {
 		writeProtocolError(w, clientProto, http.StatusNotFound, "model_not_found", "requested model is not available", reqID)
 		return
 	}
@@ -205,6 +222,9 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		return
 	}
 	estInputTokens := ledger.EstimateRequestInputTokens(canonReq.RawBodyMap, len(rawBody))
+	if canonReq.Embedding != nil {
+		estInputTokens = canonReq.Embedding.EstimateInputTokens()
+	}
 	holdMicro, err := ledger.ComputeDynamicHoldMicro(model, book, canonReq.RawBodyMap, estInputTokens, s.ledger.HoldConfig())
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
@@ -246,6 +266,9 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		lastProviderID string
 		lastRouteID    string
 		lastUpModel    string
+		incompatible   error
+		dispatched     bool
+		badEmbedding   bool
 	)
 	for idx, cand := range candidates {
 		lastProviderID = cand.Provider.ID
@@ -265,20 +288,33 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 			continue
 		}
 
-		var outBody []byte
-		if cand.Provider.ProtocolType == clientProto {
-			outBody, err = protocol.PrepareSameProtocolBody(clientProto, rawBody, cand.Route.UpstreamModel, canonReq.Stream)
+		var (
+			outBody   []byte
+			targetURL string
+			upHeaders http.Header
+			upOp      domain.OutboundOperation
+		)
+		if canonReq.Embedding != nil {
+			outBody, targetURL, upHeaders, upOp, err = protocol.EncodeEmbeddingUpstream(cand.Provider, canonReq, cand.Route.UpstreamModel)
 		} else {
-			outBody, err = protocol.EncodeRequest(cand.Provider.ProtocolType, canonReq, cand.Route.UpstreamModel)
+			targetURL, upHeaders, err = protocol.ResolveUpstreamEndpoint(cand.Provider, cand.Route.UpstreamModel, canonReq.Stream)
+			if err == nil {
+				policy := cand.Provider.OutboundProfile.StreamIncludeUsagePolicy
+				if cand.Provider.ProtocolType == clientProto {
+					outBody, err = protocol.PrepareSameProtocolBody(clientProto, rawBody, cand.Route.UpstreamModel, canonReq.Stream, policy)
+				} else {
+					outBody, err = protocol.EncodeRequest(cand.Provider.ProtocolType, canonReq, cand.Route.UpstreamModel, policy)
+				}
+			}
 		}
 		if err != nil {
 			releaseSlot()
-			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, http.StatusBadRequest, "encode_error")
-			writeProtocolError(w, clientProto, http.StatusBadRequest, "invalid_request", err.Error(), reqID)
-			return
+			if errors.Is(err, domain.ErrUnsupportedProtocol) {
+				incompatible = err
+			}
+			continue
 		}
 
-		targetURL, upHeaders := protocol.BuildUpstreamEndpoint(cand.Provider, cand.Route.UpstreamModel, canonReq.Stream)
 		timeout := time.Duration(cand.Provider.TimeoutMs) * time.Millisecond
 		if timeout <= 0 {
 			timeout = 120 * time.Second
@@ -322,6 +358,7 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 			writeProtocolError(w, clientProto, 503, "purchase_unavailable", "unable to process request", reqID)
 			return
 		}
+		dispatched = true
 		resp, err := s.egress.Do(upReq, egress.RequestOptions{
 			Mode:         cand.Provider.EgressMode,
 			ProxyRecord:  proxyRec,
@@ -363,6 +400,27 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 			return
 		}
 
+		if canonReq.Embedding != nil {
+			body, usage, responseErr := readEmbeddingResponse(resp, canonReq, upOp, dispatch)
+			_ = resp.Body.Close()
+			cancel()
+			releaseSlot()
+			if responseErr != nil {
+				badEmbedding = true
+				s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", responseErr)
+				continue
+			}
+			if !s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, false, startedAt, usage, 0, http.StatusOK, "") {
+				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "embedding settlement failed", reqID)
+				return
+			}
+			s.router.RecordSuccess(r.Context(), cand, model, sessionHash)
+			w.Header().Set("X-RelayMux-Request-Id", reqID)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write(body)
+			return
+		}
+
 		// 2xx success: mark healthy & bind sticky affinity, then relay response and settle exact usage.
 		s.router.RecordSuccess(r.Context(), cand, model, sessionHash)
 		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt, grCfg)
@@ -372,11 +430,26 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 		return
 	}
 
-	// All candidates failed -> release hold cleanly and return safe 503.
+	// Release the hold before returning the most specific client-safe failure.
+	status, code := http.StatusServiceUnavailable, "upstream_unavailable"
+	if badEmbedding {
+		status, code = http.StatusBadGateway, "invalid_embedding_response"
+	} else if !dispatched && lastBlockedErr == nil && incompatible != nil {
+		status, code = http.StatusBadRequest, "unsupported_protocol"
+	}
 	s.releaseAndRecordFailure(reqID, ac, model, router.Candidate{
 		Route:    domain.ModelRoute{ID: lastRouteID, UpstreamModel: lastUpModel},
 		Provider: domain.Provider{ID: lastProviderID},
-	}, clientProto, r.URL.Path, canonReq.Stream, startedAt, http.StatusServiceUnavailable, "upstream_unavailable")
+	}, clientProto, r.URL.Path, canonReq.Stream, startedAt, status, code)
+
+	if badEmbedding {
+		writeProtocolError(w, clientProto, status, code, "upstream did not return valid metered embeddings", reqID)
+		return
+	}
+	if code == "unsupported_protocol" {
+		writeDomainError(w, clientProto, incompatible, reqID)
+		return
+	}
 
 	if lastBlockedErr != nil && egress.IsBlocked(lastBlockedErr) {
 		writeDomainError(w, clientProto, lastBlockedErr, reqID)

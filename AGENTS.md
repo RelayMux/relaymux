@@ -21,6 +21,11 @@ RelayMux is a Model-First, white-label-ready commercial AI gateway and a control
 5. **LOC, Arco Design & White-Label Ratchets**: Keep non-generated production files `<= 600 LOC` and isolate `web/src/apps/{docs,portal}` from `admin` and supplier/cost terms. Arco Design Pro is the only visual system: use native Arco component styles and tokens through `@/components/ui`. Remove the former RelayMux palette/tokens, former default brand blues, and page-level CSS that restyles components. Page styling is limited to layout and content structure; never override Arco internals in business pages. Explicit per-host accents use Arco theming; the default uses Arco’s own palette. Keep the component whitelist and ESLint visual checks (no raw page colors, gradients, UI emojis, Inter/serif, or Radix).
 6. **Milestone SOP & Merge Governance**: Every session reads `AGENTS.md` + `ARCHITECTURE.md` + `ROADMAP.md` → draft 1–2 page `docs/subsystems/<milestone>.md` for human sign-off before coding → implement & verify empirically (falsify bugs first, look for harm first) → check off `ROADMAP.md` & record commit → retire session. **No unattended auto-merge to `main` during M0–M2**; `.github/CODEOWNERS` redlines require human approval.
 
+## Dual-Track Protocol Constitution
+
+- **Track A · Standard contracts.** Keep the industry request and response contracts at `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1beta/models/*`, `/v1/embeddings`, `/v1/rerank`, `/v1/images/{generations,edits}`, `/v1/audio/{speech,transcriptions,translations}`, `/v1/videos`, `GET /v1/videos/{id}`, and `GET /v1/videos/{id}/content`. Speech is TTS-only and defaults to raw audio (`audio/mpeg` or negotiated format). An explicit `Accept: application/json` requests white-label URL metadata.
+- **Track B · Native audio.** Carry nonstandard audio, dubbing, stem separation, and video translation losslessly through `POST /v1/audio/generations`. Use the six-state `GET /v1/tasks/{id}` lifecycle, white-label `/v1/media/{id}` custody, SSRF/allowlist guards, and exact micro-unit settlement on actual `duration_ms`. Keep `/v1/audio/music` for music generation. Never put these tasks on speech or introduce vendor/task-specific public paths.
+
 ## Local Verification Commands
 
 ```bash

@@ -49,6 +49,18 @@ RelayMux maintains **100% original copyright ownership** to support dual licensi
 
 ## 3. Go Backend Standards
 
+### Dual-track public protocol contracts
+
+Track A preserves the industry wire contract for Chat Completions, Responses, Messages, Gemini model actions, Embeddings, Rerank, image generation and edits, audio speech/transcriptions/translations, and video creation, status, and content. Provider profiles govern only outbound routing. Speech serves TTS exclusively and returns raw audio by default. Explicit `Accept: application/json` selects white-label URL metadata.
+
+Track B preserves native nonstandard audio, dubbing, stem separation, and video translation through `POST /v1/audio/generations`. Reuse the six-state `GET /v1/tasks/{id}` lifecycle and white-label `/v1/media/{id}` custody with egress SSRF and allowlist checks. Settle exact micro-units using actual `duration_ms`. Reserve `/v1/audio/music` for music generation and keep vendor/task-specific paths out of the public API.
+
+Provider `outbound_profile` controls southbound paths and streaming usage. With the default profile, a recognized API version in `base_url` is used as-is. `path_mode: "prefix"` selects `version_prefix`, `base_path` uses the complete configured base path, and `legacy` explicitly selects the original protocol default. `operation_paths` are absolute-looking suffixes relative to that API base. They cannot change the host. For Chat streaming, `auto` honors an explicit client choice and defaults to including usage, `always` requests usage, and `omit` removes `stream_options`.
+
+`auth_config` is write-only. Omit it to keep the ciphertext or send `null` to clear it. Provider responses expose `has_auth_config`. Native cloud authentication requires its Go host binding before dispatch.
+
+Token-priced embeddings require measured upstream usage. A response with missing usage can use a flat call price on a native Gemini entry point. The gateway leaves token quantities unverified for supplier reconciliation. An OpenAI embedding response requires measured usage because the wire contract includes token totals. [OpenAI Embeddings API](https://developers.openai.com/api/reference/resources/embeddings/methods/create), [Gemini Embeddings API](https://ai.google.dev/api/embeddings).
+
 - **Toolchain & Static Single Binary**: Target Go `1.27+`. Production builds must succeed with `CGO_ENABLED=0` across `linux/amd64` and `windows/amd64`.
 - **Formatting & Vetting**: All `.go` files must be `gofmt`-clean. Both `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...` must pass without warnings.
 - **Concurrency & Race Safety**: Run `CGO_ENABLED=1 go test -race ./...` in Linux CI. Guard shared mutable state explicitly; never rely on implicit timing in tests.

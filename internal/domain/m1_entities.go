@@ -22,6 +22,7 @@ const (
 	ModalityVideo     Modality = "video"
 	ModalityAudio     Modality = "audio"
 	ModalityEmbedding Modality = "embedding"
+	ModalityRerank    Modality = "rerank"
 )
 
 type AccessMode string
@@ -163,6 +164,9 @@ type Provider struct {
 	BaseURL          string            `json:"base_url"`
 	APIKey           string            `json:"-"`
 	HasAPIKey        bool              `json:"has_api_key"`
+	OutboundProfile  OutboundProfile   `json:"outbound_profile"`
+	AuthConfigJSON   string            `json:"-"`
+	HasAuthConfig    bool              `json:"has_auth_config"`
 	ExtraHeaders     map[string]string `json:"extra_headers"`
 	EgressMode       EgressMode        `json:"egress_mode"`
 	ProxyID          *string           `json:"proxy_id"`

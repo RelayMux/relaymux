@@ -16,6 +16,7 @@ var expectedMigrationVersions = []string{
 	"0008_m8_compute.sql",
 	"0009_m9_workloads.sql",
 	"0010_m925_execution.sql",
+	"0011_provider_outbound_profiles.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -70,6 +71,13 @@ func TestDialectMigrationParity(t *testing.T) {
 		if want == "0007_api_key_secret_ciphertext.sql" {
 			if !strings.Contains(sqliteFiles[i].SQL, "key_ciphertext") || !strings.Contains(postgresFiles[i].SQL, "key_ciphertext") {
 				t.Fatalf("migration %q missing key_ciphertext in one dialect", want)
+			}
+		}
+		if want == "0011_provider_outbound_profiles.sql" {
+			if sqliteFiles[i].SQL != postgresFiles[i].SQL ||
+				!strings.Contains(sqliteFiles[i].SQL, "outbound_profile_json TEXT NOT NULL DEFAULT '{}'") ||
+				!strings.Contains(sqliteFiles[i].SQL, "auth_config_enc TEXT NOT NULL DEFAULT ''") {
+				t.Fatal("provider outbound migration differs across dialects or lacks compatible defaults")
 			}
 		}
 		if want == "0008_m8_compute.sql" {

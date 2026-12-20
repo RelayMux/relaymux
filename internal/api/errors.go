@@ -98,6 +98,15 @@ func writeProtocolError(w http.ResponseWriter, proto domain.ProtocolType, status
 		})
 		return
 	}
+	if proto == domain.ProtocolGemini {
+		writeJSON(w, status, map[string]any{"error": map[string]any{
+			"code": status, "status": geminiErrorStatus(status), "message": msg,
+			"details": []map[string]string{{
+				"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": strings.ToUpper(code),
+			}},
+		}})
+		return
+	}
 	writeJSON(w, status, map[string]any{
 		"error": map[string]any{
 			"type":       code,
@@ -106,6 +115,27 @@ func writeProtocolError(w http.ResponseWriter, proto domain.ProtocolType, status
 			"request_id": reqID,
 		},
 	})
+}
+
+func geminiErrorStatus(status int) string {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return "INVALID_ARGUMENT"
+	case http.StatusUnauthorized:
+		return "UNAUTHENTICATED"
+	case http.StatusPaymentRequired, http.StatusTooManyRequests:
+		return "RESOURCE_EXHAUSTED"
+	case http.StatusForbidden:
+		return "PERMISSION_DENIED"
+	case http.StatusNotFound:
+		return "NOT_FOUND"
+	case http.StatusConflict:
+		return "ABORTED"
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		return "UNAVAILABLE"
+	default:
+		return "INTERNAL"
+	}
 }
 
 func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err error, reqID string) {

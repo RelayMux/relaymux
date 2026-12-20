@@ -1,0 +1,19 @@
+[
+  {"preset":"openai","base":"/v1","path":"/v1/chat/completions","probe":"/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"openai","base":"","client":"/v1/responses","path":"/v1/responses","probe":"/v1/models","auth":"Authorization"},
+  {"preset":"anthropic","base":"","path":"/v1/messages","probe":"/v1/models","auth":"x-api-key"},
+  {"preset":"gemini","base":"/v1beta","path":"/v1beta/models/raw-model:generateContent","probe":"/v1beta/models","auth":"x-goog-api-key"},
+  {"preset":"deepseek","base":"","path":"/v1/chat/completions","probe":"/v1/models","auth":"Authorization","include_usage":true,"cached":6},
+  {"preset":"moonshot","base":"/v1","path":"/v1/chat/completions","probe":"/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"openrouter","base":"","path":"/api/v1/chat/completions","probe":"/api/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"siliconflow","base":"","path":"/v1/chat/completions","probe":"/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"dashscope","base":"/compatible-mode/v1","path":"/compatible-mode/v1/chat/completions","probe":"/compatible-mode/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"volcengine","base":"","path":"/api/v3/chat/completions","probe":"/api/v3/models","auth":"Authorization","include_usage":true},
+  {"preset":"volcengine","base":"/api/v3","client":"/v1/responses","path":"/api/v3/responses","probe":"/api/v3/models","auth":"Authorization"},
+  {"preset":"qianfan","base":"/v2","path":"/v2/chat/completions","probe":"/v2/models","auth":"Authorization","include_usage":true},
+  {"preset":"zhipu","base":"","path":"/api/paas/v4/chat/completions","probe":"/api/paas/v4/models","auth":"Authorization","include_usage":true},
+  {"preset":"deepinfra","base":"/v1/openai","path":"/v1/openai/chat/completions","probe":"/v1/openai/models","auth":"Authorization","include_usage":true},
+  {"preset":"groq","base":"","path":"/openai/v1/chat/completions","probe":"/openai/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"azure-openai","base":"/openai/v1","path":"/openai/v1/chat/completions","probe":"/openai/v1/models","auth":"Authorization","include_usage":true},
+  {"preset":"vllm","base":"/v1","path":"/v1/chat/completions","probe":"/v1/models","auth":"Authorization","include_usage":false}
+]

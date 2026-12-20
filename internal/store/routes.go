@@ -168,7 +168,7 @@ func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeS
 		       r.cost_spec_json, r.plugin_id, r.plugin_config_json, r.allow_lossy_failover, r.drain_state, r.enabled, r.created_at, r.updated_at, r.cost_revision,
 		       p.id, p.name, p.protocol_type, p.base_url, p.api_key_enc, p.extra_headers_json,
 		       p.egress_mode, p.proxy_id, p.timeout_ms, p.max_concurrency, p.health_status,
-		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at
+		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at, p.outbound_profile_json, p.auth_config_enc
 		FROM model_routes r
 		JOIN providers p ON p.id = r.provider_id
 		WHERE r.model_id = ?
@@ -193,13 +193,14 @@ func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeS
 			egressMode    string
 			proxyID       sql.NullString
 			pcu, pca, pua any
+			profile, auth string
 		)
 		if err := rows.Scan(
 			&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
 			&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &rca, &rua, &r.CostRevision,
 			&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
 			&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
-			&pcu, &p.LastError, &p.Enabled, &pca, &pua,
+			&pcu, &p.LastError, &p.Enabled, &pca, &pua, &profile, &auth,
 		); err != nil {
 			return nil, err
 		}
@@ -227,6 +228,9 @@ func (s *Store) ListRoutesForModel(ctx context.Context, modelID string, includeS
 		p.CircuitOpenUntil = parseNullableSQLTime(pcu)
 		p.CreatedAt = parseSQLTime(pca)
 		p.UpdatedAt = parseSQLTime(pua)
+		if err := s.decodeProviderOutbound(&p, profile, auth, includeSecrets); err != nil {
+			return nil, err
+		}
 		out = append(out, domain.RouteWithProvider{Route: r, Provider: p})
 	}
 	return out, rows.Err()

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -111,17 +112,19 @@ func (s *Server) handleAdminListProviders(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name            string            `json:"name"`
-		ProtocolType    string            `json:"protocol_type"`
-		BaseURL         string            `json:"base_url"`
-		APIKey          string            `json:"api_key"`
-		ExtraHeaders    map[string]string `json:"extra_headers"`
-		EgressMode      string            `json:"egress_mode"`
-		ProxyID         *string           `json:"proxy_id"`
-		TimeoutMs       int               `json:"timeout_ms"`
-		MaxConcurrency  int               `json:"max_concurrency"`
-		PricingSyncJSON string            `json:"pricing_sync_json"`
-		Enabled         *bool             `json:"enabled"`
+		Name            string                 `json:"name"`
+		ProtocolType    string                 `json:"protocol_type"`
+		BaseURL         string                 `json:"base_url"`
+		OutboundProfile domain.OutboundProfile `json:"outbound_profile"`
+		AuthConfig      json.RawMessage        `json:"auth_config"`
+		APIKey          string                 `json:"api_key"`
+		ExtraHeaders    map[string]string      `json:"extra_headers"`
+		EgressMode      string                 `json:"egress_mode"`
+		ProxyID         *string                `json:"proxy_id"`
+		TimeoutMs       int                    `json:"timeout_ms"`
+		MaxConcurrency  int                    `json:"max_concurrency"`
+		PricingSyncJSON string                 `json:"pricing_sync_json"`
+		Enabled         *bool                  `json:"enabled"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
@@ -136,6 +139,8 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		ProtocolType:    domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
 		BaseURL:         body.BaseURL,
 		APIKey:          body.APIKey,
+		OutboundProfile: body.OutboundProfile,
+		AuthConfigJSON:  string(body.AuthConfig),
 		ExtraHeaders:    body.ExtraHeaders,
 		EgressMode:      domain.EgressMode(strings.TrimSpace(body.EgressMode)),
 		ProxyID:         body.ProxyID,
@@ -154,17 +159,19 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Name            string             `json:"name"`
-		ProtocolType    string             `json:"protocol_type"`
-		BaseURL         string             `json:"base_url"`
-		APIKey          *string            `json:"api_key"`
-		ExtraHeaders    *map[string]string `json:"extra_headers"`
-		EgressMode      string             `json:"egress_mode"`
-		ProxyID         *string            `json:"proxy_id"`
-		TimeoutMs       int                `json:"timeout_ms"`
-		MaxConcurrency  int                `json:"max_concurrency"`
-		PricingSyncJSON string             `json:"pricing_sync_json"`
-		Enabled         *bool              `json:"enabled"`
+		Name            string                  `json:"name"`
+		ProtocolType    string                  `json:"protocol_type"`
+		BaseURL         string                  `json:"base_url"`
+		OutboundProfile *domain.OutboundProfile `json:"outbound_profile"`
+		AuthConfig      json.RawMessage         `json:"auth_config"`
+		APIKey          *string                 `json:"api_key"`
+		ExtraHeaders    *map[string]string      `json:"extra_headers"`
+		EgressMode      string                  `json:"egress_mode"`
+		ProxyID         *string                 `json:"proxy_id"`
+		TimeoutMs       int                     `json:"timeout_ms"`
+		MaxConcurrency  int                     `json:"max_concurrency"`
+		PricingSyncJSON string                  `json:"pricing_sync_json"`
+		Enabled         *bool                   `json:"enabled"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
@@ -180,13 +187,18 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		keyVal = *body.APIKey
 	}
 	extraHeaders := body.ExtraHeaders
-	if extraHeaders == nil {
+	if extraHeaders == nil || body.OutboundProfile == nil {
 		existing, err := s.fullStore.GetProvider(r.Context(), id, false)
 		if err != nil {
 			writeDomainError(w, "", err, "")
 			return
 		}
-		extraHeaders = &existing.ExtraHeaders
+		if extraHeaders == nil {
+			extraHeaders = &existing.ExtraHeaders
+		}
+		if body.OutboundProfile == nil {
+			body.OutboundProfile = &existing.OutboundProfile
+		}
 	}
 	updated, err := s.fullStore.UpdateProvider(r.Context(), domain.Provider{
 		ID:              id,
@@ -194,6 +206,8 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		ProtocolType:    domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
 		BaseURL:         body.BaseURL,
 		APIKey:          keyVal,
+		OutboundProfile: *body.OutboundProfile,
+		AuthConfigJSON:  string(body.AuthConfig),
 		ExtraHeaders:    *extraHeaders,
 		EgressMode:      domain.EgressMode(strings.TrimSpace(body.EgressMode)),
 		ProxyID:         body.ProxyID,

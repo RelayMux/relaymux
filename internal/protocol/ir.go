@@ -4,8 +4,13 @@ import "github.com/RelayMux/relaymux/internal/domain"
 
 // CanonicalPart represents a single content block inside a message.
 type CanonicalPart struct {
-	Type        string // "text", "thinking", "tool_call", "tool_result"
+	Type        string // "text", "image", "thinking", "tool_call", "tool_result"
 	Text        string
+	ImageURL    string
+	ImageBase64 string
+	ImageFileID string
+	MediaType   string
+	Detail      string
 	Signature   string
 	ToolCallID  string
 	ToolName    string
@@ -40,6 +45,7 @@ type CanonicalRequest struct {
 	MetadataUserID string
 	RawBodyMap     map[string]any
 	SourceProtocol domain.ProtocolType
+	Embedding      *EmbeddingRequest
 }
 
 // CanonicalResponse is the normalized non-streaming response.

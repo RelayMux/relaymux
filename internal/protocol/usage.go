@@ -28,6 +28,7 @@ type usageCounts struct {
 	shortWrite, longWrite, searches           count
 	proto                                     domain.ProtocolType
 	input, output, cached, written, reasoning count
+	uncached                                  count
 }
 
 func tokenCount(v any) count {
@@ -73,6 +74,7 @@ func (u *Usage) Merge(next Usage) {
 	r.input.overlay(next.raw.input)
 	r.output.overlay(next.raw.output)
 	r.cached.overlay(next.raw.cached)
+	r.uncached.overlay(next.raw.uncached)
 	r.written.overlay(next.raw.written)
 	r.shortWrite.overlay(next.raw.shortWrite)
 	r.longWrite.overlay(next.raw.longWrite)
@@ -82,7 +84,7 @@ func (u *Usage) Merge(next Usage) {
 }
 
 func (r usageCounts) normalized() Usage {
-	u := Usage{raw: r, Observed: r.input.present || r.output.present || r.cached.present || r.written.present || r.reasoning.present || r.shortWrite.present || r.longWrite.present || r.searches.present,
+	u := Usage{raw: r, Observed: r.input.present || r.output.present || r.cached.present || r.uncached.present || r.written.present || r.reasoning.present || r.shortWrite.present || r.longWrite.present || r.searches.present,
 		InputTokens: r.input.value, OutputTokens: r.output.value, CachedInputTokens: r.cached.value,
 		CacheWriteTokens: r.written.value, ReasoningTokens: r.reasoning.value}
 	u.CacheWrite5m, u.CacheWrite1h, u.SearchRequests = r.shortWrite.value, r.longWrite.value, r.searches.value
@@ -91,7 +93,13 @@ func (r usageCounts) normalized() Usage {
 	}
 	// Anthropic reports new input separately from cache reads and writes.
 	if r.proto != domain.ProtocolAnthropic {
+		if !r.cached.present && r.uncached.present && r.input.present {
+			u.CachedInputTokens = max(0, r.input.value-r.uncached.value)
+		}
 		u.InputTokens = max(0, u.InputTokens-u.CachedInputTokens)
+		if !r.input.present && r.uncached.present {
+			u.InputTokens = r.uncached.value
+		}
 	}
 	if r.proto == domain.ProtocolOpenAIChat || r.proto == domain.ProtocolOpenAIResponses {
 		u.OutputTokens = max(0, u.OutputTokens-u.ReasoningTokens)
@@ -117,6 +125,12 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 		r.input = tokenCount(fields[input])
 		r.output = tokenCount(fields[output])
 		r.cached = tokenCount(inDetails["cached_tokens"])
+		if proto == domain.ProtocolOpenAIChat {
+			if !r.cached.present {
+				r.cached = tokenCount(fields["prompt_cache_hit_tokens"])
+			}
+			r.uncached = tokenCount(fields["prompt_cache_miss_tokens"])
+		}
 		r.reasoning = tokenCount(outDetails["reasoning_tokens"])
 	case domain.ProtocolAnthropic:
 		if fields == nil {
@@ -145,7 +159,7 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 // FinalizeUsage estimates only missing counters. OpenAI and Anthropic output
 // totals already cover thinking. Gemini reports thoughts separately.
 func FinalizeUsage(u Usage, estimatedInput int64, emittedText, emittedThinking, emittedToolArgs string) Usage {
-	if !u.raw.input.present {
+	if !u.raw.input.present && !u.raw.uncached.present {
 		remaining := max(0, estimatedInput-u.CachedInputTokens)
 		u.InputTokens = max(0, remaining-u.CacheWriteTokens)
 		u.EstimatedInput = true

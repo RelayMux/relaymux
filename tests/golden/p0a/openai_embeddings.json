@@ -1,0 +1,9 @@
+{
+  "object": "list",
+  "model": "private-upstream-embedding",
+  "data": [
+    {"index": 1, "object": "embedding", "embedding": [0.5, 0.75]},
+    {"index": 0, "object": "embedding", "embedding": [0.125, 0.25]}
+  ],
+  "usage": {"prompt_tokens": 13, "total_tokens": 13}
+}

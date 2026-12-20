@@ -19,7 +19,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -97,6 +97,7 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		mediaStorageKey   = "secret-s3-prefix/internal-object-99.png"
 		mediaAssetID      = "med_wl_ready_99"
 		providerAPIKey    = "sk-vendor"
+		providerAuth      = "cloud-auth-config-fixture"
 		paymuxSecret      = "whsec_wl"
 	)
 
@@ -125,9 +126,27 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		"paymux":           map[string]any{"enabled": true, "endpoint": pm.URL, "secret": paymuxSecret},
 	}, 200)
 
-	prov, _ := st.CreateProvider(ctx, domain.Provider{
-		Name: secretSupplierName, ProtocolType: domain.ProtocolOpenAIChat, BaseURL: up.URL, APIKey: providerAPIKey, Enabled: true,
-	})
+	var prov domain.Provider
+	providerInput := map[string]any{
+		"name": secretSupplierName, "protocol_type": domain.ProtocolOpenAIChat, "base_url": up.URL, "api_key": providerAPIKey,
+		"auth_config":      map[string]string{"fixture_token": providerAuth},
+		"outbound_profile": domain.OutboundProfile{VersionPrefix: "/api/v3"},
+	}
+	created := call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/providers", providerInput, 201)
+	if err := json.Unmarshal([]byte(created), &prov); err != nil || !prov.HasAuthConfig || prov.OutboundProfile.VersionPrefix != "/api/v3" {
+		t.Fatal("admin did not return profile and presence flag")
+	}
+	delete(providerInput, "auth_config")
+	delete(providerInput, "outbound_profile")
+	delete(providerInput, "api_key")
+	updated := call(adminTok, adminSess.CSRFToken, "PUT", "/api/v1/admin/providers/"+prov.ID, providerInput, 200)
+	listed := call(adminTok, "", "GET", "/api/v1/admin/providers", nil, 200)
+	for _, result := range []string{created, updated, listed} {
+		if strings.Contains(result, providerAuth) || strings.Contains(result, `"auth_config"`) || strings.Contains(result, "auth_config_enc") ||
+			!strings.Contains(result, `"has_auth_config":true`) || !strings.Contains(result, `"/api/v3"`) {
+			t.Fatal("admin provider response leaked or discarded auth configuration")
+		}
+	}
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/models", domain.Model{
 		ID: "wl-model", DisplayName: "WL Model", BillingMode: domain.BillingPerCall, FixedMicro: 2_000_000, VisibleInStorefront: true, Enabled: true,
 	}, 200)
@@ -296,7 +315,7 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	leakValues := []string{
 		secretSupplierName, secretUpstreamModel, secretProviderRef,
 		mediaStorageKey, taskWebhookURL, taskWebhookSecret, taskUpstreamID, "vendor-expired.example",
-		providerAPIKey, paymuxSecret, portalSecret, portalKey.KeyHash, seededKeyCiphertext,
+		providerAPIKey, providerAuth, paymuxSecret, portalSecret, portalKey.KeyHash, seededKeyCiphertext,
 		computeConnSecretToken, computeConnSecretKey, computeInferenceBearer, computeRunnerLogSentinel,
 		"wl-modal-secret-conn", "rm-wl-secret-app", "wl-secret--rm-wl-secret-app.modal.run",
 		userTok, userSess.TokenHash, userSess.CSRFToken,

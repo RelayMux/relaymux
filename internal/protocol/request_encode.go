@@ -3,100 +3,49 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
-// BuildUpstreamEndpoint builds the exact provider URL and auth headers for a given protocol.
-func BuildUpstreamEndpoint(p domain.Provider, upstreamModel string, isStream bool) (string, http.Header) {
-	base := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
-	headers := make(http.Header)
-	headers.Set("Content-Type", "application/json")
-	for k, v := range p.ExtraHeaders {
-		if strings.TrimSpace(k) != "" {
-			headers.Set(k, v)
-		}
-	}
-
-	var targetURL string
-	switch p.ProtocolType {
-	case domain.ProtocolOpenAIResponses:
-		if strings.HasSuffix(base, "/v1") {
-			targetURL = base + "/responses"
-		} else {
-			targetURL = base + "/v1/responses"
-		}
-		if p.APIKey != "" {
-			headers.Set("Authorization", "Bearer "+p.APIKey)
-		}
-	case domain.ProtocolAnthropic:
-		if strings.HasSuffix(base, "/v1") {
-			targetURL = base + "/messages"
-		} else {
-			targetURL = base + "/v1/messages"
-		}
-		if p.APIKey != "" {
-			headers.Set("x-api-key", p.APIKey)
-		}
-		if headers.Get("anthropic-version") == "" {
-			headers.Set("anthropic-version", "2023-06-01")
-		}
-	case domain.ProtocolGemini:
-		action := ":generateContent"
-		if isStream {
-			action = ":streamGenerateContent?alt=sse"
-		}
-		escaped := url.PathEscape(upstreamModel)
-		if strings.HasSuffix(base, "/v1beta") {
-			targetURL = base + "/models/" + escaped + action
-		} else {
-			targetURL = base + "/v1beta/models/" + escaped + action
-		}
-		if p.APIKey != "" {
-			headers.Set("x-goog-api-key", p.APIKey)
-		}
-	default:
-		if strings.HasSuffix(base, "/v1") {
-			targetURL = base + "/chat/completions"
-		} else {
-			targetURL = base + "/v1/chat/completions"
-		}
-		if p.APIKey != "" {
-			headers.Set("Authorization", "Bearer "+p.APIKey)
-		}
-	}
-	return targetURL, headers
-}
-
 // PrepareSameProtocolBody rewrites model to upstreamModel while preserving vendor-specific fields.
-// For streaming OpenAI Chat requests, it ensures stream_options.include_usage=true so trailing usage arrives.
-func PrepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool) ([]byte, error) {
+// Streaming OpenAI Chat requests apply the provider's usage policy.
+func PrepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool, policies ...domain.StreamUsagePolicy) ([]byte, error) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("invalid json request body: %w", err)
 	}
+	if m == nil {
+		return nil, fmt.Errorf("%w: expected JSON object", domain.ErrInvalidConfig)
+	}
 	if proto != domain.ProtocolGemini {
 		m["model"] = upstreamModel
 	}
-	if proto == domain.ProtocolOpenAIChat && isStream {
-		so, ok := m["stream_options"].(map[string]any)
-		if !ok || so == nil {
-			m["stream_options"] = map[string]any{"include_usage": true}
-		} else if _, has := so["include_usage"]; !has {
-			so["include_usage"] = true
-		}
+	if proto == domain.ProtocolOpenAIChat {
+		applyStreamUsage(m, isStream, streamUsagePolicy(policies))
 	}
 	return json.Marshal(m)
 }
 
 // EncodeRequest encodes CanonicalRequest into any of the 4 southbound wire protocols.
-func EncodeRequest(target domain.ProtocolType, req CanonicalRequest, upstreamModel string) ([]byte, error) {
+func EncodeRequest(target domain.ProtocolType, req CanonicalRequest, upstreamModel string, policies ...domain.StreamUsagePolicy) ([]byte, error) {
+	for _, message := range req.Messages {
+		seenContent, image := false, hasImage(message.Parts)
+		for _, part := range message.Parts {
+			if part.Type == "native_media" || (part.Type == "image" &&
+				message.Role != "user" && target != domain.ProtocolGemini) {
+				return nil, unsupportedImage()
+			}
+			if image && part.Type == "tool_result" &&
+				(target == domain.ProtocolOpenAIResponses || (target == domain.ProtocolOpenAIChat && seenContent)) {
+				return nil, unsupportedImage()
+			}
+			seenContent = seenContent || part.Type != "tool_result"
+		}
+	}
 	switch target {
 	case domain.ProtocolOpenAIChat:
-		return encodeOpenAIChatRequest(req, upstreamModel)
+		return encodeOpenAIChatRequest(req, upstreamModel, streamUsagePolicy(policies))
 	case domain.ProtocolOpenAIResponses:
 		return encodeOpenAIResponsesRequest(req, upstreamModel)
 	case domain.ProtocolAnthropic:
@@ -108,7 +57,7 @@ func EncodeRequest(target domain.ProtocolType, req CanonicalRequest, upstreamMod
 	}
 }
 
-func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string) ([]byte, error) {
+func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy domain.StreamUsagePolicy) ([]byte, error) {
 	msgs := make([]map[string]any, 0, len(req.Messages)+1)
 	if req.System != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": req.System})
@@ -142,9 +91,15 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string) ([]byte
 					"content":      tr.Text,
 				})
 			}
-			continue
+			if !hasImage(m.Parts) {
+				continue
+			}
 		}
-		entry := map[string]any{"role": m.Role, "content": strings.Join(texts, "\n")}
+		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIChat, m, strings.Join(texts, "\n"))
+		if err != nil {
+			return nil, err
+		}
+		entry := map[string]any{"role": m.Role, "content": content}
 		if len(tcs) > 0 {
 			entry["tool_calls"] = tcs
 		}
@@ -155,9 +110,7 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string) ([]byte
 		"messages": msgs,
 		"stream":   req.Stream,
 	}
-	if req.Stream {
-		payload["stream_options"] = map[string]any{"include_usage": true}
-	}
+	applyStreamUsage(payload, req.Stream, policy)
 	if req.MaxTokens > 0 {
 		payload["max_tokens"] = req.MaxTokens
 	}
@@ -197,10 +150,11 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 		if role == "tool" {
 			role = "user"
 		}
-		input = append(input, map[string]any{
-			"role":    role,
-			"content": strings.Join(texts, "\n"),
-		})
+		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIResponses, m, strings.Join(texts, "\n"))
+		if err != nil {
+			return nil, err
+		}
+		input = append(input, map[string]any{"role": role, "content": content})
 	}
 	payload := map[string]any{
 		"model":  upstreamModel,
@@ -231,6 +185,12 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 			switch p.Type {
 			case "text":
 				blocks = append(blocks, map[string]any{"type": "text", "text": p.Text})
+			case "image":
+				image, err := encodeImage(domain.ProtocolAnthropic, p)
+				if err != nil {
+					return nil, err
+				}
+				blocks = append(blocks, image)
 			case "thinking":
 				blocks = append(blocks, map[string]any{"type": "thinking", "thinking": p.Text, "signature": p.Signature})
 			case "tool_call":
@@ -303,6 +263,12 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 			switch p.Type {
 			case "text":
 				parts = append(parts, map[string]any{"text": p.Text})
+			case "image":
+				image, err := encodeImage(domain.ProtocolGemini, p)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, image)
 			case "tool_call":
 				var args any = map[string]any{}
 				if p.Arguments != "" {

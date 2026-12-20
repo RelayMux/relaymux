@@ -35,22 +35,23 @@ func DecodeRequest(proto domain.ProtocolType, raw []byte, pathModel string, path
 		req.TopP = tp
 	}
 
+	var err error
 	switch proto {
 	case domain.ProtocolOpenAIChat:
-		decodeOpenAIChatRequest(m, &req)
+		err = decodeOpenAIChatRequest(m, &req)
 	case domain.ProtocolOpenAIResponses:
-		decodeOpenAIResponsesRequest(m, &req)
+		err = decodeOpenAIResponsesRequest(m, &req)
 	case domain.ProtocolAnthropic:
-		decodeAnthropicRequest(m, &req)
+		err = decodeAnthropicRequest(m, &req)
 	case domain.ProtocolGemini:
-		decodeGeminiRequest(m, &req)
+		err = decodeGeminiRequest(m, &req)
 	default:
 		return CanonicalRequest{}, fmt.Errorf("%w: %s", domain.ErrUnsupportedProtocol, proto)
 	}
-	return req, nil
+	return req, err
 }
 
-func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) {
+func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) error {
 	req.MaxTokens = firstPosInt64(m["max_completion_tokens"], m["max_tokens"])
 	if msgs, ok := m["messages"].([]any); ok {
 		for _, item := range msgs {
@@ -59,6 +60,13 @@ func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) {
 				continue
 			}
 			role := strings.ToLower(strField(mm["role"]))
+			parts, err := decodeOpenAIContent(mm["content"], domain.ProtocolOpenAIChat)
+			if err != nil {
+				return err
+			}
+			if role != "user" && hasImage(parts) {
+				return unsupportedImage()
+			}
 			if role == "system" || role == "developer" {
 				txt := extractTextContent(mm["content"])
 				if txt != "" {
@@ -80,10 +88,6 @@ func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) {
 				})
 				continue
 			}
-			var parts []CanonicalPart
-			if txt := extractTextContent(mm["content"]); txt != "" {
-				parts = append(parts, CanonicalPart{Type: "text", Text: txt})
-			}
 			if tcs, ok := mm["tool_calls"].([]any); ok {
 				for _, tcRaw := range tcs {
 					tc, ok := tcRaw.(map[string]any)
@@ -103,9 +107,10 @@ func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) {
 		}
 	}
 	decodeOpenAITools(m["tools"], req)
+	return nil
 }
 
-func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) {
+func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) error {
 	req.MaxTokens = firstPosInt64(m["max_output_tokens"], m["max_tokens"])
 	req.System = strField(m["instructions"])
 	switch inp := m["input"].(type) {
@@ -124,20 +129,21 @@ func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) {
 			if role == "" {
 				role = "user"
 			}
-			txt := extractTextContent(mm["content"])
-			if txt == "" {
-				txt = strField(mm["text"])
+			parts, err := decodeOpenAIContent(mm["content"], domain.ProtocolOpenAIResponses)
+			if err != nil {
+				return err
 			}
-			req.Messages = append(req.Messages, CanonicalMessage{
-				Role:  role,
-				Parts: []CanonicalPart{{Type: "text", Text: txt}},
-			})
+			if len(parts) == 0 {
+				parts = []CanonicalPart{{Type: "text", Text: strField(mm["text"])}}
+			}
+			req.Messages = append(req.Messages, CanonicalMessage{Role: role, Parts: parts})
 		}
 	}
 	decodeOpenAITools(m["tools"], req)
+	return nil
 }
 
-func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) {
+func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) error {
 	req.MaxTokens = firstPosInt64(m["max_tokens"])
 	req.System = extractTextContent(m["system"])
 	if msgs, ok := m["messages"].([]any); ok {
@@ -160,6 +166,12 @@ func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) {
 					switch strField(blk["type"]) {
 					case "text":
 						parts = append(parts, CanonicalPart{Type: "text", Text: strField(blk["text"])})
+					case "image":
+						image, err := anthropicImage(blk)
+						if err != nil {
+							return err
+						}
+						parts = append(parts, image)
 					case "thinking":
 						parts = append(parts, CanonicalPart{Type: "thinking", Text: strField(blk["thinking"]), Signature: strField(blk["signature"])})
 					case "tool_use":
@@ -171,6 +183,17 @@ func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) {
 							Arguments:  string(argsB),
 						})
 					case "tool_result":
+						if nested, ok := blk["content"].([]any); ok {
+							for _, item := range nested {
+								block, _ := item.(map[string]any)
+								if strField(block["type"]) == "image" {
+									if _, err := anthropicImage(block); err != nil {
+										return err
+									}
+									parts = append(parts, CanonicalPart{Type: "native_media"})
+								}
+							}
+						}
 						parts = append(parts, CanonicalPart{
 							Type:        "tool_result",
 							ToolCallID:  strField(blk["tool_use_id"]),
@@ -196,9 +219,10 @@ func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) {
 			})
 		}
 	}
+	return nil
 }
 
-func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) {
+func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) error {
 	if gc, ok := m["generationConfig"].(map[string]any); ok {
 		req.MaxTokens = firstPosInt64(gc["maxOutputTokens"])
 		if t, ok := floatPtr(gc["temperature"]); ok {
@@ -209,6 +233,16 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) {
 		}
 	}
 	if si, ok := m["systemInstruction"].(map[string]any); ok {
+		if parts, ok := si["parts"].([]any); ok {
+			for _, raw := range parts {
+				part, _ := raw.(map[string]any)
+				if _, found, err := geminiMedia(part); err != nil {
+					return err
+				} else if found {
+					return unsupportedImage()
+				}
+			}
+		}
 		req.System = extractGeminiPartsText(si["parts"])
 	}
 	if contents, ok := m["contents"].([]any); ok {
@@ -231,6 +265,14 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) {
 					if !ok {
 						continue
 					}
+					image, found, err := geminiMedia(pm)
+					if err != nil {
+						return err
+					}
+					if found {
+						parts = append(parts, image)
+						continue
+					}
 					if txt := strField(pm["text"]); txt != "" {
 						if boolField(pm["thought"]) {
 							parts = append(parts, CanonicalPart{Type: "thinking", Text: txt})
@@ -251,6 +293,7 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) {
 			req.Messages = append(req.Messages, CanonicalMessage{Role: role, Parts: parts})
 		}
 	}
+	return nil
 }
 
 func decodeOpenAITools(raw any, req *CanonicalRequest) {

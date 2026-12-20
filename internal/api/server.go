@@ -257,6 +257,7 @@ func (s *Server) registerRoutes() {
 		// Data-plane 4-protocol LLM endpoints (keyless 401 probe guard enforced on all).
 		s.mux.HandleFunc("POST /v1/chat/completions", s.handleOpenAIChat)
 		s.mux.HandleFunc("POST /v1/responses", s.handleOpenAIResponses)
+		s.mux.HandleFunc("POST /v1/embeddings", s.handleOpenAIEmbeddings)
 		s.mux.HandleFunc("POST /v1/messages", s.handleAnthropicMessages)
 		s.mux.HandleFunc("POST /v1beta/models/", s.handleGeminiModels)
 		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)

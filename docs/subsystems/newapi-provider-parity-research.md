@@ -231,6 +231,13 @@
 <a id="delivery"></a>
 ## 5. P0–P2 实施和验收
 
+### 已确认的双轨协议
+
+- 轨道 A 保持 Chat Completions、Responses、Messages、Gemini、Embeddings、Rerank、图像生成/编辑、语音/转录/翻译与视频创建/查询/内容的行业标准契约。出站 Profile 只影响供应商调用。`/v1/audio/speech` 仅服务 TTS，默认返回标准音频流。客户端显式发送 `Accept: application/json` 时返回白标 URL 元信息。
+- 轨道 B 通过 `POST /v1/audio/generations` 无损承载 Doubao Seed Audio 1.5 等无通用标准的音频生成、配音、分轨和视频翻译。复用六态 `GET /v1/tasks/{id}`、白标 `/v1/media/{id}` 与 SSRF/白名单校验，按实际 `duration_ms` 精确结算微单位。`/v1/audio/music` 专用于音乐生成。禁止把这些任务塞进 Speech 或增设厂商/子任务私有路径。
+
+T1 方舟配置使用 OpenAI Chat 或 Responses 协议，设置 `outbound_profile: {"path_mode":"prefix","version_prefix":"/api/v3"}`。在统一目录中配置公开模型名与方舟上游模型或 endpoint ID 的路由，向量模型使用 `embedding` 模态。用 `go test -count=1 -run 'TestP0A' ./internal/api` 离线验证方舟 Chat、Responses 和 Embeddings。真实环境应按方舟控制台开通的模型能力配置路由。T1 验收使用 loopback、Golden 夹具及虚构密钥。
+
 按工程师周估算，含实现、Golden、回归和本地文档，不含采购、授权、云测、并行协调与人工审批。每个批次各自保持生产文件 `<= 600 LOC`。10 个模块的 L0 ← L1 与 L2 ← L3 ← L4 ← L5 按现有依赖矩阵执行，L1 与 L2 同级、不互依。本里程碑与本分支都保持 `providers / models / model_routes` 作为统一配置与路由入口。 [架构](../ARCHITECTURE.md) [代码规范](../code-standards.md)
 
 | 批次 | 切片与层 | SQLite/PG 迁移判断 | 最小验收与估算 |

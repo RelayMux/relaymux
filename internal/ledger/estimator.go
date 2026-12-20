@@ -106,13 +106,11 @@ func walkPayload(val any, st *textStats) {
 				return
 			}
 		}
-		if _, ok := v["inlineData"]; ok {
-			st.mediaBlocks++
-			return
-		}
-		if _, ok := v["inline_data"]; ok {
-			st.mediaBlocks++
-			return
+		for _, field := range []string{"inlineData", "inline_data", "fileData", "file_data"} {
+			if _, ok := v[field]; ok {
+				st.mediaBlocks++
+				return
+			}
 		}
 		for _, key := range []string{"text", "content", "parts", "prompt", "arguments", "input"} {
 			if sub, exists := v[key]; exists {
@@ -223,6 +221,9 @@ func ComputeDynamicHoldMicro(model domain.Model, book pricing.Book, body map[str
 		} else if reqMax < estOut {
 			estOut = reqMax
 		}
+	}
+	if model.Modality == domain.ModalityEmbedding {
+		estOut = 0
 	}
 
 	quote, err := book.RetailQuote(pricing.TokenUsage(estIn, estOut, 0, 0, 0))

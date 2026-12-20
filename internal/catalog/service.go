@@ -72,7 +72,10 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 		return ProbeResult{ProviderID: p.ID, OK: false, StatusCode: 503, Error: cleanErr}, nil
 	}
 
-	probeURL := buildProbeURL(p)
+	probeURL, err := p.OutboundProfile.Endpoint(p.BaseURL, p.ProtocolType, domain.OpModels, "")
+	if err != nil {
+		return ProbeResult{}, err
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -112,27 +115,6 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 	}
 	_ = s.store.RecordProviderHealth(ctx, p.ID, "circuit_open", errMsg, &until)
 	return ProbeResult{ProviderID: p.ID, OK: false, StatusCode: resp.StatusCode, LatencyMs: latency, Error: errMsg}, nil
-}
-
-func buildProbeURL(p domain.Provider) string {
-	base := strings.TrimRight(p.BaseURL, "/")
-	switch p.ProtocolType {
-	case domain.ProtocolGemini:
-		if strings.HasSuffix(base, "/v1beta") {
-			return base + "/models"
-		}
-		return base + "/v1beta/models"
-	case domain.ProtocolAnthropic:
-		if strings.HasSuffix(base, "/v1") {
-			return base + "/models"
-		}
-		return base + "/v1/models"
-	default:
-		if strings.HasSuffix(base, "/v1") {
-			return base + "/models"
-		}
-		return base + "/v1/models"
-	}
 }
 
 func applyProviderProbeAuth(req *http.Request, p domain.Provider) {
