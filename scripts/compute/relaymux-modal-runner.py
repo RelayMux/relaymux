@@ -30,7 +30,7 @@ import tempfile
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-RUNNER_VERSION = "1.2.2"
+RUNNER_VERSION = "1.2.3"
 ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"})
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -313,7 +313,7 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("invalid modal app_name")
 
         if action == "inspect":
-            state, remote_id = "not_found", ""
+            matches = []
             for item in items:
                 name = item.get("description") or item.get("Description") or item.get("name")
                 if name is None:
@@ -322,13 +322,17 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
                     continue
                 raw = str(item.get("state") or item.get("State") or "").strip().lower()
                 remote_id = str(item.get("app_id") or item.get("App ID") or app_name)
+                tasks = int(item.get("tasks", item.get("Tasks", 0)))
+                state = "unknown"
                 if raw in ("deployed", "running"):
                     state = "running"
-                    break
-                if raw != "stopped":
-                    state = "unknown"
-                elif state == "not_found":
+                elif raw == "stopped" and tasks == 0:
                     state = "stopped"
+                created = str(item.get("created_at") or item.get("Created at") or "")
+                matches.append((state != "stopped", created, state, remote_id))
+            # CPU prewarming leaves a stopped App with the same description.
+            # Prefer a still-live or transitioning App over any stopped history.
+            _, _, state, remote_id = max(matches, default=(False, "", "not_found", ""))
             return {"ok": True, "state": state, "remote_app_id": remote_id, "logs": "\n".join(logs)}
 
         if action == "stop":

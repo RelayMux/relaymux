@@ -130,11 +130,50 @@ func (d acknowledgedOnly) Stop(context.Context, DriverContext, domain.ComputeDep
 	return StopResult{Stopped: true}, nil
 }
 
+type stoppingDriver struct {
+	*FakeDriver
+	observations int
+}
+
+func (d *stoppingDriver) Observe(context.Context, DriverContext, domain.ComputeDeployment) (ObserveResult, error) {
+	d.observations++
+	switch d.observations {
+	case 1:
+		return ObserveResult{}, errors.New("temporary observation failure")
+	case 2:
+		return ObserveResult{State: RemoteStateUnknown}, nil
+	case 3:
+		return ObserveResult{State: RemoteStateRunning}, nil
+	default:
+		return ObserveResult{State: RemoteStateStopped}, nil
+	}
+}
+
+func TestDrainConfirmsStopAfterTransientObservations(t *testing.T) {
+	st, svc, fake, p := publishedFake(t)
+	driver := &stoppingDriver{FakeDriver: fake}
+	svc.registry.Register(driver)
+	WithStopConfirmationTiming(time.Second, time.Millisecond)(svc)
+	j, d, err := svc.DrainAndStop(t.Context(), domain.Actor{UserID: "test"}, p.Deployment.ID, "transitional")
+	if err != nil || j.Status != domain.ComputeJobSucceeded || d.LifecycleState != domain.ComputeStateStopped {
+		t.Fatalf("job=%s state=%s observations=%d err=%v", j.Status, d.LifecycleState, driver.observations, err)
+	}
+	persisted, err := st.GetComputeDeployment(t.Context(), p.Deployment.ID, false)
+	if err != nil || persisted.LifecycleState != domain.ComputeStateStopped || fake.StopCalls != 1 || driver.observations != 4 {
+		t.Fatalf("persisted=%s stops=%d observations=%d err=%v", persisted.LifecycleState, fake.StopCalls, driver.observations, err)
+	}
+}
+
 func TestM9StopAcknowledgementNeedsObservation(t *testing.T) {
-	_, svc, fake, p := publishedFake(t)
+	st, svc, fake, p := publishedFake(t)
 	svc.registry.Register(acknowledgedOnly{fake})
+	WithStopConfirmationTiming(30*time.Millisecond, time.Millisecond)(svc)
 	j, d, err := svc.DrainAndStop(t.Context(), domain.Actor{UserID: "test"}, p.Deployment.ID, "ack")
 	if !errors.Is(err, ErrUncertainOutcome) || j.Status != domain.ComputeJobNeedsReconcile || d.LifecycleState == domain.ComputeStateStopped {
 		t.Fatalf("running app treated as stopped: %s %v", j.Status, err)
+	}
+	persisted, err := st.GetComputeJob(t.Context(), j.ID)
+	if err != nil || persisted.Status != domain.ComputeJobNeedsReconcile {
+		t.Fatalf("persisted job=%s err=%v", persisted.Status, err)
 	}
 }

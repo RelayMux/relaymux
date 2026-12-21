@@ -218,7 +218,14 @@ func TestModalDriverMockCLIRoundTripAndSecretScrub(t *testing.T) {
 	mockCode := `import json, os, sys
 args = sys.argv[1:]
 if args[:3] == ["app", "list", "--json"]:
-    print(json.dumps([{"description": "rm-ace-demo", "app_id": "ap-12345", "state": "deployed"}]))
+    print(json.dumps([
+        {"description": "rm-ace-demo", "app_id": "ap-12345", "state": "deployed"},
+        {"Description": "rm-transitional", "App ID": "ap-stopping", "State": "stopping", "Tasks": "1", "Created at": "2026-01-01"},
+        {"Description": "rm-transitional", "App ID": "ap-older-prewarm", "State": "stopped", "Tasks": "0", "Created at": "2025-12-31"},
+        {"Description": "rm-stopped", "App ID": "ap-deployment", "State": "stopped", "Tasks": "0", "Created at": "2026-01-02"},
+        {"Description": "rm-stopped", "App ID": "ap-prewarm", "State": "stopped", "Tasks": "0", "Created at": "2026-01-01"},
+        {"description": "rm-still-live", "app_id": "ap-draining", "state": "stopped", "tasks": "1", "created_at": "2026-01-01"},
+    ]))
 elif args[:3] == ["volume", "list", "--json"]:
     print(json.dumps([{"Name":"verified-volume"}]))
 elif args[:3] == ["secret", "list", "--json"]:
@@ -265,7 +272,7 @@ elif args[:1] == ["deploy"]:
     print("Deployment preview: https://org--rm-ace-demo-preview.modal.run")
     print("✓ Created web function web_app => https://org--rm-ace-demo-web-app.modal.run")
 elif args[:2] == ["app", "stop"]:
-    print("Stopped app rm-ace-demo")
+    print("Stopped app at https://org--rm-ace-demo-web-app.modal.run")
 else:
     sys.stderr.write("unexpected args: " + str(args))
     sys.exit(2)
@@ -308,7 +315,7 @@ else:
 
 	ctx := context.Background()
 	vRes, err := drv.VerifyConnection(ctx, dctx)
-	if err != nil || !strings.Contains(vRes.Summary, "1 apps") {
+	if err != nil || !strings.Contains(vRes.Summary, "6 apps") {
 		t.Fatalf("VerifyConnection failed: res=%+v err=%v", vRes, err)
 	}
 
@@ -390,8 +397,24 @@ else:
 		t.Fatalf("Observe failed: res=%+v err=%v", oRes, err)
 	}
 
+	for _, tc := range []struct {
+		app, remote string
+		state       RemoteState
+	}{
+		{"rm-transitional", "ap-stopping", RemoteStateUnknown},
+		{"rm-stopped", "ap-deployment", RemoteStateStopped},
+		{"rm-still-live", "ap-draining", RemoteStateUnknown},
+	} {
+		target := dep
+		target.AppName = tc.app
+		res, err := drv.Observe(ctx, dctx, target)
+		if err != nil || res.State != tc.state || res.RemoteAppID != tc.remote {
+			t.Fatalf("Observe(%s): state=%s app=%s err=%v", tc.app, res.State, res.RemoteAppID, err)
+		}
+	}
+
 	sRes, err := drv.Stop(ctx, dctx, dep)
-	if err != nil || !sRes.Stopped {
+	if err != nil || !sRes.Stopped || strings.Contains(sRes.Logs, "modal.run") {
 		t.Fatalf("Stop failed: res=%+v err=%v", sRes, err)
 	}
 }

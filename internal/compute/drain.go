@@ -137,14 +137,8 @@ func (s *Service) DrainAndStop(ctx context.Context, actor domain.Actor, deployme
 			return fail(ErrUncertainOutcome, true)
 		}
 	}
-	// A successful command can merely acknowledge the request. Only observation
-	// distinguishes a completed stop from a running or unreachable resource.
-	observed, observeErr := drv.Observe(ctx, dctx, dep)
-	if observeErr != nil {
-		return fail(observeErr, true)
-	}
-	if observed.State != RemoteStateStopped && observed.State != RemoteStateNotFound {
-		return fail(ErrUncertainOutcome, true)
+	if err = s.confirmStopped(ctx, drv, dctx, dep, !unusedBinding); err != nil {
+		return fail(err, true)
 	}
 	dep.LifecycleState = domain.ComputeStateStopped
 	dep.DrainDeadlineAt = nil
@@ -164,6 +158,32 @@ func (s *Service) DrainAndStop(ctx context.Context, actor domain.Actor, deployme
 	}
 	finalJob, err := s.store.GetComputeJob(ctx, job.ID)
 	return finalJob, updatedDep, err
+}
+
+func (s *Service) confirmStopped(ctx context.Context, drv Driver, dctx DriverContext, dep domain.ComputeDeployment, requested bool) error {
+	ctx, cancel := context.WithTimeout(ctx, s.stopWait)
+	defer cancel()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		observed, err := drv.Observe(ctx, dctx, dep)
+		if err == nil && (observed.State == RemoteStateStopped || observed.State == RemoteStateNotFound) {
+			return nil
+		}
+		// An unused binding has no stop request to wait for.
+		if !requested {
+			return errors.Join(ErrUncertainOutcome, err)
+		}
+		timer := time.NewTimer(s.stopPoll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(ctx.Err(), err)
+		case <-timer.C:
+		}
+	}
 }
 
 func (s *Service) priorMutation(ctx context.Context, d domain.ComputeDeployment, key string, action domain.ComputeJobAction) (domain.ComputeJob, bool, error) {

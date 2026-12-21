@@ -22,6 +22,8 @@ const (
 	defaultHealthTimeout = 10 * time.Second
 	defaultDrainMaxWait  = 30 * time.Second
 	defaultDrainPoll     = 200 * time.Millisecond
+	defaultStopWait      = 60 * time.Second
+	defaultStopPoll      = 2 * time.Second
 )
 
 // Option customizes the L4 managed compute control plane.
@@ -53,6 +55,18 @@ func WithDrainTiming(maxWait, pollInterval time.Duration) Option {
 	}
 }
 
+// WithStopConfirmationTiming sets the observation window after the driver acknowledges stop.
+func WithStopConfirmationTiming(maxWait, pollInterval time.Duration) Option {
+	return func(s *Service) {
+		if maxWait > 0 {
+			s.stopWait = maxWait
+		}
+		if pollInterval > 0 {
+			s.stopPoll = pollInterval
+		}
+	}
+}
+
 // Service implements the Mod 9 (L4) managed compute control plane.
 type Service struct {
 	trials       chan struct{}
@@ -68,6 +82,8 @@ type Service struct {
 	enabled      bool
 	drainMaxWait time.Duration
 	drainPoll    time.Duration
+	stopWait     time.Duration
+	stopPoll     time.Duration
 	nowFn        func() time.Time
 }
 
@@ -89,6 +105,8 @@ func NewService(st *store.Store, pool *egress.Pool, cat *catalog.Service, logger
 		enabled:      false,
 		drainMaxWait: defaultDrainMaxWait,
 		drainPoll:    defaultDrainPoll,
+		stopWait:     defaultStopWait,
+		stopPoll:     defaultStopPoll,
 		nowFn:        func() time.Time { return time.Now().UTC() },
 	}
 	for _, opt := range opts {
