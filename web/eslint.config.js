@@ -3,7 +3,6 @@ import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
-import { relaymuxDesignPlugin } from "./eslint/relaymux-design-rules.mjs";
 
 export default tseslint.config(
   {
@@ -19,7 +18,6 @@ export default tseslint.config(
     plugins: {
       "react-hooks": reactHooks,
       "react-refresh": reactRefresh,
-      "relaymux-design": relaymuxDesignPlugin,
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
@@ -27,28 +25,14 @@ export default tseslint.config(
         "warn",
         { allowConstantExport: true, allowExportNames: ["useTheme", "useI18n", "useToast"] },
       ],
-      "relaymux-design/no-hardcoded-colors": "error",
-      "relaymux-design/no-banned-visuals": "error",
-      "relaymux-design/no-legacy-relaymux-tokens": "error",
     },
   },
   {
-    // Arco imports are centralized in src/components/ui/* wrappers (plus the narrow
-    // React 19 adapter/locale path inside arco-provider.tsx); business and shared
-    // views must compose through @/components/ui/*.
-    files: ["src/**/*.{ts,tsx}"],
-    plugins: {
-      "relaymux-design": relaymuxDesignPlugin,
-    },
-    rules: {
-      "relaymux-design/no-raw-third-party-primitives": "error",
-    },
-  },
-  {
-    // Physical white-label isolation: docs, portal, and shared modules must never import admin code.
+    // Physical white-label isolation for public, customer, setup, and shared modules.
     files: [
       "src/apps/docs/**/*.{ts,tsx}",
       "src/apps/portal/**/*.{ts,tsx}",
+      "src/apps/setup/**/*.{ts,tsx}",
       "src/components/**/*.{ts,tsx}",
       "src/lib/**/*.{ts,tsx}",
     ],
@@ -58,9 +42,9 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ["@/apps/admin*", "../admin*", "../../apps/admin*"],
+              regex: "^(?:@/apps/|(?:\\.\\./)+(?:apps/)?)admin",
               message:
-                "White-label isolation violation: public docs, customer portal, and shared modules must never import from apps/admin.",
+                "White-label isolation violation: docs, portal, setup, and shared modules must never import from apps/admin.",
             },
           ],
         },

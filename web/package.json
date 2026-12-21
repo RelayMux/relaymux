@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "lint": "eslint . --max-warnings 0 && node scripts/check-arco-ratchet.mjs",
+    "lint": "eslint . --max-warnings 0",
     "check:whitelabel": "node scripts/check-whitelabel-leaks.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:loc": "node scripts/check-loc.mjs",

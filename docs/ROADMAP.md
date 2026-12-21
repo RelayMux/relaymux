@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -18,10 +18,12 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M4 · Linux & Docker Production Distribution** | `Mod 8` Linux `amd64`/`arm64` static binaries, multi-stage Docker image & Compose profiles (`SQLite` / `PostgreSQL + paymux`), production boot hardening (`RELAYMUX_ENV`/`RELAYMUX_SECRET_KEY`, `version`/`healthcheck` subcommands, configurable `SIGTERM` drain), `docker.yml`/`release.yml`/`plugins-verify.yml` CI (zero LLM in Actions), `.agents` + `LESSONS.md` Agent harness, `docs/DEPLOYMENT.md` | M3 | [subsystems/m4-distribution.md](subsystems/m4-distribution.md) | `a0a55fd` |
 | `[x]` | **M5 · Commercial Console UX, Full-Lifecycle Admin Ops & Self-Service Portal** | `Mod 0` `0006_m5_console.sql` + atomic settings/audit/session store + IP limiter + egress-safe proxy probe, `Mod 1` self-registration/password/TOTP, `Mod 7` 3-surface sub-routing + 5-group Admin cockpit + self-service Portal + white-label DTO firewall + full EN/ZH i18n & E2E closure | M4 | [subsystems/m5-console.md](subsystems/m5-console.md) | `163edd3` |
 | `[x]` | **M6 · Visual Ergonomics, Interactive Charts & Motion, Analytics & Developer Onboarding** | `Mod 0` zero-migration telemetry/redeem/ops store + `console_config` extension, `Mod 1` `SessionView`/session security + terminal `revoked` keys, `Mod 7` calibrated tokens/CJK typography + SVG charts/motion + Drawer/Modal CRUD + collapsible shell + 100% EN/ZH i18n + Marketplace/onboarding/multi-turn Playground + firewall/E2E closure | M5 | [subsystems/m6-polish.md](subsystems/m6-polish.md) | `4e50f0c` (`work/m6-polish`, awaiting merge review) |
-| `[ ]` | **M7 · Arco Design Pro frontend rebuild** | `Mod 7` Arco React components and Pro layouts for Admin, Portal and Docs; review against the existing Docker Desktop Mock dataset | M6 | [subsystems/m7-arco.md](subsystems/m7-arco.md) | In progress (`work/m7-arco`) |
+| Superseded by M12 | **M7 · Arco Design Pro frontend rebuild** | `Mod 7` Arco React components and Pro layouts for Admin, Portal, and Docs | M6 | [subsystems/m7-arco.md](subsystems/m7-arco.md) | — |
 | `[x]` | **M8 · Managed Model Deployment & GPU Compute Control Plane** | `Mod 9 compute` (`internal/compute`, `L4`) + `L5` Admin/composition & `Mod 2/5` integration | Human spec approval; M3 async/Poller + unified catalog | [subsystems/m8-managed-compute.md](subsystems/m8-managed-compute.md) | `6953da8` + `0d83879` + `f344abf` (`work/m8-compute`, awaiting merge review) |
 | `[ ]` | **M9 · Multi-cloud workloads and GPU resources** | `Mod 9 compute` + Admin, catalog, routing and media tasks | M8, approved plan B | [subsystems/m9-multi-cloud-compute.md](subsystems/m9-multi-cloud-compute.md) | M9.1 accepted · M9.2 `d91ec98` offline · A live inference 3/3 · cross-cloud switch and rollback verified · [M9.2.5](subsystems/m9-gpu-cold-start.md) offline `730cb50` · Modal GPU snapshot B0→0→B1 restore verified (`bb8ba79`, 146.3s→27.5s) |
 | `[x]` | **M10 · Pricing Visibility, Guardrails & Transport Performance** | `Mod 0` hot configuration and signed object ranges + `Mod 4` single-pass SSE + `Mod 5` concurrent Poller and failover + `Mod 6` keyword and external moderation + `Mod 7` Admin pricing and moderation | M8 pins, existing M9 workload contracts, approved M10 spec | [subsystems/m10-pricing-guardrails-perf.md](subsystems/m10-pricing-guardrails-perf.md) | A `2323bfd` · B `90f3b43` · C `acf662d` |
+| In progress | **M11 · First-Run Setup & One-Click Upgrade** | `Mod 0` first-admin storage and upgrade operations, `Mod 1` first-admin auth, `Mod 7` setup and Admin upgrade UI, `Mod 8` systemd and Compose upgrades | M10 baseline, M11-0 before feature development | [subsystems/m11-setup-and-upgrade.md](subsystems/m11-setup-and-upgrade.md) | — |
+| Planned | **M12 · OpenRouter-Inspired UI Rebuild** | `Mod 7` semantic dark and light themes plus Radix UI across Docs, Portal, and Admin | M11 | [subsystems/m12-openrouter-ui-rebuild.md](subsystems/m12-openrouter-ui-rebuild.md) | — |
 
 ---
 
@@ -88,10 +90,9 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 - **Non-Goals**: No channel × user-group coupling, affiliate/referral/check-in reward systems, or channel-first routing; no third-party OAuth/Passkey/WebAuthn/SMTP email verification or embedded payment SDKs (`paymux` untouched); no heavy third-party chart/UI libraries (`echarts`, `recharts`, `chart.js`, `antd`, `mui`); no new SQL migrations, DDL changes, or new top-level `internal/*` packages; no server-side session-proxied Playground inference.
 - **Local acceptance follow-up**: [Hourly usage, request performance and key copy](subsystems/m6-usage-followup.md) implemented at `12d4cdb`.
 
-### `[ ]` M7 · Arco Design Pro frontend rebuild
-- **Scope**: Replace the component implementation and visual hierarchy across Admin, Portal and Docs with Arco Design Pro. Preserve application routes, business behavior, white-label boundaries and data.
-- **Local review gate**: Use a Vite development preview connected to the existing Docker Desktop API. Confirm the redesigned navigation, key flows, tables, filters and dialogs in both themes at desktop and mobile widths.
-- **Release gate**: Wait for local visual approval before production build or packaging. No backend schema changes.
+### M7 · Arco Design Pro frontend rebuild (Superseded by M12)
+
+[M12](subsystems/m12-openrouter-ui-rebuild.md) supersedes this rebuild and its release gate.
 
 ### `[x]` M8 · Managed Model Deployment & GPU Compute Control Plane
 
@@ -124,3 +125,14 @@ The [M9 implementation record](subsystems/m9-multi-cloud-compute.md) tracks appr
 - **Scope.** Deliver structured route procurement costs and model margin states (A `2323bfd`), keyword rules and optional external moderation with asynchronous post-stream audit (B `90f3b43`), and short-lived configuration caching, single-pass SSE, concurrent multimodal polling and dispatch, and signed media byte ranges (C `acf662d`).
 - **Pass Gate.** Confirm constant-query model margins, route cost round trips, zero streaming guardrail DB and synchronous HTTP calls, Golden SSE and measured allocation savings, task lease and provider failover, and white-label `206` and `416`. Run Go format and both OS vet targets, full SQLite and PostgreSQL 16 regression, Linux race checks, all 27 plugin contracts, and all eight web gates including desktop light, desktop dark, and 390px mobile. [Local verification record](subsystems/m10-pricing-guardrails-perf.md#6-实施提交与本地验证)
 - **Non-Goals.** No SQL migrations, Redis dependency, embedded guard-model weights, paid cloud validation, or companion-repository changes. Preserve both public protocol tracks, all 13 M8 artifacts, and existing M9 workloads.
+
+### M11 · First-Run Setup & One-Click Upgrade (In progress)
+
+- **Scope.** Retire the legacy Arco visual gates before implementing first-run secret persistence, the `/setup` wizard, and the Admin upgrade flow for systemd and Docker Compose.
+- **Pass gate.** M11-0 passes frontend typecheck, lint, ESLint self-test, LOC, i18n, build, white-label scan, and Go archtest. M11 adds setup concurrency, secret persistence, upgrade checksum and rollback, and updater authentication and allowlist tests. Run the full Go suite, both vet targets, all frontend checks, and the full Playwright suite with setup and upgrade coverage.
+- **Constraints.** Zero DDL migrations. Local verification has a $0.00 cloud budget.
+
+### M12 · OpenRouter-Inspired UI Rebuild (Planned)
+
+- **Scope.** Move Docs, Portal, and Admin to OpenRouter-inspired semantic themes with dark as the default, full light support, and a Radix UI component foundation.
+- **Pass gate.** Verify both themes, SSR branding, and keyboard navigation. Run the white-label, i18n, and LOC gates alongside Playwright coverage on desktop and mobile.

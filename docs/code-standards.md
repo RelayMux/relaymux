@@ -93,13 +93,8 @@ Token-priced embeddings require measured upstream usage. A response with missing
 
 - **Three-Surface Physical Isolation**:
   - `web/src/apps/docs/`, `web/src/apps/portal/`, and `web/src/apps/admin/` are physically separated into distinct Vite chunks (`chunk-docs`, `chunk-portal`, `chunk-admin`).
-  - `docs` and `portal` (plus shared `components/` and `lib/`) must **never** import from `web/src/apps/admin/`.
-  - Post-build verification (`pnpm run check:whitelabel`) fails CI if any internal/supplier/cost term leaks into `docs`, `portal`, `shared`, or entry chunks.
-- **Token-Only Styling**:
-  - Use the upstream Arco Design primitive, semantic, and component tokens. Shared layout utilities may reference those variables without redefining them. Business pages use component variants and layout classes without overriding Arco internals.
-  - Hardcoded hex/rgb/hsl/oklch values, raw Tailwind color classes (`bg-blue-500`, `bg-black`, `bg-white`), CSS gradients, and heavy drop shadows are blocked by `web/eslint/relaymux-design-rules.mjs`.
-- **Component Whitelist**:
-  - Business pages (`web/src/apps/**`) use shared UI primitives from `@/components/ui` and `@/components/shell`. Import Arco only inside `web/src/components/ui`; Radix is not part of the frontend stack.
+  - ESLint `no-restricted-imports` bars `docs`, `portal`, `setup`, and shared `components/` and `lib/` from importing `web/src/apps/admin/`.
+  - Post-build verification (`pnpm run check:whitelabel`) fails CI if any internal, supplier, or cost term leaks into public, customer, shared, or entry chunks.
 - **Tabular Monospace Alignment**:
   - Every model ID, key prefix, endpoint, currency amount, cost, margin percentage, and latency metric must render in `JetBrains Mono` with `tabular-nums`.
 - **i18n Parity**:
