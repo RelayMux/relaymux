@@ -10,6 +10,7 @@ concurrency:
 
 permissions:
   contents: write
+  packages: write
   id-token: write
   attestations: write
 
@@ -46,9 +47,10 @@ jobs:
           pnpm run check:whitelabel
 
       - name: Run release pre-flight tests
-        run: go test -count=1 ./internal/archtest/... ./cmd/server/... ./cmd/adapter-cli/...
+        run: go test -count=1 ./internal/archtest/... ./internal/ops/... ./cmd/server/... ./cmd/adapter-cli/...
 
-      - name: Build Linux static binaries, smoke test & checksums
+      - name: Build and smoke test Linux static binaries
+        id: build
         shell: bash
         run: |
           set -euo pipefail
@@ -71,7 +73,30 @@ jobs:
           grep -Fq "$COMMIT" <<<"$VERSION_OUTPUT"
           dist/adapter-cli-linux-amd64 verify ./plugins/
 
-          cp scripts/compute/relaymux-modal-runner.py dist/relaymux-modal-runner.py
+          {
+            printf 'version=%s\n' "$VERSION"
+            printf 'commit=%s\n' "$COMMIT"
+            printf 'build_time=%s\n' "$BUILD_TIME"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Package Linux deployment assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          staging="$(mktemp -d)"
+          trap 'rm -rf -- "$staging"' EXIT
+          deployment_files=(install.sh nginx.conf.example Caddyfile.example docker-compose.prod.yml)
+          for name in "${deployment_files[@]}"; do
+            sed 's/\r$//' "deploy/$name" > "dist/$name"
+          done
+          chmod 0755 dist/install.sh
+          bash -n dist/install.sh
+          sed 's/\r$//' scripts/compute/relaymux-modal-runner.py > dist/relaymux-modal-runner.py
+          sed 's/\r$//' .env.example > "$staging/.env.example"
+          for name in "${deployment_files[@]}"; do
+            cp -p "dist/$name" "$staging/$name"
+          done
+          tar -C "$staging" -czf dist/relaymux-deploy-linux.tar.gz "${deployment_files[@]}" .env.example
           (
             cd dist
             sha256sum \
@@ -80,6 +105,8 @@ jobs:
               adapter-cli-linux-amd64 \
               adapter-cli-linux-arm64 \
               relaymux-modal-runner.py \
+              "${deployment_files[@]}" \
+              relaymux-deploy-linux.tar.gz \
               > checksums.txt
           )
           cat dist/checksums.txt
@@ -87,11 +114,65 @@ jobs:
       - name: Attest release artifact provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: |
-            dist/relaymux-linux-*
-            dist/adapter-cli-linux-*
-            dist/relaymux-modal-runner.py
-            dist/checksums.txt
+          subject-path: dist/*
+
+      - name: Set up emulation for the production image variants
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set production image tags
+        id: image-tags
+        shell: bash
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for variant in compute updater; do
+            {
+              printf '%s<<EOF\n' "$variant"
+              printf '%s:%s-%s\n' "$image" "$VERSION" "$variant"
+              if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                printf '%s:latest-%s\n' "$image" "$variant"
+              fi
+              printf 'EOF\n'
+            } >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Publish the production Compute image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-compute
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.image-tags.outputs.compute }}
+          build-args: |
+            VERSION=${{ steps.build.outputs.version }}
+            COMMIT=${{ steps.build.outputs.commit }}
+            BUILD_TIME=${{ steps.build.outputs.build_time }}
+          provenance: mode=max
+          push: true
+
+      - name: Publish the production Updater image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: updater
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.image-tags.outputs.updater }}
+          provenance: mode=max
+          push: true
 
       - name: Publish GitHub Release
         env:
@@ -103,13 +184,7 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             PRERELEASE_FLAG=(--prerelease)
           fi
-          gh release create "${GITHUB_REF_NAME}" \
-            dist/relaymux-linux-amd64 \
-            dist/relaymux-linux-arm64 \
-            dist/adapter-cli-linux-amd64 \
-            dist/adapter-cli-linux-arm64 \
-            dist/relaymux-modal-runner.py \
-            dist/checksums.txt \
+          gh release create "${GITHUB_REF_NAME}" dist/* \
             --title "RelayMux ${GITHUB_REF_NAME}" \
             --generate-notes \
             "${PRERELEASE_FLAG[@]}"

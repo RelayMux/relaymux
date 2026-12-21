@@ -1,0 +1,8 @@
+# Replace gateway.example.com and point public DNS at this host.
+# Caddy manages HTTPS and the HTTP-to-HTTPS redirect automatically.
+gateway.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
+}
