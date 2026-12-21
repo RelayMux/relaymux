@@ -54,7 +54,10 @@ export function CopyModelIdButton({
       variant="ghost"
       size="sm"
       data-testid={testId}
-      onClick={() => void handleCopy()}
+      onClick={(event) => {
+        event.stopPropagation();
+        void handleCopy();
+      }}
       aria-label={ariaLabel}
       title={ariaLabel}
     >

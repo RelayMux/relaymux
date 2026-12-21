@@ -5,6 +5,7 @@ import { DayPicker, type DateRange } from "react-day-picker";
 import { zhCN } from "react-day-picker/locale";
 import "react-day-picker/style.css";
 import { useI18n } from "@/i18n";
+import { useSurfaceText } from "@/i18n/surface";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
 import { controlClass, popupClass } from "./control-styles";
@@ -62,14 +63,15 @@ function DateInput({ value, placeholder, testId, onChange }: {
 
 export function DateRangePicker({ from, to, onChange, startPlaceholder, endPlaceholder,
   startTestId, endTestId, className }: DateRangePickerProps) {
-  const { locale, t } = useI18n();
+  const { locale } = useI18n();
+  const tx = useSurfaceText();
   const [open, setOpen] = useState(false);
   const start = parseDate(from);
   const end = parseDate(to);
   const selected: DateRange | undefined = start && end && start > end
     ? { from: end, to: start }
     : start || end ? { from: start, to: end } : undefined;
-  const calendarLabel = locale === "zh-CN" ? "选择日期范围" : "Choose date range";
+  const calendarLabel = tx("surface.dateRangeChoose");
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -83,7 +85,7 @@ export function DateRangePicker({ from, to, onChange, startPlaceholder, endPlace
           <Popover.Trigger asChild>
             <Button size="icon" variant="outline" aria-label={calendarLabel}><CalendarDays aria-hidden="true" className="size-4" /></Button>
           </Popover.Trigger>
-          {from || to ? <Button variant="ghost" size="icon" aria-label={t("modelScope.clearAll")}
+          {from || to ? <Button variant="ghost" size="icon" aria-label={tx("surface.dateRangeClear")}
             onClick={() => onChange({ from: "", to: "" })}><X aria-hidden="true" className="size-4" /></Button> : null}
         </div>
       </Popover.Anchor>

@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
-import { chooseSelectOption } from "./arco";
+import { chooseSelectOption } from "./select";
 import {
   ADMIN_EMAIL,
   ADMIN_PASS,

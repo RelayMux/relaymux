@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chooseSelectOption } from "./arco";
+import { chooseSelectOption } from "./select";
 import {
   adminLogin,
   loginForSession,

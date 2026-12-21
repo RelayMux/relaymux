@@ -23,7 +23,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[ ]` | **M9 · Multi-cloud workloads and GPU resources** | `Mod 9 compute` + Admin, catalog, routing and media tasks | M8, approved plan B | [subsystems/m9-multi-cloud-compute.md](subsystems/m9-multi-cloud-compute.md) | M9.1 accepted · M9.2 `d91ec98` offline · A live inference 3/3 · cross-cloud switch and rollback verified · [M9.2.5](subsystems/m9-gpu-cold-start.md) offline `730cb50` · Modal GPU snapshot B0→0→B1 restore verified (`bb8ba79`, 146.3s→27.5s) |
 | `[x]` | **M10 · Pricing Visibility, Guardrails & Transport Performance** | `Mod 0` hot configuration and signed object ranges + `Mod 4` single-pass SSE + `Mod 5` concurrent Poller and failover + `Mod 6` keyword and external moderation + `Mod 7` Admin pricing and moderation | M8 pins, existing M9 workload contracts, approved M10 spec | [subsystems/m10-pricing-guardrails-perf.md](subsystems/m10-pricing-guardrails-perf.md) | A `2323bfd` · B `90f3b43` · C `acf662d` |
 | Complete locally | **M11 · First-Run Setup & One-Click Upgrade** | `Mod 0` first-admin storage and upgrade operations, `Mod 1` first-admin auth, `Mod 7` setup and Admin upgrade UI, `Mod 8` systemd and Compose upgrades | M10 baseline, M11-0 before feature development | [subsystems/m11-setup-and-upgrade.md](subsystems/m11-setup-and-upgrade.md) | [Local verification](subsystems/m11-setup-and-upgrade.md#5-本地验收记录) |
-| Planned | **M12 · OpenRouter-Inspired UI Rebuild** | `Mod 7` semantic dark and light themes plus Radix UI across Docs, Portal, and Admin | M11 | [subsystems/m12-openrouter-ui-rebuild.md](subsystems/m12-openrouter-ui-rebuild.md) | — |
+| Complete locally | **M12 · OpenRouter-Inspired UI Rebuild** | `Mod 7` semantic dark and light themes, SSR branding, accessible shared primitives, and redesigned Docs, Portal, setup, and Admin | M11 | [subsystems/m12-openrouter-ui-rebuild.md](subsystems/m12-openrouter-ui-rebuild.md) | [Local acceptance](subsystems/m12-openrouter-ui-rebuild.md#6-本地验收记录) |
 
 ---
 
@@ -132,7 +132,8 @@ The [M9 implementation record](subsystems/m9-multi-cloud-compute.md) tracks appr
 - **Pass gate.** Verify setup concurrency, secret persistence, upgrade checksum and rollback, updater authentication and allowlists, the full Go suite, both vet targets, all frontend checks, and Playwright against a production-mode binary and local release API. [Local verification](subsystems/m11-setup-and-upgrade.md#5-本地验收记录)
 - **Constraints.** Zero DDL migrations. Local verification has a $0.00 cloud budget.
 
-### M12 · OpenRouter-Inspired UI Rebuild (Planned)
+### `[x]` M12 · OpenRouter-Inspired UI Rebuild
 
-- **Scope.** Move Docs, Portal, and Admin to OpenRouter-inspired semantic themes with dark as the default, full light support, and a Radix UI component foundation.
-- **Pass gate.** Verify both themes, SSR branding, and keyboard navigation. Run the white-label, i18n, and LOC gates alongside Playwright coverage on desktop and mobile.
+- **Scope.** Ship dark-default and light semantic themes, named-host SSR accents, local fonts, accessible shared primitives, a model catalog in Docs and Portal, and a unified shell for setup and Admin.
+- **Local acceptance.** Linux and Windows amd64 vet, the full Go suite, eight frontend gates, and 76 Playwright cases against an embedded binary passed. The browser run covered desktop `1440×900` and mobile `390×844` in both themes. The local preview uses the existing SQLite demo database. [Verification details and bundle sizes](subsystems/m12-openrouter-ui-rebuild.md#6-本地验收记录)
+- **Release.** Pending final human approval. The work is local with zero schema migrations and $0.00 in cloud spend.

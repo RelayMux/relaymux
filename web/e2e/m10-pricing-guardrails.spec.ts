@@ -1,5 +1,5 @@
 import { expect, test, type APIResponse } from "@playwright/test";
-import { chooseSelectOption } from "./arco";
+import { chooseSelectOption } from "./select";
 import { uniqueToken } from "./m6-developer-fixtures";
 
 const pricingTest = test.extend<{

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chooseSelectOption } from "./arco";
+import { chooseSelectOption } from "./select";
 import {
   ADMIN_EMAIL,
   ADMIN_PASS,
@@ -417,13 +417,9 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
     releasedFirst = true;
     releaseFirst.resolve();
     await expect(root).toHaveAttribute("aria-busy", "false", { timeout: 15_000 });
-    // Regression guard: Arco Statistic must render the preformatted RPM value once
-    // (avg_rpm 0.1 -> "0.10"), not append a duplicated decimal like "0.10.00".
-    const avgRpmStat = root
-      .locator(".arco-statistic")
-      .filter({ hasText: "Avg RPM" });
-    await expect(avgRpmStat).toBeVisible({ timeout: 15_000 });
-    await expect(avgRpmStat.locator(".arco-statistic-value")).toHaveText("0.10");
+    const avgRpmLabel = root.getByText("Avg RPM", { exact: true });
+    await expect(avgRpmLabel).toBeVisible({ timeout: 15_000 });
+    await expect(avgRpmLabel.locator("xpath=../..").getByText("0.10", { exact: true })).toBeVisible();
     const charts = page.getByTestId("usage-trend-charts");
     await expect(charts).toBeVisible({ timeout: 15_000 });
     await assertNoHorizontalOverflow(page);

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chooseSelectOption } from "./arco";
+import { chooseSelectOption } from "./select";
 
 async function signIn(page: Page) {
   const response = await page.request.post("/api/v1/auth/login", {
@@ -111,7 +111,8 @@ for (const theme of ["light", "dark"]) {
       });
       expect(seeded.ok()).toBe(true);
       await page.goto(`/docs?theme=${theme}`);
-      await chooseSelectOption(page, page.getByTestId("docs-modality-select"), "Rerank");
+      await page.getByRole("tab", { name: /^Rerank/ }).click();
+      await page.getByTestId("docs-view-table").click();
       await expect(page.getByText(model, { exact: true }).first()).toBeVisible();
       await expect(page.getByText("POST /v1/rerank", { exact: true }).first()).toBeVisible();
 

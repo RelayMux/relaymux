@@ -80,6 +80,8 @@ export const surfaceEn = {
   "surface.modelShareCacheWrite": "Cache Write",
   "surface.modelShareEstSavings": "Estimated Savings",
   "surface.modelShareSavingsHint": "Estimated cache savings are signed against current retail pricing; negative values indicate cache usage costing more than normal input.",
+  "surface.dateRangeChoose": "Choose date range",
+  "surface.dateRangeClear": "Clear date range",
   "surface.mintedKeyTitle": "New API key",
   "surface.mintedKeyDescription": "Copy this key now. It is shown only once and cannot be retrieved later.",
   "surface.mintedKeyValueLabel": "API key",

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { chooseSelectOption } from "./arco";
+import { chooseSelectOption } from "./select";
 import {
   ADMIN_EMAIL,
   ADMIN_PASS,
@@ -188,6 +188,8 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await assertNoHorizontalOverflow(page);
 
       const catalog = page.locator("#catalog-table");
+      await expect(catalog.getByTestId("docs-view-cards")).toHaveAttribute("aria-pressed", "true");
+      await catalog.getByTestId("docs-view-table").click();
       await expect(catalog.locator("tbody tr")).toHaveCount(3);
       const alphaRow = catalog.locator("tbody tr").filter({ hasText: FAKE_MODEL_IDS.llm });
       await expect(alphaRow).toContainText("M6 Alpha LLM");
@@ -267,23 +269,15 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await firstQuestion.scrollIntoViewIfNeeded();
       await firstQuestion.click();
       await expect(firstQuestion).toHaveAttribute("aria-expanded", "true");
-      const firstFaqItem = docsFaq
-        .locator(".arco-collapse-item")
-        .filter({ hasText: faqItems[0].question });
-      const firstFaqRegion = firstFaqItem.getByRole("region");
+      const firstFaqRegion = docsFaq.getByRole("region", { name: faqItems[0].question });
+      await expect(firstFaqRegion).toBeVisible();
       await expect(firstFaqRegion).toContainText(faqItems[0].answer);
-      await expect(firstFaqRegion).toHaveClass(/arco-collapse-item-content-expanded/);
       const secondQuestion = docsFaq.getByRole("button", { name: faqItems[1].question });
       await secondQuestion.click();
       await expect(firstQuestion).toHaveAttribute("aria-expanded", "false");
       await expect(secondQuestion).toHaveAttribute("aria-expanded", "true");
-      await expect(firstFaqRegion).not.toHaveClass(/arco-collapse-item-content-expanded/);
-      const secondFaqItem = docsFaq
-        .locator(".arco-collapse-item")
-        .filter({ hasText: faqItems[1].question });
-      const secondFaqRegion = secondFaqItem.getByRole("region");
-      await expect(secondFaqRegion).toContainText(faqItems[1].answer);
-      await expect(secondFaqRegion).toHaveClass(/arco-collapse-item-content-expanded/);
+      await expect(firstFaqRegion).toBeHidden();
+      await expect(docsFaq.getByRole("region", { name: faqItems[1].question })).toContainText(faqItems[1].answer);
       await assertNoHorizontalOverflow(page);
 
       await page.goto("/docs/quickstart?theme=light", { waitUntil: "networkidle" });
@@ -462,12 +456,9 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await portalFaqTrigger.scrollIntoViewIfNeeded();
       await portalFaqTrigger.click();
       await expect(portalFaqTrigger).toHaveAttribute("aria-expanded", "true");
-      const portalFaqRegion = portalFaq
-        .locator(".arco-collapse-item")
-        .filter({ hasText: faqItems[0].question })
-        .getByRole("region");
+      const portalFaqRegion = portalFaq.getByRole("region", { name: faqItems[0].question });
+      await expect(portalFaqRegion).toBeVisible();
       await expect(portalFaqRegion).toContainText(faqItems[0].answer);
-      await expect(portalFaqRegion).toHaveClass(/arco-collapse-item-content-expanded/);
 
       const endpointCards = page.getByTestId("portal-gateway-endpoints");
       await expect(endpointCards).toBeVisible();
@@ -489,6 +480,8 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await page.goto("/portal/models?theme=light", { waitUntil: "networkidle" });
       const modelsSection = page.getByTestId("portal-models-section");
       await expect(modelsSection).toBeVisible();
+      await expect(modelsSection.getByTestId("portal-market-cards")).toHaveAttribute("aria-pressed", "true");
+      await modelsSection.getByTestId("portal-market-table").click();
       await expect(modelsSection.locator("tbody tr")).toHaveCount(3);
       await expect(modelsSection).toContainText("Access Tier: M6 Dev Tier");
       const portalRow = modelsSection
@@ -516,6 +509,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
         portalRow.getByTestId("portal-model-copy"),
         FAKE_MODEL_IDS.llm,
       );
+      await expect(page.getByRole("dialog")).toHaveCount(0);
 
       await page.getByTestId("portal-market-cards").click();
       await expect(page.getByTestId("portal-market-cards")).toHaveAttribute("aria-pressed", "true");

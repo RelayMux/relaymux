@@ -1,6 +1,6 @@
 import { Dialog } from "radix-ui";
 import { Search } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { DialogBackdrop } from "./dialog-parts";
@@ -39,6 +39,7 @@ export function CommandPalette({
   const resolvedEmptyText = emptyText ?? t("common.commandEmpty");
   const resolvedTitle = title ?? t("common.commandTitle");
   const focus = useDialogFocus();
+  const pendingAction = useRef<(() => void) | null>(null);
   const listId = useId();
 
   useEffect(() => {
@@ -78,8 +79,8 @@ export function CommandPalette({
 
   function select(item: CommandPaletteItem | undefined) {
     if (!item) return;
+    pendingAction.current = item.onSelect;
     onOpenChange(false);
-    item.onSelect();
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -108,7 +109,14 @@ export function CommandPalette({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <DialogBackdrop />
-        <Dialog.Content {...focus} aria-describedby={undefined}
+        <Dialog.Content onOpenAutoFocus={focus.onOpenAutoFocus} aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            focus.onCloseAutoFocus(event);
+            // Release the palette focus trap before an action can open another dialog.
+            const action = pendingAction.current;
+            pendingAction.current = null;
+            action?.();
+          }}
           className="rm-dialog fixed top-[12dvh] left-1/2 z-[1001] flex max-h-[76dvh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 flex-col rounded-xl border border-border bg-card p-4 text-fg shadow-floating">
           <Dialog.Title className="sr-only">{resolvedTitle}</Dialog.Title>
           <div data-testid="command-palette" className="flex min-h-0 flex-1 flex-col gap-3">
