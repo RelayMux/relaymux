@@ -12,6 +12,10 @@ const (
 	// Primary accents for the default dark and light palettes.
 	DefaultAccentDark  = "#C8FF00"
 	DefaultAccentLight = "#7624F4"
+
+	// Legacy default-row accents seeded by 0001_init.sql before M12.
+	legacySeededAccentDark  = "#4C86C6"
+	legacySeededAccentLight = "#2E64A4"
 )
 
 // ThemeMode defines the supported UI color schemes.
@@ -114,15 +118,16 @@ func (b BrandConfig) Normalized() BrandConfig {
 	if out.Description == "" {
 		out.Description = DefaultBrand().Description
 	}
-	// The fallback host always uses the built-in primary palette so historical
-	// seeded default-row accents cannot leak into unconfigured hosts or SSR.
-	// Explicitly configured named hosts keep their sanitized custom accents.
-	if out.Host == DefaultBrandHost {
+	out.AccentDark = SanitizeHexColor(out.AccentDark, DefaultAccentDark)
+	out.AccentLight = SanitizeHexColor(out.AccentLight, DefaultAccentLight)
+	// Map untouched 0001_init seeded default-row accents onto the current built-in
+	// palette so existing installations inherit M12 defaults without a migration,
+	// while still honoring operator-customized accents on the default host.
+	if out.Host == DefaultBrandHost &&
+		out.AccentDark == legacySeededAccentDark &&
+		out.AccentLight == legacySeededAccentLight {
 		out.AccentDark = DefaultAccentDark
 		out.AccentLight = DefaultAccentLight
-	} else {
-		out.AccentDark = SanitizeHexColor(out.AccentDark, DefaultAccentDark)
-		out.AccentLight = SanitizeHexColor(out.AccentLight, DefaultAccentLight)
 	}
 	out.FaviconURL = SanitizeFaviconURL(out.FaviconURL)
 	if out.DefaultTheme != ThemeLight && out.DefaultTheme != ThemeDark {
@@ -132,6 +137,12 @@ func (b BrandConfig) Normalized() BrandConfig {
 	// Attribution removal is gated strictly by an active commercial white-label license.
 	out.HideAttribution = out.CommercialLicense
 	return out
+}
+
+// HasCustomAccents reports whether either theme accent overrides the built-in default palette.
+func (b BrandConfig) HasCustomAccents() bool {
+	norm := b.Normalized()
+	return norm.AccentDark != DefaultAccentDark || norm.AccentLight != DefaultAccentLight
 }
 
 // Validate checks hard invariants before persistence.

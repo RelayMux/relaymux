@@ -83,9 +83,10 @@ func RenderHTML(rawHTML []byte, rawBrand domain.BrandConfig) ([]byte, error) {
 	if cfg.FaviconURL != "" {
 		headExtra.WriteString(`<link rel="icon" href="` + html.EscapeString(cfg.FaviconURL) + `" />` + "\n    ")
 	}
-	// Only named hosts customize the primary palette. The fallback host keeps
-	// this style absent so the built-in CSS palette applies.
-	if cfg.Host != domain.DefaultBrandHost {
+	// Emit custom primary tokens whenever a named host configures branding or the
+	// default host overrides the built-in palette. Untouched fallback defaults keep
+	// this style absent so the built-in CSS palette applies directly.
+	if cfg.Host != domain.DefaultBrandHost || cfg.HasCustomAccents() {
 		headExtra.WriteString(primaryStyle(cfg))
 		headExtra.WriteString("\n    ")
 	}

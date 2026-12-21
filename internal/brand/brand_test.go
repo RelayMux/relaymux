@@ -202,3 +202,24 @@ func TestRenderHTMLNamedHostCustomAccentsAndSanitization(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderHTMLDefaultHostCustomAccents(t *testing.T) {
+	custom := domain.BrandConfig{
+		Host:        domain.DefaultBrandHost,
+		BrandName:   "RelayMux Custom",
+		AccentDark:  "#10B981",
+		AccentLight: "#E11D48",
+	}
+	out, err := RenderHTML(nil, custom)
+	if err != nil {
+		t.Fatalf("RenderHTML default custom: %v", err)
+	}
+	htmlStr := string(out)
+	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"]{--primary:#10B981;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#E11D48;--primary-fg:#FCFCFE;}</style>`
+	if !strings.Contains(htmlStr, wantStyle) {
+		t.Fatalf("default-host custom accents missing SSR brand-tokens: %s", htmlStr)
+	}
+	if !strings.Contains(htmlStr, `"accentDark":"#10B981"`) || !strings.Contains(htmlStr, `"accentLight":"#E11D48"`) {
+		t.Fatalf("default-host custom accents missing in window.__BRAND__: %s", htmlStr)
+	}
+}

@@ -57,6 +57,31 @@ func TestBrandNormalizedFallbackIgnoresPersistedLegacyAccents(t *testing.T) {
 		!got.CommercialLicense || !got.HideAttribution {
 		t.Fatalf("default metadata/licensing/theme changed: %+v", got)
 	}
+	if got.HasCustomAccents() {
+		t.Fatalf("untouched legacy default accents should normalize to built-in palette")
+	}
+}
+
+func TestBrandNormalizedDefaultHostPreservesCustomAccents(t *testing.T) {
+	custom := BrandConfig{
+		Host:        "default",
+		BrandName:   "RelayMux",
+		AccentDark:  "#10b981",
+		AccentLight: "#e11d48",
+	}
+	got := custom.Normalized()
+	if got.AccentDark != "#10B981" || got.AccentLight != "#E11D48" {
+		t.Fatalf("custom default-host accents = %q/%q, want #10B981/#E11D48", got.AccentDark, got.AccentLight)
+	}
+	if !got.HasCustomAccents() {
+		t.Fatalf("expected HasCustomAccents=true for customized default host")
+	}
+
+	cleared := BrandConfig{Host: "default", BrandName: "RelayMux", AccentDark: "", AccentLight: ""}
+	reset := cleared.Normalized()
+	if reset.AccentDark != DefaultAccentDark || reset.AccentLight != DefaultAccentLight || reset.HasCustomAccents() {
+		t.Fatalf("cleared default-host accents = %q/%q, want built-in defaults", reset.AccentDark, reset.AccentLight)
+	}
 }
 
 func TestBrandNormalizedNamedHostPreservesCustomAccents(t *testing.T) {

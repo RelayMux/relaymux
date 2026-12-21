@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { SkeletonBar, ToastProvider } from "@/components/ui";
 import { I18nProvider } from "@/i18n";
-import { getRuntimeBrand } from "@/lib/brand";
+import { BRAND_UPDATED_EVENT, getRuntimeBrand, type BrandConfig } from "@/lib/brand";
 import { resolveSurface } from "@/lib/router";
 import { ThemeProvider } from "@/lib/theme";
 
@@ -28,9 +28,15 @@ function SurfaceLoader() {
 }
 
 export function App() {
-  const brand = useMemo(() => getRuntimeBrand(), []);
+  const [brand, setBrand] = useState<BrandConfig>(() => getRuntimeBrand());
   const [location, setLocation] = useState(readLocation);
   const { pathname, surface, setupToken } = location;
+
+  useEffect(() => {
+    const onBrandUpdated = () => setBrand(getRuntimeBrand());
+    window.addEventListener(BRAND_UPDATED_EVENT, onBrandUpdated);
+    return () => window.removeEventListener(BRAND_UPDATED_EVENT, onBrandUpdated);
+  }, []);
 
   useLayoutEffect(() => {
     const onPopState = () => setLocation(readLocation());

@@ -189,6 +189,7 @@ export interface AdminBrandConfig {
   defaultTheme: "dark" | "light";
   apiBaseUrl: string;
   commercialLicense: boolean;
+  hideAttribution?: boolean;
 }
 
 export * from "./types-ops";

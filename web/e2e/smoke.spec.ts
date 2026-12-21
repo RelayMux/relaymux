@@ -1420,4 +1420,86 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("default host custom accents preview, apply immediately, persist in SSR, and reset cleanly", async ({
+    page,
+    baseURL,
+  }) => {
+    await seedLiveBackend(baseURL!);
+    const errors = attachErrorCollector(page);
+    const { cookie, csrfToken } = await getAdminSession(baseURL!);
+
+    try {
+      await useAdminSession(page, baseURL!);
+      await page.goto("/admin/settings/brand?theme=light", { waitUntil: "networkidle" });
+      await expectTheme(page, "light");
+      await expect(page.locator("#brand-host")).toHaveValue("default");
+
+      await page.locator("#brand-accent-dark").fill("#10b981");
+      await page.locator("#brand-accent-light").fill("#e11d48");
+
+      const previewPrimary = await page
+        .getByTestId("brand-preview")
+        .evaluate((el) => getComputedStyle(el).getPropertyValue("--primary").trim().toLowerCase());
+      expect(previewPrimary).toBe("#10b981");
+
+      const saveBtn = page.getByRole("button", { name: "Save Brand", exact: true });
+      await saveBtn.click();
+      await expect(page.getByRole("status")).toContainText("default");
+
+      // Saved default accents apply immediately without reloading.
+      await expect(page.locator("style#brand-tokens")).toHaveCount(1);
+      await expect
+        .poll(() =>
+          page.locator("html").evaluate((el) => getComputedStyle(el).getPropertyValue("--primary").trim().toLowerCase()),
+        )
+        .toBe("#e11d48");
+      await expect(saveBtn).toHaveCSS("background-color", "rgb(225, 29, 72)");
+
+      // Go SSR persists custom default-host tokens on initial HTML load.
+      const ssrDocs = await rawHttpGet(`${baseURL}/docs`, new URL(baseURL!).host);
+      expect(ssrDocs.status).toBe(200);
+      expect(ssrDocs.body).toContain(
+        '<style id="brand-tokens">html[data-theme="dark"]{--primary:#10B981;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#E11D48;--primary-fg:#FCFCFE;}</style>',
+      );
+
+      await page.goto("/docs?theme=dark", { waitUntil: "networkidle" });
+      const darkPrimary = await page
+        .locator("html")
+        .evaluate((el) => getComputedStyle(el).getPropertyValue("--primary").trim().toLowerCase());
+      expect(darkPrimary).toBe("#10b981");
+
+      // Clearing accents on default restores stock Volt/Grape immediately and removes brand-tokens.
+      await page.goto("/admin/settings/brand?theme=light", { waitUntil: "networkidle" });
+      await page.locator("#brand-accent-dark").fill("");
+      await page.locator("#brand-accent-light").fill("");
+      await page.getByRole("button", { name: "Save Brand", exact: true }).click();
+      await expect(page.getByRole("status")).toContainText("default");
+      await expect(page.locator("style#brand-tokens")).toHaveCount(0);
+      await expectTheme(page, "light");
+      expect(errors).toEqual([]);
+    } finally {
+      await fetch(`${baseURL}/api/v1/admin/brands`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: cookie,
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({
+          host: "default",
+          brandName: "RelayMux",
+          subtitle: "Model-First AI Gateway",
+          description:
+            "Unified OpenAI, Anthropic, Gemini, and asynchronous multimodal endpoints under one API key.",
+          accentDark: "",
+          accentLight: "",
+          defaultTheme: "dark",
+          faviconUrl: "",
+          apiBaseUrl: "",
+          commercialLicense: false,
+        }),
+      });
+    }
+  });
 });

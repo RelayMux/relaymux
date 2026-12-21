@@ -296,6 +296,45 @@ func TestNamedHostLiteralCustomAccentPreservedInAPIAndSSR(t *testing.T) {
 	}
 }
 
+func TestDefaultHostCustomAccentPersistedInAPIAndSSR(t *testing.T) {
+	srv, st := openTestServer(t, fstest.MapFS{})
+	if _, err := st.UpsertBrand(context.Background(), domain.BrandConfig{
+		Host:        domain.DefaultBrandHost,
+		BrandName:   "RelayMux",
+		AccentDark:  "#10B981",
+		AccentLight: "#E11D48",
+	}); err != nil {
+		t.Fatalf("UpsertBrand default: %v", err)
+	}
+
+	brandReq := httptest.NewRequest(http.MethodGet, "/api/v1/brand", nil)
+	brandReq.Host = "127.0.0.1:8080"
+	brandRec := httptest.NewRecorder()
+	srv.ServeHTTP(brandRec, brandReq)
+	if brandRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/brand status = %d, want 200", brandRec.Code)
+	}
+	var got domain.BrandConfig
+	if err := json.Unmarshal(brandRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode /api/v1/brand: %v", err)
+	}
+	if got.Host != domain.DefaultBrandHost || got.AccentDark != "#10B981" || got.AccentLight != "#E11D48" {
+		t.Fatalf("default-host custom accents = %+v", got)
+	}
+
+	ssrReq := httptest.NewRequest(http.MethodGet, "/docs", nil)
+	ssrReq.Host = "127.0.0.1:8080"
+	ssrRec := httptest.NewRecorder()
+	srv.ServeHTTP(ssrRec, ssrReq)
+	if ssrRec.Code != http.StatusOK {
+		t.Fatalf("GET /docs status = %d, want 200", ssrRec.Code)
+	}
+	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"]{--primary:#10B981;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#E11D48;--primary-fg:#FCFCFE;}</style>`
+	if !strings.Contains(ssrRec.Body.String(), wantStyle) {
+		t.Fatalf("default-host custom accents missing in SSR HTML: %s", ssrRec.Body.String())
+	}
+}
+
 func TestDiscoveryEndpointsReflectHostBrand(t *testing.T) {
 	srv, _ := openTestServer(t, fstest.MapFS{})
 

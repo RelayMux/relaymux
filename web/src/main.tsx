@@ -2,8 +2,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/index.css";
 import App from "./App";
-import { getRuntimeBrand, type BrandConfig } from "@/lib/brand";
-import { contrastForeground } from "@/lib/color";
+import {
+  applyRuntimeBrandMetadata,
+  applyRuntimeBrandTokens,
+  getRuntimeBrand,
+  type BrandConfig,
+} from "@/lib/brand";
 
 const DEV_BRAND_TIMEOUT_MS = 2000;
 const DEV_FAVICON_SVG_DATA_URI =
@@ -33,23 +37,8 @@ async function hydrateDevBrand(): Promise<void> {
   applyDevRuntimeBrand(getRuntimeBrand());
 }
 
-function applyDevBrandTokens(brand: BrandConfig): void {
-  const existing = document.getElementById("brand-tokens");
-  if (brand.host.toLowerCase() === "default") {
-    existing?.remove();
-    return;
-  }
-  const style = existing instanceof HTMLStyleElement ? existing : document.createElement("style");
-  style.id = "brand-tokens";
-  style.textContent = (["dark", "light"] as const).map((theme) => {
-    const accent = theme === "dark" ? brand.accentDark : brand.accentLight;
-    return `html[data-theme="${theme}"]{--primary:${accent};--primary-fg:${contrastForeground(accent)};}`;
-  }).join("");
-  if (!style.isConnected) document.head.appendChild(style);
-}
-
 function applyDevRuntimeBrand(brand: BrandConfig): void {
-  applyDevBrandTokens(brand);
+  applyRuntimeBrandTokens(brand);
 
   const query = new URLSearchParams(window.location.search).get("theme");
   let stored: string | null = null;
@@ -62,25 +51,7 @@ function applyDevRuntimeBrand(brand: BrandConfig): void {
     : stored === "light" || stored === "dark" ? stored : brand.defaultTheme;
   document.documentElement.dataset.theme = theme;
 
-  document.title = brand.subtitle ? `${brand.brandName} — ${brand.subtitle}` : brand.brandName;
-  const description = document.querySelector('meta[name="description"]');
-  if (description) description.setAttribute("content", brand.description);
-  let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (!icon) {
-    icon = document.createElement("link");
-    icon.rel = "icon";
-    document.head.appendChild(icon);
-  }
-  const hasSafeFavicon = Boolean(
-    brand.faviconUrl && /^(https?:\/\/|\/(?!\/))/.test(brand.faviconUrl),
-  );
-  if (hasSafeFavicon) {
-    icon.removeAttribute("type");
-    icon.href = brand.faviconUrl;
-  } else {
-    icon.type = "image/svg+xml";
-    icon.href = DEV_FAVICON_SVG_DATA_URI;
-  }
+  applyRuntimeBrandMetadata(brand, { fallbackFaviconHref: DEV_FAVICON_SVG_DATA_URI });
 }
 
 async function bootstrap(rootEl: HTMLElement): Promise<void> {

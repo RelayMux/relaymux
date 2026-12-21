@@ -1,7 +1,12 @@
 import { type CSSProperties, type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, Button, Input, Panel, PanelHeader } from "@/components/ui";
 import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
-import { contrastForeground, sanitizeHexColor } from "@/lib/color";
+import {
+  applyRuntimeBrand,
+  getRuntimeBrand,
+  normalizeBrandAccents,
+} from "@/lib/brand";
+import { contrastForeground } from "@/lib/color";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminText } from "./i18n";
 import type { AdminBrandConfig } from "./types";
@@ -56,7 +61,7 @@ export function BrandSettingsPanel() {
     setMsg("");
     try {
       const host = brandHost.trim() || "default";
-      await apiRequest("/api/v1/admin/brands", {
+      const saved = await apiRequest<AdminBrandConfig>("/api/v1/admin/brands", {
         method: "PUT",
         body: {
           host,
@@ -71,16 +76,25 @@ export function BrandSettingsPanel() {
           commercialLicense,
         },
       });
-      setMsg(ta("brandSavedMsg").replace("{host}", host));
-      await loadBrands(host);
+      const activeBrandHost = getRuntimeBrand().host.toLowerCase();
+      const browserHost = window.location.hostname.toLowerCase();
+      const savedHost = saved.host.toLowerCase();
+      if (savedHost === activeBrandHost || savedHost === browserHost) {
+        applyRuntimeBrand(saved);
+      }
+      setMsg(ta("brandSavedMsg").replace("{host}", saved.host));
+      await loadBrands(saved.host);
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("brandSaveFailed"));
     }
   }
 
-  const customHost = (brandHost.trim().toLowerCase() || "default") !== "default";
-  const darkPreview = sanitizeHexColor(customHost ? accentDark : undefined, "#C8FF00");
-  const lightPreview = sanitizeHexColor(customHost ? accentLight : undefined, "#7624F4");
+  const normalizedHost = brandHost.trim().toLowerCase() || "default";
+  const { accentDark: darkPreview, accentLight: lightPreview } = normalizeBrandAccents(
+    normalizedHost,
+    accentDark,
+    accentLight,
+  );
   const previewAccent = defaultTheme === "light" ? lightPreview : darkPreview;
   const previewTokens: CSSProperties & Record<"--primary" | "--primary-fg", string> = {
     "--primary": previewAccent,
