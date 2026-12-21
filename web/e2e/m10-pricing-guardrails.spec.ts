@@ -1,6 +1,6 @@
 import { expect, test, type APIResponse } from "@playwright/test";
 import { chooseSelectOption } from "./select";
-import { uniqueToken } from "./m6-developer-fixtures";
+import { uniqueToken, useAdminSession } from "./m6-developer-fixtures";
 
 const pricingTest = test.extend<{
   cleanCatalog: (headers: Record<string, string>, paths: string[]) => void;
@@ -23,16 +23,8 @@ const pricingTest = test.extend<{
 });
 
 for (const theme of ["light", "dark"]) {
-  test(`M10 guardrails keyword import, configuration and test · ${theme}`, async ({ page }) => {
-    const login = await page.request.post("/api/v1/auth/login", {
-      data: {
-        email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
-        password: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
-      },
-    });
-    expect(login.ok()).toBeTruthy();
-    const { csrf_token } = await login.json();
-    const headers = { "X-CSRF-Token": csrf_token };
+  test(`M10 guardrails keyword import, configuration and test · ${theme}`, async ({ page, baseURL }) => {
+    const headers = await useAdminSession(page, baseURL!);
     const settingsPath = "/api/v1/admin/settings";
     const rulesPath = "/api/v1/admin/guardrails/rules";
     const { guardrails } = await (await page.request.get(settingsPath)).json();
@@ -117,15 +109,7 @@ for (const theme of ["light", "dark"]) {
 
 for (const theme of ["light", "dark"]) {
   pricingTest(`M10 model margins and structured route costs · ${theme}`, async ({ page, baseURL, cleanCatalog }) => {
-    const login = await page.request.post("/api/v1/auth/login", {
-      data: {
-        email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
-        password: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
-      },
-    });
-    expect(login.ok()).toBeTruthy();
-    const { csrf_token } = await login.json();
-    const headers = { "X-CSRF-Token": csrf_token };
+    const headers = await useAdminSession(page, baseURL!);
     const write = async (path: string, data: unknown, method = "POST") => {
       const response = await page.request.fetch(`/api/v1/admin/${path}`, { method, headers, data });
       expect(response.ok(), `${path} returned ${response.status()}`).toBeTruthy();
@@ -249,15 +233,7 @@ for (const theme of ["light", "dark"]) {
 }
 
 pricingTest("M10.1 multimodal per-second tiered retail and mixed native/token routes", async ({ page, baseURL, cleanCatalog }) => {
-  const login = await page.request.post("/api/v1/auth/login", {
-    data: {
-      email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
-      password: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
-    },
-  });
-  expect(login.ok()).toBeTruthy();
-  const { csrf_token } = await login.json();
-  const headers = { "X-CSRF-Token": csrf_token };
+  const headers = await useAdminSession(page, baseURL!);
   const write = async (path: string, data: unknown, method = "POST") => {
     const response = await page.request.fetch(`/api/v1/admin/${path}`, { method, headers, data });
     expect(response.ok(), `${path} returned ${response.status()}`).toBeTruthy();

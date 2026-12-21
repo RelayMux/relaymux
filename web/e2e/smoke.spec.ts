@@ -1,14 +1,13 @@
 import http from "node:http";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chooseSelectOption } from "./select";
+import { ADMIN_EMAIL, ADMIN_PASS, getAdminSession, useAdminSession } from "./m6-developer-fixtures";
 import {
   assertCreateCtaFlow,
   assertMintBatchCtaFlow,
   fillAndWaitForQuery,
 } from "./m6-ops";
 
-const ADMIN_EMAIL = process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test";
-const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
 const BUYER_EMAIL = "customer@relaymux.test";
 const BUYER_PASS = "CustomerPass123!@#";
 const ANNOUNCEMENT_TITLE = "Gateway Maintenance Window";
@@ -179,20 +178,12 @@ function rawHttpGet(urlStr: string, hostHeader: string): Promise<{ status: numbe
 async function seedLiveBackend(baseURL: string) {
   if (seededOnce) return;
 
-  // 1. Admin login to obtain HttpOnly session cookie + CSRF token.
-  const loginRes = await fetch(`${baseURL}/api/v1/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASS }),
-  });
-  expect(loginRes.status).toBe(200);
-  const rawCookie = loginRes.headers.get("set-cookie") ?? "";
-  const cookie = rawCookie.split(";")[0];
-  const loginData = (await loginRes.json()) as { csrf_token: string };
+  // 1. Use the shared administrator session for fixture setup.
+  const { cookie, csrfToken } = await getAdminSession(baseURL);
   const headers = {
     "Content-Type": "application/json",
     Cookie: cookie,
-    "X-CSRF-Token": loginData.csrf_token,
+    "X-CSRF-Token": csrfToken,
   };
 
   async function adminPost(path: string, method: "POST" | "PUT", body: unknown) {
@@ -377,18 +368,11 @@ async function seedLiveBackend(baseURL: string) {
  * admin-key-toggle and purge-invalid always have live rows to operate on.
  */
 async function seedDarkOpsFixtures(baseURL: string): Promise<{ adminKeyName: string }> {
-  const loginRes = await fetch(`${baseURL}/api/v1/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASS }),
-  });
-  expect(loginRes.status).toBe(200);
-  const cookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
-  const loginData = (await loginRes.json()) as { csrf_token: string };
+  const { cookie, csrfToken } = await getAdminSession(baseURL);
   const headers = {
     "Content-Type": "application/json",
     Cookie: cookie,
-    "X-CSRF-Token": loginData.csrf_token,
+    "X-CSRF-Token": csrfToken,
   };
 
   const usersRes = await fetch(`${baseURL}/api/v1/admin/users`, { headers: { Cookie: cookie } });
@@ -434,12 +418,9 @@ async function signInViaUI(page: Page, email: string, password: string) {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`M9.2 prepared asset receipt UI with a simulated CPU result · ${theme}`, async ({ page }) => {
+  test(`M9.2 prepared asset receipt UI with a simulated CPU result · ${theme}`, async ({ page, baseURL }) => {
     const errors = attachErrorCollector(page);
-    const login = await page.request.post("/api/v1/auth/login", {
-      data: { email: ADMIN_EMAIL, password: ADMIN_PASS },
-    });
-    expect(login.status()).toBe(200);
+    await useAdminSession(page, baseURL!);
     for (const part of ["status", "connections", "workloads"]) {
       await page.route("**/api/v1/admin/compute/" + part, async (route) => {
         const response = await route.fetch();
@@ -480,9 +461,8 @@ for (const theme of ["light", "dark"]) {
     expect(errors).toEqual([]);
   });
 
-  test(`M9.2.5 resumes an unconfirmed trial without dispatch · ${theme}`, async ({ page }) => {
-    const login = await page.request.post("/api/v1/auth/login", { data: { email: ADMIN_EMAIL, password: ADMIN_PASS } });
-    expect(login.status()).toBe(200);
+  test(`M9.2.5 resumes an unconfirmed trial without dispatch · ${theme}`, async ({ page, baseURL }) => {
+    await useAdminSession(page, baseURL!);
     const base = "**/api/v1/admin/compute/";
     for (const part of ["status", "workloads"]) {
       await page.route(base + part, async (route) => {
@@ -517,12 +497,9 @@ for (const theme of ["light", "dark"]) {
     expect(lookups).toBe(1);
   });
 
-  test(`M9.2 disabled compute and workflow editor stay usable offline · ${theme}`, async ({ page }) => {
+  test(`M9.2 disabled compute and workflow editor stay usable offline · ${theme}`, async ({ page, baseURL }) => {
     const errors = attachErrorCollector(page);
-    const login = await page.request.post("/api/v1/auth/login", {
-      data: { email: ADMIN_EMAIL, password: ADMIN_PASS },
-    });
-    expect(login.status()).toBe(200);
+    await useAdminSession(page, baseURL!);
     await page.goto(`/admin/compute?theme=${theme}`);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await expect(page.getByText("Compute Disabled", { exact: true })).toBeVisible();

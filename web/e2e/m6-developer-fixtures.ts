@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, test, type Page } from "@playwright/test";
 
 export const ADMIN_EMAIL = process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test";
 export const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
@@ -108,37 +109,98 @@ export function uniqueToken(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
 }
 
+function loginRetryDelay(header: string | null, retry: number): number {
+  const value = header?.trim() ?? "";
+  const delayMs = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(delayMs) ? Math.max(1000, delayMs) : Math.min(5000, 1000 * 2 ** retry);
+}
+
 export async function loginForSession(
   baseURL: string,
   email: string,
   password: string,
   userAgent: string,
 ): Promise<LoginSession> {
-  const res = await fetch(`${baseURL}/api/v1/auth/login`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "User-Agent": userAgent,
-    },
-    body: JSON.stringify({ email, password }),
-  });
-  const raw = await res.text();
-  if (res.status !== 200) {
-    throw new Error(`login failed for ${email} (${userAgent}): ${res.status} ${raw}`);
+  const retryDeadline = Date.now() + 65_000;
+  for (let retry = 0; ; retry++) {
+    const res = await fetch(new URL("/api/v1/auth/login", baseURL), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": userAgent,
+      },
+      body: JSON.stringify({ email, password }),
+    });
+    const raw = await res.text();
+    if (res.status === 429 && retry < 3) {
+      const waitMs = loginRetryDelay(res.headers.get("Retry-After"), retry);
+      if (Date.now() + waitMs <= retryDeadline) {
+        // The server can ask for a full one-minute window, longer than the default test timeout.
+        const info = test.info();
+        if (info.timeout > 0) info.setTimeout(info.timeout + waitMs);
+        await delay(waitMs);
+        continue;
+      }
+    }
+    if (res.status !== 200) {
+      throw new Error(`login failed for ${email} (${userAgent}): ${res.status} ${raw}`);
+    }
+    const data = JSON.parse(raw) as { csrf_token?: string };
+    const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
+    if (!cookie || !data.csrf_token) {
+      throw new Error(`login response missing cookie/csrf for ${email}`);
+    }
+    return { cookie, csrfToken: data.csrf_token };
   }
-  const data = JSON.parse(raw) as { csrf_token?: string };
-  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
-  if (!cookie || !data.csrf_token) {
-    throw new Error(`login response missing cookie/csrf for ${email}`);
-  }
-  return { cookie, csrfToken: data.csrf_token };
 }
 
-export async function adminLogin(
-  baseURL: string,
-  userAgent = "M6 Developer E2E Admin",
-): Promise<LoginSession> {
+// Keep revocation tests on explicitly created sessions with their own user agents.
+export function adminLogin(baseURL: string, userAgent: string): Promise<LoginSession> {
   return loginForSession(baseURL, ADMIN_EMAIL, ADMIN_PASS, userAgent);
+}
+
+const adminSessions = new Map<string, Promise<LoginSession>>();
+
+export async function getAdminSession(baseURL: string): Promise<LoginSession> {
+  const origin = new URL(baseURL).origin;
+  const previous = adminSessions.get(origin);
+  const pending = (async () => {
+    const existing = await previous;
+    if (existing) {
+      const status = await fetch(new URL("/api/v1/auth/me", origin), {
+        headers: { Cookie: existing.cookie },
+      });
+      await status.text();
+      if (status.ok) return existing;
+      // A previous test may have revoked all other sessions for this administrator.
+      expect(status.status, "Validate cached E2E administrator session").toBe(401);
+    }
+    return adminLogin(origin, "RelayMux Playwright shared admin");
+  })();
+  adminSessions.set(origin, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    if (adminSessions.get(origin) === pending) adminSessions.delete(origin);
+    throw error;
+  }
+}
+
+export async function useSession(page: Page, baseURL: string, session: LoginSession): Promise<void> {
+  const separator = session.cookie.indexOf("=");
+  await page.context().addCookies([{
+    name: session.cookie.slice(0, separator),
+    value: session.cookie.slice(separator + 1),
+    url: new URL(baseURL).origin,
+    httpOnly: true,
+    sameSite: "Lax",
+  }]);
+}
+
+export async function useAdminSession(page: Page, baseURL: string): Promise<Record<string, string>> {
+  const session = await getAdminSession(baseURL);
+  await useSession(page, baseURL, session);
+  return { "X-CSRF-Token": session.csrfToken };
 }
 
 export async function apiRequestWithSession<T>(
@@ -248,7 +310,7 @@ export async function restoreConsoleConfig(
   baseURL: string,
   snapshot: ConsoleConfigSnapshot,
 ): Promise<void> {
-  const admin = await adminLogin(baseURL, "M6 Developer E2E Restore");
+  const admin = await getAdminSession(baseURL);
   await updateConsoleConfig(baseURL, admin, {
     registration_enabled: snapshot.registration_enabled,
     portal_modules: snapshot.portal_modules,
@@ -277,7 +339,7 @@ export async function seedAnnouncement(
 }
 
 export async function deleteAnnouncement(baseURL: string, id: string): Promise<void> {
-  const admin = await adminLogin(baseURL, "M6 Developer E2E Cleanup");
+  const admin = await getAdminSession(baseURL);
   const res = await apiRequestWithSession(
     baseURL,
     admin,

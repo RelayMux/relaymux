@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseSelectOption } from "./select";
 import {
-  adminLogin,
+  getAdminSession,
   loginForSession,
   seedUniqueUser,
   uniqueToken,
+  useSession,
   type LoginSession,
 } from "./m6-developer-fixtures";
 
@@ -16,13 +17,8 @@ interface IssuedKey {
 let admin: LoginSession;
 
 test.beforeAll(async ({ baseURL }) => {
-  admin = await adminLogin(baseURL!, "API key allowlist E2E");
+  admin = await getAdminSession(baseURL!);
 });
-
-async function useSession(page: Page, baseURL: string, session: LoginSession) {
-  const [name, value] = session.cookie.split("=");
-  await page.context().addCookies([{ name, value, url: baseURL, httpOnly: true }]);
-}
 
 function checkBrowserErrors(page: Page) {
   const errors: Array<{ text: string; url?: string }> = [];

@@ -9,6 +9,7 @@ import {
   attachErrorCollector,
   collectHealthProbeRequests,
   deleteAnnouncement,
+  getAdminSession,
   headerValue,
   installFakeCatalogRoutes,
   loginForSession,
@@ -163,7 +164,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
     ];
     const endpointName = `Same-Origin Health Probe ${runId}`;
 
-    const admin = await adminLogin(base, "M6 Developer E2E Docs Setup");
+    const admin = await getAdminSession(base);
     const snapshot = await snapshotConsoleConfig(base, admin);
     const errors = attachErrorCollector(page);
     const externalRequests = trackExternalRequests(page);
@@ -353,7 +354,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
     const announcementTitle = `M6 Announcement ${runId}`;
     const announcementBody = `Maintenance notice ${runId}: devices remain available.`;
 
-    const admin = await adminLogin(base, "M6 Developer E2E Portal Setup");
+    const admin = await getAdminSession(base);
     const snapshot = await snapshotConsoleConfig(base, admin);
     let announcementId = "";
     let user: Awaited<ReturnType<typeof seedUniqueUser>> | null = null;
@@ -690,7 +691,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
   }) => {
     test.setTimeout(90_000);
     const base = baseURL!;
-    const admin = await adminLogin(base, "M6 Developer E2E Sessions Setup");
+    const admin = await getAdminSession(base);
     const user = await seedUniqueUser(base, admin, "portal-sessions");
     const siblingOneUA = `M6-Portal-Sibling-One/${uniqueToken("ua")}`;
     const siblingTwoUA = `M6-Portal-Sibling-Two/${uniqueToken("ua")}`;

@@ -4,25 +4,15 @@ import type { AddressInfo } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 import { chooseSelectOption } from "./select";
 import {
-  ADMIN_EMAIL,
-  ADMIN_PASS,
   assertNoHorizontalOverflow,
   attachErrorCollector,
   uniqueToken,
+  useAdminSession,
 } from "./m6-developer-fixtures";
 
 const settingsPath = "/api/v1/admin/settings";
 const rulesPath = "/api/v1/admin/guardrails/rules";
 const announcementsPath = "/api/v1/admin/announcements";
-
-async function signIn(page: Page): Promise<Record<string, string>> {
-  const login = await page.request.post("/api/v1/auth/login", {
-    data: { email: ADMIN_EMAIL, password: ADMIN_PASS },
-  });
-  expect(login.ok()).toBeTruthy();
-  const { csrf_token } = await login.json();
-  return { "X-CSRF-Token": csrf_token };
-}
 
 async function adminWrite(
   page: Page, headers: Record<string, string>, path: string, method: string, data?: unknown,
@@ -77,8 +67,8 @@ async function addEndpoint(page: Page, name: string, url: string, priority: numb
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`M10.2 custom guardrail categories · ${theme}`, async ({ page }) => {
-    const headers = await signIn(page);
+  test(`M10.2 custom guardrail categories · ${theme}`, async ({ page, baseURL }) => {
+    const headers = await useAdminSession(page, baseURL!);
     const { guardrails } = await (await page.request.get(settingsPath)).json();
     const previous = guardrails.rule_categories ?? [];
     expect(previous).toEqual([]);
@@ -139,8 +129,8 @@ for (const theme of ["light", "dark"]) {
     }
   });
 
-  test(`M10.2 moderation failover and circuit health · ${theme}`, async ({ page }) => {
-    const headers = await signIn(page);
+  test(`M10.2 moderation failover and circuit health · ${theme}`, async ({ page, baseURL }) => {
+    const headers = await useAdminSession(page, baseURL!);
     const { guardrails } = await (await page.request.get(settingsPath)).json();
     const previous = { cache_ttl_sec: guardrails.cache_ttl_sec, external_endpoints: guardrails.external_endpoints ?? [] };
     const fixture = await startModerationFixture();
@@ -179,8 +169,8 @@ for (const theme of ["light", "dark"]) {
     }
   });
 
-  test(`M10.2 Portal dismiss, mark all and edited announcement reminder · ${theme}`, async ({ page }) => {
-    const headers = await signIn(page);
+  test(`M10.2 Portal dismiss, mark all and edited announcement reminder · ${theme}`, async ({ page, baseURL }) => {
+    const headers = await useAdminSession(page, baseURL!);
     const { data: previousAnnouncements } = await (await page.request.get("/api/v1/public/announcements")).json();
     const total = previousAnnouncements.length + 2;
     const title = uniqueToken("news");

@@ -1,16 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const ADMIN_EMAIL = process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test";
-const ADMIN_PASS = process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#";
-
-async function signInAdmin(page: Page) {
-  const emailInput = page.locator('input[type="email"]');
-  if (await emailInput.isVisible({ timeout: 3_000 }).catch(() => false)) {
-    await emailInput.fill(ADMIN_EMAIL);
-    await page.locator('input[type="password"]').fill(ADMIN_PASS);
-    await page.getByRole("button", { name: /sign in/i }).click();
-  }
-}
+import { useAdminSession } from "./m6-developer-fixtures";
 
 async function assertNoHorizontalOverflow(page: Page) {
   const overflow = await page.evaluate(
@@ -36,6 +26,7 @@ async function assertHeaderInsets(page: Page) {
 test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)", () => {
   test("renders Managed Compute section in light and dark themes with zero overflow or console errors", async ({
     page,
+    baseURL,
     isMobile,
   }) => {
     const errors: string[] = [];
@@ -44,8 +35,8 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
       if (msg.type() === "error") errors.push(`console: ${msg.text()}`);
     });
 
+    await useAdminSession(page, baseURL!);
     await page.goto("/admin/compute?theme=light", { waitUntil: "networkidle" });
-    await signInAdmin(page);
 
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     const hasBrand = await page.evaluate(() => Boolean((window as unknown as { __BRAND__?: unknown }).__BRAND__));

@@ -1,17 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseSelectOption } from "./select";
-
-async function signIn(page: Page) {
-  const response = await page.request.post("/api/v1/auth/login", {
-    data: {
-      email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
-      password: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
-    },
-  });
-  expect(response.ok()).toBe(true);
-  const session = await response.json() as { csrf_token: string };
-  return { "X-CSRF-Token": session.csrf_token };
-}
+import { useAdminSession } from "./m6-developer-fixtures";
 
 function trackErrors(page: Page) {
   const errors: string[] = [];
@@ -28,8 +17,8 @@ async function expectNoOverflow(page: Page) {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`outbound presets, write-only credentials and protocol examples · ${theme}`, async ({ page }, info) => {
-    const csrf = await signIn(page);
+  test(`outbound presets, write-only credentials and protocol examples · ${theme}`, async ({ page, baseURL }, info) => {
+    const csrf = await useAdminSession(page, baseURL!);
     const errors = trackErrors(page);
     const name = `T5 profile ${info.project.name} ${theme}`;
     const model = `t5-rank-${info.project.name}-${theme}`;

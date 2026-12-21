@@ -1,14 +1,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chooseSelectOption } from "./select";
 import {
-  ADMIN_EMAIL,
-  ADMIN_PASS,
-  adminLogin,
   apiRequestWithSession,
   attachErrorCollector,
   assertNoHorizontalOverflow,
+  getAdminSession,
   seedUniqueUser,
   signInViaUI,
+  useAdminSession,
 } from "./m6-developer-fixtures";
 
 interface Deferred<T> {
@@ -255,7 +254,7 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
   }) => {
     test.setTimeout(120_000);
     const base = baseURL!;
-    const admin = await adminLogin(base, "M6 Usage Follow-up Clipboard Setup");
+    const admin = await getAdminSession(base);
     const user = await seedUniqueUser(base, admin, "minted-denied");
     const errors = attachErrorCollector(page);
 
@@ -341,6 +340,7 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
 
   test("Admin Model Telemetry defaults to rolling hourly UTC window, shows loading, switches buckets, and drills into the clipped bucket", async ({
     page,
+    baseURL,
   }) => {
     test.setTimeout(120_000);
     const errors = attachErrorCollector(page);
@@ -388,8 +388,8 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
       },
     );
 
+    await useAdminSession(page, baseURL!);
     await page.goto("/admin/telemetry?theme=light", { waitUntil: "domcontentloaded" });
-    await signInViaUI(page, ADMIN_EMAIL, ADMIN_PASS);
     const root = page.getByTestId("admin-model-telemetry");
     await expect(root).toBeVisible({ timeout: 15_000 });
     await expect(root).toHaveAttribute("aria-busy", "true");
@@ -498,7 +498,7 @@ test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and tren
   }) => {
     test.setTimeout(150_000);
     const base = baseURL!;
-    const admin = await adminLogin(base, "M6 Usage Follow-up Portal Trend Setup");
+    const admin = await getAdminSession(base);
     const user = await seedUniqueUser(base, admin, "usage-trend");
     const keyName = `usage-trend-key-${Date.now()}`;
     const keyRes = await apiRequestWithSession<{ key?: { id?: string }; id?: string }>(
