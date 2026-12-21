@@ -18,7 +18,7 @@ import { AppShell, type NavItem } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
 import { Button, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { fetchSession, logoutSession, type SessionState } from "@/lib/api";
+import { fetchSession, fetchSetupStatus, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath, resolveNestedTab, resolveSubSection } from "@/lib/router";
 import { BillingOpsView } from "./BillingOpsView";
@@ -61,7 +61,7 @@ export default function AdminApp({
 }: {
   brand: BrandConfig;
   pathname: string;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, replace?: boolean) => void;
 }) {
   const { t } = useI18n();
   const ta = useStableAdminText();
@@ -75,10 +75,10 @@ export default function AdminApp({
 
   useEffect(() => {
     const clean = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
-    if (clean === "/admin") {
+    if (session && clean === "/admin") {
       onNavigate("/admin/dashboard");
     }
-  }, [pathname, onNavigate]);
+  }, [pathname, onNavigate, session]);
 
   function navigateSection(id: string) {
     if (id === "logs") setLogsDrilldown(null);
@@ -104,21 +104,21 @@ export default function AdminApp({
 
   useEffect(() => {
     let active = true;
-    async function boot() {
-      try {
-        const s = await fetchSession();
-        if (active && s && s.user.role === "admin") {
-          setSession(s);
-        }
-      } finally {
-        if (active) setCheckingAuth(false);
+    void Promise.allSettled([fetchSetupStatus(), fetchSession()]).then(([setup, auth]) => {
+      if (!active) return;
+      if (setup.status === "fulfilled" && setup.value.needs_setup) {
+        onNavigate("/setup", true);
+        return;
       }
-    }
-    void boot();
+      if (auth.status === "fulfilled" && auth.value?.user.role === "admin") {
+        setSession(auth.value);
+      }
+      setCheckingAuth(false);
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [onNavigate]);
 
   async function handleSignOut() {
     await logoutSession();

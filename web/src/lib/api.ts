@@ -11,6 +11,22 @@ export interface SessionUser {
 export interface SessionState {
   user: SessionUser;
   csrf_token: string;
+  expires_at?: string;
+}
+
+export interface SetupStatus {
+  needs_setup: boolean;
+  requires_token: boolean;
+  secret_key_auto_generated?: boolean;
+}
+
+export interface SetupInitializeInput {
+  email: string;
+  password: string;
+  setup_token?: string;
+  brand_name?: string;
+  base_currency?: "USD" | "CNY";
+  registration_enabled?: boolean;
 }
 
 export class ApiError extends Error {
@@ -98,6 +114,19 @@ export async function fetchSession(): Promise<SessionState | null> {
   }
   setCsrfToken(data.csrf_token);
   return { user: data.user, csrf_token: data.csrf_token };
+}
+
+export function fetchSetupStatus(): Promise<SetupStatus> {
+  return apiRequest<SetupStatus>("/api/v1/public/setup/status");
+}
+
+export async function initializeSetup(input: SetupInitializeInput): Promise<SessionState> {
+  const session = await apiRequest<SessionState>("/api/v1/public/setup/initialize", {
+    method: "POST",
+    body: { ...input, email: input.email.trim() },
+  });
+  setCsrfToken(session.csrf_token);
+  return session;
 }
 
 export async function loginSession(

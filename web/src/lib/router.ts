@@ -1,8 +1,10 @@
-export type Surface = "docs" | "portal" | "admin";
+export type Surface = "docs" | "portal" | "admin" | "setup";
 
 export function resolveSurface(pathname: string): Surface {
   if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/portal")) return "portal";
+  const path = normalizePath(pathname);
+  if (path === "/setup" || path.startsWith("/setup/")) return "setup";
   return "docs";
 }
 

@@ -4,7 +4,7 @@ import { AppShell } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
 import { Button, EmptyState, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { apiRequest, fetchSession, logoutSession, type SessionState } from "@/lib/api";
+import { apiRequest, fetchSession, fetchSetupStatus, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath } from "@/lib/router";
 import { PortalAccountSection } from "./PortalAccountSection";
@@ -35,7 +35,7 @@ export default function PortalApp({
 }: {
   brand: BrandConfig;
   pathname: string;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, replace?: boolean) => void;
 }) {
   const { t } = useI18n();
   const section = resolvePortalSection(pathname);
@@ -53,12 +53,17 @@ export default function PortalApp({
 
   useEffect(() => {
     let active = true;
-    fetchSession()
-      .then((current) => { if (active) setSession(current); })
-      .catch(() => undefined)
-      .finally(() => { if (active) setCheckingAuth(false); });
+    void Promise.allSettled([fetchSetupStatus(), fetchSession()]).then(([setup, auth]) => {
+      if (!active) return;
+      if (setup.status === "fulfilled" && setup.value.needs_setup) {
+        onNavigate("/setup", true);
+        return;
+      }
+      if (auth.status === "fulfilled") setSession(auth.value);
+      setCheckingAuth(false);
+    });
     return () => { active = false; };
-  }, []);
+  }, [onNavigate]);
 
   const loadWorkspace = useCallback(async () => {
     const data = await loadPortalWorkspace(config.portal_modules);

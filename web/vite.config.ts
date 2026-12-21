@@ -80,6 +80,7 @@ export default defineConfig(({ command }) => {
             if (normalized.includes("/src/apps/admin/")) return "chunk-admin";
             if (normalized.includes("/src/apps/portal/")) return "chunk-portal";
             if (normalized.includes("/src/apps/docs/")) return "chunk-docs";
+            if (normalized.includes("/src/apps/setup/")) return "chunk-setup";
             // Keep VisActor charts in their own lazy-loaded vendor chunk across all surfaces.
             if (
               normalized.includes("/node_modules/@visactor/") ||
