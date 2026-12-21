@@ -126,9 +126,12 @@ for (const theme of ["light", "dark"] as const) {
       await assertDownload(page, "csv", batchId, payload.csv);
       await assertNoHorizontalOverflow(page);
 
-      const delayedSettings = Promise.withResolvers<void>();
+      let releaseSettings!: () => void;
+      const delayedSettings = new Promise<void>((resolve) => {
+        releaseSettings = resolve;
+      });
       await page.route(`**${settingsPath}`, async (route) => {
-        await delayedSettings.promise;
+        await delayedSettings;
         await route.continue();
       });
       const settingsLoaded = page.waitForResponse((res) => new URL(res.url()).pathname === settingsPath && res.ok());
@@ -137,7 +140,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.reload({ waitUntil: "domcontentloaded" });
         await ordersTab.click();
       } finally {
-        delayedSettings.resolve();
+        releaseSettings();
       }
       await settingsLoaded;
       await expect(page.getByTestId("billing-orders-panel")).toBeVisible();
