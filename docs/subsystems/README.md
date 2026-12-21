@@ -43,6 +43,7 @@ Living index of RelayMux's 10 modules (including Mod 9 `compute`) + companion `p
 - **M10 ([docs/subsystems/m10-pricing-guardrails-perf.md](m10-pricing-guardrails-perf.md))**: Approved & implemented on local `main` (A `2323bfd`, B `90f3b43`, C `acf662d`). Covers procurement forms and margin visibility, keyword and external moderation, and transport performance.
 - **M10.1 ([docs/subsystems/m10-1-multimodal-pricing-ux.md](m10-1-multimodal-pricing-ux.md))**: Implemented on local `main`. Adds unit-native multimodal retail forms (per-second / per-image / per-1K-chars + resolution/size tiers), cross-meter `max_per_unit` margin guard without truncating settlement, `gemini-image` token usage reporting, and readable pricing across Admin, Portal, and Docs.
 - **M10.2 ([docs/subsystems/m10-2-guardrails-pool-portal-ux.md](m10-2-guardrails-pool-portal-ux.md))**: Implemented on local `main`. Covers user-defined guardrail rule categories, moderation endpoint failover with circuit breakers and proxy binding, and versioned Portal announcement dismissal with synchronized unread counts.
+- **M11 ([docs/subsystems/m11-setup-and-upgrade.md](m11-setup-and-upgrade.md))** — Complete locally, pending final approval. Covers legacy UI gate removal, first-run `/setup` with automatic key persistence, and Admin upgrade and rollback for systemd and Docker Compose. [Local verification](m11-setup-and-upgrade.md#5-本地验收记录)
 
 ## Invariant Checklist for Adding a New Subsystem
 

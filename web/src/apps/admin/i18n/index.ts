@@ -5,6 +5,7 @@ import { adminEnCommerce } from "./en-commerce";
 import { adminEnCompute } from "./en-compute";
 import { adminEnCore } from "./en-core";
 import { adminEnM10 } from "./en-m10";
+import { adminEnM11 } from "./en-m11";
 import { adminEnOps } from "./en-ops";
 import { adminEnTelemetry } from "./en-telemetry";
 import { adminZhCatalog } from "./zh-catalog";
@@ -12,6 +13,7 @@ import { adminZhCommerce } from "./zh-commerce";
 import { adminZhCompute } from "./zh-compute";
 import { adminZhCore } from "./zh-core";
 import { adminZhM10 } from "./zh-m10";
+import { adminZhM11 } from "./zh-m11";
 import { adminZhOps } from "./zh-ops";
 import { adminZhTelemetry } from "./zh-telemetry";
 
@@ -23,6 +25,7 @@ export const adminEn = {
   ...adminEnCommerce,
   ...adminEnCompute,
   ...adminEnM10,
+  ...adminEnM11,
 } as const;
 
 export type AdminMessageKey = keyof typeof adminEn;
@@ -35,6 +38,7 @@ export const adminZhCN: Record<AdminMessageKey, string> = {
   ...adminZhCommerce,
   ...adminZhCompute,
   ...adminZhM10,
+  ...adminZhM11,
 };
 
 export function adminText(locale: Locale, key: AdminMessageKey): string {

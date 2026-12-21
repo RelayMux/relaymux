@@ -1,5 +1,5 @@
 import { Database } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -8,6 +8,10 @@ import {
   Pagination,
   Panel,
   PanelHeader,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   type ColumnDef,
 } from "@/components/ui";
 import { Checkbox } from "@/components/ui/form-controls";
@@ -15,10 +19,36 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
 import { AuditDetailDrawer } from "./AuditDetailDrawer";
+import { SystemUpgradePanel } from "./SystemUpgradePanel";
 import { useStableAdminText } from "./adminStableText";
 import type { AdminBackupRun, AdminSettingsPayload, AuditLogEntry, AuditLogResponse } from "./types";
 
-export function OpsAuditView() {
+export function OpsAuditView({
+  tab,
+  onTabChange,
+  ...upgradeProps
+}: ComponentProps<typeof SystemUpgradePanel> & { tab: string; onTabChange: (tab: string) => void }) {
+  const ta = useStableAdminText();
+  return (
+    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+      <AdminPageHeader section="ops" />
+      <Tabs value={tab} onValueChange={onTabChange}>
+        <TabsList>
+          <TabsTrigger value="backups">{ta("upgradeBackupsTab")}</TabsTrigger>
+          <TabsTrigger value="upgrade">{ta("upgradeTitle")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="backups">
+          <BackupsAuditPanel />
+        </TabsContent>
+        <TabsContent value="upgrade">
+          <SystemUpgradePanel {...upgradeProps} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function BackupsAuditPanel() {
   const ta = useStableAdminText();
   const auditSeq = useRef(0);
   const [settings, setSettings] = useState<AdminSettingsPayload | null>(null);
@@ -240,9 +270,7 @@ export function OpsAuditView() {
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
-      <AdminPageHeader section="ops" />
-
+    <div className="min-w-0 space-y-4">
       {msg ? (
         <div
           role="status"

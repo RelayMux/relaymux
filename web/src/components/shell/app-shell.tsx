@@ -82,6 +82,7 @@ export function AppShell({
   topRightSlot,
   notificationSlot,
   sidebarFooter,
+  sidebarVersionSlot,
   onNavigateSurface,
   commandItems = [],
   children,
@@ -97,6 +98,7 @@ export function AppShell({
   topRightSlot?: ReactNode;
   notificationSlot?: ReactNode;
   sidebarFooter?: ReactNode;
+  sidebarVersionSlot?: ReactNode;
   onNavigateSurface?: (path: string) => void;
   commandItems?: CommandPaletteItem[];
   children: ReactNode;
@@ -443,6 +445,7 @@ export function AppShell({
                       size="small"
                     />
                   </div>
+                  {sidebarVersionSlot ? <div className="w-full min-w-0">{sidebarVersionSlot}</div> : null}
                   {!sidebarCollapsed && !brand.hideAttribution ? renderAttribution(true) : null}
                 </div>
               </div>
@@ -482,6 +485,7 @@ export function AppShell({
               >
                 <StatusDot tone={healthTone} label={healthLabel} />
               </div>
+              {sidebarVersionSlot ? <div onClickCapture={() => setMobileMenuOpen(false)}>{sidebarVersionSlot}</div> : null}
               {sidebarFooter ? <div className="min-w-0">{sidebarFooter}</div> : null}
               {!brand.hideAttribution ? renderAttribution(true) : null}
             </div>

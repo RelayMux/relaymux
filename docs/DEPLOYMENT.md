@@ -1,6 +1,6 @@
 # RelayMux Deployment & Day-2 Operations Runbook
 
-This runbook covers a production single-node RelayMux deployment with Docker Compose (SQLite or PostgreSQL 16), HTTPS reverse proxy wiring for SSE traffic, S3/R2 media custody and backups, upgrade/rollback, security hardening, and the external Agent evolution workflow.
+This runbook covers single-node production deployment with Docker Compose or native systemd. It includes first-run setup, HTTPS reverse proxy configuration for SSE, S3/R2 backups and restore drills, upgrades and rollback, production hardening, and the external Agent evolution workflow.
 
 For architecture and merge governance see [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [contributors.md](contributors.md), and [AGENTS.md](../AGENTS.md).
 
@@ -8,23 +8,22 @@ For architecture and merge governance see [ARCHITECTURE.md](ARCHITECTURE.md), [R
 
 ## 1. Single-Node SQLite Deployment (Docker Compose)
 
-Prerequisites: Docker Engine with Compose v2, `openssl`, and a checkout of this repository (or a released Compose file plus the published image).
+Use Docker Engine with Compose v2 and a checkout of this repository or a released Compose file and image.
 
 ### 1.1 Prepare `.env`
 
 ```bash
 cp .env.example .env
 chmod 600 .env
-openssl rand -hex 32
 ```
 
-Put the generated 64-character hex value into `RELAYMUX_SECRET_KEY` in `.env`. Notes grounded in server boot behavior:
+For a fresh production database, leave `RELAYMUX_SECRET_KEY` empty to generate a random 64-character hex key. RelayMux persists it atomically with mode `0600` and reuses it on restart.
 
-- Compose requires `RELAYMUX_SECRET_KEY` to be non-empty (interpolation fails fast with `Set a >=32-byte RELAYMUX_SECRET_KEY in .env`).
-- `RELAYMUX_ENV=production` (the image default and Compose default) fails fast if the secret is missing, shorter than 32 bytes, or equal to the local development fallback key.
-- Keep the secret stable and backed up: encrypted Admin settings and Admin TOTP secrets are derived from it.
-- For the first boot only, set `RELAYMUX_ADMIN_EMAIL` and a strong `RELAYMUX_ADMIN_PASSWORD`. The bootstrap creates the admin only while the `users` table is empty; remove these two values after first login (see Section 6).
-- Default networking binds to loopback: `${RELAYMUX_BIND:-127.0.0.1}:${RELAYMUX_PORT:-8080}:8080`.
+- The default key path is next to the SQLite database (`/data/.relaymux.key` in Compose) or `/data/.relaymux.key` for PostgreSQL. Set `RELAYMUX_SECRET_KEY_FILE` to select another writable, persistent location.
+- An explicit `RELAYMUX_SECRET_KEY` takes precedence. It must be at least 32 bytes and differ from the development fallback. You can generate one with `openssl rand -hex 32`. An existing database without a key fails to start until its original key is restored.
+- Back up the key separately and securely alongside each database snapshot. Restore the original key when restoring encrypted settings and TOTP data.
+- Keep the default loopback binding for first setup. If setup must be reachable remotely, set a random `RELAYMUX_SETUP_TOKEN` in `.env` before startup and use the wizard over HTTPS. Enter the token when prompted.
+- For unattended provisioning, `RELAYMUX_ADMIN_EMAIL` and a strong `RELAYMUX_ADMIN_PASSWORD` can still create the first administrator on an empty database.
 
 ### 1.2 Start and Verify
 
@@ -32,6 +31,8 @@ Put the generated 64-character hex value into `RELAYMUX_SECRET_KEY` in `.env`. N
 docker compose up -d
 docker compose ps
 ```
+
+Open `http://127.0.0.1:8080/setup`. Create the first administrator to sign in automatically, then optionally set the site name, base currency, registration policy, and TOTP. Once initialized, the setup route sends visitors to Admin. Data-plane requests under `/v1/*` and `/v1beta/*`, and public registration, return `503 setup_required` until initial setup is complete.
 
 Verify with the server's built-in subcommands and HTTP probes (no `curl` inside the image is required):
 
@@ -287,52 +288,72 @@ Each run record reports `id`, `trigger` (`manual` or `scheduled`), `storage_key`
 - Compose sets `stop_grace_period: 30s` and the image declares `STOPSIGNAL SIGTERM`. If you raise `RELAYMUX_SHUTDOWN_TIMEOUT_SEC` above `30`, raise `stop_grace_period` above it so Docker does not send `SIGKILL` early.
 - The HTTP server keeps `WriteTimeout = 0`; 600s reverse-proxy read timeouts and buffering-off settings protect long streams.
 
-### 5.2 Upgrade SOP
+### 5.2 Native Linux Installation and Upgrade (systemd)
 
-1. **Pin immutable releases.** In production `.env`, use a versioned tag or digest rather than `latest`, for example:
+On an amd64 or arm64 Linux host with systemd, run the installer from a checkout. It downloads the matching release, verifies the SHA-256 checksum, and starts the gateway as the dedicated `relaymux` user.
 
-   ```dotenv
-   RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.4.0
-   # or: RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux@sha256:<manifest-digest>
-   ```
+```bash
+sudo bash deploy/install.sh
+sudo systemctl status relaymux
+sudo journalctl -u relaymux -f
+```
 
-2. **Back up before changing binaries.** Trigger `POST /api/v1/admin/ops/backups/run`, confirm the run status is `completed` and record its SHA-256, and for PostgreSQL also take a `pg_dump`. Migrations are applied automatically at startup and are forward-only.
-3. **Pull and recreate RelayMux only:**
+The binary is `/opt/relaymux/bin/relaymux`. SQLite, its generated key, and upgrade backups live in `/var/lib/relaymux`. The service reads `/etc/relaymux/relaymux.env` with mode `0600`. The installer listens on port 8080. Restrict access to that port during first boot, then open the printed `/setup` URL from a trusted client. For remote setup, use HTTPS and configure `RELAYMUX_SETUP_TOKEN` in the environment file.
+
+In **Ops & Audit → System Upgrade**, review the release notes, keep the backup option selected, and choose **Upgrade now**. When TOTP is enabled, enter a current six-digit code. The server creates a local SQLite snapshot under `/var/lib/relaymux/backups` and also runs the configured S3 backup when enabled. It verifies the download and runs a version preflight before replacing the executable. The service drains and restarts. If the new process fails its 30-second health check during a pending upgrade, the guard verifies and restores the retained binary. Use **Roll back to the previous version** when the console reports that a verified previous binary is available.
+
+### 5.3 Docker Compose Upgrade
+
+**Docker manual** is the default mode. In **Ops & Audit → System Upgrade**, choose **Create pre-upgrade backup**, wait for it to complete, then copy the versioned Compose command. For SQLite, the local snapshot is created under `/data/backups`. Keep an independent `pg_dump` before upgrading PostgreSQL.
+
+For a manual change to a specific release, pin the image in `.env`, then update the gateway service.
+
+```dotenv
+RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.4.0
+# Or pin to ghcr.io/relaymux/relaymux@sha256:<manifest-digest>.
+```
+
+```bash
+docker compose pull relaymux
+docker compose up -d --no-build relaymux
+docker compose logs --tail=100 relaymux
+docker compose exec relaymux /usr/local/bin/relaymux version
+docker compose exec relaymux /usr/local/bin/relaymux healthcheck
+```
+
+To enable **Docker Updater**, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. Build the helper from a repository checkout and start the profile. If you use a custom Compose project name, set `COMPOSE_PROJECT_NAME` consistently so the updater can identify its gateway.
+
+```bash
+docker compose --profile updater build updater
+docker compose --profile updater up -d --no-build relaymux updater
+```
+
+The helper listens on the Compose network without a published host port. It authenticates gateway requests and limits image changes to the RelayMux image and its own project's gateway container. The gateway keeps the read-only root filesystem, UID/GID `65532`, and `no-new-privileges`. The helper alone mounts the Docker socket, which grants it Docker Engine control. If the replacement fails the helper's 30-second health check, the helper restores the previous container.
+
+After either Docker upgrade path, verify that `/health` reports the target version with `status: "ok"` and persist the new image tag or digest in `.env` so later Compose actions keep that version. Check the Portal and Admin, and confirm a keyless call to `/v1/chat/completions` returns `401` on the initialized gateway. Plan for a brief interruption on a single-node deployment and keep a single gateway writer per SQLite database.
+
+### 5.4 Operator Rollback and Data Restore
+
+1. For Docker, set `RELAYMUX_IMAGE` in `.env` to the previous immutable tag or digest. For systemd, use the Admin rollback action when available.
+2. Binary and container rollback restore the application version. If a release applied incompatible schema changes, stop RelayMux and restore the pre-upgrade data and original key before returning to the previous version. Use the SQLite or PostgreSQL restore drill in Section 4.
+3. For Docker, pull and start the previous image.
 
    ```bash
    docker compose pull relaymux
    docker compose up -d --no-build relaymux
-   docker compose logs --tail=100 relaymux
    docker compose exec relaymux /usr/local/bin/relaymux version
    docker compose exec relaymux /usr/local/bin/relaymux healthcheck
    ```
 
-4. Verify `/health` reports the expected version and `status: "ok"`, then smoke-check the portal/admin surfaces and one keyless `401` probe against `/v1/chat/completions`.
-
-Notes: this is a single-node deployment, so recreating the container causes a brief restart window; the reverse proxy should health-check upstream and retry transient 502/503 responses during rollout. Do not run two RelayMux containers against the same SQLite file.
-
-### 5.3 Rollback SOP
-
-1. Set `RELAYMUX_IMAGE` in `.env` back to the previous immutable tag or digest.
-2. If the failed release did **not** apply schema changes you must keep, start the previous image:
-
-   ```bash
-   docker compose pull relaymux
-   docker compose up -d --no-build relaymux
-   docker compose exec relaymux /usr/local/bin/relaymux version
-   docker compose exec relaymux /usr/local/bin/relaymux healthcheck
-   ```
-
-3. Because migrations are forward-only, if the new release migrated the schema, stop RelayMux and restore the pre-upgrade backup first (SQLite swap per Section 4.3; PostgreSQL `pg_restore` per Section 4.4), then start the previous image and verify `/health` and data integrity.
-4. Record the incident (including any rework cause) in [LESSONS.md](../LESSONS.md) when the failure was discovered post-merge.
+4. Verify `/health` and data integrity after rollback. Record post-merge failures in [LESSONS.md](../LESSONS.md).
 
 ---
 
 ## 6. Production Security Checklist
 
-- [ ] `RELAYMUX_ENV=production` and a unique, random `RELAYMUX_SECRET_KEY` of at least 32 bytes (64 hex chars from `openssl rand -hex 32`); never use the local development fallback. Store only in a `chmod 600` `.env` (never committed) and back up the key securely.
+- [ ] Set `RELAYMUX_ENV=production` and back up the auto-generated key file or original explicit key. Keep key files and environment files protected with mode `0600`.
 - [ ] Container runs as UID/GID `65532` (`nonroot`) with `read_only: true`, `no-new-privileges`, no `curl`/`wget`/Node/npm in the runtime image, and only `/data` plus a `noexec,nosuid` `/tmp` tmpfs writable.
-- [ ] After first login, remove `RELAYMUX_ADMIN_EMAIL` and `RELAYMUX_ADMIN_PASSWORD` from `.env` and recreate the container (`docker compose up -d --no-build relaymux`); the bootstrap only applies while the users table is empty, and leaving credentials in env exposes them via container inspect.
+- [ ] If you used unattended bootstrap or an initial setup token, remove `RELAYMUX_ADMIN_EMAIL`, `RELAYMUX_ADMIN_PASSWORD`, and `RELAYMUX_SETUP_TOKEN` after completing setup. Recreate the container or restart the systemd service to apply the changes.
 - [ ] Enable Admin TOTP 2FA in the Admin Console (Settings → Admin TOTP 2FA; backed by `POST /api/v1/admin/auth/totp/setup` and `/api/v1/admin/auth/totp/enable`). Subsequent admin logins require the 6-digit code.
 - [ ] Bind RelayMux to `127.0.0.1` (`RELAYMUX_BIND`) and publish only the HTTPS reverse proxy; preserve `Host`, `X-Forwarded-Host`, and `X-Forwarded-Proto` so white-label SSR branding, API base URLs, and `Secure` cookies are correct. PostgreSQL publishes no host port.
 - [ ] Leave `RELAYMUX_TRUSTED_PROXY_CIDRS` empty for direct traffic. For same-host Nginx or Caddy connecting directly over loopback, set `127.0.0.1/32,::1/128`. On a container bridge, trust only the observed proxy peers and verify that session records and key IP restrictions use the real client address.

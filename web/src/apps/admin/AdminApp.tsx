@@ -18,7 +18,7 @@ import { AppShell, type NavItem } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
 import { Button, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { fetchSession, fetchSetupStatus, logoutSession, type SessionState } from "@/lib/api";
+import { apiRequest, fetchSession, fetchSetupStatus, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath, resolveNestedTab, resolveSubSection } from "@/lib/router";
 import { BillingOpsView } from "./BillingOpsView";
@@ -36,6 +36,7 @@ import { RequestLogsView } from "./RequestLogsView";
 import { SettingsTabsView } from "./SettingsTabsView";
 import { UsersTiersView } from "./UsersTiersView";
 import type { LogsDrilldown, LogsDrilldownInput } from "./telemetry";
+import { UPDATE_API, type UpdateStatus } from "./types-upgrade";
 
 const ADMIN_SECTIONS = [
   "dashboard",
@@ -54,6 +55,7 @@ const ADMIN_SECTIONS = [
 ] as const;
 
 const SETTINGS_TABS = ["brand", "announcements", "commerce", "security"] as const;
+const OPS_TABS = ["backups", "upgrade"] as const;
 export default function AdminApp({
   brand,
   pathname,
@@ -67,11 +69,43 @@ export default function AdminApp({
   const ta = useStableAdminText();
   const section = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "dashboard");
   const settingsTab = resolveNestedTab(pathname, "/admin/settings", SETTINGS_TABS, "brand");
+  const opsTab = resolveNestedTab(pathname, "/admin/ops", OPS_TABS, "backups");
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [createModelSignal, setCreateModelSignal] = useState(0);
   const [exportCsvSignal, setExportCsvSignal] = useState(0);
   const [logsDrilldown, setLogsDrilldown] = useState<LogsDrilldown | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateCheck, setUpdateCheck] = useState<"loading" | "ready" | "failed">("loading");
+  const adminId = session?.user.id;
+
+  useEffect(() => {
+    if (!adminId) return;
+    let active = true;
+    void apiRequest<UpdateStatus>(`${UPDATE_API}/status`).then(
+      (status) => {
+        if (!active) return;
+        setUpdateStatus(status);
+        setUpdateCheck("ready");
+      },
+      () => {
+        if (active) setUpdateCheck("failed");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [adminId]);
+
+  async function checkForUpdate() {
+    setUpdateCheck("loading");
+    try {
+      setUpdateStatus(await apiRequest<UpdateStatus>(`${UPDATE_API}/status?refresh=1`));
+      setUpdateCheck("ready");
+    } catch {
+      setUpdateCheck("failed");
+    }
+  }
 
   useEffect(() => {
     const clean = pathname.split("?")[0].split("#")[0].replace(/\/+$/, "");
@@ -123,6 +157,8 @@ export default function AdminApp({
   async function handleSignOut() {
     await logoutSession();
     setSession(null);
+    setUpdateStatus(null);
+    setUpdateCheck("loading");
   }
 
   if (checkingAuth) {
@@ -225,6 +261,21 @@ export default function AdminApp({
       searchPlaceholder={ta("searchPlaceholder")}
       onNavigateSurface={onNavigate}
       commandItems={commandItems}
+      sidebarVersionSlot={updateStatus ? (
+        <button
+          type="button"
+          className="flex max-w-full items-center gap-1.5 rounded-arco-medium px-1 text-[11px] text-arco-text-2 hover:bg-arco-fill-2 hover:text-arco-text-1"
+          title={`${ta("upgradeTitle")} · ${updateStatus.current_version}`}
+          aria-label={[ta("upgradeTitle"), updateStatus.current_version, updateStatus.has_update && ta("upgradeAvailable")].filter(Boolean).join(" · ")}
+          data-testid="sidebar-version"
+          onClick={() => onNavigate("/admin/ops/upgrade")}
+        >
+          <span className="truncate font-mono tabular-nums">{updateStatus.current_version}</span>
+          {updateStatus.has_update ? (
+            <span aria-hidden="true" data-testid="update-available-dot" className="size-2 shrink-0 rounded-full bg-arco-danger-6" />
+          ) : null}
+        </button>
+      ) : undefined}
       sidebarFooter={
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -277,7 +328,14 @@ export default function AdminApp({
       ) : section === "guardrails" ? (
         <GuardrailsView />
       ) : section === "ops" ? (
-        <OpsAuditView />
+        <OpsAuditView
+          tab={opsTab}
+          onTabChange={(next) => onNavigate(next === "backups" ? "/admin/ops" : "/admin/ops/upgrade")}
+          status={updateStatus}
+          checkState={updateCheck}
+          onCheckForUpdate={checkForUpdate}
+          totpEnabled={session.user.totp_enabled}
+        />
       ) : (
         <SettingsTabsView
           tab={settingsTab}
