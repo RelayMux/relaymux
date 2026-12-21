@@ -18,7 +18,6 @@ import {
   PanelHeader,
   SkeletonBar,
   StatusDot,
-  Typography,
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
@@ -71,7 +70,7 @@ export function DashboardView({
     {
       key: "provider",
       header: ta("providerLabel"),
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.provider_name}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.provider_name}</span>,
     },
     {
       key: "until",
@@ -81,7 +80,7 @@ export function DashboardView({
     {
       key: "error",
       header: ta("dashLastError"),
-      cell: (r) => <span className="break-words text-arco-text-2">{r.last_error || "--"}</span>,
+      cell: (r) => <span className="break-words text-fg-2">{r.last_error || "--"}</span>,
     },
   ];
 
@@ -141,20 +140,15 @@ export function DashboardView({
     <div
       data-testid="admin-dashboard"
       aria-busy={loading}
-      className="w-full min-w-0 space-y-5 px-6 pt-3 pb-6"
+      className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6"
     >
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <Typography.Title
-          heading={5}
-          aria-level={1}
-          style={{ margin: 0 }}
-          className="text-[20px] leading-[1.4] font-semibold text-arco-text-1"
-        >
+        <h1 className="text-xl font-bold tracking-(--tracking-display) text-fg">
           {ta("dashboard")}
-        </Typography.Title>
+        </h1>
         <div className="flex flex-wrap items-center gap-2.5">
           {data ? (
-            <span className="inline-flex h-8 items-center rounded-arco-medium bg-arco-fill-1 px-3 text-[12px] text-arco-text-2">
+            <span className="inline-flex h-8 items-center rounded-md bg-surface px-3 text-[12px] text-fg-2">
               <StatusDot
                 tone={healthy ? "healthy" : "danger"}
                 label={`${data.health.database} · ${adminEnumLabel(ta, data.health.status)}`}
@@ -183,7 +177,7 @@ export function DashboardView({
       {!data && loading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((idx) => (
-            <div key={idx} className="rounded-arco-large bg-arco-fill-1 p-4">
+            <div key={idx} className="rounded-xl bg-surface p-4">
               <SkeletonBar className="h-4 w-1/2" />
               <SkeletonBar className="mt-3 h-7 w-2/3" />
               <SkeletonBar className="mt-2 h-3.5 w-3/4" />
@@ -193,30 +187,30 @@ export function DashboardView({
       ) : null}
 
       {data ? (
-        <div className="space-y-4">
+        <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <KpiCard
+            <KpiCard surface="card"
               icon={<Wallet className="h-4 w-4" />}
               iconTone="accent"
               label={`${ta("dashRevenue")} (${ta("dashLast7d")})`}
               value={formatMicroAmount(data.last_7d.revenue_micro, currency)}
               meta={`${ta("dashLast24h")}: ${formatMicroAmount(data.last_24h.revenue_micro, currency)}`}
             />
-            <KpiCard
+            <KpiCard surface="card"
               icon={<TrendingUp className="h-4 w-4" />}
               iconTone={data.last_7d.margin_bps >= 0 ? "healthy" : "danger"}
               label={`${ta("dashBlendedMargin")} (${ta("dashLast7d")})`}
               value={marginPct(data.last_7d.margin_bps)}
               meta={`${ta("dashUpstreamCost")}: ${formatMicroAmount(data.last_7d.cost_micro, currency)} · 24h ${marginPct(data.last_24h.margin_bps)}`}
             />
-            <KpiCard
+            <KpiCard surface="card"
               icon={<Activity className="h-4 w-4" />}
               iconTone={data.last_7d.errors > 0 ? "warning" : "accent"}
               label={`${ta("dashRequestsErrors")} (${ta("dashLast7d")})`}
               value={`${data.last_7d.requests.toLocaleString()} / ${data.last_7d.errors.toLocaleString()}`}
               meta={`${ta("dashLast24h")}: ${data.last_24h.requests.toLocaleString()} / ${data.last_24h.errors.toLocaleString()}`}
             />
-            <KpiCard
+            <KpiCard surface="card"
               icon={<Users className="h-4 w-4" />}
               iconTone={openCircuits.length > 0 || data.margin_guard_blocks_24h > 0 ? "warning" : "neutral"}
               label={ta("dashActiveUsersSubs")}
@@ -225,7 +219,7 @@ export function DashboardView({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
             <Panel className="min-w-0">
               <PanelHeader
                 title={ta("telemetryDashTrendTitle")}
@@ -255,7 +249,7 @@ export function DashboardView({
             </Panel>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
             <Panel className="min-w-0">
               <PanelHeader title={ta("telemetryDashRankTitle")} />
               <div className="px-5 pt-2 pb-5">
@@ -294,16 +288,16 @@ export function DashboardView({
                 ) : null}
                 <div className="flex flex-col px-2 pt-2">
                   {recentAlerts.length === 0 ? (
-                    <div className="px-3 py-6 text-[13px] text-arco-text-3">{ta("dashNoAlerts")}</div>
+                    <div className="px-3 py-6 text-[13px] text-fg-2">{ta("dashNoAlerts")}</div>
                   ) : (
                     recentAlerts.slice(0, 6).map((a) => (
                       <div
                         key={a.route_id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium px-3 py-2.5 text-[13px] transition-colors hover:bg-arco-fill-1"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md px-3 py-2.5 text-[13px] transition-colors hover:bg-surface"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-arco-text-1">{a.model_id}</div>
-                          <div className="truncate text-[12px] text-arco-text-3">
+                          <div className="truncate font-medium text-fg">{a.model_id}</div>
+                          <div className="truncate text-[12px] text-fg-2">
                             {a.provider_name} · {a.route_id}
                           </div>
                         </div>
@@ -315,8 +309,8 @@ export function DashboardView({
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 border-t border-arco-border-1 px-5 py-3">
-                <span className="text-[12px] text-arco-text-3">{ta("dashQuickNav")}</span>
+              <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
+                <span className="text-[12px] text-fg-2">{ta("dashQuickNav")}</span>
                 <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("models")}>
                   {ta("modelsRoutes")}
                 </Button>

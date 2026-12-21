@@ -117,11 +117,11 @@ export function RuleFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
+        <div role="alert" className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg">
           {errMsg}
         </div>
       ) : null}
-      {legacy ? <p className="mb-3 text-[13px] text-arco-warning-6">{ta("guardrailsLegacyGuidance")}</p> : null}
+      {legacy ? <p className="mb-3 text-[13px] text-warning-fg">{ta("guardrailsLegacyGuidance")}</p> : null}
       <form id="rule-form" onSubmit={handleSaveRule} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Input
           id="rule-name"

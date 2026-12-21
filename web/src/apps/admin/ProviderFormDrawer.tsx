@@ -201,7 +201,7 @@ export function ProviderFormDrawer({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
+        <div role="alert" className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg">
           {errMsg}
         </div>
       ) : null}

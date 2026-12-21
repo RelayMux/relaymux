@@ -30,7 +30,7 @@ export function OpsAuditView({
 }: ComponentProps<typeof SystemUpgradePanel> & { tab: string; onTabChange: (tab: string) => void }) {
   const ta = useStableAdminText();
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader section="ops" />
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>
@@ -274,7 +274,7 @@ function BackupsAuditPanel() {
       {msg ? (
         <div
           role="status"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           <span className="break-words">{msg}</span>
         </div>
@@ -282,7 +282,7 @@ function BackupsAuditPanel() {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           <span className="break-words">{errMsg}</span>
         </div>
@@ -374,7 +374,7 @@ function BackupsAuditPanel() {
       <Panel aria-busy={auditLoading} className="min-w-0">
         <PanelHeader
           title={ta("opsAuditTitle")}
-          action={<span className="text-[12px] text-arco-text-3">{ta("opsAuditCountHint").replace("{count}", auditTotal.toLocaleString())}</span>}
+          action={<span className="text-[12px] text-fg-2">{ta("opsAuditCountHint").replace("{count}", auditTotal.toLocaleString())}</span>}
         />
         <div className="p-4 md:p-5">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
@@ -394,7 +394,7 @@ function BackupsAuditPanel() {
               className="font-mono tabular-nums"
               containerClassName="min-w-0"
             />
-            <div className="flex items-end text-[14px] text-arco-text-3 xl:pb-2.5">
+            <div className="flex items-end text-[14px] text-fg-2 xl:pb-2.5">
               {auditLoading ? ta("opsAuditLoading") : ta("opsAuditFilterHint")}
             </div>
           </div>

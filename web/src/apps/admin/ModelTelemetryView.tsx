@@ -134,7 +134,7 @@ export function ModelTelemetryView({
     <div
       data-testid="admin-model-telemetry"
       aria-busy={loading}
-      className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6"
+      className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6"
     >
       <AdminPageHeader
         section="telemetry"
@@ -149,7 +149,7 @@ export function ModelTelemetryView({
       {errMsg ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           <span className="min-w-0 break-words">{errMsg}</span>
           <Button size="sm" variant="secondary" onClick={refresh}>
@@ -158,14 +158,12 @@ export function ModelTelemetryView({
         </div>
       ) : null}
 
-      <Panel className="min-w-0 p-3 md:p-4">
-        <UsageTimeFilter
-          value={usageWindow}
-          onChange={applyWindow}
-          prefix="telemetry"
-          daysOptions={TELEMETRY_PRESETS}
-        />
-      </Panel>
+      <UsageTimeFilter
+        value={usageWindow}
+        onChange={applyWindow}
+        prefix="telemetry"
+        daysOptions={TELEMETRY_PRESETS}
+      />
 
       {!data && loading ? (
         <Panel className="p-5">
@@ -181,8 +179,8 @@ export function ModelTelemetryView({
         <div
           className={
             loading
-              ? "pointer-events-none space-y-4 opacity-60 transition-opacity"
-              : "space-y-4 transition-opacity"
+              ? "pointer-events-none space-y-6 opacity-60 transition-opacity"
+              : "space-y-6 transition-opacity"
           }
         >
           <ModelTelemetrySummary data={data} ta={ta} />
@@ -197,11 +195,11 @@ export function ModelTelemetryView({
             </Panel>
           ) : (
             <Panel className="min-w-0 p-4 md:p-5">
-              <p className="text-[14px] text-arco-text-2">{ta("telemetryTrendUnavailable")}</p>
+              <p className="text-[14px] text-fg-2">{ta("telemetryTrendUnavailable")}</p>
             </Panel>
           )}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <Panel className="min-w-0">
               <PanelHeader
                 title={ta("telemetryTopModelsTitle")}

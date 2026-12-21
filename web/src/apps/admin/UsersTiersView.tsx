@@ -134,7 +134,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       header: ta("emailLabel"),
       sortable: true,
       sortValue: (r) => r.email,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.email}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.email}</span>,
     },
     {
       key: "role",
@@ -187,13 +187,13 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader section="users" />
       {msg ? (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -201,7 +201,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -219,7 +219,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
               title={ta("usersPanelTitle")}
               action={
                 <>
-                  <span className="text-[12px] text-arco-text-3">
+                  <span className="text-[12px] text-fg-2">
                     {ta("accountsCount").replace("{count}", String(users.length))}
                   </span>
                   <Button
@@ -313,7 +313,7 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
         {createErr ? (
           <div
             role="alert"
-            className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            className="mb-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
           >
             {createErr}
           </div>

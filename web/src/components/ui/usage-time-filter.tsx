@@ -195,9 +195,9 @@ export function UsageTimeFilter({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-3 rounded-arco-medium bg-arco-fill-1 px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 rounded-md bg-surface px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-          <span id={presetsLabelId} className="shrink-0 text-[12px] font-medium text-arco-text-2">
+          <span id={presetsLabelId} className="shrink-0 text-[12px] font-medium text-fg-2">
             {u("usage.filterPresets")}
           </span>
           <div
@@ -228,7 +228,7 @@ export function UsageTimeFilter({
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-          <span id={bucketLabelId} className="shrink-0 text-[12px] font-medium text-arco-text-2">
+          <span id={bucketLabelId} className="shrink-0 text-[12px] font-medium text-fg-2">
             {u("usage.filterBucket")}
           </span>
           <div
@@ -317,13 +317,13 @@ export function UsageTimeFilter({
         <div
           role="alert"
           data-testid={`${prefix}-error`}
-          className="rounded-arco-medium border border-arco-danger-light-4 bg-arco-danger-light-1 px-3 py-2 text-[12px] leading-5 text-arco-danger-6"
+          className="rounded-md border border-negative/20 bg-negative-bg px-3 py-2 text-[12px] leading-5 text-negative-fg"
         >
           {error}
         </div>
       ) : null}
 
-      <p className="text-[12px] leading-5 text-arco-text-3">{u("usage.filterHint")}</p>
+      <p className="text-[12px] leading-5 text-fg-2">{u("usage.filterHint")}</p>
     </div>
   );
 }

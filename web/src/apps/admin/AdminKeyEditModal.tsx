@@ -114,7 +114,7 @@ export function AdminKeyEditModal({
             rows={3}
             className="tabular-mono"
           />
-          <p id="admin-edit-key-allowed-ips-hint" className="mt-1.5 text-[13px] text-arco-text-2">
+          <p id="admin-edit-key-allowed-ips-hint" className="mt-1.5 text-[13px] text-fg-2">
             {ta("commerceKeyAllowedIPsHint")}
           </p>
         </div>
@@ -158,7 +158,7 @@ export function AdminKeyEditModal({
           className="tabular-mono"
         />
         {error ? (
-          <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6 sm:col-span-2">
+          <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg sm:col-span-2">
             {error}
           </div>
         ) : null}

@@ -66,13 +66,13 @@ export function UserTierSection({
   }
 
   return (
-    <section className="space-y-3 border-t border-arco-border-2 pt-4">
-      <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("tierOverrideTitle")}</h3>
+    <section className="space-y-3 border-t border-border pt-4">
+      <h3 className="text-[14px] font-semibold text-fg">{ta("tierOverrideTitle")}</h3>
       {msg ? (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-1.5 text-[12px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-1.5 text-[12px] text-positive-fg"
         >
           {msg}
         </div>
@@ -80,35 +80,35 @@ export function UserTierSection({
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg"
         >
           {errMsg}
         </div>
       ) : null}
       <div className="space-y-1.5 text-[12px]">
-        <div className="text-arco-text-2">
+        <div className="text-fg-2">
           {ta("explicitOverrideLabel")}{" "}
-          <span className="text-arco-text-1">
+          <span className="text-fg">
             {ov
               ? `${ovTierName} · RPM ${ov.rpm_limit_override ?? ta("tierDefaultWord")} · ${ta("tierFieldConc")} ${ov.max_concurrency_override ?? ta("tierDefaultWord")} · ${ta("tierFieldAsync")} ${ov.max_async_tasks_override ?? ta("tierDefaultWord")} · ${ta("bypassLabel")} ${ov.bypass_rate_limits ? ta("yesLabel") : ta("noLabel")}`
               : ta("noOverrideInherit")}
           </span>
         </div>
-        <div className="text-arco-text-2">
+        <div className="text-fg-2">
           {ta("effectiveTierLabel")}{" "}
-          <span className="text-arco-text-1">
+          <span className="text-fg">
             {tierLabel} · {limits?.rpm_limit ?? detail.effective_tier?.rpm_limit ?? 0} RPM ·{" "}
             {limits?.max_concurrency ?? detail.effective_tier?.max_concurrency ?? 0} {ta("tierFieldConc")} ·{" "}
             {limits?.max_async_tasks ?? detail.effective_tier?.max_async_tasks ?? 0} {ta("tierFieldAsync")} · {ta("bypassLabel")}{" "}
             {limits?.bypass_rate_limits ? ta("yesLabel") : ta("noLabel")}
           </span>
         </div>
-        <div className="break-words text-[12px] text-arco-text-3 tabular-mono">
+        <div className="break-words text-[12px] text-fg-2 tabular-mono">
           {ta("allowedModelsColon")}{" "}
           {(limits?.allowed_models ?? detail.effective_tier?.allowed_models ?? []).join(", ") || "*"}
         </div>
       </div>
-      <form onSubmit={handleSaveOverride} className="grid grid-cols-1 gap-3 border-t border-arco-border-2 pt-4 sm:grid-cols-2">
+      <form onSubmit={handleSaveOverride} className="grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <Select
             id="user-override-tier"

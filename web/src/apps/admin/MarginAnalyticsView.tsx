@@ -163,8 +163,8 @@ export function MarginAnalyticsView({
   }));
   const cur = currency || ta("currencyBase");
   const settlementColumns: ColumnDef<MarginAnalyticsResponse["providers"][number]>[] = [
-    { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-arco-text-1">{r.provider_name}</span> },
-    { key: "costMode", header: ta("analyticsColCostMode"), cell: (r) => <span className="text-arco-text-2">{adminEnumLabel(ta, r.cost_mode)}</span> },
+    { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-fg">{r.provider_name}</span> },
+    { key: "costMode", header: ta("analyticsColCostMode"), cell: (r) => <span className="text-fg-2">{adminEnumLabel(ta, r.cost_mode)}</span> },
     { key: "requests", header: ta("logsRequests"), mono: true, align: "right", cell: (r) => r.requests.toLocaleString() },
     { key: "revenue", header: `${ta("revenueLabel")} (${cur})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.revenue_micro, currency) },
     { key: "metered", header: ta("analyticsMetered"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.metered_cost_micro, currency) },
@@ -177,7 +177,7 @@ export function MarginAnalyticsView({
       mono: true,
       align: "right",
       cell: (r) => (
-        <span className={r.status === "watch" ? "text-arco-warning-6" : "text-arco-success-6"}>
+        <span className={r.status === "watch" ? "text-warning-fg" : "text-positive-fg"}>
           {(r.margin_bps / 100).toFixed(1)}%
         </span>
       ),
@@ -187,7 +187,7 @@ export function MarginAnalyticsView({
       header: ta("analyticsColSubRoi"),
       align: "right",
       cell: (r) => (
-        <span className="text-arco-text-2">
+        <span className="text-fg-2">
           {r.roi_bps !== undefined ? ta("analyticsRoiValue").replace("{value}", (r.roi_bps / 10000).toFixed(2)) : "--"}
         </span>
       ),
@@ -197,17 +197,17 @@ export function MarginAnalyticsView({
       header: ta("statusCol"),
       align: "right",
       cell: (r) => (
-        <StatusDot
-          tone={r.status === "healthy" ? "healthy" : "warning"}
-          label={r.status === "healthy" ? ta("analyticsHealthy") : ta("analyticsWatch")}
-        />
+        <Badge tone={r.status === "margin_inversion" ? "danger" : "warning"}>
+          <StatusDot tone={r.status === "margin_inversion" ? "danger" : "warning"} />
+          {adminEnumLabel(ta, r.status)}
+        </Badge>
       ),
     },
   ];
 
   const alertColumns: ColumnDef<MarginRouteAlert>[] = [
-    { key: "model", header: ta("modelLabel"), cell: (r) => <span className="font-medium text-arco-text-1">{r.model_id}</span> },
-    { key: "route", header: ta("routeIdLabel"), cell: (r) => <span className="text-arco-text-2">{r.route_id}</span> },
+    { key: "model", header: ta("modelLabel"), cell: (r) => <span className="font-medium text-fg">{r.model_id}</span> },
+    { key: "route", header: ta("routeIdLabel"), cell: (r) => <span className="text-fg-2">{r.route_id}</span> },
     { key: "provider", header: ta("providerLabel"), cell: (r) => r.provider_name },
     {
       key: "status",
@@ -229,7 +229,7 @@ export function MarginAnalyticsView({
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="analytics"
         actions={
@@ -243,7 +243,7 @@ export function MarginAnalyticsView({
       {loading && !data ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((idx) => (
-            <div key={idx} className="rounded-arco-large bg-arco-fill-1 p-4">
+            <div key={idx} className="rounded-xl bg-surface p-4">
               <SkeletonBar className="h-4 w-1/2" />
               <SkeletonBar className="mt-3 h-7 w-2/3" />
             </div>
@@ -252,16 +252,16 @@ export function MarginAnalyticsView({
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-arco-text-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-fg-2">
               <span>
                 {ta("analyticsBaseCurrency")}{" "}
-                <span className="font-medium tabular-nums text-arco-text-1">
+                <span className="font-medium tabular-nums text-fg">
                   {currency || ta("analyticsUnconfigured")}
                 </span>
               </span>
               <span>
                 {ta("analyticsFloor")}{" "}
-                <span className="font-medium tabular-nums text-arco-text-1">
+                <span className="font-medium tabular-nums text-fg">
                   {((data?.margin_floor_bps ?? 0) / 100).toFixed(1)}%
                 </span>
               </span>
@@ -269,7 +269,7 @@ export function MarginAnalyticsView({
             <div
               role="group"
               aria-label={ta("logsDays")}
-              className="inline-flex h-8 items-center rounded-arco-medium bg-arco-fill-2 p-0.5"
+              className="inline-flex h-8 items-center rounded-md bg-hover p-0.5"
             >
               {[7, 30, 90].map((d) => (
                 <button
@@ -278,10 +278,10 @@ export function MarginAnalyticsView({
                   aria-pressed={days === d}
                   onClick={() => setDays(d)}
                   className={cn(
-                    "h-7 cursor-pointer rounded-arco-small border-0 px-3 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-arco-primary-6",
+                    "h-7 cursor-pointer rounded-sm border-0 px-3 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                     days === d
-                      ? "bg-arco-bg-2 font-medium text-arco-text-1"
-                      : "bg-transparent text-arco-text-2 hover:text-arco-text-1",
+                      ? "bg-card font-medium text-fg"
+                      : "bg-transparent text-fg-2 hover:text-fg",
                   )}
                 >
                   {ta("dayShort").replace("{d}", String(d))}
@@ -291,25 +291,25 @@ export function MarginAnalyticsView({
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <KpiCard
+            <KpiCard surface="card"
               icon={<Wallet className="h-4 w-4" />}
               iconTone="accent"
               label={ta("analyticsGrossRevenue")}
               value={formatMicroAmount(data?.gross_revenue_micro ?? 0, currency)}
             />
-            <KpiCard
+            <KpiCard surface="card"
               icon={<Receipt className="h-4 w-4" />}
               iconTone="neutral"
               label={ta("analyticsUpstreamCost")}
               value={formatMicroAmount(data?.upstream_cost_micro ?? 0, currency)}
             />
-            <KpiCard
+            <KpiCard surface="card"
               icon={<PiggyBank className="h-4 w-4" />}
               iconTone={(data?.net_profit_micro ?? 0) >= 0 ? "healthy" : "danger"}
               label={ta("analyticsNetProfit")}
               value={formatMicroAmount(data?.net_profit_micro ?? 0, currency)}
             />
-            <KpiCard
+            <KpiCard surface="card"
               icon={<TrendingUp className="h-4 w-4" />}
               iconTone={(data?.margin_guard_blocks ?? 0) > 0 ? "warning" : "healthy"}
               label={ta("analyticsBlendedMargin")}
@@ -318,12 +318,12 @@ export function MarginAnalyticsView({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
             <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <MarginTrendChart daily={daily} currency={currency} days={days} hint={ta("analyticsSelectHint")} />
 
             <Panel className="min-w-0">
@@ -333,16 +333,16 @@ export function MarginAnalyticsView({
                   items={costMixItems}
                   emptyMessage={ta("analyticsCostMixEmpty")}
                 />
-                <div className="space-y-2 text-[14px] text-arco-text-2">
+                <div className="space-y-2 text-[14px] text-fg-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>{ta("analyticsUnknownCostAttempts")}</span>
-                    <span className="font-mono font-medium tabular-nums text-arco-text-1">
+                    <span className="font-mono font-medium tabular-nums text-fg">
                       {data?.unknown_cost_attempts ?? 0}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>{ta("analyticsMarginAlerts")}</span>
-                    <span className="font-medium text-arco-text-1">
+                    <span className="font-medium text-fg">
                       {ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}
                     </span>
                   </div>
@@ -355,7 +355,7 @@ export function MarginAnalyticsView({
             <PanelHeader
               title={ta("analyticsAlerts")}
               action={
-                <span className="text-[12px] text-arco-text-3">
+                <span className="text-[12px] text-fg-2">
                   {ta("analyticsRoutesCount").replace("{count}", String(alerts.length))}
                 </span>
               }
@@ -375,7 +375,7 @@ export function MarginAnalyticsView({
             <PanelHeader
               title={ta("analyticsProviderSettlement")}
               action={
-                <span className="text-[12px] text-arco-text-3">
+                <span className="text-[12px] text-fg-2">
                   {ta("analyticsSettlementChannels").replace("{count}", String(providers.length))}
                 </span>
               }

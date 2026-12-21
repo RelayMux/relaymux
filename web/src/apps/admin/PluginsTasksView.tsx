@@ -173,7 +173,7 @@ export function PluginsTasksView() {
   }
 
   const pluginCols: ColumnDef<AdminPluginBundle>[] = [
-    { key: "id", header: ta("pluginIdLabel"), mono: true, cell: (r) => <span className="font-medium text-arco-text-1">{r.id}</span> },
+    { key: "id", header: ta("pluginIdLabel"), mono: true, cell: (r) => <span className="font-medium text-fg">{r.id}</span> },
     { key: "modality", header: ta("pluginModality"), cell: (r) => <Badge tone="accent">{adminModalityLabel(ta, r.modality)}</Badge> },
     { key: "version", header: ta("pluginColVersion"), mono: true, cell: (r) => r.version },
     { key: "sha256", header: ta("pluginColSha"), mono: true, cell: (r) => r.sha256.slice(0, 12) },
@@ -191,7 +191,7 @@ export function PluginsTasksView() {
           </Button>
           <Button size="sm" variant="ghost" onClick={() => openEditPlugin(r)}>{ta("edit")}</Button>
           <Button size="sm" variant="ghost" onClick={() => void handleDeletePlugin(r.id)} aria-label={`${ta("pluginDelete")} ${r.id}`}>
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),
@@ -245,17 +245,17 @@ export function PluginsTasksView() {
               void handleCancelTask(r.id);
             }}
           >
-            <XCircle className="h-3.5 w-3.5 text-arco-danger-6" />
+            <XCircle className="h-3.5 w-3.5 text-negative-fg" />
             <span>{ta("cancel")}</span>
           </Button>
         ) : (
-          <span className="text-[12px] text-arco-text-3 tabular-mono">{r.error_code || "—"}</span>
+          <span className="text-[12px] text-fg-2 tabular-mono">{r.error_code || "—"}</span>
         ),
     },
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="plugins"
         actions={
@@ -265,8 +265,8 @@ export function PluginsTasksView() {
           </Button>
         }
       />
-      {msg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{msg}</div> : null}
-      {errMsg ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{errMsg}</div> : null}
+      {msg ? <div className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">{errMsg}</div> : null}
 
       {testReport ? (
         <Panel data-testid="plugin-test-report">
@@ -276,7 +276,7 @@ export function PluginsTasksView() {
                 <Badge tone={testReport.report.passed ? "healthy" : "danger"}>
                   {testReport.report.passed ? ta("contractPass") : ta("contractFail")}
                 </Badge>
-                <span className="text-[14px] font-medium text-arco-text-1">
+                <span className="text-[14px] font-medium text-fg">
                   <span className="tabular-mono">{testReport.id}</span> · {ta("pluginStaged")}=
                   <span className="tabular-mono">{testReport.report.staged_assets}</span>
                 </span>
@@ -288,7 +288,7 @@ export function PluginsTasksView() {
               </Button>
             }
           />
-          <div className="p-4 text-[14px] text-arco-text-2 md:p-5">
+          <div className="p-4 text-[14px] text-fg-2 md:p-5">
             {ta("pluginChecks")}: {testReport.report.checks.join(" · ")}
             {testReport.report.errors?.length ? ` | ${ta("pluginErrors")}: ${testReport.report.errors.join("; ")}` : ""}
           </div>

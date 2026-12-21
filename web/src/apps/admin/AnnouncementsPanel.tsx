@@ -82,11 +82,11 @@ export function AnnouncementsPanel() {
       header: ta("annCol"),
       cell: (r) => (
         <div className="min-w-0">
-          <div className="font-medium text-arco-text-1">
+          <div className="font-medium text-fg">
             {r.pinned ? <Badge tone="accent" className="mr-1.5">{ta("pinnedLabel")}</Badge> : null}
             {r.title}
           </div>
-          <div className="max-w-[360px] truncate text-[12px] text-arco-text-3">{r.body}</div>
+          <div className="max-w-[360px] truncate text-[12px] text-fg-2">{r.body}</div>
         </div>
       ),
     },
@@ -100,7 +100,7 @@ export function AnnouncementsPanel() {
       key: "window",
       header: ta("windowCol"),
       cell: (r) => (
-        <span className="text-[12px] text-arco-text-2">
+        <span className="text-[12px] text-fg-2">
           {r.starts_at ? new Date(r.starts_at).toLocaleString() : "--"} →{" "}
           {r.ends_at ? new Date(r.ends_at).toLocaleString() : "--"}
         </span>
@@ -113,10 +113,10 @@ export function AnnouncementsPanel() {
       cell: (r) => (
         <div className="flex justify-end gap-1">
           <Button size="sm" variant="ghost" aria-label={ta("ariaEditName").replace("{name}", r.title)} onClick={() => openEdit(r)}>
-            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+            <Pencil className="h-3.5 w-3.5 text-fg-2" />
           </Button>
           <Button size="sm" variant="ghost" aria-label={ta("ariaDeleteName").replace("{name}", r.title)} onClick={() => void handleDelete(r.id)}>
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),
@@ -130,14 +130,14 @@ export function AnnouncementsPanel() {
         className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]"
       >
         <div className="space-y-6">
-          {annMsg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{annMsg}</div> : null}
-          {annErr ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{annErr}</div> : null}
+          {annMsg ? <div className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg">{annMsg}</div> : null}
+          {annErr ? <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">{annErr}</div> : null}
           <Panel>
             <PanelHeader
               title={ta("annListTitle")}
               action={
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[12px] text-arco-text-3">{ta("recordsCount").replace("{count}", String(items.length))}</span>
+                  <span className="text-[12px] text-fg-2">{ta("recordsCount").replace("{count}", String(items.length))}</span>
                   <Button size="sm" variant="primary" data-testid="create-announcement" onClick={openCreate}>
                     <Plus className="h-3.5 w-3.5" />
                     <span>{ta("annNewTitle")}</span>

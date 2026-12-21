@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { SkeletonBar, ToastProvider } from "@/components/ui";
-import { ArcoProvider } from "@/components/ui/arco-provider";
 import { I18nProvider } from "@/i18n";
 import { getRuntimeBrand } from "@/lib/brand";
 import { resolveSurface } from "@/lib/router";
@@ -66,21 +65,19 @@ export function App() {
   return (
     <ThemeProvider>
       <I18nProvider>
-        <ArcoProvider>
-          <ToastProvider>
-            <Suspense fallback={<SurfaceLoader />}>
-              {surface === "admin" ? (
-                <AdminApp brand={brand} pathname={pathname} onNavigate={navigate} />
-              ) : surface === "portal" ? (
-                <PortalApp brand={brand} pathname={pathname} onNavigate={navigate} />
-              ) : surface === "setup" ? (
-                <SetupWizard brandName={brand.brandName} initialToken={setupToken} onNavigate={navigate} />
-              ) : (
-                <DocsApp brand={brand} pathname={pathname} onNavigate={navigate} />
-              )}
-            </Suspense>
-          </ToastProvider>
-        </ArcoProvider>
+        <ToastProvider>
+          <Suspense fallback={<SurfaceLoader />}>
+            {surface === "admin" ? (
+              <AdminApp brand={brand} pathname={pathname} onNavigate={navigate} />
+            ) : surface === "portal" ? (
+              <PortalApp brand={brand} pathname={pathname} onNavigate={navigate} />
+            ) : surface === "setup" ? (
+              <SetupWizard brandName={brand.brandName} initialToken={setupToken} onNavigate={navigate} />
+            ) : (
+              <DocsApp brand={brand} pathname={pathname} onNavigate={navigate} />
+            )}
+          </Suspense>
+        </ToastProvider>
       </I18nProvider>
     </ThemeProvider>
   );

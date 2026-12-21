@@ -16,7 +16,7 @@ import {
   Badge,
   Button,
   DataTable,
-  Empty,
+  EmptyState,
   Panel,
   PanelHeader,
   StatusDot,
@@ -171,8 +171,8 @@ export function ComputeView() {
       header: ta("slugLabel"),
       cell: (row) => (
         <div>
-          <div className="font-medium text-arco-text-1">{row.slug}</div>
-          <div className="tabular-mono text-[12px] text-arco-text-3">
+          <div className="font-medium text-fg">{row.slug}</div>
+          <div className="tabular-mono text-[12px] text-fg-2">
             {row.app_name} · r{row.revision}
           </div>
         </div>
@@ -192,7 +192,7 @@ export function ComputeView() {
       key: "published",
       header: ta("computeColPublished"),
       cell: (row) => (
-        <span className="tabular-mono text-[12px] text-arco-text-2">
+        <span className="tabular-mono text-[12px] text-fg-2">
           {row.published_model_id || "—"}
         </span>
       ),
@@ -276,8 +276,8 @@ export function ComputeView() {
       header: ta("nameLabel"),
       cell: (row) => (
         <div>
-          <div className="font-medium text-arco-text-1">{row.name}</div>
-          <div className="tabular-mono text-[12px] text-arco-text-3">{row.id}</div>
+          <div className="font-medium text-fg">{row.name}</div>
+          <div className="tabular-mono text-[12px] text-fg-2">{row.id}</div>
         </div>
       ),
     },
@@ -353,8 +353,8 @@ export function ComputeView() {
       header: ta("computeColAction"),
       cell: (row) => (
         <div>
-          <div className="tabular-mono text-[12px] text-arco-text-1">{row.action}</div>
-          <div className="tabular-mono text-[12px] text-arco-text-3">{row.id}</div>
+          <div className="tabular-mono text-[12px] text-fg">{row.action}</div>
+          <div className="tabular-mono text-[12px] text-fg-2">{row.id}</div>
         </div>
       ),
     },
@@ -366,17 +366,17 @@ export function ComputeView() {
     {
       key: "idem",
       header: ta("computeColIdempotency"),
-      cell: (row) => <span className="tabular-mono text-[12px] text-arco-text-3">{row.idempotency_key}</span>,
+      cell: (row) => <span className="tabular-mono text-[12px] text-fg-2">{row.idempotency_key}</span>,
     },
     {
       key: "error",
       header: ta("dashLastError"),
-      cell: (row) => <span className="text-[12px] text-arco-text-2">{row.error_message || "—"}</span>,
+      cell: (row) => <span className="text-[12px] text-fg-2">{row.error_message || "—"}</span>,
     },
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap">
         <div className="mr-auto flex flex-wrap items-center gap-3">
           <AdminPageHeader section="compute" />
@@ -405,18 +405,18 @@ export function ComputeView() {
       </div>
 
       {!status.enabled ? (
-        <Panel className="bg-arco-fill-1 px-4 py-3 text-[13px] text-arco-text-2">
+        <Panel className="bg-surface px-4 py-3 text-[13px] text-fg-2">
           {ta("computeDisabledBanner")}
         </Panel>
       ) : null}
 
       {msg ? (
-        <div className="rounded-arco-medium border border-arco-border-1 bg-arco-fill-1 px-3 py-2 text-[13px] text-arco-text-1">
+        <div className="rounded-md border border-border bg-surface px-3 py-2 text-[13px] text-fg">
           {msg}
         </div>
       ) : null}
       {errMsg ? (
-        <div className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[13px] text-arco-danger-6">
+        <div className="rounded-md bg-negative-bg px-3 py-2 text-[13px] text-negative-fg">
           {errMsg}
         </div>
       ) : null}
@@ -436,14 +436,14 @@ export function ComputeView() {
           {deployments.length ? (
             <DataTable columns={deploymentColumns} rows={deployments} rowKey={(r) => r.id} />
           ) : (
-            <Empty className="py-10" description={ta("computeNoDeployments")} />
+            <EmptyState className="py-10" title={ta("computeNoDeployments")} />
           )}
         </TabsContent>
         <TabsContent value="connections">
           {connections.length ? (
             <DataTable columns={connectionColumns} rows={connections} rowKey={(r) => r.id} />
           ) : (
-            <Empty className="py-10" description={ta("computeNoConnections")} />
+            <EmptyState className="py-10" title={ta("computeNoConnections")} />
           )}
         </TabsContent>
         <TabsContent
@@ -458,7 +458,7 @@ export function ComputeView() {
                 <DataTable columns={jobColumns} rows={jobs} rowKey={(r) => r.id} framed={false} />
               </div>
             ) : (
-              <Empty className="py-10" description={ta("computeNoJobs")} />
+              <EmptyState className="py-10" title={ta("computeNoJobs")} />
             )}
           </Panel>
         </TabsContent>

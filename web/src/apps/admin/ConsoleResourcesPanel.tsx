@@ -172,8 +172,8 @@ export function ConsoleResourcesPanel() {
     <div className="space-y-4" data-testid="console-resources-panel">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold text-arco-text-1">{tr("resourcesTitle")}</h2>
-          <p className="mt-1 text-[14px] leading-5 text-arco-text-2">{tr("resourcesSubtitle")}</p>
+          <h2 className="text-[16px] font-semibold text-fg">{tr("resourcesTitle")}</h2>
+          <p className="mt-1 text-[14px] leading-5 text-fg-2">{tr("resourcesSubtitle")}</p>
         </div>
         <Button
           size="sm"
@@ -193,7 +193,7 @@ export function ConsoleResourcesPanel() {
       {loadErr ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-1.5 text-[14px] text-negative-fg"
         >
           {loadErr}
         </div>
@@ -201,7 +201,7 @@ export function ConsoleResourcesPanel() {
       {msg ? (
         <div
           role="status"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-1.5 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-1.5 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -209,7 +209,7 @@ export function ConsoleResourcesPanel() {
       {err ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-1.5 text-[14px] text-negative-fg"
         >
           {err}
         </div>
@@ -219,7 +219,7 @@ export function ConsoleResourcesPanel() {
         <PanelHeader
           title={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <HelpCircle className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+              <HelpCircle className="h-4 w-4 text-primary" aria-hidden="true" />
               <span>{tr("resourcesFaqTitle")}</span>
               <Badge tone="neutral">
                 {tr("resourcesFaqCount")
@@ -244,19 +244,19 @@ export function ConsoleResourcesPanel() {
         />
         <div className="p-4 md:p-5">
           {faqItems.length === 0 ? (
-            <p className="text-[14px] text-arco-text-2">
+            <p className="text-[14px] text-fg-2">
               {loading ? tr("resourcesLoading") : tr("resourcesFaqEmpty")}
             </p>
           ) : (
-            <ul aria-label={tr("resourcesFaqTitle")} className="divide-y divide-arco-border-2">
+            <ul aria-label={tr("resourcesFaqTitle")} className="divide-y divide-border">
               {faqItems.map((item, index) => (
                 <li
                   key={`${index}-${item.question}`}
                   className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                 >
                   <div className="min-w-0">
-                    <div className="break-words text-[14px] font-medium text-arco-text-1">{item.question}</div>
-                    <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-arco-text-2">
+                    <div className="break-words text-[14px] font-medium text-fg">{item.question}</div>
+                    <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-fg-2">
                       {item.answer}
                     </div>
                   </div>
@@ -268,7 +268,7 @@ export function ConsoleResourcesPanel() {
                       aria-label={tr("resourcesFaqEditAria").replace("{name}", item.question)}
                       onClick={() => openFaqEditor(index)}
                     >
-                      <Pencil className="h-3.5 w-3.5 text-arco-text-2" aria-hidden="true" />
+                      <Pencil className="h-3.5 w-3.5 text-fg-2" aria-hidden="true" />
                     </Button>
                     <Button
                       size="sm"
@@ -277,7 +277,7 @@ export function ConsoleResourcesPanel() {
                       aria-label={tr("resourcesFaqDeleteAria").replace("{name}", item.question)}
                       onClick={() => void handleFaqDelete(index)}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" aria-hidden="true" />
+                      <Trash2 className="h-3.5 w-3.5 text-negative-fg" aria-hidden="true" />
                     </Button>
                   </div>
                 </li>
@@ -285,7 +285,7 @@ export function ConsoleResourcesPanel() {
             </ul>
           )}
           {faqAtLimit ? (
-            <p className="mt-3 text-[12px] text-arco-text-3">{tr("resourcesFaqLimitHint")}</p>
+            <p className="mt-3 text-[12px] text-fg-2">{tr("resourcesFaqLimitHint")}</p>
           ) : null}
         </div>
       </Panel>
@@ -294,7 +294,7 @@ export function ConsoleResourcesPanel() {
         <PanelHeader
           title={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <Globe className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+              <Globe className="h-4 w-4 text-primary" aria-hidden="true" />
               <span>{tr("resourcesEndpointTitle")}</span>
               <Badge tone="neutral">
                 {tr("resourcesEndpointCount")
@@ -319,26 +319,26 @@ export function ConsoleResourcesPanel() {
         />
         <div className="p-4 md:p-5">
           {endpoints.length === 0 ? (
-            <p className="text-[14px] text-arco-text-2">
+            <p className="text-[14px] text-fg-2">
               {loading ? tr("resourcesLoading") : tr("resourcesEndpointEmpty")}
             </p>
           ) : (
-            <ul aria-label={tr("resourcesEndpointTitle")} className="divide-y divide-arco-border-2">
+            <ul aria-label={tr("resourcesEndpointTitle")} className="divide-y divide-border">
               {endpoints.map((endpoint, index) => (
                 <li
                   key={`${index}-${endpoint.url}`}
                   className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                 >
                   <div className="min-w-0">
-                    <div className="break-words text-[14px] font-medium text-arco-text-1">
+                    <div className="break-words text-[14px] font-medium text-fg">
                       {endpoint.name}
                     </div>
                     {endpoint.description ? (
-                      <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-arco-text-2">
+                      <div className="mt-0.5 whitespace-pre-wrap break-words text-[13px] text-fg-2">
                         {endpoint.description}
                       </div>
                     ) : null}
-                    <div className="mt-0.5 break-all text-[12px] text-arco-text-3">{endpoint.url}</div>
+                    <div className="mt-0.5 break-all text-[12px] text-fg-2">{endpoint.url}</div>
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <Button
@@ -348,7 +348,7 @@ export function ConsoleResourcesPanel() {
                       aria-label={tr("resourcesEndpointEditAria").replace("{name}", endpoint.name)}
                       onClick={() => openEndpointEditor(index)}
                     >
-                      <Pencil className="h-3.5 w-3.5 text-arco-text-2" aria-hidden="true" />
+                      <Pencil className="h-3.5 w-3.5 text-fg-2" aria-hidden="true" />
                     </Button>
                     <Button
                       size="sm"
@@ -357,7 +357,7 @@ export function ConsoleResourcesPanel() {
                       aria-label={tr("resourcesEndpointDeleteAria").replace("{name}", endpoint.name)}
                       onClick={() => void handleEndpointDelete(index)}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" aria-hidden="true" />
+                      <Trash2 className="h-3.5 w-3.5 text-negative-fg" aria-hidden="true" />
                     </Button>
                   </div>
                 </li>
@@ -365,7 +365,7 @@ export function ConsoleResourcesPanel() {
             </ul>
           )}
           {endpointAtLimit ? (
-            <p className="mt-3 text-[12px] text-arco-text-3">{tr("resourcesEndpointLimitHint")}</p>
+            <p className="mt-3 text-[12px] text-fg-2">{tr("resourcesEndpointLimitHint")}</p>
           ) : null}
         </div>
       </Panel>

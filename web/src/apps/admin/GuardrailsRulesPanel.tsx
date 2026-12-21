@@ -136,7 +136,7 @@ export function GuardrailsRulesPanel({
       header: ta("ruleCol"),
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.name}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.name}</span>,
     },
     {
       key: "kind",
@@ -188,7 +188,7 @@ export function GuardrailsRulesPanel({
             aria-label={`${ta(r.kind === "regex" ? "guardrailsViewLegacy" : "ruleEdit")} ${r.name}`}
             data-testid="edit-guardrail-rule-btn"
           >
-            {r.kind === "regex" ? <Eye className="h-3.5 w-3.5 text-arco-text-2" /> : <Pencil className="h-3.5 w-3.5 text-arco-text-2" />}
+            {r.kind === "regex" ? <Eye className="h-3.5 w-3.5 text-fg-2" /> : <Pencil className="h-3.5 w-3.5 text-fg-2" />}
           </Button>
           <Button
             size="sm"
@@ -196,7 +196,7 @@ export function GuardrailsRulesPanel({
             onClick={() => void handleDeleteRule(r.id)}
             aria-label={ta("ariaDeleteName").replace("{name}", r.name)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),
@@ -227,7 +227,7 @@ export function GuardrailsRulesPanel({
         <div className="space-y-4 p-4 md:p-5">
           <section aria-label={ta("guardrailsPerformance")} data-testid="guardrails-performance">
             {stats?.rules_ready ? (
-              <MetricStrip compact items={[
+              <MetricStrip compact framed={false} items={[
                 { label: ta("guardrailsKeywordCount"), value: String(stats.keyword_count) },
                 { label: ta("guardrailsCacheHitRate"), value: stats.cache_hits + stats.cache_misses > 0
                   ? `${(100 * stats.cache_hits / (stats.cache_hits + stats.cache_misses)).toFixed(1)}%` : "—" },
@@ -237,20 +237,20 @@ export function GuardrailsRulesPanel({
                 { label: ta("guardrailsAuditFailures"), value: String(stats.audit_failures) },
                 { label: ta("guardrailsAuditDropped"), value: String(stats.audit_dropped) },
               ]} />
-            ) : <p className="text-[13px] text-arco-warning-6">{ta("guardrailsStatsUnavailable")}</p>}
+            ) : <p className="text-[13px] text-warning-fg">{ta("guardrailsStatsUnavailable")}</p>}
           </section>
           {msg ? (
-            <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">
+            <div className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg">
               {msg}
             </div>
           ) : null}
           {errMsg ? (
-            <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">
+            <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">
               {errMsg}
             </div>
           ) : null}
-          <section aria-label={ta("guardrailsCategoriesTitle")} className="space-y-3 border-b border-arco-border-2 pb-4">
-            <h3 className="text-[14px] font-medium text-arco-text-1">{ta("guardrailsCategoriesTitle")}</h3>
+          <section aria-label={ta("guardrailsCategoriesTitle")} className="space-y-3 border-b border-border pb-4">
+            <h3 className="text-[14px] font-medium text-fg">{ta("guardrailsCategoriesTitle")}</h3>
             {categories.length ? (
               <div className="flex flex-wrap items-center gap-2">
                 {categories.map((category) => (
@@ -271,10 +271,10 @@ export function GuardrailsRulesPanel({
                   </Badge>
                 ))}
               </div>
-            ) : <p className="text-[13px] text-arco-text-2">{ta("guardrailsCategoriesEmpty")}</p>}
+            ) : <p className="text-[13px] text-fg-2">{ta("guardrailsCategoriesEmpty")}</p>}
             <GuardrailsCategoryInput id="guardrails-category-name" disabled={settingsBusy} onCreate={addCategory} />
           </section>
-          <div className="grid grid-cols-1 gap-3 border-b border-arco-border-2 pb-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 border-b border-border pb-4 sm:grid-cols-3">
             <Select
               id="rule-filter-kind"
               label={ta("kindLabel")}

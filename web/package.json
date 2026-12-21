@@ -16,13 +16,11 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@arco-design/web-react": "2.66.20",
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@tanstack/react-table": "^8.21.3",
     "@visactor/react-vchart": "2.2.2",
     "@visactor/vchart": "2.2.2",
-    "@visactor/vchart-arco-theme": "1.13.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.511.0",
     "radix-ui": "^1.9.1",
@@ -47,10 +45,5 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.32.1",
     "vite": "^6.3.5"
-  },
-  "pnpm": {
-    "patchedDependencies": {
-      "@arco-design/web-react@2.66.20": "patches/@arco-design__web-react@2.66.20.patch"
-    }
   }
 }

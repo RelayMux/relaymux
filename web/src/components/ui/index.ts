@@ -1,20 +1,4 @@
 export { Accordion, type AccordionItem } from "./accordion";
-export {
-  Card,
-  DatePicker,
-  Descriptions,
-  Divider,
-  Empty,
-  Form,
-  Grid,
-  ProCard,
-  Radio,
-  Space,
-  Statistic,
-  Tag,
-  Typography,
-  type ProCardProps,
-} from "./arco";
 export { Badge, StatusDot, type BadgeProps, type SignalTone } from "./badge";
 export { Button, type ButtonProps } from "./button";
 export { CodeBlock } from "./code-block";

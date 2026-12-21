@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import "./styles/index.css";
 import App from "./App";
 import { getRuntimeBrand, type BrandConfig } from "@/lib/brand";
-
 import { contrastForeground } from "@/lib/color";
 
 const DEV_BRAND_TIMEOUT_MS = 2000;
@@ -84,20 +83,10 @@ function applyDevRuntimeBrand(brand: BrandConfig): void {
   }
 }
 
-function syncDocumentTheme(): void {
-  const dark = document.documentElement.getAttribute("data-theme") !== "light";
-  if (dark) {
-    document.body.setAttribute("arco-theme", "dark");
-  } else {
-    document.body.removeAttribute("arco-theme");
-  }
-}
-
 async function bootstrap(rootEl: HTMLElement): Promise<void> {
   if (import.meta.env.DEV) {
     await hydrateDevBrand();
   }
-  syncDocumentTheme();
   createRoot(rootEl).render(
     <StrictMode>
       <App />

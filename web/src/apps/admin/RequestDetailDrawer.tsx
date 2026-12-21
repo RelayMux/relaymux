@@ -10,12 +10,12 @@ import type { AdminUsageDetailResponse } from "./types";
 function MetaRow({ label, value, mono = true }: { label: string; value: ReactNode; mono?: boolean }) {
   return (
     <div className="min-w-0 py-2">
-      <dt className="text-[12px] font-medium text-arco-text-2">{label}</dt>
+      <dt className="text-[12px] font-medium text-fg-2">{label}</dt>
       <dd
         className={
           mono
-            ? "mt-0.5 break-all font-mono text-[14px] tabular-nums text-arco-text-1"
-            : "mt-0.5 break-words text-[14px] text-arco-text-1"
+            ? "mt-0.5 break-all font-mono text-[14px] tabular-nums text-fg"
+            : "mt-0.5 break-words text-[14px] text-fg"
         }
       >
         {value}
@@ -87,7 +87,7 @@ export function RequestDetailDrawer({
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           <span className="break-words">{errMsg}</span>
         </div>
@@ -147,7 +147,7 @@ export function RequestDetailDrawer({
           <Panel className="min-w-0">
             <PanelHeader title={`${ta("logsRetryChain")} · ${attempts.length}`} />
             {attempts.length === 0 ? (
-              <div className="p-4 text-[14px] text-arco-text-3 md:p-5">{ta("detailNoAttempts")}</div>
+              <div className="p-4 text-[14px] text-fg-2 md:p-5">{ta("detailNoAttempts")}</div>
             ) : (
               <div className="flex flex-col gap-4 p-4 md:p-5">
                 {attempts
@@ -156,29 +156,29 @@ export function RequestDetailDrawer({
                   .map((att) => (
                     <div key={`${att.attempt}-${att.route_id}`} className="min-w-0 space-y-2 text-[14px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="min-w-0 break-all font-medium text-arco-text-1">
+                        <span className="min-w-0 break-all font-medium text-fg">
                           <span className="font-mono tabular-nums">#{att.attempt}</span> · {att.provider_name || att.provider_id}
                         </span>
                         <Badge tone={att.status === "settled" ? "healthy" : att.status === "unknown" ? "warning" : "neutral"}>
                           {adminEnumLabel(ta, att.status)}
                         </Badge>
                       </div>
-                      <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-[12px] text-arco-text-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-[12px] text-fg-2 sm:grid-cols-2">
                         <span className="min-w-0 break-all">
-                          {ta("detailRouteLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.route_id}</span>
+                          {ta("detailRouteLabel")}: <span className="font-mono tabular-nums text-fg">{att.route_id}</span>
                         </span>
                         <span className="min-w-0 break-all">
-                          {ta("providerLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.provider_id}</span>
+                          {ta("providerLabel")}: <span className="font-mono tabular-nums text-fg">{att.provider_id}</span>
                         </span>
                         <span>
-                          {ta("detailCostRevLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.cost_revision}</span>
+                          {ta("detailCostRevLabel")}: <span className="font-mono tabular-nums text-fg">{att.cost_revision}</span>
                         </span>
                         <span className="min-w-0 break-all">
-                          <span className="font-mono tabular-nums text-arco-text-1">{formatMicroAmount(att.original_micro, att.currency)}</span> →{" "}
-                          <span className="font-mono tabular-nums text-arco-text-1">{formatMicroAmount(att.cost_micro, att.currency)}</span>
+                          <span className="font-mono tabular-nums text-fg">{formatMicroAmount(att.original_micro, att.currency)}</span> →{" "}
+                          <span className="font-mono tabular-nums text-fg">{formatMicroAmount(att.cost_micro, att.currency)}</span>
                         </span>
                         <span>
-                          {ta("currencyLabel")}: <span className="font-mono tabular-nums text-arco-text-1">{att.currency}</span>
+                          {ta("currencyLabel")}: <span className="font-mono tabular-nums text-fg">{att.currency}</span>
                         </span>
                         <span>{new Date(att.created_at).toLocaleString()}</span>
                       </div>

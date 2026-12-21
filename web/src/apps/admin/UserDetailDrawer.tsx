@@ -125,7 +125,7 @@ export function UserDetailDrawer({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-1.5 text-[12px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-1.5 text-[12px] text-positive-fg"
         >
           {msg}
         </div>
@@ -133,7 +133,7 @@ export function UserDetailDrawer({
       {errMsg ? (
         <div
           role="alert"
-          className="mt-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+          className="mt-2 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -143,12 +143,12 @@ export function UserDetailDrawer({
         <div className="mt-4 space-y-5">
           <section className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14px] font-medium text-arco-text-1">{ta("accountStatusLabel")}</span>
+              <span className="text-[14px] font-medium text-fg">{ta("accountStatusLabel")}</span>
               <Badge tone={detail.user.status === "active" ? "healthy" : "neutral"}>
                 {adminEnumLabel(ta, detail.user.status)}
               </Badge>
               {isSelf ? (
-                <span className="text-[12px] text-arco-text-3">{ta("currentSessionLocked")}</span>
+                <span className="text-[12px] text-fg-2">{ta("currentSessionLocked")}</span>
               ) : null}
             </div>
             <Button
@@ -181,8 +181,8 @@ export function UserDetailDrawer({
             onChanged={refreshAfterMutation}
           />
 
-          <section className="space-y-3 border-t border-arco-border-2 pt-4">
-            <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("balanceAdjustmentTitle")}</h3>
+          <section className="space-y-3 border-t border-border pt-4">
+            <h3 className="text-[14px] font-semibold text-fg">{ta("balanceAdjustmentTitle")}</h3>
             <form onSubmit={handleAdjust} className="flex flex-wrap items-end gap-2">
               <Input
                 id="user-balance-delta"

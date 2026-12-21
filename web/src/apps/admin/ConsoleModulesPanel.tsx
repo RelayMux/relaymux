@@ -75,7 +75,7 @@ export function ConsoleModulesPanel() {
             <div
               role="status"
               aria-live="polite"
-              className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+              className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
             >
               {msg}
             </div>
@@ -83,7 +83,7 @@ export function ConsoleModulesPanel() {
           {errMsg ? (
             <div
               role="alert"
-              className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+              className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
             >
               {errMsg}
             </div>
@@ -94,8 +94,8 @@ export function ConsoleModulesPanel() {
           >
             {ta("registrationEnabledLabel")}
           </Checkbox>
-          <div className="border-t border-arco-border-2 pt-4">
-            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+          <div className="border-t border-border pt-4">
+            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-2">
               {ta("portalModulesLabel")}
             </div>
             <div className="mt-3 space-y-3">
@@ -109,7 +109,7 @@ export function ConsoleModulesPanel() {
                   >
                     {ta(mod.labelKey)}
                   </Checkbox>
-                  <span className="text-[12px] text-arco-text-3 tabular-mono">{mod.key}</span>
+                  <span className="text-[12px] text-fg-2 tabular-mono">{mod.key}</span>
                 </div>
               ))}
             </div>

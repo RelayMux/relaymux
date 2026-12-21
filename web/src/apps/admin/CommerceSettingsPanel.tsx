@@ -81,7 +81,7 @@ export function CommerceSettingsPanel() {
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -89,7 +89,7 @@ export function CommerceSettingsPanel() {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -167,7 +167,7 @@ export function CommerceSettingsPanel() {
               </Button>
             </div>
           </form>
-          <div className="mt-4 border-t border-arco-border-2 pt-3 text-[14px] leading-5 text-arco-text-2">
+          <div className="mt-4 border-t border-border pt-3 text-[14px] leading-5 text-fg-2">
             {ta("settingsGuardrailsMoved")}
           </div>
         </div>

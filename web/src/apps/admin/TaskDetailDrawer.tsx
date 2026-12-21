@@ -26,9 +26,9 @@ function prettyJSON(raw: string | undefined, emptyLabel: string): string {
 
 function MetaRow({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-arco-border-2 py-2 text-[14px] last:border-b-0">
-      <span className="shrink-0 text-arco-text-2">{label}</span>
-      <span className={mono ? "min-w-0 truncate text-right text-arco-text-1 tabular-mono" : "min-w-0 truncate text-right text-arco-text-1"}>
+    <div className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-[14px] last:border-b-0">
+      <span className="shrink-0 text-fg-2">{label}</span>
+      <span className={mono ? "min-w-0 truncate text-right text-fg tabular-mono" : "min-w-0 truncate text-right text-fg"}>
         {value || "--"}
       </span>
     </div>
@@ -101,11 +101,11 @@ export function TaskDetailDrawer({
           </Panel>
 
           <section>
-            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">{ta("taskRequestJson")}</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-fg">{ta("taskRequestJson")}</h3>
             <CodeBlock code={prettyJSON(task.request_json, ta("taskEmptyJson"))} copyLabel={ta("copyJsonLabel")} copiedLabel={ta("copiedLabel")} />
           </section>
           <section>
-            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">{ta("taskResultJson")}</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-fg">{ta("taskResultJson")}</h3>
             <CodeBlock code={prettyJSON(task.result_json, ta("taskEmptyJson"))} copyLabel={ta("copyJsonLabel")} copiedLabel={ta("copiedLabel")} />
           </section>
         </div>

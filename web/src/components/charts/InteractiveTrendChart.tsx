@@ -67,22 +67,22 @@ function ReadoutContent({
       role={role}
       aria-live={role ? "polite" : undefined}
       className={cn(
-        "rounded-arco-medium border border-arco-border-2 bg-arco-bg-5 px-2.5 py-2 text-[12px] leading-5 text-arco-text-1 tabular-mono",
+        "rounded-md border border-border bg-card px-2.5 py-2 text-[12px] leading-5 text-fg tabular-mono",
         role ? "mt-2" : "max-w-[220px] min-w-[120px]",
       )}
     >
-      <div className="mb-1 whitespace-normal break-words font-medium text-arco-text-2">
+      <div className="mb-1 whitespace-normal break-words font-medium text-fg-2">
         {label}
       </div>
       {series.length === 0 ? (
-        <div className="text-arco-text-3">--</div>
+        <div className="text-fg-2">--</div>
       ) : (
         <div className="space-y-0.5">
           {series.map((item) => {
             const value = safeValue(item, index);
             return (
               <div key={item.key} className="flex items-center justify-between gap-3">
-                <span className="inline-flex min-w-0 items-center gap-1.5 text-arco-text-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-2">
                   <span
                     aria-hidden="true"
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -90,7 +90,7 @@ function ReadoutContent({
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
-                <span className="shrink-0 font-medium text-arco-text-1">
+                <span className="shrink-0 font-medium text-fg">
                   {value === null ? "--" : formatter(value)}
                 </span>
               </div>
@@ -284,7 +284,7 @@ export function InteractiveTrendChart({
   if (!hasData) {
     return (
       <div className={cn("w-full", className)}>
-        <div className="flex min-h-32 items-center justify-center rounded-arco-medium border border-dashed border-arco-border-2 bg-arco-fill-1 px-4 py-8 text-[13px] text-arco-text-3">
+        <div className="flex min-h-32 items-center justify-center rounded-md border border-dashed border-border bg-surface px-4 py-8 text-[13px] text-fg-2">
           {emptyText}
         </div>
       </div>
@@ -308,15 +308,15 @@ export function InteractiveTrendChart({
                 aria-pressed={visible}
                 onClick={() => setHiddenKeys((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] leading-5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arco-primary-6",
-                  visible ? "text-arco-text-2 hover:text-arco-text-1" : "text-arco-text-4 opacity-60",
+                  "inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] leading-5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                  visible ? "text-fg-2 hover:text-fg" : "text-fg-3 opacity-60",
                 )}
               >
                 <span
                   aria-hidden="true"
                   className="h-2 w-2 shrink-0 rounded-[2px]"
                   style={{
-                    backgroundColor: visible ? chartToneColor(item.tone) : "var(--color-text-4)",
+                    backgroundColor: visible ? chartToneColor(item.tone) : "var(--fg-3)",
                   }}
                 />
                 <span className={visible ? undefined : "line-through"}>{item.label}</span>
@@ -326,7 +326,7 @@ export function InteractiveTrendChart({
         </div>
         {allowModeSwitch ? (
           <div
-            className="inline-flex items-center rounded-arco-medium bg-arco-fill-2 p-0.5"
+            className="inline-flex items-center rounded-md bg-hover p-0.5"
             role="group"
             aria-label={t("charts.modeLabel")}
           >
@@ -339,10 +339,10 @@ export function InteractiveTrendChart({
                   aria-pressed={active}
                   onClick={() => setMode(item)}
                   className={cn(
-                    "cursor-pointer rounded-arco-small border-0 px-2.5 py-1 text-[12px] leading-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-arco-primary-6",
+                    "cursor-pointer rounded-sm border-0 px-2.5 py-1 text-[12px] leading-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                     active
-                      ? "bg-arco-bg-2 font-medium text-arco-text-1"
-                      : "bg-transparent text-arco-text-2 hover:text-arco-text-1",
+                      ? "bg-card font-medium text-fg"
+                      : "bg-transparent text-fg-2 hover:text-fg",
                   )}
                 >
                   {modeText[item]}
@@ -360,7 +360,7 @@ export function InteractiveTrendChart({
         onKeyDown={handleKeyDown}
         onFocus={handleFocus}
         onBlur={handleBlur}
-        className="relative mt-2.5 w-full rounded-arco-medium outline-none focus-visible:outline-2 focus-visible:outline-arco-primary-6"
+        className="relative mt-2.5 w-full rounded-md outline-none focus-visible:outline-2 focus-visible:outline-primary"
       >
         <VChartPlot
           spec={spec}

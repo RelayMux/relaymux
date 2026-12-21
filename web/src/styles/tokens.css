@@ -1,4 +1,4 @@
-:root {
+:root, [data-theme-scope] {
   color-scheme: dark;
   --bg: #03080a;
   --card: #080d0f;
@@ -48,7 +48,7 @@
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
 }
 
-:root:where([data-theme="light"]) {
+:is(:root, [data-theme-scope]):where([data-theme="light"]) {
   color-scheme: light;
   --bg: #fcfcfe;
   --card: #ffffff;

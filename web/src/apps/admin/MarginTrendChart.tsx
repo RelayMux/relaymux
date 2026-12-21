@@ -51,7 +51,7 @@ export function MarginTrendChart({
           formatValue={(value) => formatMicroAmount(value, currency)}
           emptyMessage={ta("telemetryEmptyData")}
         />
-        <p data-testid="margin-trend-readout" className="mt-3 text-[12px] leading-5 text-arco-text-3">
+        <p data-testid="margin-trend-readout" className="mt-3 text-[12px] leading-5 text-fg-2">
           {hint}
         </p>
       </div>

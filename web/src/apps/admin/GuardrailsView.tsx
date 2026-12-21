@@ -76,9 +76,9 @@ export function GuardrailsView() {
   }
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader section="guardrails" />
-      {loadError !== null ? <p role="alert" className="text-[14px] text-arco-danger-6">{loadError || ta("guardrailsLoadFailed")}</p> : null}
+      {loadError !== null ? <p role="alert" className="text-[14px] text-negative-fg">{loadError || ta("guardrailsLoadFailed")}</p> : null}
       {settings ? (
         <>
           <GuardrailsPolicyForm settings={settings} saving={saving} onSave={saveGuardrails} />
@@ -101,7 +101,7 @@ export function GuardrailsView() {
             refreshStats={refreshStats}
           />
         </>
-      ) : loadError === null ? <p role="status" className="text-[14px] text-arco-text-2">{ta("loadingLabel")}</p> : null}
+      ) : loadError === null ? <p role="status" className="text-[14px] text-fg-2">{ta("loadingLabel")}</p> : null}
     </div>
   );
 }
@@ -179,8 +179,8 @@ function GuardrailsPolicyForm({
           </Checkbox>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3 md:col-span-2 xl:col-span-4">
-          {message ? <p role="status" className="mr-auto text-[13px] text-arco-success-6">{message}</p> : null}
-          {error ? <p role="alert" className="mr-auto text-[13px] text-arco-danger-6">{error}</p> : null}
+          {message ? <p role="status" className="mr-auto text-[13px] text-positive-fg">{message}</p> : null}
+          {error ? <p role="alert" className="mr-auto text-[13px] text-negative-fg">{error}</p> : null}
           <Button type="submit" variant="primary" loading={busy} disabled={saving} data-testid="save-guardrails-btn">
             {ta("saveGuardrailsConfig")}
           </Button>

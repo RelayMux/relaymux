@@ -44,7 +44,7 @@ function EndpointHealth({ health, elapsed }: { health?: AdminGuardrailEndpointHe
   return (
     <div className="space-y-1">
       <Badge tone={open ? "danger" : "healthy"}>{label}</Badge>
-      {health.last_error ? <p className="max-w-56 break-words text-[12px] text-arco-text-2">{health.last_error}</p> : null}
+      {health.last_error ? <p className="max-w-56 break-words text-[12px] text-fg-2">{health.last_error}</p> : null}
     </div>
   );
 }
@@ -135,8 +135,8 @@ export function GuardrailsEndpointsPanel({
       key: "name", header: ta("nameLabel"),
       cell: (ep) => (
         <div className="space-y-1">
-          <div className="font-medium text-arco-text-1">{ep.name}</div>
-          <div className="text-[12px] text-arco-text-2">{adminEnumLabel(ta, ep.provider)}</div>
+          <div className="font-medium text-fg">{ep.name}</div>
+          <div className="text-[12px] text-fg-2">{adminEnumLabel(ta, ep.provider)}</div>
         </div>
       ),
     },
@@ -147,7 +147,7 @@ export function GuardrailsEndpointsPanel({
       cell: (ep) => (
         <div className="max-w-64 space-y-1">
           <div className="break-all">{ep.url}</div>
-          {ep.model ? <div className="break-all text-[12px] text-arco-text-2">{ep.model}</div> : null}
+          {ep.model ? <div className="break-all text-[12px] text-fg-2">{ep.model}</div> : null}
         </div>
       ),
     },
@@ -160,7 +160,7 @@ export function GuardrailsEndpointsPanel({
           <div className="space-y-1">
             <Badge>{adminEnumLabel(ta, mode)}</Badge>
             {mode === "proxy_required" ? (
-              <div className="text-[12px] text-arco-text-2">
+              <div className="text-[12px] text-fg-2">
                 {proxy ? proxy.name : ta("guardrailsEndpointProxyMissing")}
                 {proxy?.enabled === false ? ` (${ta("disabledLabel")})` : null}
               </div>
@@ -195,7 +195,7 @@ export function GuardrailsEndpointsPanel({
           </Button>
           <Button size="sm" variant="ghost" disabled={saving} aria-label={ta("ariaDeleteName").replace("{name}", ep.name)}
             onClick={() => { setError(""); setPendingDelete(ep); }}>
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),
@@ -213,11 +213,11 @@ export function GuardrailsEndpointsPanel({
         </Button>}
       />
       <div className="space-y-3 p-4 md:p-5">
-        {error && !pendingDelete ? <p role="alert" className="text-[13px] text-arco-danger-6">{error}</p> : null}
+        {error && !pendingDelete ? <p role="alert" className="text-[13px] text-negative-fg">{error}</p> : null}
         {hasLegacy ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <p className="text-[13px] text-arco-text-2">{ta("guardrailsLegacyEndpointHint")}</p>
+              <p className="text-[13px] text-fg-2">{ta("guardrailsLegacyEndpointHint")}</p>
               <p className="break-all tabular-mono text-[13px]">{settings.external_url}</p>
               <EndpointHealth health={health.get("legacy-default")} elapsed={elapsed} />
             </div>
@@ -245,9 +245,9 @@ export function GuardrailsEndpointsPanel({
             })}>{ta("delete")}</Button>
           </>}>
           {endpoints.length === 1 && settings.external_url ? (
-            <p className="text-[13px] text-arco-text-2">{ta("guardrailsEndpointDeleteLegacyFallback")}</p>
+            <p className="text-[13px] text-fg-2">{ta("guardrailsEndpointDeleteLegacyFallback")}</p>
           ) : null}
-          {error ? <p role="alert" className="text-[13px] text-arco-danger-6">{error}</p> : null}
+          {error ? <p role="alert" className="text-[13px] text-negative-fg">{error}</p> : null}
         </Modal>
       ) : null}
     </Panel>

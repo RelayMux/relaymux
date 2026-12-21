@@ -158,13 +158,13 @@ export function RedeemCodeRowsPanel({
       key: "hint",
       header: ta("commerceCodeHintCol"),
       mono: true,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.code_hint}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.code_hint}</span>,
     },
     {
       key: "batch",
       header: ta("commerceCodeBatchCol"),
       mono: true,
-      cell: (r) => <span className="text-[12px] text-arco-text-2">{r.batch_id}</span>,
+      cell: (r) => <span className="text-[12px] text-fg-2">{r.batch_id}</span>,
     },
     {
       key: "kind",
@@ -193,7 +193,7 @@ export function RedeemCodeRowsPanel({
       key: "redeemer",
       header: ta("commerceRedeemedByCol"),
       cell: (r) => (
-        <span className="text-arco-text-2">{r.redeemed_by_email || "--"}</span>
+        <span className="text-fg-2">{r.redeemed_by_email || "--"}</span>
       ),
     },
     {
@@ -235,7 +235,7 @@ export function RedeemCodeRowsPanel({
         title={ta("commerceCodesTitle")}
         action={
           <>
-            <span className="text-[12px] text-arco-text-3">
+            <span className="text-[12px] text-fg-2">
               {ta("recordsCount").replace("{count}", total.toLocaleString())}
             </span>
             <Button
@@ -257,7 +257,7 @@ export function RedeemCodeRowsPanel({
           <div
             role="status"
             aria-live="polite"
-            className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+            className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
           >
             {msg}
           </div>
@@ -265,7 +265,7 @@ export function RedeemCodeRowsPanel({
         {loadErr ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
           >
             <span>{loadErr}</span>
             <Button size="sm" variant="secondary" onClick={() => void loadCodes()}>
@@ -346,13 +346,13 @@ export function RedeemCodeRowsPanel({
           </>
         }
       >
-        <p className="text-[14px] leading-5 text-arco-text-2">
+        <p className="text-[14px] leading-5 text-fg-2">
           {ta("commercePurgeDesc")}
         </p>
         {purgeErr ? (
           <div
             role="alert"
-            className="mt-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            className="mt-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
           >
             {purgeErr}
           </div>

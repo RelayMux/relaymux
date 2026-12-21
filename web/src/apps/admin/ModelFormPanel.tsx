@@ -262,7 +262,7 @@ export function ModelFormPanel({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
+        <div role="alert" className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg">
           {errMsg}
         </div>
       ) : null}
@@ -372,7 +372,7 @@ export function ModelFormPanel({
             ) : null}
           </>
         ) : isUnitMode ? (
-          <section className="space-y-3 rounded-arco-medium bg-arco-fill-1 p-4 sm:col-span-2">
+          <section className="space-y-3 rounded-md bg-surface p-4 sm:col-span-2">
             {!pricing.tiered ? (
               <Input
                 id="model-unit-price"
@@ -478,7 +478,7 @@ export function ModelFormPanel({
                           updatePricing({ tiers: pricing.tiers.filter((_, i) => i !== idx) })
                         }
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+                        <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
                       </Button>
                     </div>
                   ))}
@@ -496,7 +496,7 @@ export function ModelFormPanel({
             ) : null}
           </section>
         ) : (
-          <div className="rounded-arco-medium bg-arco-fill-1 p-3 text-[13px] text-arco-warning-6 sm:col-span-2">
+          <div className="rounded-md bg-surface p-3 text-[13px] text-warning-fg sm:col-span-2">
             {ta("retailSpecAdvancedProtected")}
           </div>
         )}
@@ -539,7 +539,7 @@ export function ModelFormPanel({
           className="tabular-mono"
         />
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-arco-border-2 pt-3 sm:col-span-2">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border pt-3 sm:col-span-2">
           <Checkbox checked={sticky} onChange={(e) => setSticky(e.target.checked)}>
             {ta("stickyCacheAffinity")}
           </Checkbox>

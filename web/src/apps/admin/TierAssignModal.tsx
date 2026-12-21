@@ -107,7 +107,7 @@ export function TierAssignModal({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="mb-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>

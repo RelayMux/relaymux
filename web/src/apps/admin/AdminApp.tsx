@@ -163,7 +163,7 @@ export default function AdminApp({
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-arco-bg-1 p-6">
+      <div className="flex min-h-screen items-center justify-center bg-bg p-6">
         <Panel className="w-full max-w-[360px] p-5">
           <div className="space-y-3">
             <SkeletonBar className="h-5 w-1/2" />
@@ -264,7 +264,7 @@ export default function AdminApp({
       sidebarVersionSlot={updateStatus ? (
         <button
           type="button"
-          className="flex max-w-full items-center gap-1.5 rounded-arco-medium px-1 text-[11px] text-arco-text-2 hover:bg-arco-fill-2 hover:text-arco-text-1"
+          className="flex max-w-full items-center gap-1.5 rounded-md px-1 text-[11px] text-fg-2 hover:bg-hover hover:text-fg"
           title={`${ta("upgradeTitle")} · ${updateStatus.current_version}`}
           aria-label={[ta("upgradeTitle"), updateStatus.current_version, updateStatus.has_update && ta("upgradeAvailable")].filter(Boolean).join(" · ")}
           data-testid="sidebar-version"
@@ -272,7 +272,7 @@ export default function AdminApp({
         >
           <span className="truncate font-mono tabular-nums">{updateStatus.current_version}</span>
           {updateStatus.has_update ? (
-            <span aria-hidden="true" data-testid="update-available-dot" className="size-2 shrink-0 rounded-full bg-arco-danger-6" />
+            <span aria-hidden="true" data-testid="update-available-dot" className="size-2 shrink-0 rounded-full bg-negative-fg" />
           ) : null}
         </button>
       ) : undefined}
@@ -280,8 +280,8 @@ export default function AdminApp({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[12px] text-arco-text-1">{session.user.email}</div>
-              <div className="truncate text-[12px] text-arco-text-3">{ta("adminRole")}</div>
+              <div className="truncate text-[12px] text-fg">{session.user.email}</div>
+              <div className="truncate text-[12px] text-fg-2">{ta("adminRole")}</div>
             </div>
             <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
               <LogOut className="h-3.5 w-3.5" />

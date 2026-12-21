@@ -135,9 +135,9 @@ export function ComputeWorkloads({
     });
   }
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {error && (
-        <p role="alert" className="break-words text-arco-danger-6">
+        <p role="alert" className="break-words text-negative-fg">
           {error}
         </p>
       )}
@@ -161,14 +161,14 @@ export function ComputeWorkloads({
               tone={inventory.ready[engine] ? "healthy" : "warning"}
               label={ta(inventory.ready[engine] ? "wlPinned" : "wlMissing")}
             />
-            <p className="break-words text-[13px] text-arco-text-2">
+            <p className="break-words text-[13px] text-fg-2">
               {Object.entries(runtime?.Dependencies ?? {})
                 .map(([k, v]) => k + " " + v)
                 .join(" · ")}
             </p>
             {engine === "comfyui" && (
               <>
-                <p className="break-words text-[13px] text-arco-text-2">
+                <p className="break-words text-[13px] text-fg-2">
                   {Object.keys(runtime?.Nodes ?? {}).join(" · ")}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -197,7 +197,7 @@ export function ComputeWorkloads({
                     {ta("wlSecond")}
                   </Button>
                 </div>
-                <p className="break-all text-[12px] text-arco-text-2">
+                <p className="break-all text-[12px] text-fg-2">
                   {ta("computeWeightsLabel")} · {Object.keys(inventory.checkpoints).join(", ")}
                 </p>
                 <TextArea
@@ -294,12 +294,12 @@ export function ComputeWorkloads({
                 disabled={account?.driver === "modal"}
                 onChange={(e) => setRegion(e.target.value)}
               />
-              <p className="text-[13px] text-arco-text-2">{ta("wlPolicy")}</p>
+              <p className="text-[13px] text-fg-2">{ta("wlPolicy")}</p>
               {inventory.preparation_configured === false && (
                 <p role="alert">{ta("wlMissingDirectory")}</p>
               )}
               {inventory.preparation_required && (
-                <p className="break-all text-[13px] text-arco-text-2">
+                <p className="break-all text-[13px] text-fg-2">
                   {ta("wlPreparation")} · {conn}
                 </p>
               )}
@@ -317,7 +317,7 @@ export function ComputeWorkloads({
                 </Button>
               </div>
               {checked && (
-                <div className="space-y-2 break-all text-[12px] text-arco-text-2">
+                <div className="space-y-2 break-all text-[12px] text-fg-2">
                   <p>
                     {ta("wlBlueprint")} · {checked.blueprint}
                   </p>
@@ -359,7 +359,7 @@ export function ComputeWorkloads({
                     {b.Blueprint.Name} · {b.Blueprint.Version} · {b.Target.GPU} · {b.Target.Region} ·{" "}
                     {connections.find((c) => c.id === b.Target.ConnectionID)?.name}
                   </p>
-                  <p className="text-[12px] text-arco-text-2">
+                  <p className="text-[12px] text-fg-2">
                     {Object.keys(b.Blueprint.Weights).join(", ")} · {id.slice(-12)}
                   </p>
                   <div className="flex flex-wrap gap-2">

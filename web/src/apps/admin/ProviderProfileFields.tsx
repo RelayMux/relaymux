@@ -46,8 +46,8 @@ export function ProviderProfileFields({
   const isAzureDeployment = azure?.api === "deployment" || (!azure?.api && Boolean(azure?.deployment));
 
   return (
-    <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded-arco-medium border border-arco-border-2 p-3 sm:col-span-2 sm:grid-cols-2">
-      <legend className="px-1 text-[14px] font-medium text-arco-text-1">{t("catalogOutboundProfile")}</legend>
+    <fieldset className="grid min-w-0 grid-cols-1 gap-3 rounded-md border border-border p-3 sm:col-span-2 sm:grid-cols-2">
+      <legend className="px-1 text-[14px] font-medium text-fg">{t("catalogOutboundProfile")}</legend>
       <div className="sm:col-span-2">
         <Select
           id="provider-outbound-preset"
@@ -185,7 +185,7 @@ export function ProviderProfileFields({
           <Input id="provider-auth-config" label={t("catalogAuthConfig")} value={authConfig}
             onChange={(e) => onAuthConfig(e.target.value)} type="password" autoComplete="new-password"
             required={!hasAuthConfig} aria-describedby="provider-auth-config-hint" />
-          <p id="provider-auth-config-hint" className="m-0 break-words text-[12px] text-arco-text-3">
+          <p id="provider-auth-config-hint" className="m-0 break-words text-[12px] text-fg-2">
             {t(hasAuthConfig ? "catalogAuthKeep" : "catalogAuthWriteOnly")}{" "}
             <code>{AUTH_FIELDS[authMode]}</code>
           </p>

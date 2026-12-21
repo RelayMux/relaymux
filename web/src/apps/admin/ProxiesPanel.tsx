@@ -119,7 +119,7 @@ export function ProxiesPanel({
       header: ta("proxyColName"),
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.name}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.name}</span>,
     },
     {
       key: "proto",
@@ -130,14 +130,14 @@ export function ProxiesPanel({
       cell: (r) => <Badge>{r.protocol}</Badge>,
     },
     { key: "endpoint", header: ta("proxyColHostPort"), mono: true, cell: (r) => `${r.host}:${r.port}` },
-    { key: "auth", header: ta("proxyColAuth"), cell: (r) => <span className="text-arco-text-2">{r.username || (r.has_password ? ta("authSet") : ta("noneValue"))}</span> },
+    { key: "auth", header: ta("proxyColAuth"), cell: (r) => <span className="text-fg-2">{r.username || (r.has_password ? ta("authSet") : ta("noneValue"))}</span> },
     { key: "status", header: ta("statusCol"), cell: (r) => <StatusDot tone={r.enabled ? "healthy" : "neutral"} label={r.enabled ? ta("enabledLabel") : ta("disabledLabel")} /> },
     {
       key: "probe",
       header: ta("proxyColConnectivity"),
       cell: (r) => {
         const res = testResults[r.id];
-        if (!res) return <span className="text-[12px] text-arco-text-3">--</span>;
+        if (!res) return <span className="text-[12px] text-fg-2">--</span>;
         const text = res.ok
           ? `${ta("probeOk")} · ${res.status_code} · ${res.latency_ms}ms`
           : res.error || `${ta("probeFailed")} · ${res.status_code}`;
@@ -166,7 +166,7 @@ export function ProxiesPanel({
           </Button>
           <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>{ta("edit")}</Button>
           <Button size="sm" variant="ghost" aria-label={ta("delete")} onClick={() => void handleDelete(r.id)}>
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),
@@ -185,8 +185,8 @@ export function ProxiesPanel({
         }
       />
       <div className="space-y-4 p-4 md:p-5">
-        {msg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{msg}</div> : null}
-        {errMsg ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{errMsg}</div> : null}
+        {msg ? <div className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg">{msg}</div> : null}
+        {errMsg ? <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">{errMsg}</div> : null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Input
             id="proxy-filter-query"

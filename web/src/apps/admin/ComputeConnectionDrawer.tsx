@@ -125,7 +125,7 @@ export function ComputeConnectionDrawer({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+          className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -189,7 +189,7 @@ export function ComputeConnectionDrawer({
             onChange={(e) => setHfToken(e.target.value)}
             placeholder={ta("optional")}
           />}
-          <p className="text-[12px] text-arco-text-3">{ta("computeCredentialsHint")}</p>
+          <p className="text-[12px] text-fg-2">{ta("computeCredentialsHint")}</p>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

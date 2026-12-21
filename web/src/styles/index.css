@@ -1,10 +1,9 @@
-@layer theme, base, arco, components, utilities, relaymux-base;
+@layer theme, base, components, utilities, relaymux-base;
 
 @import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
-@import "@arco-design/web-react/dist/css/arco.css" layer(arco);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./tokens.css";
 @import "./motion.css";
@@ -43,51 +42,6 @@
   --shadow-floating: var(--shadow-floating);
   --radius-sheet: var(--radius-sheet);
   --ease-drawer: var(--ease-drawer);
-
-  /* Utility aliases used by surfaces awaiting migration. */
-  --color-arco-fill-1: var(--surface);
-  --color-arco-fill-2: var(--hover);
-  --color-arco-fill-3: var(--selected);
-  --color-arco-fill-4: var(--surface-2);
-  --color-arco-bg-1: var(--bg);
-  --color-arco-bg-2: var(--card);
-  --color-arco-bg-3: var(--surface);
-  --color-arco-bg-4: var(--surface-2);
-  --color-arco-bg-5: var(--card);
-  --color-arco-text-1: var(--fg);
-  --color-arco-text-2: var(--fg-2);
-  --color-arco-text-3: var(--fg-2);
-  --color-arco-text-4: var(--fg-3);
-  --color-arco-border-1: var(--border);
-  --color-arco-border-2: var(--border);
-  --color-arco-border-3: var(--border-strong);
-  --color-arco-border-4: var(--border-strong);
-  --color-arco-primary-light-1: var(--primary-soft);
-  --color-arco-primary-light-2: var(--primary-border);
-  --color-arco-primary-light-3: var(--primary-border);
-  --color-arco-primary-light-4: var(--primary-border);
-  --color-arco-success-6: var(--positive-fg);
-  --color-arco-success-light-1: var(--positive-bg);
-  --color-arco-success-light-2: var(--positive-bg);
-  --color-arco-success-light-3: var(--positive-bg);
-  --color-arco-success-light-4: var(--positive-bg);
-  --color-arco-warning-6: var(--warning-fg);
-  --color-arco-warning-light-1: var(--warning-bg);
-  --color-arco-warning-light-2: var(--warning-bg);
-  --color-arco-warning-light-3: var(--warning-bg);
-  --color-arco-warning-light-4: var(--warning-bg);
-  --color-arco-danger-6: var(--negative-fg);
-  --color-arco-danger-light-1: var(--negative-bg);
-  --color-arco-danger-light-2: var(--negative-bg);
-  --color-arco-danger-light-3: var(--negative-bg);
-  --color-arco-danger-light-4: var(--negative-bg);
-  --color-arco-primary-5: var(--primary);
-  --color-arco-primary-6: var(--primary);
-  --color-arco-primary-7: var(--primary);
-  --color-arco-white: var(--primary-fg);
-  --radius-arco-small: var(--radius-sm);
-  --radius-arco-medium: var(--radius-md);
-  --radius-arco-large: var(--radius-lg);
 }
 
 @layer base {

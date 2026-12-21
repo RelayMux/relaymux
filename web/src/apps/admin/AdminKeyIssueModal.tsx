@@ -120,7 +120,7 @@ export function AdminKeyIssueModal({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="mb-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -167,7 +167,7 @@ export function AdminKeyIssueModal({
             rows={3}
             className="tabular-mono"
           />
-          <p id="admin-key-allowed-ips-hint" className="mt-1.5 text-[13px] text-arco-text-2">
+          <p id="admin-key-allowed-ips-hint" className="mt-1.5 text-[13px] text-fg-2">
             {ta("commerceKeyAllowedIPsHint")}
           </p>
         </div>

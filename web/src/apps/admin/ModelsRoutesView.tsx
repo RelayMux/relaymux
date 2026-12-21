@@ -8,7 +8,8 @@ import {
   Input,
   MetricStrip,
   Panel,
-  Radio,
+  RadioGroup,
+  RadioGroupItem,
   Select,
   SelectOption,
 } from "@/components/ui";
@@ -273,7 +274,7 @@ export function ModelsRoutesView({
   const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta) : "";
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="models"
         actions={
@@ -285,12 +286,12 @@ export function ModelsRoutesView({
       />
 
       {statusMsg ? (
-        <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[13px] text-arco-success-6">
+        <div className="rounded-md bg-positive-bg px-3 py-2 text-[13px] text-positive-fg">
           {statusMsg}
         </div>
       ) : null}
       {errorMsg ? (
-        <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[13px] text-arco-danger-6">
+        <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[13px] text-negative-fg">
           {errorMsg}
         </div>
       ) : null}
@@ -311,18 +312,14 @@ export function ModelsRoutesView({
       ) : (
         <Panel bodyPadding="default" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <Radio.Group
-              type="button"
-              size="small"
-              value={modality}
-              onChange={(val) => setModality(String(val))}
-            >
+            <RadioGroup orientation="horizontal" aria-label={ta("modalityLabel")} value={modality}
+              onValueChange={setModality} className="flex-row flex-wrap gap-0.5 rounded-lg border border-border bg-bg p-0.5">
               {MODALITY_FILTERS.map((opt) => (
-                <Radio key={opt.value} value={opt.value}>
+                <RadioGroupItem key={opt.value} value={opt.value} variant="segmented">
                   {ta(opt.key)}
-                </Radio>
+                </RadioGroupItem>
               ))}
-            </Radio.Group>
+            </RadioGroup>
 
             <div className="flex flex-wrap items-center gap-2">
               <Input
@@ -354,7 +351,7 @@ export function ModelsRoutesView({
                   <SelectOption key={value} value={value}>{value === "all" ? ta("marginStatusFilter") : ta(key)}</SelectOption>
                 ))}
               </Select>
-              <span className="text-[12px] text-arco-text-3 tabular-mono">
+              <span className="text-[12px] text-fg-2 tabular-mono">
                 {ta("catalogModelCount").replace("{count}", String(filteredModels.length))}
               </span>
             </div>
@@ -467,14 +464,14 @@ export function ModelsRoutesView({
 
             <section className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[14px] font-semibold text-arco-text-1">
+                <h3 className="text-[14px] font-semibold text-fg">
                   {ta("modelsMetricAttachedRoutes")}
                 </h3>
-                <span className="text-[12px] text-arco-text-3">
+                <span className="text-[12px] text-fg-2">
                   {ta("recordsCount").replace("{count}", String(routes.length))}
                 </span>
               </div>
-              <div className="rounded-arco-large border border-arco-border-1 bg-arco-bg-2">
+              <div className="rounded-xl border border-border bg-card">
                 <ModelRoutesTable
                   ta={ta}
                   routes={routes}

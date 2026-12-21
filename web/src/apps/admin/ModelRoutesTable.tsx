@@ -58,7 +58,7 @@ export function ModelRoutesTable({
       width: 78,
       sortable: true,
       sortValue: (r) => r.rawRoute.priority,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.priority}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.priority}</span>,
     },
     {
       key: "weight",
@@ -75,8 +75,8 @@ export function ModelRoutesTable({
       header: ta("catalogProviderUpstream"),
       cell: (r) => (
         <div className="min-w-0">
-          <div className="truncate font-medium text-arco-text-1">{r.providerName}</div>
-          <div className="truncate text-[12px] text-arco-text-3 tabular-mono">{r.upstreamModel}</div>
+          <div className="truncate font-medium text-fg">{r.providerName}</div>
+          <div className="truncate text-[12px] text-fg-2 tabular-mono">{r.upstreamModel}</div>
         </div>
       ),
     },
@@ -84,7 +84,7 @@ export function ModelRoutesTable({
       key: "zone",
       header: ta("colZone"),
       width: 84,
-      cell: (r) => <span className="text-arco-text-2">{r.zone}</span>,
+      cell: (r) => <span className="text-fg-2">{r.zone}</span>,
     },
     {
       key: "margin",
@@ -117,7 +117,7 @@ export function ModelRoutesTable({
             aria-label={ta("ariaEditRoute").replace("{id}", r.id)}
             onClick={() => onEditRoute(r.rawRoute)}
           >
-            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+            <Pencil className="h-3.5 w-3.5 text-fg-2" />
           </Button>
           <Button
             size="icon"
@@ -125,7 +125,7 @@ export function ModelRoutesTable({
             aria-label={ta("ariaDeleteRoute").replace("{id}", r.id)}
             onClick={() => onDeleteRoute(r.id)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),

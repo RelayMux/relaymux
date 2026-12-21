@@ -154,7 +154,7 @@ export function SystemUpgradePanel({
   }
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-6">
       <Panel className="min-w-0">
         <PanelHeader title={ta("upgradeVersionInfo")} divider />
         <div className="space-y-4 p-4">
@@ -175,8 +175,8 @@ export function SystemUpgradePanel({
                   ["upgradeLatestVersion", status.latest_version],
                 ] as const).map(([key, value]) => (
                   <div key={key} className="min-w-0">
-                    <dt className="text-[12px] text-arco-text-2">{ta(key)}</dt>
-                    <dd className="break-all text-sm font-mono tabular-nums text-arco-text-1">{value || "—"}</dd>
+                    <dt className="text-[12px] text-fg-2">{ta(key)}</dt>
+                    <dd className="break-all text-sm font-mono tabular-nums text-fg">{value || "—"}</dd>
                   </div>
                 ))}
               </dl>
@@ -194,7 +194,7 @@ export function SystemUpgradePanel({
             {ta(checkState === "loading" ? "upgradeChecking" : "upgradeCheck")}
           </Button>
           {checkState === "failed" || status?.check_error ? (
-            <p role="status" className="text-sm text-arco-warning-6">{ta("upgradeCheckFailed")}</p>
+            <p role="status" className="text-sm text-warning-fg">{ta("upgradeCheckFailed")}</p>
           ) : null}
         </div>
       </Panel>
@@ -202,7 +202,7 @@ export function SystemUpgradePanel({
       {status?.release_notes ? (
         <Panel className="min-w-0">
           <PanelHeader title={ta("upgradeReleaseNotes")} divider />
-          <p className="whitespace-pre-wrap [overflow-wrap:anywhere] p-4 text-sm text-arco-text-1">{status.release_notes}</p>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere] p-4 text-sm text-fg">{status.release_notes}</p>
         </Panel>
       ) : null}
 
@@ -211,7 +211,7 @@ export function SystemUpgradePanel({
           <PanelHeader title={ta("upgradeActions")} divider />
           <div className="space-y-4 p-4">
             {canApply && status?.has_new_migrations ? (
-              <p className="text-sm text-arco-warning-6">{ta("upgradeMigrationNotice")}</p>
+              <p className="text-sm text-warning-fg">{ta("upgradeMigrationNotice")}</p>
             ) : null}
             {canApply && !manual ? (
               <Checkbox checked={backup} disabled={busy} onChange={(event) => setBackup(event.target.checked)}>
@@ -220,7 +220,7 @@ export function SystemUpgradePanel({
             ) : null}
             {totpEnabled && (canApply || status?.can_rollback) ? (
               <div className="max-w-64 space-y-1">
-                <label htmlFor="upgrade-totp" className="text-sm text-arco-text-2">{ta("upgradeTOTPCode")}</label>
+                <label htmlFor="upgrade-totp" className="text-sm text-fg-2">{ta("upgradeTOTPCode")}</label>
                 <Input
                   id="upgrade-totp"
                   autoComplete="one-time-code"
@@ -246,19 +246,19 @@ export function SystemUpgradePanel({
             </div>
             {command ? (
               <div className="min-w-0 space-y-2">
-                <p className="text-sm text-arco-text-2">{ta("upgradeManualCommand")}</p>
-                <code className="block whitespace-pre-wrap [overflow-wrap:anywhere] rounded-arco-medium bg-arco-fill-2 p-3 text-xs">{command}</code>
+                <p className="text-sm text-fg-2">{ta("upgradeManualCommand")}</p>
+                <code className="block whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-hover p-3 text-xs">{command}</code>
                 <Button variant="secondary" onClick={() => void copyCommand(command)}>{ta("upgradeCopy")}</Button>
                 {copyResult ? <p role="status" className="text-sm">{ta(copyResult === "copied" ? "upgradeCopied" : "upgradeCopyFailed")}</p> : null}
               </div>
             ) : null}
-            {actionError ? <p role="alert" className="break-words text-sm text-arco-danger-6">{actionError}</p> : null}
+            {actionError ? <p role="alert" className="break-words text-sm text-negative-fg">{actionError}</p> : null}
             {job ? (
               <div className="min-w-0 space-y-1.5" role="status">
                 {job.stage !== "failed" && !pollExpired ? (
                   <progress
                     aria-label={ta("upgradeProgress")}
-                    className="block h-2 w-full accent-arco-primary-6"
+                    className="block h-2 w-full accent-primary"
                     max={manual ? 1 : stages.length}
                     value={job.stage === "completed" ? (manual ? 1 : stages.length) : stages.indexOf(job.stage) + 1}
                   />
@@ -269,7 +269,7 @@ export function SystemUpgradePanel({
                       : !manual && job.stage === "completed" ? "upgradeRestarting"
                         : stageLabel[job.stage])}
                 </p>
-                {job.error ? <p className="break-words text-sm text-arco-danger-6">{job.error}</p> : null}
+                {job.error ? <p className="break-words text-sm text-negative-fg">{job.error}</p> : null}
               </div>
             ) : null}
           </div>

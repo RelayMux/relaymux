@@ -105,7 +105,7 @@ export function SettingsTabsView({
   }
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader section="settings" />
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>
@@ -130,7 +130,7 @@ export function SettingsTabsView({
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+                className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
               >
                 {secMsg}
               </div>
@@ -138,7 +138,7 @@ export function SettingsTabsView({
             {secErr ? (
               <div
                 role="alert"
-                className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+                className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
               >
                 {secErr}
               </div>
@@ -148,7 +148,7 @@ export function SettingsTabsView({
                 <PanelHeader
                   title={
                     <span className="inline-flex items-center gap-2">
-                      <Shield className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+                      <Shield className="h-4 w-4 text-primary" aria-hidden="true" />
                       <span>{ta("totpTitle")}</span>
                     </span>
                   }
@@ -158,16 +158,16 @@ export function SettingsTabsView({
                     </Badge>
                   }
                 />
-                <div className="space-y-3 p-4 text-[14px] text-arco-text-2 md:p-5">
+                <div className="space-y-3 p-4 text-[14px] text-fg-2 md:p-5">
                   {!totpEnabled && !totpSecret ? (
                     <Button size="sm" variant="secondary" onClick={() => void handleSetupTotp()}>
                       {ta("totpGenerateBtn")}
                     </Button>
                   ) : null}
                   {totpSecret ? (
-                    <div className="space-y-1.5 rounded-arco-medium bg-arco-fill-1 p-3 tabular-mono">
-                      <div className="break-all text-arco-text-1">{ta("totpSecretPrefix")} {totpSecret}</div>
-                      <div className="break-all text-[12px] text-arco-text-3">{totpUri}</div>
+                    <div className="space-y-1.5 rounded-md bg-surface p-3 tabular-mono">
+                      <div className="break-all text-fg">{ta("totpSecretPrefix")} {totpSecret}</div>
+                      <div className="break-all text-[12px] text-fg-2">{totpUri}</div>
                     </div>
                   ) : null}
                   {totpSecret || totpEnabled ? (
@@ -198,7 +198,7 @@ export function SettingsTabsView({
                 <PanelHeader
                   title={
                     <span className="inline-flex items-center gap-2">
-                      <KeyRound className="h-4 w-4 text-arco-primary-6" aria-hidden="true" />
+                      <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
                       <span>{ta("adminPasswordTitle")}</span>
                     </span>
                   }

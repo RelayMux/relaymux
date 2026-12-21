@@ -90,7 +90,7 @@ export function GuardrailsEndpointDrawer({
         </Button>
       </>}
     >
-      {error ? <p role="alert" className="mb-3 text-[13px] text-arco-danger-6">{error}</p> : null}
+      {error ? <p role="alert" className="mb-3 text-[13px] text-negative-fg">{error}</p> : null}
       <form id="guardrails-endpoint-form" onSubmit={saveEndpoint} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Input id="guardrails-endpoint-name" label={ta("nameLabel")} value={name} required onChange={(event) => setName(event.target.value)} />
         <Select id="guardrails-endpoint-provider" label={ta("guardrailsExternalProvider")} value={provider} onChange={setProvider}>
@@ -108,10 +108,10 @@ export function GuardrailsEndpointDrawer({
           <Input id="guardrails-endpoint-key" type="password" autoComplete="new-password" value={apiKey}
             label={keepableKey ? `${ta("guardrailsExtKeyLabel")} (${ta("savedWord")})` : ta("guardrailsExtKeyLabel")}
             required={needsLegacyKey} disabled={clearKey} onChange={(event) => setAPIKey(event.target.value)} />
-          {needsLegacyKey ? <p className="text-[13px] text-arco-text-2">{ta("guardrailsImportEndpointKey")}</p> : null}
+          {needsLegacyKey ? <p className="text-[13px] text-fg-2">{ta("guardrailsImportEndpointKey")}</p> : null}
           {keepableKey ? (
             <>
-              <p className="text-[13px] text-arco-text-2">{ta("guardrailsEndpointKeepKey")}</p>
+              <p className="text-[13px] text-fg-2">{ta("guardrailsEndpointKeepKey")}</p>
               <Checkbox checked={clearKey} onChange={(event) => {
                 setClearKey(event.target.checked);
                 if (event.target.checked) setAPIKey("");
@@ -137,7 +137,7 @@ export function GuardrailsEndpointDrawer({
                 </SelectOption>
               ))}
             </Select>
-            {proxyLoadFailed ? <p role="alert" className="text-[13px] text-arco-danger-6">{ta("guardrailsEndpointProxiesFailed")}</p> : null}
+            {proxyLoadFailed ? <p role="alert" className="text-[13px] text-negative-fg">{ta("guardrailsEndpointProxiesFailed")}</p> : null}
           </div>
         ) : null}
         <div className="grid grid-cols-2 gap-3 sm:col-span-2">

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, FileCode2 } from "lucide-react";
-import { Badge, Button, Empty, Input, Panel, PanelHeader, Typography } from "@/components/ui";
+import { ChevronDown, ChevronUp, Copy, FileCode2 } from "lucide-react";
+import { Badge, Button, EmptyState, Input, Panel, PanelHeader, useToast } from "@/components/ui";
+import { useI18n } from "@/i18n";
 import { adminModalityLabel } from "./adminEnums";
 import { artifactSpec } from "./computeArtifact";
 import { useAdminText } from "./i18n";
@@ -14,6 +15,8 @@ export function ComputeArtifactsPanel({
   onCreate: (id: string) => void;
 }) {
   const ta = useAdminText();
+  const { t } = useI18n();
+  const { pushToast } = useToast();
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string>();
   const rows = artifacts.map((artifact) => ({ artifact, spec: artifactSpec(artifact) })).filter(({ artifact, spec }) =>
@@ -21,6 +24,15 @@ export function ComputeArtifactsPanel({
       .join(" ").toLowerCase().includes(query.trim().toLowerCase())
   );
   const selected = expanded ?? rows[0]?.artifact.id;
+
+  async function copyDigest(digest: string) {
+    try {
+      await navigator.clipboard.writeText(digest);
+      pushToast({ title: t("common.copied"), tone: "healthy" });
+    } catch {
+      pushToast({ title: t("common.copyFailed"), tone: "warning" });
+    }
+  }
 
   return (
     <Panel className="min-w-0">
@@ -37,24 +49,24 @@ export function ComputeArtifactsPanel({
         />
       </div>
       {!rows.length ? (
-        <Empty className="py-10" description={ta("computeNoArtifacts")} />
+        <EmptyState className="py-10" title={ta("computeNoArtifacts")} />
       ) : (
-        <ul className="divide-y divide-arco-border-1 px-5">
+        <ul className="divide-y divide-border px-5">
           {rows.map(({ artifact, spec }) => {
             const open = selected === artifact.id;
             return (
               <li key={artifact.id} className="py-3">
                 <div className="flex items-center gap-3">
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-arco-large bg-arco-fill-1">
-                    <FileCode2 aria-hidden="true" className="size-5 text-arco-primary-6" />
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface">
+                    <FileCode2 aria-hidden="true" className="size-5 text-primary" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="break-words font-medium text-arco-text-1">{artifact.name}</span>
+                      <span className="break-words font-medium text-fg">{artifact.name}</span>
                       {spec.starter && <Badge>{ta("computeStarter")}</Badge>}
                       {spec.access_mode === "whitelist_only" && <Badge>{ta("computeWhitelist")}</Badge>}
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-arco-text-3">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-fg-2">
                       <span>{adminModalityLabel(ta, artifact.modality)}</span>
                       <span className="tabular-mono">{spec.gpu}</span>
                       {spec.cpu && <span>{spec.cpu} CPU</span>}
@@ -73,7 +85,7 @@ export function ComputeArtifactsPanel({
                 </div>
                 {open && (
                   <div className="mt-3 space-y-3">
-                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-[13px] text-arco-text-2">
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-[13px] text-fg-2">
                       <dt>{ta("computeDriverLabel")}</dt>
                       <dd>{artifact.driver === "modal" ? "Modal" : artifact.driver} · v{artifact.version}</dd>
                       <dt>{ta("computePublishModelId")}</dt>
@@ -85,16 +97,19 @@ export function ComputeArtifactsPanel({
                       <dt>{ta("computeWeightsLabel")}</dt>
                       <dd>{artifact.build ? Object.keys(artifact.build.Blueprint.Weights).join(", ") : ta("computeModalWeights")}</dd>
                       <dt>{ta("computeColSha256")}</dt>
-                      <dd>
-                        <Typography.Text copyable={{ text: artifact.artifact_sha256 }}>
-                          <span className="tabular-mono text-[12px]" title={artifact.artifact_sha256}>
-                            {artifact.artifact_sha256.slice(0, 16)}…
-                          </span>
-                        </Typography.Text>
+                      <dd className="flex min-w-0 flex-wrap items-center gap-2">
+                        <code className="break-all text-xs text-fg tabular-mono" title={artifact.artifact_sha256}>
+                          {artifact.artifact_sha256.slice(0, 16)}…
+                        </code>
+                        <Button type="button" size="icon" variant="ghost" className="size-6"
+                          aria-label={t("common.copy")} title={ta("computeColSha256")}
+                          onClick={() => void copyDigest(artifact.artifact_sha256)}>
+                          <Copy aria-hidden="true" className="size-3.5" />
+                        </Button>
                       </dd>
                     </dl>
                     {spec.commercial_use_allowed === false && (
-                      <p className="text-[12px] text-arco-text-2">{ta("computeEvaluation")}</p>
+                      <p className="text-[12px] text-fg-2">{ta("computeEvaluation")}</p>
                     )}
                     <Button size="sm" variant="outline" disabled={!artifact.enabled} onClick={() => onCreate(artifact.id)}>
                       {ta("computeCreateFromScript")}

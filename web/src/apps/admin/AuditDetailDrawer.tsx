@@ -17,12 +17,12 @@ function formatDetail(detail: unknown): string {
 function DetailRow({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="min-w-0 py-2">
-      <dt className="text-[12px] font-medium text-arco-text-2">{label}</dt>
+      <dt className="text-[12px] font-medium text-fg-2">{label}</dt>
       <dd
         className={
           mono
-            ? "mt-0.5 break-all font-mono text-[14px] tabular-nums text-arco-text-1"
-            : "mt-0.5 break-words text-[14px] text-arco-text-1"
+            ? "mt-0.5 break-all font-mono text-[14px] tabular-nums text-fg"
+            : "mt-0.5 break-words text-[14px] text-fg"
         }
       >
         {value}
@@ -62,7 +62,7 @@ export function AuditDetailDrawer({
             </dl>
           </Panel>
           <section className="space-y-2">
-            <h3 className="text-[14px] font-semibold text-arco-text-1">{ta("auditDetailJson")}</h3>
+            <h3 className="text-[14px] font-semibold text-fg">{ta("auditDetailJson")}</h3>
             <CodeBlock code={formatDetail(entry.detail)} copyLabel={ta("copyJsonLabel")} copiedLabel={ta("copiedLabel")} />
           </section>
         </div>

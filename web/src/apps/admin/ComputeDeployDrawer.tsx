@@ -115,7 +115,7 @@ export function ComputeCreateDeploymentDrawer({
       {errMsg ? (
         <div
           role="alert"
-          className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+          className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -271,11 +271,11 @@ export function ComputePublishDrawer({
         </>
       }
     >
-      <p className="mb-3 text-[12px] text-arco-text-3">{ta("computePublishHint")}</p>
+      <p className="mb-3 text-[12px] text-fg-2">{ta("computePublishHint")}</p>
       {errMsg ? (
         <div
           role="alert"
-          className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6"
+          className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -326,7 +326,7 @@ export function ComputePublishDrawer({
           className="tabular-mono"
         />
 
-        {restricted && <p className="text-[13px] text-arco-text-2">{ta(evaluation ? "computeEvaluation" : "computeWhitelist")}</p>}
+        {restricted && <p className="text-[13px] text-fg-2">{ta(evaluation ? "computeEvaluation" : "computeWhitelist")}</p>}
         {evaluation && (
           <Checkbox checked={acceptCost} onChange={(e) => setAcceptCost(e.target.checked)}>
             {ta("computeAcceptCost")}

@@ -1,6 +1,7 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type CSSProperties, type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, Button, Input, Panel, PanelHeader } from "@/components/ui";
 import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
+import { contrastForeground, sanitizeHexColor } from "@/lib/color";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminText } from "./i18n";
 import type { AdminBrandConfig } from "./types";
@@ -77,21 +78,22 @@ export function BrandSettingsPanel() {
     }
   }
 
-  const normalizedHost = brandHost.trim() || "default";
-  const customHost = normalizedHost !== "default";
-  const previewAccent = customHost
-    ? (defaultTheme === "light" ? accentLight.trim() : accentDark.trim())
-    : "";
-  const darkAccentOverride = customHost ? accentDark.trim() : "";
-  const lightAccentOverride = customHost ? accentLight.trim() : "";
+  const customHost = (brandHost.trim().toLowerCase() || "default") !== "default";
+  const darkPreview = sanitizeHexColor(customHost ? accentDark : undefined, "#C8FF00");
+  const lightPreview = sanitizeHexColor(customHost ? accentLight : undefined, "#7624F4");
+  const previewAccent = defaultTheme === "light" ? lightPreview : darkPreview;
+  const previewTokens: CSSProperties & Record<"--primary" | "--primary-fg", string> = {
+    "--primary": previewAccent,
+    "--primary-fg": contrastForeground(previewAccent),
+  };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {msg ? (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -99,7 +101,7 @@ export function BrandSettingsPanel() {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -197,7 +199,7 @@ export function BrandSettingsPanel() {
               className="tabular-mono"
               containerClassName="sm:col-span-2"
             />
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-arco-border-2 pt-4 sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 sm:col-span-2">
               <Checkbox
                 checked={commercialLicense}
                 onChange={(e) => setCommercialLicense(e.target.checked)}
@@ -211,20 +213,20 @@ export function BrandSettingsPanel() {
           </form>
         </Panel>
 
-        <Panel data-testid="brand-preview">
-          <PanelHeader title={ta("brandPreviewTitle")} subtitle={ta("brandPreviewSubtitle")} />
-          <div className="p-4 md:p-5">
-            <div className="rounded-arco-large bg-arco-fill-1 p-5">
-              <div className="flex items-center justify-between gap-2 border-b border-arco-border-2 pb-3">
+        <div data-theme-scope="" data-theme={defaultTheme} style={previewTokens} className="min-w-0 self-start text-fg">
+          <Panel data-testid="brand-preview">
+            <PanelHeader title={ta("brandPreviewTitle")} subtitle={ta("brandPreviewSubtitle")} />
+            <div className="p-4 md:p-5">
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-arco-medium border border-arco-primary-light-3 bg-arco-primary-light-1 text-[12px] font-semibold text-arco-primary-6 tabular-mono">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary-border bg-primary-soft text-[12px] font-semibold text-primary tabular-mono">
                     {(brandName.trim() || "RM").slice(0, 2).toUpperCase()}
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate text-[14px] font-semibold text-arco-text-1">
+                    <div className="truncate text-[14px] font-semibold text-fg">
                       {brandName.trim() || ta("brandNameLabel")}
                     </div>
-                    <div className="truncate text-[12px] text-arco-text-3">
+                    <div className="truncate text-[12px] text-fg-2">
                       {brandSubtitle.trim() || ta("brandSubtitlePreview")}
                     </div>
                   </div>
@@ -233,35 +235,34 @@ export function BrandSettingsPanel() {
                   {defaultTheme === "dark" ? ta("brandThemeDark") : ta("brandThemeLight")}
                 </Badge>
               </div>
-              <p className="mt-3 text-[14px] leading-5 text-arco-text-2">
+              <p className="mt-3 text-[14px] leading-5 text-fg-2">
                 {brandDesc.trim() || ta("brandDescPreview")}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span
-                  className="inline-flex h-8 items-center rounded-arco-medium bg-arco-primary-6 px-2.5 text-[12px] font-medium text-arco-white"
-                  style={{ backgroundColor: previewAccent || undefined }}
+                  className="inline-flex h-8 items-center rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-fg"
                 >
                   {ta("brandPrimaryAction")}
                 </span>
-                <span className="truncate text-[12px] text-arco-text-3 tabular-mono">
+                <span className="truncate text-[12px] text-fg-2 tabular-mono">
                   {apiBaseUrl.trim() || "https://api.example.com/v1"}
                 </span>
               </div>
-              <div className="mt-3 flex items-center gap-2 border-t border-arco-border-2 pt-3">
+              <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
                 <span
-                  className="h-4 w-4 rounded-arco-medium border border-arco-border-2 bg-arco-primary-6"
-                  style={{ backgroundColor: darkAccentOverride || undefined }}
+                  className="h-4 w-4 rounded-md border border-border bg-primary"
+                  style={{ backgroundColor: darkPreview }}
                 />
-                <span className="text-[12px] text-arco-text-2">{ta("brandDarkAccent")}</span>
+                <span className="text-[12px] text-fg-2">{ta("brandDarkAccent")}</span>
                 <span
-                  className="ml-2 h-4 w-4 rounded-arco-medium border border-arco-border-2 bg-arco-primary-6"
-                  style={{ backgroundColor: lightAccentOverride || undefined }}
+                  className="ml-2 h-4 w-4 rounded-md border border-border bg-primary"
+                  style={{ backgroundColor: lightPreview }}
                 />
-                <span className="text-[12px] text-arco-text-2">{ta("brandLightAccent")}</span>
+                <span className="text-[12px] text-fg-2">{ta("brandLightAccent")}</span>
               </div>
             </div>
-          </div>
-        </Panel>
+          </Panel>
+        </div>
       </div>
     </div>
   );

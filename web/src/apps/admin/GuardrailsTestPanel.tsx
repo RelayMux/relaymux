@@ -53,7 +53,7 @@ export function GuardrailsTestPanel({
     <Panel>
       <PanelHeader title={ta("guardrailsTestTitle")} />
       <form onSubmit={runTest} className="space-y-4 p-4 md:p-5">
-        <p className="text-[13px] text-arco-text-2">{ta("guardrailsTestSavedSettings")}</p>
+        <p className="text-[13px] text-fg-2">{ta("guardrailsTestSavedSettings")}</p>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <TextArea id="guardrails-test-text" label={ta("guardrailsTestText")} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
           <TextArea id="guardrails-test-images" label={ta("guardrailsTestImages")} rows={3} value={images} onChange={(e) => setImages(e.target.value)} />
@@ -76,7 +76,7 @@ export function GuardrailsTestPanel({
             {ta("guardrailsRunTest")}
           </Button>
         </div>
-        {error ? <p role="alert" className="text-[13px] text-arco-danger-6">{error}</p> : null}
+        {error ? <p role="alert" className="text-[13px] text-negative-fg">{error}</p> : null}
         {result ? (
           <div aria-live="polite" className="space-y-2" data-testid="guardrails-test-result">
             <div className="flex flex-wrap items-center gap-2">
@@ -89,7 +89,7 @@ export function GuardrailsTestPanel({
               {result.cache_hit ? <Badge>{ta("guardrailsTestCacheHit")}</Badge> : null}
               <span className="tabular-mono text-[13px]">{result.latency_ms.toFixed(2)} ms</span>
             </div>
-            {result.reason ? <p className="break-words text-[13px] text-arco-text-2">{result.reason}</p> : null}
+            {result.reason ? <p className="break-words text-[13px] text-fg-2">{result.reason}</p> : null}
           </div>
         ) : null}
       </form>

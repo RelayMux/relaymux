@@ -137,8 +137,8 @@ export function BillingOpsView() {
       sortable: true,
       sortValue: (r) => r.name,
       cell: (r) => (
-        <span className="font-medium text-arco-text-1">
-          {r.name} <span className="text-arco-text-3 tabular-mono">v{r.revision}</span>
+        <span className="font-medium text-fg">
+          {r.name} <span className="text-fg-2 tabular-mono">v{r.revision}</span>
         </span>
       ),
     },
@@ -183,20 +183,20 @@ export function BillingOpsView() {
           aria-label={ta("ariaEditPlan").replace("{name}", r.name)}
           onClick={() => openEditPlan(r)}
         >
-          <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+          <Pencil className="h-3.5 w-3.5 text-fg-2" />
         </Button>
       ),
     },
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader section="billing" />
       {msg ? (
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -204,7 +204,7 @@ export function BillingOpsView() {
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -304,7 +304,7 @@ export function BillingOpsView() {
         {grantErr ? (
           <div
             role="alert"
-            className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            className="mb-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
           >
             {grantErr}
           </div>

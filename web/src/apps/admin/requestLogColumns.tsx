@@ -36,7 +36,7 @@ export function buildRequestLogColumns({
       cell: (r) => {
         const iso = new Date(r.created_at).toISOString();
         return (
-          <span className="tabular-nums text-arco-text-2" title={iso}>
+          <span className="tabular-nums text-fg-2" title={iso}>
             {formatCompactTimestamp(r.created_at)}
           </span>
         );
@@ -47,10 +47,10 @@ export function buildRequestLogColumns({
       header: ta("logsColModel"),
       cell: (r) => (
         <div className="min-w-0">
-          <div className="max-w-[200px] truncate font-medium text-arco-text-1" title={r.model_id}>
+          <div className="max-w-[200px] truncate font-medium text-fg" title={r.model_id}>
             {r.model_id}
           </div>
-          <div className="max-w-[200px] truncate text-[12px] text-arco-text-3 tabular-nums" title={r.request_id}>
+          <div className="max-w-[200px] truncate text-[12px] text-fg-2 tabular-nums" title={r.request_id}>
             {r.request_id.slice(0, 16)}
           </div>
         </div>
@@ -61,7 +61,7 @@ export function buildRequestLogColumns({
       header: ta("logsColRequestId"),
       defaultHidden: true,
       cell: (r) => (
-        <span className="font-mono text-[12px] text-arco-text-2" title={r.request_id}>
+        <span className="font-mono text-[12px] text-fg-2" title={r.request_id}>
           {r.request_id}
         </span>
       ),
@@ -85,11 +85,11 @@ export function buildRequestLogColumns({
       header: ta("logsColUser"),
       cell: (r) => (
         <div className="min-w-0">
-          <div className="max-w-[140px] truncate text-arco-text-2" title={r.user_id}>
+          <div className="max-w-[140px] truncate text-fg-2" title={r.user_id}>
             {r.user_id.slice(0, 12)}
           </div>
           {r.provider_id ? (
-            <div className="max-w-[140px] truncate text-[12px] text-arco-text-3" title={r.provider_id}>
+            <div className="max-w-[140px] truncate text-[12px] text-fg-2" title={r.provider_id}>
               {r.provider_id}
             </div>
           ) : null}
@@ -101,7 +101,7 @@ export function buildRequestLogColumns({
       header: ta("logsColProvider"),
       defaultHidden: true,
       cell: (r) => (
-        <span className="block max-w-[160px] truncate text-arco-text-2" title={r.provider_id || undefined}>
+        <span className="block max-w-[160px] truncate text-fg-2" title={r.provider_id || undefined}>
           {r.provider_id || "--"}
         </span>
       ),
@@ -113,9 +113,9 @@ export function buildRequestLogColumns({
       sortable: true,
       sortValue: (r) => r.input_tokens + r.output_tokens,
       cell: (r) => (
-        <span className="whitespace-nowrap tabular-nums text-arco-text-1">
+        <span className="whitespace-nowrap tabular-nums text-fg">
           {formatCount(r.input_tokens)}{" "}
-          <span className="text-arco-text-3">/</span>{" "}
+          <span className="text-fg-2">/</span>{" "}
           {formatCount(r.output_tokens)}
         </span>
       ),
@@ -125,7 +125,7 @@ export function buildRequestLogColumns({
       header: ta("logsColCacheRead"),
       align: "right",
       cell: (r) => (
-        <span className="tabular-nums text-arco-text-2">{formatCount(r.cached_input_tokens)}</span>
+        <span className="tabular-nums text-fg-2">{formatCount(r.cached_input_tokens)}</span>
       ),
     },
     {
@@ -133,7 +133,7 @@ export function buildRequestLogColumns({
       header: ta("logsColCacheWrite"),
       align: "right",
       cell: (r) => (
-        <span className="tabular-nums text-arco-text-2">{formatCount(r.cache_write_tokens)}</span>
+        <span className="tabular-nums text-fg-2">{formatCount(r.cache_write_tokens)}</span>
       ),
     },
     {
@@ -141,7 +141,7 @@ export function buildRequestLogColumns({
       header: ta("logsColTtft"),
       align: "right",
       cell: (r) => (
-        <span className="tabular-nums text-arco-text-2" title={r.ttft_ms > 0 ? `${r.ttft_ms} ms` : undefined}>
+        <span className="tabular-nums text-fg-2" title={r.ttft_ms > 0 ? `${r.ttft_ms} ms` : undefined}>
           {formatLogDuration(r.ttft_ms)}
         </span>
       ),
@@ -153,7 +153,7 @@ export function buildRequestLogColumns({
       sortable: true,
       sortValue: (r) => (r.duration_ms > 0 ? r.duration_ms : -1),
       cell: (r) => (
-        <span className="tabular-nums text-arco-text-1" title={r.duration_ms > 0 ? `${r.duration_ms} ms` : undefined}>
+        <span className="tabular-nums text-fg" title={r.duration_ms > 0 ? `${r.duration_ms} ms` : undefined}>
           {formatLogDuration(r.duration_ms)}
         </span>
       ),
@@ -162,7 +162,7 @@ export function buildRequestLogColumns({
       key: "outputTps",
       header: ta("logsColOutputSpeed"),
       align: "right",
-      cell: (r) => <span className="tabular-nums text-arco-text-2">{formatLogOutputTps(r)}</span>,
+      cell: (r) => <span className="tabular-nums text-fg-2">{formatLogOutputTps(r)}</span>,
     },
     {
       key: "charge",
@@ -171,7 +171,7 @@ export function buildRequestLogColumns({
       sortable: true,
       sortValue: (r) => r.charge_micro,
       cell: (r) => (
-        <span className="whitespace-nowrap font-medium tabular-nums text-arco-text-1">
+        <span className="whitespace-nowrap font-medium tabular-nums text-fg">
           {formatMicroAmount(r.charge_micro, currency)}
         </span>
       ),

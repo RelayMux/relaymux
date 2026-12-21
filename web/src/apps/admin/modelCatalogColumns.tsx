@@ -65,9 +65,9 @@ export function modelCatalogColumns(
       sortValue: (r) => r.id,
       cell: (r) => (
         <div className="min-w-0">
-          <div className="truncate font-medium tabular-mono text-arco-text-1">{r.id}</div>
+          <div className="truncate font-medium tabular-mono text-fg">{r.id}</div>
           {r.display_name && r.display_name !== r.id ? (
-            <div className="truncate text-[12px] text-arco-text-3">{r.display_name}</div>
+            <div className="truncate text-[12px] text-fg-2">{r.display_name}</div>
           ) : null}
         </div>
       ),
@@ -83,7 +83,7 @@ export function modelCatalogColumns(
       mono: true,
       cell: (r) => (
         <span
-          className="text-[13px] text-arco-text-2"
+          className="text-[13px] text-fg-2"
           title={retailPricingTooltip(r, currency, ta)}
         >
           {formatRetailPricing(r, currency, ta)}
@@ -105,7 +105,7 @@ export function modelCatalogColumns(
       key: "routing",
       header: ta("catalogColRouting"),
       cell: (r) => (
-        <span className="text-[13px] text-arco-text-2">
+        <span className="text-[13px] text-fg-2">
           {r.sticky_enabled
             ? `${adminEnumLabel(ta, r.routing_strategy)}${ta("routingStickySuffix")}`
             : adminEnumLabel(ta, r.routing_strategy)}
@@ -151,7 +151,7 @@ export function modelCatalogColumns(
             aria-label={`${ta("editRetailPricing")} ${r.id}`}
             onClick={() => openEditModel(r)}
           >
-            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+            <Pencil className="h-3.5 w-3.5 text-fg-2" />
           </Button>
           <Button
             type="button"
@@ -160,7 +160,7 @@ export function modelCatalogColumns(
             aria-label={`${ta("modelsDeleteModelBtn")} ${r.id}`}
             onClick={() => void handleDeleteModel(r.id)}
           >
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),

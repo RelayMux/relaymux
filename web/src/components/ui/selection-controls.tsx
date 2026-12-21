@@ -16,14 +16,17 @@ export function RadioGroup({ className, ...props }: ComponentProps<typeof RadixR
   return <RadixRadioGroup.Root {...props} className={cn("flex flex-col gap-2", className)} />;
 }
 
-export function RadioGroupItem({ className, children, ...props }: ComponentProps<typeof RadixRadioGroup.Item> & { "data-testid"?: string }) {
+export function RadioGroupItem({ className, children, variant = "default", ...props }:
+  ComponentProps<typeof RadixRadioGroup.Item> & { variant?: "default" | "segmented"; "data-testid"?: string }) {
   return (
-    <RadixRadioGroup.Item {...props} className={cn(
-      "inline-flex cursor-pointer items-center gap-2 text-left disabled:opacity-50", className,
-    )}>
-      <span className="grid size-4 shrink-0 place-items-center rounded-full border border-border-strong bg-input-bg">
-        <RadixRadioGroup.Indicator className="size-2 rounded-full bg-primary" />
-      </span>
+    <RadixRadioGroup.Item {...props} className={cn("inline-flex cursor-pointer items-center gap-2 text-left disabled:opacity-50",
+      variant === "segmented" && "min-h-7 rounded-md px-2.5 text-xs font-medium text-fg-2 hover:bg-hover data-[state=checked]:bg-primary-soft data-[state=checked]:text-primary",
+      className)}>
+      {variant === "default" ? (
+        <span className="grid size-4 shrink-0 place-items-center rounded-full border border-border-strong bg-input-bg">
+          <RadixRadioGroup.Indicator className="size-2 rounded-full bg-primary" />
+        </span>
+      ) : null}
       {children}
     </RadixRadioGroup.Item>
   );

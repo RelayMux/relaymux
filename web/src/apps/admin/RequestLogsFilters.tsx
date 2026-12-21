@@ -80,7 +80,7 @@ export function RequestLogsFilters({
           <div
             role="group"
             aria-label={ta("logsDays")}
-            className="inline-flex h-8 items-center rounded-arco-medium bg-arco-fill-2 p-0.5"
+            className="inline-flex h-8 items-center rounded-md bg-hover p-0.5"
           >
             {LOG_DAY_PRESETS.map((d) => {
               const active = !customRange && range.days === d;
@@ -91,10 +91,10 @@ export function RequestLogsFilters({
                   aria-pressed={active}
                   onClick={() => onDays(d)}
                   className={cn(
-                    "h-7 cursor-pointer rounded-arco-small border-0 px-2.5 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-arco-primary-6",
+                    "h-7 cursor-pointer rounded-sm border-0 px-2.5 text-[12px] leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary",
                     active
-                      ? "bg-arco-bg-2 font-medium text-arco-text-1"
-                      : "bg-transparent text-arco-text-2 hover:text-arco-text-1",
+                      ? "bg-card font-medium text-fg"
+                      : "bg-transparent text-fg-2 hover:text-fg",
                   )}
                 >
                   {ta("dayShort").replace("{d}", String(d))}
@@ -158,14 +158,14 @@ export function RequestLogsFilters({
           <Button
             size="default"
             variant="ghost"
-            className="h-8 px-2.5 text-[13px] text-arco-text-2"
+            className="h-8 px-2.5 text-[13px] text-fg-2"
             aria-expanded={advancedOpen}
             onClick={() => setShowAdvanced((prev) => !prev)}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>{t("common.filters")}</span>
             {advancedCount > 0 ? (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-arco-primary-light-1 px-1 text-[12px] font-medium text-arco-primary-6">
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-soft px-1 text-[12px] font-medium text-primary">
                 {advancedCount}
               </span>
             ) : null}
@@ -180,7 +180,7 @@ export function RequestLogsFilters({
             <Button
               size="default"
               variant="ghost"
-              className="h-8 px-2.5 text-[13px] text-arco-text-2"
+              className="h-8 px-2.5 text-[13px] text-fg-2"
               data-testid="table-reset-filters"
               onClick={onReset}
             >
@@ -202,7 +202,7 @@ export function RequestLogsFilters({
       </div>
 
       {advancedOpen ? (
-        <div className="grid grid-cols-1 gap-3 rounded-arco-large bg-arco-fill-1 p-3.5 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 rounded-xl bg-surface p-3.5 sm:grid-cols-2 lg:grid-cols-5">
           <Input
             label={ta("logsUserId")}
             value={userId}
@@ -253,10 +253,10 @@ export function RequestLogsFilters({
       {customRange && summary ? (
         <div
           data-testid="logs-active-range"
-          className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 rounded-arco-medium bg-arco-fill-1 px-3 py-1.5 text-[12px] text-arco-text-2"
+          className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md bg-surface px-3 py-1.5 text-[12px] text-fg-2"
         >
           <span className="font-medium">{ta("logsActiveRange")}</span>
-          <span className="min-w-0 break-all font-mono tabular-nums text-arco-text-1">
+          <span className="min-w-0 break-all font-mono tabular-nums text-fg">
             {summary}
           </span>
         </div>

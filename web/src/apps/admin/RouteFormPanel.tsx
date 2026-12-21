@@ -234,7 +234,7 @@ export function RouteFormPanel({
       }
     >
       {errMsg ? (
-        <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[12px] text-arco-danger-6">
+        <div role="alert" className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[12px] text-negative-fg">
           {errMsg}
         </div>
       ) : null}
@@ -257,7 +257,7 @@ export function RouteFormPanel({
               ))}
             </Select>
             {!editing && providers.length === 0 ? (
-              <p className="mt-1 text-[12px] text-arco-warning-6">{ta("providersEmpty")}</p>
+              <p className="mt-1 text-[12px] text-warning-fg">{ta("providersEmpty")}</p>
             ) : null}
           </div>
         ) : null}
@@ -309,7 +309,7 @@ export function RouteFormPanel({
           placeholder="{}"
           className="tabular-mono"
         />
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-arco-border-2 pt-3 sm:col-span-2">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border pt-3 sm:col-span-2">
           <Checkbox checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)}>
             {tc("catalogRouteAllowLossy")}
           </Checkbox>
@@ -318,10 +318,10 @@ export function RouteFormPanel({
           </Checkbox>
         </div>
 
-        <section className="space-y-3 rounded-arco-medium bg-arco-fill-1 p-4 sm:col-span-2">
-          <h3 className="text-[14px] font-medium text-arco-text-1">{ta("routeCostFormTitle")}</h3>
+        <section className="space-y-3 rounded-md bg-surface p-4 sm:col-span-2">
+          <h3 className="text-[14px] font-medium text-fg">{ta("routeCostFormTitle")}</h3>
           {cost.isAdvanced ? (
-            <p className="text-[13px] text-arco-warning-6">{ta("routeCostAdvancedProtected")}</p>
+            <p className="text-[13px] text-warning-fg">{ta("routeCostAdvancedProtected")}</p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Select
@@ -357,7 +357,7 @@ export function RouteFormPanel({
                 />
               ) : cost.retailSpecs && cost.mode === "metered" ? (
                 <div className="space-y-2 sm:col-span-2">
-                  <p className="text-[12px] text-arco-text-2">{ta("routeSpecCostHint")}</p>
+                  <p className="text-[12px] text-fg-2">{ta("routeSpecCostHint")}</p>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {cost.retailSpecs.tiers.map((tier) => (
                       <Input
@@ -387,7 +387,7 @@ export function RouteFormPanel({
                     className="tabular-mono"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[12px] text-arco-text-2">
+                    <p className="text-[12px] text-fg-2">
                       {ta("routeSpecCapHint").replaceAll("{unit}", unitLabel)}
                     </p>
                     {capPresets.length > 0 ? (
@@ -414,7 +414,7 @@ export function RouteFormPanel({
                 </div>
               ) : crossToken ? (
                 <div className="space-y-3 sm:col-span-2">
-                  <p className="text-[12px] text-arco-text-2">
+                  <p className="text-[12px] text-fg-2">
                     {ta("routeCrossMeterHint").replaceAll("{unit}", unitLabel)}
                   </p>
                   {costMeters(model.modality, cost.mode).map((meter) => (
@@ -443,7 +443,7 @@ export function RouteFormPanel({
                   ))}
                   {capPresets.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[12px] text-arco-text-3">{ta("routePresetCapsLabel")}</span>
+                      <span className="text-[12px] text-fg-2">{ta("routePresetCapsLabel")}</span>
                       {capPresets.map((preset) => (
                         <Button
                           key={preset.label}
@@ -527,16 +527,16 @@ function RouteMarginPreview({
   const amount = (micro: number) => formatMicroAmount(micro, baseCurrency);
   let detail = ta(cost.isAdvanced ? "routeMarginAdvancedUnavailable" : "routeMarginUnavailable");
   let badge = null;
-  let background = "bg-arco-fill-1";
+  let background = "bg-surface";
   if (estimate.status === "monthly") {
     detail = ta("routeMarginMonthly").replace("{cost}", amount(estimate.costMicro));
   } else if (estimate.status !== "cost_unknown") {
     const { tone, label } = marginPresentation(estimate.status, estimate.marginBps, ta);
     background = {
-      healthy: "bg-arco-success-light-1",
-      warning: "bg-arco-warning-light-1",
-      danger: "bg-arco-danger-light-1",
-      neutral: "bg-arco-fill-1",
+      healthy: "bg-positive-bg",
+      warning: "bg-warning-bg",
+      danger: "bg-negative-bg",
+      neutral: "bg-surface",
     }[tone];
     badge = <Badge tone={tone} className="tabular-mono">{label}</Badge>;
     detail = estimate.worstSpec
@@ -551,12 +551,12 @@ function RouteMarginPreview({
   return (
     <div
       aria-live="polite"
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-arco-medium p-3 sm:col-span-2 ${background}`}
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-md p-3 sm:col-span-2 ${background}`}
       data-testid="route-margin-preview"
     >
       <div className="min-w-0">
-        <div className="text-[14px] font-medium text-arco-text-1">{ta("routeMarginPreview")}</div>
-        <div className="tabular-mono text-[12px] text-arco-text-2">{detail}</div>
+        <div className="text-[14px] font-medium text-fg">{ta("routeMarginPreview")}</div>
+        <div className="tabular-mono text-[12px] text-fg-2">{detail}</div>
       </div>
       {badge}
     </div>

@@ -78,7 +78,7 @@ export function PriceSimulatorPanel({
       <PanelHeader
         title={
           <span className="inline-flex items-center gap-2">
-            <Calculator className="h-4 w-4 text-arco-primary-6" />
+            <Calculator className="h-4 w-4 text-primary" />
             <span>{ta("simTitle").replace("{model}", modelId)}</span>
           </span>
         }
@@ -90,7 +90,7 @@ export function PriceSimulatorPanel({
       />
       <div className="p-4 md:p-5">
         {errMsg ? (
-          <div role="alert" className="mb-3 rounded-arco-medium bg-arco-danger-light-1 px-3 py-1.5 text-[14px] text-arco-danger-6">
+          <div role="alert" className="mb-3 rounded-md bg-negative-bg px-3 py-1.5 text-[14px] text-negative-fg">
             {errMsg}
           </div>
         ) : null}
@@ -134,26 +134,26 @@ export function PriceSimulatorPanel({
         </form>
 
         {result ? (
-          <div className="mt-4 space-y-2 border-t border-arco-border-2 pt-4 text-[14px]" data-testid="simulation-result">
+          <div className="mt-4 space-y-2 border-t border-border pt-4 text-[14px]" data-testid="simulation-result">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-arco-text-2">{ta("simRetailQuote").replace("{rev}", String(result.retail_revision))}</span>
-              <span className="font-semibold text-arco-text-1 tabular-mono">
+              <span className="text-fg-2">{ta("simRetailQuote").replace("{rev}", String(result.retail_revision))}</span>
+              <span className="font-semibold text-fg tabular-mono">
                 {formatMicroAmount(result.quote?.total_micro ?? 0, currency, 4)}
               </span>
             </div>
             {(result.routes ?? []).map((r) => (
               <div
                 key={r.route_id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium bg-arco-fill-1 px-3 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface px-3 py-2.5"
               >
-                <span className="break-all font-medium text-arco-text-1 tabular-mono">{r.route_id}</span>
+                <span className="break-all font-medium text-fg tabular-mono">{r.route_id}</span>
                 <div className="flex flex-wrap items-center gap-3">
                   {r.simulation ? (
                     <>
-                      <span className="text-arco-text-2">
+                      <span className="text-fg-2">
                         {ta("simCost").replace("{amount}", formatMicroAmount(r.simulation.cost.total_micro, currency, 4))}
                       </span>
-                      <span className={r.simulation.profit_micro >= 0 ? "text-arco-success-6" : "text-arco-danger-6"}>
+                      <span className={r.simulation.profit_micro >= 0 ? "text-positive-fg" : "text-negative-fg"}>
                         {ta("simProfit").replace("{amount}", formatMicroAmount(r.simulation.profit_micro, currency, 4))}
                       </span>
                     </>

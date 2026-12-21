@@ -206,7 +206,7 @@ export function BillingRedeemPanel({
           aria-label={ta("revokeBtn")}
           onClick={() => void handleRevokeBatch(r.id)}
         >
-          <Ban className="h-3.5 w-3.5 text-arco-danger-6" />
+          <Ban className="h-3.5 w-3.5 text-negative-fg" />
         </Button>
       ),
     },
@@ -220,7 +220,7 @@ export function BillingRedeemPanel({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -228,7 +228,7 @@ export function BillingRedeemPanel({
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -237,10 +237,10 @@ export function BillingRedeemPanel({
       {mintedCsv ? (
         <section className="space-y-2">
           <div>
-            <h2 className="text-[16px] font-semibold text-arco-text-1">
+            <h2 className="text-[16px] font-semibold text-fg">
               {ta("commerceMintOneTimeTitle")}
             </h2>
-            <p className="mt-0.5 text-[13px] leading-5 text-arco-text-2">
+            <p className="mt-0.5 text-[13px] leading-5 text-fg-2">
               {ta("commerceMintOneTimeDesc")}
             </p>
           </div>
@@ -311,7 +311,7 @@ export function BillingRedeemPanel({
         {mintErr ? (
           <div
             role="alert"
-            className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+            className="mb-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
           >
             {mintErr}
           </div>

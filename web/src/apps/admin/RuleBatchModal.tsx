@@ -75,7 +75,7 @@ export function RuleBatchModal({
           <SelectOption value="enforce">{ta("ruleActionEnforce")}</SelectOption>
           <SelectOption value="shadow">{ta("ruleActionShadow")}</SelectOption>
         </Select>
-        {error ? <p role="alert" className="text-[13px] text-arco-danger-6 sm:col-span-2">{error}</p> : null}
+        {error ? <p role="alert" className="text-[13px] text-negative-fg sm:col-span-2">{error}</p> : null}
       </form>
     </Modal>
   );

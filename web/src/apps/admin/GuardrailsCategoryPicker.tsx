@@ -50,7 +50,7 @@ export function GuardrailsCategoryInput({
           {ta("guardrailsAddCategory")}
         </Button>
       </div>
-      {error ? <p role="alert" className="text-[13px] text-arco-danger-6">{error}</p> : null}
+      {error ? <p role="alert" className="text-[13px] text-negative-fg">{error}</p> : null}
     </div>
   );
 }
@@ -86,7 +86,7 @@ export function GuardrailsCategoryPicker({
           <SelectOption value="">{ta("guardrailsCategoryNone")}</SelectOption>
           {options.map((category) => <SelectOption key={category} value={category}>{category}</SelectOption>)}
         </Select>
-      ) : <p className="text-[13px] text-arco-text-2">{ta("guardrailsCategoryPickerEmpty")}</p>}
+      ) : <p className="text-[13px] text-fg-2">{ta("guardrailsCategoryPickerEmpty")}</p>}
       <GuardrailsCategoryInput id={id + "-new"} disabled={disabled} onCreate={async (category) => {
         await onCreate(category);
         onChange(category);

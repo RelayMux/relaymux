@@ -5,7 +5,6 @@ import {
   MetricStrip,
   Pagination,
   SkeletonBar,
-  Typography,
 } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { formatUsageDuration } from "@/lib/usage-trend";
@@ -148,16 +147,11 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       : "--";
 
   return (
-    <div data-testid="admin-request-logs" className="min-w-0 space-y-4 px-6 pt-3 pb-6">
-      <div data-testid="logs-query-workspace" className="min-w-0 space-y-4">
-        <Typography.Title
-          heading={5}
-          aria-level={1}
-          style={{ margin: 0 }}
-          className="text-[20px] leading-[1.4] font-semibold text-arco-text-1"
-        >
+    <div data-testid="admin-request-logs" className="min-w-0 space-y-6 px-6 pt-3 pb-6">
+      <div data-testid="logs-query-workspace" className="min-w-0 space-y-6">
+        <h1 className="text-xl font-bold tracking-(--tracking-display) text-fg">
           {ta("requestLogs")}
-        </Typography.Title>
+        </h1>
 
         {errMsg ? <Alert type="error" content={errMsg} /> : null}
 
@@ -186,7 +180,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
           onReset={resetFilters}
         />
 
-        <div className="rounded-arco-large bg-arco-fill-1 px-5 py-3.5">
+        <div className="rounded-xl bg-surface px-5 py-3.5">
           <MetricStrip
             compact
             framed={false}
@@ -216,7 +210,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
 
         <section
           aria-label={ta("logsTableTitle")}
-          className="min-w-0 overflow-hidden rounded-arco-large border border-arco-border-1 bg-arco-bg-2"
+          className="min-w-0 overflow-hidden rounded-xl border border-border bg-card"
         >
           {loading && !data ? (
             <div className="space-y-3 p-4">
@@ -239,8 +233,8 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
                 setOffset(0);
               }}
               toolbarRight={
-                <span className="text-[12px] text-arco-text-3">
-                  <span className="font-medium tabular-nums text-arco-text-2">
+                <span className="text-[12px] text-fg-2">
+                  <span className="font-medium tabular-nums text-fg-2">
                     {(data?.total ?? 0).toLocaleString()}
                   </span>{" "}
                   {ta("logsRequests")}

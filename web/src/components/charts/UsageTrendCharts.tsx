@@ -122,10 +122,10 @@ function TrendChartCard({
   return (
     <section className="min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-[14px] font-semibold leading-5 text-arco-text-1">{title}</h3>
+        <h3 className="text-[14px] font-semibold leading-5 text-fg">{title}</h3>
         {meta ? <Badge tone="neutral">{meta}</Badge> : null}
       </div>
-      <p className="mt-0.5 text-[12px] leading-5 text-arco-text-2">{description}</p>
+      <p className="mt-0.5 text-[12px] leading-5 text-fg-2">{description}</p>
       <InteractiveTrendChart
         className="mt-2.5"
         labels={labels}
@@ -306,12 +306,12 @@ export function UsageTrendCharts({
       <MetricStrip
         compact
         framed={false}
-        className="rounded-arco-medium bg-arco-fill-1"
+        className="rounded-md bg-surface"
         items={summaryItems}
       />
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-[12px] leading-5 text-arco-text-3 tabular-mono">{windowLabel}</p>
+        <p className="text-[12px] leading-5 text-fg-2 tabular-mono">{windowLabel}</p>
         {onSelectBucket ? (
           <div className="flex flex-wrap items-center gap-2">
             {activeBucket ? (
@@ -319,12 +319,12 @@ export function UsageTrendCharts({
                 <Badge tone="accent">
                   {u("usage.trendSelectedBucket").split("{range}")[0].trim()}
                 </Badge>
-                <span className="min-w-0 break-words text-[12px] leading-5 text-arco-text-2 tabular-mono">
+                <span className="min-w-0 break-words text-[12px] leading-5 text-fg-2 tabular-mono">
                   {bucketFullLabel(activeBucket)}
                 </span>
               </>
             ) : (
-              <span className="text-[12px] leading-5 text-arco-text-3">
+              <span className="text-[12px] leading-5 text-fg-2">
                 {u("usage.trendSelectBucket")}
               </span>
             )}

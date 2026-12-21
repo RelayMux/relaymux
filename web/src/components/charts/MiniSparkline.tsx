@@ -60,7 +60,7 @@ export function MiniSparkline({
       >
         <span
           aria-hidden="true"
-          className="absolute inset-x-0 bottom-0 block h-px bg-arco-border-2"
+          className="absolute inset-x-0 bottom-0 block h-px bg-border"
         />
       </div>
     );

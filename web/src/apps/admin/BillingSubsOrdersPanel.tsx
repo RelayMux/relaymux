@@ -36,14 +36,14 @@ function WindowMini({
   const pct = w.limit_micro > 0 ? Math.min(100, Math.round((used * 1000) / w.limit_micro) / 10) : 0;
   return (
     <div className="min-w-[140px]">
-      <div className="flex justify-between gap-2 text-[12px] text-arco-text-2 tabular-mono">
+      <div className="flex justify-between gap-2 text-[12px] text-fg-2 tabular-mono">
         <span>{label} {pct.toFixed(1)}%</span>
-        <span className="text-arco-text-3">
+        <span className="text-fg-2">
           {formatMicroAmount(used, currency)} / {formatMicroAmount(w.limit_micro, currency)}
         </span>
       </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-arco-large bg-arco-fill-3">
-        <div className="h-full bg-arco-primary-6" style={{ width: `${pct}%` }} />
+      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-xl bg-selected">
+        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -171,8 +171,8 @@ export function BillingSubsOrdersPanel({
   }
 
   const subCols: ColumnDef<AdminSubscriptionRow>[] = [
-    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-arco-text-1">{r.user_email || r.user_id}</span> },
-    { key: "plan", header: ta("planLabel"), cell: (r) => <span className="font-medium text-arco-text-1">{r.plan_name || r.plan_id} <span className="text-arco-text-3 tabular-mono">v{r.plan_revision}</span></span> },
+    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-fg">{r.user_email || r.user_id}</span> },
+    { key: "plan", header: ta("planLabel"), cell: (r) => <span className="font-medium text-fg">{r.plan_name || r.plan_id} <span className="text-fg-2 tabular-mono">v{r.plan_revision}</span></span> },
     { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
     { key: "expires", header: ta("expiresLabel"), cell: (r) => (r.expires_at ? new Date(r.expires_at).toLocaleDateString() : "--") },
     { key: "windows", header: ta("windowsCol"), cell: (r) => (
@@ -181,7 +181,7 @@ export function BillingSubsOrdersPanel({
           <WindowMini label={ta("commerceWindow5h")} w={r.window_5h} currency={currency} />
           <WindowMini label={ta("commerceWindow7d")} w={r.window_7d} currency={currency} />
         </div>
-      ) : <span className="text-[12px] text-arco-text-3">--</span>
+      ) : <span className="text-[12px] text-fg-2">--</span>
     ) },
     { key: "actions", header: ta("actionsCol"), align: "right", cell: (r) => (
       <div className="flex justify-end gap-1">
@@ -193,13 +193,13 @@ export function BillingSubsOrdersPanel({
   ];
 
   const orderCols: ColumnDef<AdminOrderRow>[] = [
-    { key: "id", header: ta("orderIdLabel"), mono: true, cell: (r) => <span className="font-medium text-arco-text-1">{r.id}</span> },
-    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-arco-text-2">{r.user_email || r.user_id}</span> },
+    { key: "id", header: ta("orderIdLabel"), mono: true, cell: (r) => <span className="font-medium text-fg">{r.id}</span> },
+    { key: "user", header: ta("userLabel"), cell: (r) => <span className="text-fg-2">{r.user_email || r.user_id}</span> },
     { key: "kind", header: ta("kindLabel"), cell: (r) => <Badge tone={r.kind === "plan" ? "accent" : "neutral"}>{adminEnumLabel(ta, r.kind)}</Badge> },
     { key: "plan", header: ta("planLabel"), mono: true, cell: (r) => (r.plan_id ? `${r.plan_id}${r.plan_revision ? ` v${r.plan_revision}` : ""}` : "--") },
     { key: "amount", header: ta("amountLabel"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.amount_micro, r.currency || currency) },
     { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "paid" ? "healthy" : r.status === "pending" ? "warning" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
-    { key: "paymux", header: ta("paymuxRefCol"), mono: true, cell: (r) => <span className="text-arco-text-2">{r.paymux_order_id || "--"}</span> },
+    { key: "paymux", header: ta("paymuxRefCol"), mono: true, cell: (r) => <span className="text-fg-2">{r.paymux_order_id || "--"}</span> },
     { key: "created", header: ta("createdLabel"), align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
     { key: "paid", header: ta("paidLabel"), align: "right", cell: (r) => (r.paid_at ? new Date(r.paid_at).toLocaleString() : "--") },
   ];
@@ -215,7 +215,7 @@ export function BillingSubsOrdersPanel({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6"
+          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
         >
           {msg}
         </div>
@@ -223,7 +223,7 @@ export function BillingSubsOrdersPanel({
       {errMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6"
+          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
         >
           {errMsg}
         </div>
@@ -232,7 +232,7 @@ export function BillingSubsOrdersPanel({
       <Panel data-testid={mode === "subscriptions" ? "billing-subs-panel" : "billing-orders-panel"}>
         <PanelHeader
           title={mode === "subscriptions" ? ta("billingTabSubscriptions") : ta("billingTabOrders")}
-          action={<span className="text-[12px] text-arco-text-3">{ta("recordsCount").replace("{count}", total.toLocaleString())}</span>}
+          action={<span className="text-[12px] text-fg-2">{ta("recordsCount").replace("{count}", total.toLocaleString())}</span>}
         />
         <div className="space-y-4 p-4 md:p-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -318,7 +318,7 @@ export function BillingSubsOrdersPanel({
         }
       >
         {extendErr ? (
-          <div role="alert" className="mb-4 rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">
+          <div role="alert" className="mb-4 rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">
             {extendErr}
           </div>
         ) : null}

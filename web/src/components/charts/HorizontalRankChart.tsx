@@ -51,7 +51,7 @@ export function HorizontalRankChart({
     return (
       <div
         className={cn(
-          "rounded-arco-medium border border-dashed border-arco-border-2 bg-arco-fill-1 px-4 py-8 text-center text-[13px] text-arco-text-3",
+          "rounded-md border border-dashed border-border bg-surface px-4 py-8 text-center text-[13px] text-fg-2",
           className,
         )}
       >
@@ -83,19 +83,19 @@ export function HorizontalRankChart({
           <span className="flex w-full min-w-0 flex-col gap-1.5 text-left">
             <span className="flex items-center justify-between gap-3">
               <span className="flex min-w-0 items-center gap-2">
-                <span className="w-5 shrink-0 font-mono text-[12px] tabular-nums text-arco-text-3">
+                <span className="w-5 shrink-0 font-mono text-[12px] tabular-nums text-fg-2">
                   {index + 1}
                 </span>
-                <span className="truncate text-[14px] font-medium text-arco-text-1">
+                <span className="truncate text-[14px] font-medium text-fg">
                   {item.label}
                 </span>
                 {item.secondaryLabel ? (
-                  <span className="truncate text-[12px] text-arco-text-3">
+                  <span className="truncate text-[12px] text-fg-2">
                     {item.secondaryLabel}
                   </span>
                 ) : null}
               </span>
-              <span className="shrink-0 font-mono text-[13px] font-medium tabular-nums text-arco-text-1">
+              <span className="shrink-0 font-mono text-[13px] font-medium tabular-nums text-fg">
                 {item.formattedValue}
               </span>
             </span>
@@ -108,7 +108,7 @@ export function HorizontalRankChart({
               />
             </span>
             {item.meta ? (
-              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[12px] text-arco-text-3">
+              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[12px] text-fg-2">
                 {item.meta}
               </span>
             ) : null}

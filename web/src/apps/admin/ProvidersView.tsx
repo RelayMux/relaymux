@@ -259,7 +259,7 @@ export function ProvidersView() {
       header: ta("providerLabel"),
       sortable: true,
       sortValue: (r) => r.name,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.name}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.name}</span>,
     },
     {
       key: "proto",
@@ -280,7 +280,7 @@ export function ProvidersView() {
       key: "url",
       header: ta("baseUrlLabel"),
       mono: true,
-      cell: (r) => <span className="text-arco-text-2">{r.base_url}</span>,
+      cell: (r) => <span className="text-fg-2">{r.base_url}</span>,
     },
     {
       key: "health",
@@ -299,14 +299,14 @@ export function ProvidersView() {
       header: ta("probeResult"),
       cell: (r) => {
         const result = probeResults[r.id];
-        if (!result) return <span className="text-[12px] text-arco-text-3">--</span>;
+        if (!result) return <span className="text-[12px] text-fg-2">--</span>;
         return (
           <div className="flex flex-col items-start gap-0.5" data-testid={`provider-probe-result-${r.id}`}>
             <Badge tone={result.ok ? "healthy" : "danger"}>
               {result.ok ? ta("probeOk") : ta("probeFailed")}
               {typeof result.status_code === "number" && result.status_code > 0 ? ` · HTTP ${result.status_code}` : ""}
             </Badge>
-            <span className="max-w-[200px] truncate text-[12px] text-arco-text-3" title={result.error ?? undefined}>
+            <span className="max-w-[200px] truncate text-[12px] text-fg-2" title={result.error ?? undefined}>
               {typeof result.latency_ms === "number" ? `${result.latency_ms}ms` : ""}
               {!result.ok && result.error ? `${typeof result.latency_ms === "number" ? " · " : ""}${result.error}` : ""}
             </span>
@@ -322,21 +322,21 @@ export function ProvidersView() {
       cell: (r) => (
         <div className="flex flex-wrap items-center justify-end gap-1">
           <Button size="sm" variant="ghost" aria-label={ta("ariaEditName").replace("{name}", r.name)} onClick={() => openEdit(r)}>
-            <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+            <Pencil className="h-3.5 w-3.5 text-fg-2" />
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void handleProbe(r.id)}>
             <Activity className="h-3.5 w-3.5" />
             <span>{ta("probeBtn")}</span>
           </Button>
           <Button size="sm" variant="ghost" aria-label={ta("ariaResetCircuit").replace("{name}", r.name)} onClick={() => void handleResetCircuit(r.id)}>
-            <RotateCcw className="h-3.5 w-3.5 text-arco-text-2" />
+            <RotateCcw className="h-3.5 w-3.5 text-fg-2" />
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void handlePreviewSync(r.id)}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{ta("syncBtn")}</span>
           </Button>
           <Button size="sm" variant="ghost" aria-label={ta("delete")} onClick={() => void handleDelete(r.id)}>
-            <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+            <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
           </Button>
         </div>
       ),
@@ -344,7 +344,7 @@ export function ProvidersView() {
   ];
 
   return (
-    <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="providers"
         actions={
@@ -354,8 +354,8 @@ export function ProvidersView() {
           </Button>
         }
       />
-      {msg ? <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">{msg}</div> : null}
-      {errMsg ? <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">{errMsg}</div> : null}
+      {msg ? <div className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg">{msg}</div> : null}
+      {errMsg ? <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">{errMsg}</div> : null}
 
       <Panel>
         <PanelHeader
@@ -450,12 +450,12 @@ export function ProvidersView() {
               </div>
             }
           />
-          <div className="divide-y divide-arco-border-2 px-4 py-2 md:px-5">
+          <div className="divide-y divide-border px-4 py-2 md:px-5">
             {preview.routes.map((d) => (
               <div key={d.route_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12px]">
-                <span className="font-medium text-arco-text-1 tabular-mono">{d.model_id} -&gt; {d.upstream_model}</span>
+                <span className="font-medium text-fg tabular-mono">{d.model_id} -&gt; {d.upstream_model}</span>
                 <div className="flex flex-wrap items-center gap-2">
-                  {d.reason ? <span className="text-arco-text-3">{d.reason}</span> : null}
+                  {d.reason ? <span className="text-fg-2">{d.reason}</span> : null}
                   <Badge tone={d.status === "ready" ? "healthy" : d.status === "unchanged" ? "neutral" : "warning"}>{adminEnumLabel(ta, d.status)}</Badge>
                 </div>
               </div>
