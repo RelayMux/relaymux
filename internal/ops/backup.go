@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -102,7 +103,7 @@ func (b *BackupService) RunBackup(ctx context.Context, trigger string) (domain.B
 		if err != nil {
 			return fail(err)
 		}
-		defer func() { _ = os.Remove(tmpPath) }()
+		defer func() { _ = os.RemoveAll(filepath.Dir(tmpPath)) }()
 		storageKey = client.BuildKey(fmt.Sprintf("backups/sqlite-%s-%s.db", ts, run.ID))
 		contentType = "application/x-sqlite3"
 		f, err := os.Open(tmpPath)
@@ -239,26 +240,50 @@ func (b *BackupService) snapshotSQLite(ctx context.Context) (string, int64, stri
 		return "", 0, "", err
 	}
 	snapPath := filepath.Join(tmpDir, "snapshot.db")
-	// VACUUM INTO creates an atomic consistent SQLite file even from WAL or :memory:.
-	escaped := strings.ReplaceAll(snapPath, "'", "''")
-	if _, err := b.store.SQLDB().ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return "", 0, "", fmt.Errorf("sqlite VACUUM INTO failed: %w", err)
-	}
-
-	f, err := os.Open(snapPath)
+	size, digest, err := b.BackupSQLiteLocal(ctx, snapPath)
 	if err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return "", 0, "", err
 	}
-	defer func() { _ = f.Close() }()
+	return snapPath, size, digest, nil
+}
+
+// BackupSQLiteLocal publishes a consistent WAL-safe snapshot without replacing an existing backup.
+func (b *BackupService) BackupSQLiteLocal(ctx context.Context, destPath string) (int64, string, error) {
+	if b.store.Driver() != store.DriverSQLite {
+		return 0, "", domain.ErrUnsupportedAction
+	}
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return 0, "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".snapshot-*")
+	if err != nil {
+		return 0, "", err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Close(); err != nil {
+		return 0, "", err
+	}
+	if _, err := b.store.SQLDB().ExecContext(ctx, "VACUUM INTO ?", tmp.Name()); err != nil {
+		return 0, "", fmt.Errorf("sqlite VACUUM INTO: %w", err)
+	}
+	f, err := os.OpenFile(tmp.Name(), os.O_RDWR, 0)
+	if err != nil {
+		return 0, "", err
+	}
 	hasher := sha256.New()
 	size, err := io.Copy(hasher, f)
-	if err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return "", 0, "", err
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if err != nil || syncErr != nil || closeErr != nil {
+		return 0, "", errors.Join(err, syncErr, closeErr)
 	}
-	return snapPath, size, hex.EncodeToString(hasher.Sum(nil)), nil
+	err = os.Link(tmp.Name(), destPath)
+	if err != nil {
+		return 0, "", err
+	}
+	return size, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func (b *BackupService) exportLogicalSnapshot(ctx context.Context) ([]byte, string, error) {

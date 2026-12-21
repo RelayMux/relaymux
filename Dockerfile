@@ -33,6 +33,22 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildTime=${BUILD_TIME}" \
       -o /out/relaymux ./cmd/server
 
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS updater-builder
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/updater/ ./cmd/updater/
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags '-s -w' -o /out/updater ./cmd/updater
+
+FROM scratch AS updater
+COPY --from=updater-builder /out/updater /usr/local/bin/relaymux-updater
+USER 0:0
+EXPOSE 8090
+ENTRYPOINT ["/usr/local/bin/relaymux-updater"]
+
 # Stage 3: minimal non-root runtime with CA certs, tzdata and /data volume.
 FROM debian:bookworm-slim AS runtime
 ARG VERSION=dev

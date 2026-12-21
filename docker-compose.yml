@@ -6,6 +6,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     stop_grace_period: 30s
+    user: "65532:65532"
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -18,7 +19,14 @@ services:
       RELAYMUX_ADDR: :8080
       RELAYMUX_DB_DRIVER: ${RELAYMUX_DB_DRIVER:-sqlite}
       RELAYMUX_DB_DSN: ${RELAYMUX_DB_DSN:-/data/relaymux.db}
-      RELAYMUX_SECRET_KEY: ${RELAYMUX_SECRET_KEY:?Set a >=32-byte RELAYMUX_SECRET_KEY in .env}
+      RELAYMUX_SECRET_KEY: ${RELAYMUX_SECRET_KEY:-}
+      RELAYMUX_SECRET_KEY_FILE: ${RELAYMUX_SECRET_KEY_FILE:-}
+      RELAYMUX_SETUP_TOKEN: ${RELAYMUX_SETUP_TOKEN:-}
+      RELAYMUX_UPDATE_REPO: ${RELAYMUX_UPDATE_REPO:-RelayMux/relaymux}
+      RELAYMUX_UPDATE_API_BASE: ${RELAYMUX_UPDATE_API_BASE:-https://api.github.com}
+      RELAYMUX_UPDATE_PROXY_ID: ${RELAYMUX_UPDATE_PROXY_ID:-}
+      RELAYMUX_UPDATER_ENDPOINT: ${RELAYMUX_UPDATER_ENDPOINT:-http://updater:8090}
+      RELAYMUX_UPDATER_SECRET: ${RELAYMUX_UPDATER_SECRET:-}
       RELAYMUX_SHUTDOWN_TIMEOUT_SEC: ${RELAYMUX_SHUTDOWN_TIMEOUT_SEC:-15}
       RELAYMUX_ADMIN_EMAIL: ${RELAYMUX_ADMIN_EMAIL:-}
       RELAYMUX_ADMIN_PASSWORD: ${RELAYMUX_ADMIN_PASSWORD:-}
@@ -55,6 +63,25 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  updater:
+    profiles: [updater]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: updater
+    read_only: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RELAYMUX_UPDATER_PROJECT: ${COMPOSE_PROJECT_NAME:-relaymux}
+      RELAYMUX_UPDATER_SECRET: ${RELAYMUX_UPDATER_SECRET:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - relaymux_net
 
 volumes:
   relaymux_data:

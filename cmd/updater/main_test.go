@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const allowedImage = imagePrefixForTest + "2.0.0-rc.1"
+const imagePrefixForTest = "ghcr.io/relaymux/relaymux:"
+
+func testUpdater(t *testing.T) *updater {
+	t.Helper()
+	return &updater{secret: []byte(strings.Repeat("x", 32)), seen: make(map[[32]byte]time.Time),
+		project: "fixture", name: "fixture-relaymux-1", probeTimeout: 120 * time.Millisecond}
+}
+
+func signedUpdate(t *testing.T, u *updater, method, path, body string, at time.Time, sign bool) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if sign {
+		stamp := at.UTC().Format(time.RFC3339Nano)
+		mac := hmac.New(sha256.New, u.secret)
+		_, _ = fmt.Fprintf(mac, "%s\n%s\n%s\n%s", stamp, method, req.URL.Path, body)
+		req.Header.Set("X-Updater-Timestamp", stamp)
+		req.Header.Set("X-Updater-Signature", hex.EncodeToString(mac.Sum(nil)))
+	}
+	w := httptest.NewRecorder()
+	u.handle(w, req)
+	return w
+}
+
+func TestUpdaterHMACReplayAndInputWhitelist(t *testing.T) {
+	u := testUpdater(t)
+	now := time.Now()
+	if rec := signedUpdate(t, u, "GET", "/job", "", now, false); rec.Code != 401 {
+		t.Fatalf("unsigned request: %d", rec.Code)
+	}
+	if rec := signedUpdate(t, u, "GET", "/job", "", now.Add(-61*time.Second), true); rec.Code != 401 {
+		t.Fatalf("expired request: %d", rec.Code)
+	}
+	if rec := signedUpdate(t, u, "GET", "/job", "", now.Add(61*time.Second), true); rec.Code != 401 {
+		t.Fatalf("future request: %d", rec.Code)
+	}
+	if rec := signedUpdate(t, u, "GET", "/job", "", now, true); rec.Code != 200 {
+		t.Fatalf("signed request: %d", rec.Code)
+	}
+	if rec := signedUpdate(t, u, "GET", "/job", "", now, true); rec.Code != 401 {
+		t.Fatalf("replayed request: %d", rec.Code)
+	}
+	for _, body := range []string{
+		`{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","image":"ghcr.io/relaymux/relaymux:latest"}`,
+		`{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","image":"ghcr.io/relaymux/relaymux:1.2.3; id"}`,
+		`{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","image":"example.invalid/relaymux/relaymux:1.2.3"}`,
+		`{"id":"aaaaaaaaaaaaaaaaaaaaaaaa","image":"ghcr.io/relaymux/relaymux:1.2.3","container":"unrelated"}`,
+	} {
+		if rec := signedUpdate(t, u, "POST", "/update", body, now, true); rec.Code != 400 {
+			t.Fatalf("invalid input was accepted: %d", rec.Code)
+		}
+	}
+	req := httptest.NewRequest("GET", "/job", nil)
+	req.Header.Set("X-Updater-Timestamp", now.Format(time.RFC3339Nano))
+	req.Header.Set("X-Updater-Signature", strings.Repeat("a", 64))
+	w := httptest.NewRecorder()
+	u.handle(w, req)
+	if w.Code != 401 {
+		t.Fatalf("wrong signature: %d", w.Code)
+	}
+}
+
+func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
+	for _, failHealth := range []bool{false, true} {
+		t.Run(fmt.Sprintf("healthFailure=%v", failHealth), func(t *testing.T) {
+			u := testUpdater(t)
+			oldID := strings.Repeat("a", 64)
+			newID := strings.Repeat("b", 64)
+			newImageID := "sha256:" + strings.Repeat("c", 64)
+			oldExecID := strings.Repeat("d", 64)
+			newExecID := strings.Repeat("e", 64)
+			name := "/" + u.name
+			oldName := name
+			oldStopped, newStarted, oldRestarted, oldDeleted, newDeleted := false, false, false, false, false
+			var config map[string]json.RawMessage
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				p := strings.TrimPrefix(r.URL.Path, "/v1.44")
+				switch r.Method + " " + p {
+				case "GET /containers/" + u.name + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"Id": oldID, "Name": name, "State": map[string]bool{"Running": true},
+						"Config": map[string]any{"Image": "old-digest", "User": "65532:65532", "Env": []string{"FIXTURE=ok"},
+							"Labels": map[string]string{"com.docker.compose.project": u.project, "com.docker.compose.service": "relaymux"}},
+						"HostConfig": map[string]any{"ReadonlyRootfs": true, "SecurityOpt": []string{"no-new-privileges:true"},
+							"Binds": []string{"fixture-data:/data"}, "NetworkMode": "fixture_net"},
+						"Mounts": []map[string]any{{"Type": "volume", "Name": "fixture-data", "Destination": "/data", "RW": true},
+							{"Type": "volume", "Name": "anonymous-cache", "Destination": "/cache", "RW": false}},
+						"NetworkSettings": map[string]any{"Networks": map[string]any{"fixture_net": map[string]any{"Aliases": []string{"relaymux"}}}},
+					})
+				case "POST /images/create":
+					if r.URL.Query().Get("fromImage") != allowedImage {
+						t.Error("incorrect image requested")
+					}
+					_, _ = w.Write([]byte("{\"status\":\"done\"}\n"))
+				case "GET /images/" + allowedImage + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]string{"Id": newImageID})
+				case "POST /containers/" + oldID + "/stop":
+					oldStopped = true
+					w.WriteHeader(204)
+				case "POST /containers/" + oldID + "/rename":
+					oldName = "/" + r.URL.Query().Get("name")
+					w.WriteHeader(204)
+				case "POST /containers/create":
+					if !oldStopped || oldName == name || r.URL.Query().Get("name") != u.name {
+						t.Error("new container created before reserving name")
+					}
+					if json.NewDecoder(r.Body).Decode(&config) != nil {
+						t.Error("invalid create payload")
+					}
+					_ = json.NewEncoder(w).Encode(map[string]string{"Id": newID})
+				case "POST /containers/" + newID + "/start":
+					newStarted = true
+					w.WriteHeader(204)
+				case "POST /containers/" + newID + "/exec":
+					_ = json.NewEncoder(w).Encode(map[string]string{"Id": newExecID})
+				case "POST /containers/" + oldID + "/exec":
+					_ = json.NewEncoder(w).Encode(map[string]string{"Id": oldExecID})
+				case "POST /exec/" + newExecID + "/start", "POST /exec/" + oldExecID + "/start":
+					w.WriteHeader(200)
+				case "GET /exec/" + newExecID + "/json":
+					code := 0
+					if failHealth {
+						code = 1
+					}
+					_ = json.NewEncoder(w).Encode(map[string]int{"ExitCode": code})
+				case "GET /exec/" + oldExecID + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]int{"ExitCode": 0})
+				case "GET /containers/" + oldID + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]string{"Name": oldName})
+				case "POST /containers/" + oldID + "/start":
+					oldRestarted = true
+					w.WriteHeader(204)
+				case "DELETE /containers/" + newID:
+					newDeleted = true
+					w.WriteHeader(204)
+				case "DELETE /containers/" + oldID:
+					oldDeleted = true
+					w.WriteHeader(204)
+				default:
+					t.Errorf("unexpected mock request: %s %s", r.Method, r.URL)
+					w.WriteHeader(404)
+				}
+			}))
+			defer srv.Close()
+			u.docker = mockEngineClient(srv)
+			err := u.update(t.Context(), allowedImage)
+			if err != nil != failHealth {
+				t.Fatalf("update: %v", err)
+			}
+			if !newStarted || oldDeleted == failHealth || oldRestarted != failHealth || newDeleted != failHealth || (failHealth && oldName != name) {
+				t.Fatalf("invalid replacement cleanup: newStarted=%v oldDeleted=%v restored=%v newDeleted=%v", newStarted, oldDeleted, oldRestarted, newDeleted)
+			}
+			for key, want := range map[string]string{"Env": "FIXTURE=ok", "Image": newImageID, "HostConfig": "anonymous-cache",
+				"NetworkingConfig": "fixture_net", "User": "65532:65532"} {
+				if !strings.Contains(string(config[key]), want) {
+					t.Errorf("replacement lost %s", key)
+				}
+			}
+		})
+	}
+}
+
+func TestDockerUpdaterRejectsWrongTargetBeforePull(t *testing.T) {
+	u := testUpdater(t)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/"+u.name+"/json") {
+			t.Error("Docker mutation attempted")
+		}
+		_, _ = w.Write([]byte(`{"Id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Name":"/unrelated","State":{"Running":true}}`))
+	}))
+	defer srv.Close()
+	u.docker = mockEngineClient(srv)
+	if err := u.update(t.Context(), allowedImage); err == nil || calls != 1 {
+		t.Fatalf("wrong target accepted: %v / %d calls", err, calls)
+	}
+}
+
+type engineTransport struct {
+	base      string
+	transport http.RoundTripper
+}
+
+func (tr engineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c := req.Clone(context.Background())
+	c = c.WithContext(req.Context())
+	c.URL.Scheme = "http"
+	c.URL.Host = tr.base
+	return tr.transport.RoundTrip(c)
+}
+
+func mockEngineClient(server *httptest.Server) *http.Client {
+	return &http.Client{Transport: engineTransport{base: strings.TrimPrefix(server.URL, "http://"), transport: server.Client().Transport}}
+}

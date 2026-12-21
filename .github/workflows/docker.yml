@@ -10,6 +10,8 @@ on:
       - Dockerfile
       - .dockerignore
       - .github/workflows/docker.yml
+      - docker-compose.yml
+      - cmd/updater/**
   workflow_dispatch:
 
 permissions:
@@ -117,26 +119,14 @@ jobs:
             fi
           done
 
-          echo "==> production fail-fast without RELAYMUX_SECRET_KEY"
-          set +e
-          docker run --rm -e RELAYMUX_ENV=production -e RELAYMUX_SECRET_KEY= "$SMOKE_IMAGE" serve >"$TMP_DIR/failfast.log" 2>&1
-          FAILFAST_RC=$?
-          set -e
-          if [ "$FAILFAST_RC" -eq 0 ]; then
-            echo "ERROR: production container booted without RELAYMUX_SECRET_KEY"
-            cat "$TMP_DIR/failfast.log"
-            exit 1
-          fi
-          echo "fail-fast exited with code ${FAILFAST_RC}"
-
           echo "==> boot live container as non-root with read-only rootfs"
           docker run -d --name relaymux-smoke \
             --read-only \
+            --security-opt no-new-privileges:true \
             --tmpfs /tmp:rw,noexec,nosuid \
             --volume relaymux-smoke-data:/data \
             -p 127.0.0.1:18080:8080 \
             -e RELAYMUX_ENV=production \
-            -e RELAYMUX_SECRET_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
             "$SMOKE_IMAGE" serve
 
           echo "==> wait up to 30s for built-in healthcheck"
@@ -175,6 +165,9 @@ jobs:
           fi
           grep -Fq 'window.__BRAND__' "$DOCS_BODY"
 
+          docker exec relaymux-smoke sh -ec 'test "$(stat -c %a /data/.relaymux.key)" = 600 && test "$(wc -c < /data/.relaymux.key)" = 64'
+          curl -fsS http://127.0.0.1:18080/api/v1/public/setup/status | jq -e '.needs_setup == true and .secret_key_auto_generated == true'
+
           echo "==> probe keyless POST /v1/chat/completions"
           CHAT_BODY="$TMP_DIR/chat.json"
           CHAT_CODE="$(curl -sS -o "$CHAT_BODY" -w '%{http_code}' \
@@ -182,15 +175,66 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"model":"smoke-model","messages":[{"role":"user","content":"ping"}]}' \
             http://127.0.0.1:18080/v1/chat/completions)"
-          if [ "$CHAT_CODE" != "401" ]; then
-            echo "ERROR: keyless /v1/chat/completions returned HTTP ${CHAT_CODE} (expected 401)"
+          if [ "$CHAT_CODE" != "503" ]; then
+            echo "ERROR: keyless /v1/chat/completions returned HTTP ${CHAT_CODE} before setup (expected 503)"
             cat "$CHAT_BODY"
             docker logs relaymux-smoke || true
             exit 1
           fi
+          jq -e '.error.code == "setup_required"' "$CHAT_BODY"
+          curl -fsS -o /dev/null -H 'Content-Type: application/json' \
+            -d '{"email":"docker-smoke@example.test","password":"Strong Docker Smoke Fixture!"}' \
+            http://127.0.0.1:18080/api/v1/public/setup/initialize
+          curl -fsS http://127.0.0.1:18080/api/v1/public/setup/status | jq -e '. == {"needs_setup":false,"requires_token":false}'
+          CHAT_CODE="$(curl -sS -o "$CHAT_BODY" -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{}' http://127.0.0.1:18080/v1/chat/completions)"
+          test "$CHAT_CODE" = 401
 
           echo "==> final built-in healthcheck"
           docker exec relaymux-smoke /usr/local/bin/relaymux healthcheck
+
+      - name: Build isolated updater smoke image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: updater
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: relaymux-updater:smoke-${{ matrix.arch }}
+
+      - name: Verify isolated updater wiring
+        shell: bash
+        env:
+          UPDATER_IMAGE: relaymux-updater:smoke-${{ matrix.arch }}
+          SMOKE_IMAGE: relaymux:smoke-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker compose --profile updater config --format json | jq -e '
+            .services.relaymux.read_only and (.services.relaymux.user == "65532:65532") and
+            (.services.relaymux.security_opt | index("no-new-privileges:true") != null) and
+            (all(.services.relaymux.volumes[]; .target != "/var/run/docker.sock")) and
+            ((.services.updater.ports // []) | length == 0) and
+            (any(.services.updater.volumes[]; .target == "/var/run/docker.sock" and .read_only))'
+          cleanup() {
+            docker rm -f relaymux-updater-smoke >/dev/null 2>&1 || true
+            docker network rm relaymux-updater-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create --internal relaymux-updater-smoke
+          docker run -d --name relaymux-updater-smoke --network relaymux-updater-smoke --network-alias updater \
+            --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --volume /var/run/docker.sock:/var/run/docker.sock:ro \
+            -e RELAYMUX_UPDATER_PROJECT=relaymux \
+            -e RELAYMUX_UPDATER_SECRET="$(openssl rand -hex 32)" "$UPDATER_IMAGE"
+          for attempt in $(seq 1 10); do
+            if docker run --rm --network relaymux-updater-smoke "$SMOKE_IMAGE" \
+              healthcheck --url http://updater:8090/health --timeout 2s; then
+              break
+            fi
+            test "$attempt" -lt 10
+            sleep 1
+          done
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
