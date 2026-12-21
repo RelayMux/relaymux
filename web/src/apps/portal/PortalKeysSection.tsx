@@ -202,7 +202,7 @@ export function PortalKeysSection({
       header: t("portal.colName"),
       sortable: true,
       sortValue: (r) => r.name || t("portal.untitled"),
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.name || t("portal.untitled")}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.name || t("portal.untitled")}</span>,
     },
     {
       key: "prefix",
@@ -215,7 +215,7 @@ export function PortalKeysSection({
         const isCopied = copiedId === r.id;
         return (
           <div className="inline-flex items-center gap-1.5">
-            <span className="text-arco-text-2 tabular-mono">{r.key_prefix}...</span>
+            <span className="text-fg-2 tabular-mono">{r.key_prefix}...</span>
             {!isRevoked ? (
               r.copyable ? (
                 <Tooltip content={isCopied ? t("common.copied") : t("portal.copyKeyBtn")}>
@@ -232,9 +232,9 @@ export function PortalKeysSection({
                       className="h-6 w-6"
                     >
                       {isCopied ? (
-                        <Check className="h-3.5 w-3.5 text-arco-success-6" />
+                        <Check className="h-3.5 w-3.5 text-positive-fg" />
                       ) : (
-                        <Copy className="h-3.5 w-3.5 text-arco-text-3" />
+                        <Copy className="h-3.5 w-3.5 text-fg-3" />
                       )}
                     </Button>
                   </span>
@@ -251,7 +251,7 @@ export function PortalKeysSection({
                       data-testid="portal-key-copy-disabled"
                       className="h-6 w-6 opacity-50"
                     >
-                      <Copy className="h-3.5 w-3.5 text-arco-text-3" />
+                      <Copy className="h-3.5 w-3.5 text-fg-3" />
                     </Button>
                   </span>
                 </Tooltip>
@@ -286,7 +286,7 @@ export function PortalKeysSection({
       cell: (r) => (
         <span className="whitespace-nowrap">
           <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
-          <span className="text-arco-text-3"> / </span>
+          <span className="text-fg-3"> / </span>
           {r.budget_micro !== null ? (
             <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
           ) : (
@@ -311,7 +311,7 @@ export function PortalKeysSection({
       hideable: false,
       cell: (r) => {
         if (r.status === "revoked") {
-          return <span className="text-[12px] text-arco-text-3">--</span>;
+          return <span className="text-[12px] text-fg-3">--</span>;
         }
         const displayName = r.name || t("portal.untitled");
         const toggleLabel = `${r.status === "active" ? tx("surface.keyPause") : tx("surface.keyResume")} ${displayName}`;
@@ -327,9 +327,9 @@ export function PortalKeysSection({
               data-testid="portal-key-toggle"
             >
               {r.status === "active" ? (
-                <Pause className="h-3.5 w-3.5 text-arco-text-2" />
+                <Pause className="h-3.5 w-3.5 text-fg-2" />
               ) : (
-                <Play className="h-3.5 w-3.5 text-arco-text-2" />
+                <Play className="h-3.5 w-3.5 text-fg-2" />
               )}
             </Button>
             <Button
@@ -339,7 +339,7 @@ export function PortalKeysSection({
               aria-label={`${t("common.edit")} ${displayName}`}
               data-testid="portal-edit-key-btn"
             >
-              <Pencil className="h-3.5 w-3.5 text-arco-text-2" />
+              <Pencil className="h-3.5 w-3.5 text-fg-2" />
             </Button>
             <Button
               size="icon"
@@ -347,7 +347,7 @@ export function PortalKeysSection({
               onClick={() => void handleRevoke(r.id)}
               aria-label={`${t("portal.revoke")} ${displayName}`}
             >
-              <Trash2 className="h-3.5 w-3.5 text-arco-danger-6" />
+              <Trash2 className="h-3.5 w-3.5 text-negative-fg" />
             </Button>
           </div>
         );
@@ -383,7 +383,7 @@ export function PortalKeysSection({
       />
 
       {tableError ? (
-        <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+        <div role="alert" className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
           {tableError}
         </div>
       ) : null}
@@ -459,7 +459,7 @@ export function PortalKeysSection({
                 rows={3}
                 className="tabular-mono"
               />
-              <p id="portal-key-allowed-ips-hint" className="text-[13px] text-arco-text-2">
+              <p id="portal-key-allowed-ips-hint" className="text-[13px] text-fg-2">
                 {t("portal.keyAllowedIPsHint")}
               </p>
             </div>
@@ -487,7 +487,7 @@ export function PortalKeysSection({
               />
             </div>
             {errorMsg ? (
-              <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+              <div role="alert" className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
                 {errorMsg}
               </div>
             ) : null}

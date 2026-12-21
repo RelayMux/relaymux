@@ -1,9 +1,10 @@
+import { modelCatalogEntry, type CatalogModality, type ModelCatalogEntry, type PublicModelProfile } from "@/components/ui/model-catalog-data";
 import type { MessageKey } from "@/i18n/en";
 import type { SurfaceKey } from "@/i18n/en-surface";
 
 export { parseRetailSpec } from "@/lib/retail-spec";
 
-export type Modality = "LLM" | "Image" | "Video" | "Audio" | "Embedding" | "Rerank";
+export type Modality = CatalogModality;
 
 export const MODALITY_LABELS: Record<Modality, MessageKey> = {
   LLM: "modelScope.modalityLlm",
@@ -14,17 +15,8 @@ export const MODALITY_LABELS: Record<Modality, MessageKey> = {
   Rerank: "modelScope.modalityRerank",
 };
 
-export interface PublicModel {
-  id: string;
-  display_name: string;
-  modality: string;
-  access_mode: string;
-  billing_mode: string;
-  input_micro_per_1m: number;
+export interface PublicModel extends PublicModelProfile {
   output_micro_per_1m: number;
-  cache_read_micro_per_1m: number;
-  cache_write_micro_per_1m: number;
-  fixed_micro: number;
   retail_spec_json: string;
 }
 
@@ -57,23 +49,7 @@ export interface CatalogRow {
   retailSpecJson: string;
   capabilities: SurfaceKey[];
   params: CatalogParam[];
-}
-
-function normalizeModality(raw: string): Modality {
-  switch (raw.toLowerCase()) {
-    case "rerank":
-      return "Rerank";
-    case "embedding":
-      return "Embedding";
-    case "image":
-      return "Image";
-    case "video":
-      return "Video";
-    case "audio":
-      return "Audio";
-    default:
-      return "LLM";
-  }
+  catalog: ModelCatalogEntry;
 }
 
 function endpointForModality(mod: Modality): string {
@@ -137,41 +113,22 @@ function paramsForModality(mod: Modality): CatalogParam[] {
   ];
 }
 
-function capabilitiesForModel(m: PublicModel, mod: Modality): SurfaceKey[] {
-  const caps: SurfaceKey[] = [];
-  if (mod === "LLM") {
-    caps.push("surface.capStreaming", "surface.capChat");
-    if (m.cache_read_micro_per_1m > 0 || m.cache_write_micro_per_1m > 0) {
-      caps.push("surface.capPromptCache");
-    }
-  } else if (mod === "Rerank") {
-    caps.push("surface.capRerank");
-  } else if (mod === "Embedding") {
-    caps.push("surface.capEmbeddings", "surface.capVectorOutput");
-  } else if (mod === "Video") {
-    caps.push("surface.capAsync", "surface.capWebhook");
-  } else {
-    caps.push("surface.capSync");
-  }
-  if (m.access_mode === "whitelist_only") {
-    caps.push("surface.capWhitelistTier");
-  }
-  return caps;
-}
-
 export function toCatalogRow(m: PublicModel): CatalogRow {
-  const mod = normalizeModality(m.modality);
+  const profile = modelCatalogEntry(m);
+  const mod = profile.modality;
+  const endpoint = endpointForModality(mod);
   return {
     id: m.id,
     displayName: m.display_name || m.id,
     modality: mod,
-    endpoint: endpointForModality(mod),
+    endpoint,
     billingMode: m.billing_mode,
     fixedMicro: m.fixed_micro,
     inputMicroPer1m: m.input_micro_per_1m,
     outputMicroPer1m: m.output_micro_per_1m,
     retailSpecJson: m.retail_spec_json || "",
-    capabilities: capabilitiesForModel(m, mod),
+    capabilities: profile.capabilities,
+    catalog: { ...profile, searchTerms: [...profile.searchTerms, endpoint] },
     params: paramsForModality(mod),
   };
 }

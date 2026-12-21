@@ -1,21 +1,6 @@
+import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger, Panel, CodeBlock } from "@/components/ui";
 import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
-import {
-  Badge,
-  Button,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui";
-import {
-  DocsCard,
-  DocsCodeBlock,
-  DocsCol,
-  DocsRow,
-  DocsText,
-  DocsTitle,
-} from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import type { BrandConfig } from "@/lib/brand";
@@ -69,29 +54,29 @@ export function DocsQuickstartSection({
       <DocsOnboarding />
       <DocsOperationExamples baseUrl={brand.apiBaseUrl} activeModel={activeModel} />
 
-      <DocsRow gutter={[16, 16]} align="stretch">
-        <DocsCol xs={24} xl={16}>
-          <DocsCard id="request-inspector" bodyStyle={{ padding: 0 }} className="h-full">
-            <div className="border-b border-arco-border-2 px-4 py-4 md:px-5">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="min-w-0">
+          <Panel id="request-inspector" className="h-full">
+            <div className="border-b border-border px-4 py-4 md:px-5">
               <div className="flex flex-wrap items-center gap-2">
-                <DocsTitle>
+                <h2 className="text-base font-semibold text-fg">
                   {t("docs.requestInspector")}
-                </DocsTitle>
+                </h2>
                 {activeModel ? (
                   <Badge tone="accent" className="text-[12px] tabular-mono">
                     {activeModel.id}
                   </Badge>
                 ) : null}
               </div>
-              <DocsText type="secondary" className="text-[13px]">
+              <span className="text-fg-2 text-[13px]">
                 {t("docs.quickstartSubtitle")}
-              </DocsText>
+              </span>
             </div>
 
             {activeModel && matrix ? (
               <div className="space-y-5 p-4 md:p-5">
                 <div>
-                  <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+                  <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
                     {t("docs.protocolLabel")}
                   </div>
                   <Tabs
@@ -114,7 +99,7 @@ export function DocsQuickstartSection({
                         </TabsList>
                         {LANGUAGES.map((lang) => (
                           <TabsContent key={lang} value={lang}>
-                            <DocsCodeBlock
+                            <CodeBlock
                               code={matrix[referenceProtocol][lang]}
                               copyLabel={t("common.copy")}
                               copiedLabel={t("common.copied")}
@@ -128,81 +113,81 @@ export function DocsQuickstartSection({
                 </div>
 
                 <div>
-                  <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+                  <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
                     {t("docs.parameterReference")}
                   </div>
-                  <div className="mt-2 divide-y divide-arco-border-2 border-y border-arco-border-2">
+                  <div className="mt-2 divide-y divide-border border-y border-border">
                     {activeModel.params.map((param) => (
                       <div
                         key={param.name}
                         className="flex flex-wrap items-baseline justify-between gap-2 py-2.5 text-[14px]"
                       >
                         <div className="flex items-center gap-2">
-                          <span className="font-medium text-arco-text-1 tabular-mono">
+                          <span className="font-medium text-fg tabular-mono">
                             {param.name}
                           </span>
-                          <span className="text-[12px] text-arco-text-3 tabular-mono">
+                          <span className="text-[12px] text-fg-3 tabular-mono">
                             {param.type}
                           </span>
                         </div>
-                        <span className="text-arco-text-2">{tx(param.descKey)}</span>
+                        <span className="text-fg-2">{tx(param.descKey)}</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 <div id="async-lifecycle">
-                  <div className="text-[14px] font-medium text-arco-text-1">
+                  <div className="text-[14px] font-medium text-fg">
                     {t("docs.asyncLifecycle")}
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
                     <Badge className="text-[12px]">queued</Badge>
-                    <span className="text-arco-text-3">-&gt;</span>
+                    <span className="text-fg-3">-&gt;</span>
                     <Badge className="text-[12px]">submitting</Badge>
-                    <span className="text-arco-text-3">-&gt;</span>
+                    <span className="text-fg-3">-&gt;</span>
                     <Badge tone="accent" className="text-[12px]">
                       in_progress
                     </Badge>
-                    <span className="text-arco-text-3">-&gt;</span>
+                    <span className="text-fg-3">-&gt;</span>
                     <Badge tone="healthy" className="text-[12px]">
                       completed
                     </Badge>
-                    <span className="text-arco-text-3">|</span>
+                    <span className="text-fg-3">|</span>
                     <Badge tone="danger" className="text-[12px]">
                       failed
                     </Badge>
-                    <span className="text-arco-text-3">|</span>
+                    <span className="text-fg-3">|</span>
                     <Badge tone="neutral" className="text-[12px]">
                       cancelled
                     </Badge>
                   </div>
-                  <p className="m-0 mt-2 text-[14px] text-arco-text-2">
+                  <p className="m-0 mt-2 text-[14px] text-fg-2">
                     {t("docs.lifecycleHint")}
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="p-4 text-[14px] text-arco-text-2 md:p-5">
+              <div className="p-4 text-[14px] text-fg-2 md:p-5">
                 {t("docs.emptyCatalog")}
               </div>
             )}
-          </DocsCard>
-        </DocsCol>
+          </Panel>
+        </div>
 
-        <DocsCol xs={24} xl={8}>
-          <DocsCard
+        <div className="min-w-0">
+          <Panel bodyPadding="default"
             data-testid="docs-mcp-discovery"
             bodyStyle={{ padding: 0 }}
             className="h-full"
           >
-            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-arco-border-2 px-4 py-4 md:px-5">
+            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-4 md:px-5">
               <div className="min-w-0">
-                <DocsTitle>
+                <h2 className="text-base font-semibold text-fg">
                   {t("docs.discoveryTitle")}
-                </DocsTitle>
-                <DocsText type="secondary" className="text-[13px]">
+                </h2>
+                <span className="text-fg-2 text-[13px]">
                   {t("docs.mcpSubtitle")}
-                </DocsText>
+                </span>
               </div>
               <Badge tone="neutral" className="text-[12px]">
                 {t("docs.discoveryBadge")}
@@ -210,11 +195,11 @@ export function DocsQuickstartSection({
             </div>
 
             <div className="space-y-4 p-4 md:p-5">
-              <div className="space-y-2 rounded-arco-medium bg-arco-fill-1 p-3">
-                <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+              <div className="space-y-2 rounded-md bg-surface p-3">
+                <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
                   {t("docs.baseUrl")}
                 </div>
-                <code className="block w-full break-all rounded-arco-medium border border-arco-border-2 bg-arco-bg-2 px-2.5 py-1.5 text-[12px] text-arco-text-1 tabular-mono">
+                <code className="block w-full break-all rounded-md border border-border bg-card px-2.5 py-1.5 text-[12px] text-fg tabular-mono">
                   {brand.apiBaseUrl}
                 </code>
                 <div className="flex flex-wrap items-center gap-2">
@@ -226,7 +211,7 @@ export function DocsQuickstartSection({
                     data-testid="docs-copy-base-url"
                   >
                     {copiedKey === "baseUrl" ? (
-                      <Check className="h-3.5 w-3.5 text-arco-success-6" />
+                      <Check className="h-3.5 w-3.5 text-positive-fg" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
@@ -242,7 +227,7 @@ export function DocsQuickstartSection({
                     }
                   >
                     {copiedKey === "llms" ? (
-                      <Check className="h-3.5 w-3.5 text-arco-success-6" />
+                      <Check className="h-3.5 w-3.5 text-positive-fg" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
@@ -253,17 +238,17 @@ export function DocsQuickstartSection({
                 </div>
               </div>
 
-              <div className="divide-y divide-arco-border-2 overflow-hidden rounded-arco-medium bg-arco-fill-1">
+              <div className="divide-y divide-border overflow-hidden rounded-md bg-surface">
                 {DISCOVERY_PATHS.map((item) => (
                   <div
                     key={item.path}
                     className="flex items-center justify-between gap-3 px-4 py-3"
                   >
                     <div className="min-w-0">
-                      <div className="break-all text-[12px] font-medium text-arco-text-1 tabular-mono">
+                      <div className="break-all text-[12px] font-medium text-fg tabular-mono">
                         {item.path}
                       </div>
-                      <div className="mt-0.5 text-[12px] text-arco-text-3">
+                      <div className="mt-0.5 text-[12px] text-fg-3">
                         {t(item.labelKey)}
                       </div>
                     </div>
@@ -271,7 +256,7 @@ export function DocsQuickstartSection({
                       href={item.href}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex h-8 shrink-0 items-center rounded-arco-medium px-2 text-[12px] font-medium text-arco-primary-6 hover:bg-arco-fill-2 hover:text-arco-primary-7"
+                      className="inline-flex h-8 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-primary hover:bg-hover hover:text-primary"
                       aria-label={`${t("docs.open")} ${item.path}`}
                     >
                       {t("docs.open")}
@@ -280,10 +265,10 @@ export function DocsQuickstartSection({
                 ))}
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
-                    <div className="text-[12px] font-medium text-arco-text-1 tabular-mono">
+                    <div className="text-[12px] font-medium text-fg tabular-mono">
                       POST /mcp
                     </div>
-                    <div className="mt-0.5 text-[12px] text-arco-text-3">
+                    <div className="mt-0.5 text-[12px] text-fg-3">
                       {t("docs.mcpTitle")}
                     </div>
                   </div>
@@ -294,11 +279,11 @@ export function DocsQuickstartSection({
               </div>
 
               <div>
-                <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+                <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
                   {t("docs.mcpSampleLabel")}
                 </div>
                 <div className="mt-2">
-                  <DocsCodeBlock
+                  <CodeBlock
                     code={mcpSnippet}
                     copyLabel={t("common.copy")}
                     copiedLabel={t("common.copied")}
@@ -307,9 +292,9 @@ export function DocsQuickstartSection({
                 </div>
               </div>
             </div>
-          </DocsCard>
-        </DocsCol>
-      </DocsRow>
+          </Panel>
+        </div>
+      </div>
 
       <ClientQuickConfig
         baseUrl={brand.apiBaseUrl}

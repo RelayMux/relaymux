@@ -1,5 +1,5 @@
 import type { MessageKey } from "@/i18n/en";
-import type { CatalogRow, Modality } from "./catalog";
+import type { CatalogModality } from "./model-catalog-data";
 
 export type APITrack = "standard" | "native";
 
@@ -9,7 +9,7 @@ export interface ExampleSpec {
   path: string;
   labelKey: MessageKey;
   method?: "GET";
-  model?: { modality: Modality; placeholder: string };
+  model?: { modality: CatalogModality; placeholder: string };
   json?: (model: string) => Record<string, unknown>;
   upload?: { field: string; filename: string; mime: string; fields: Record<string, string> };
   download?: "speech.mp3" | "video.mp4";
@@ -100,7 +100,7 @@ function shellQuote(value: string) {
   return "'" + value.replaceAll("'", "'\"'\"'") + "'";
 }
 
-export function buildOperationSnippets(example: ExampleSpec, baseUrl: string, selected?: CatalogRow | null) {
+export function buildOperationSnippets(example: ExampleSpec, baseUrl: string, selected?: { id: string; modality: CatalogModality } | null) {
   const base = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
   const model = selected && selected.modality !== "Audio" && selected.modality === example.model?.modality
     ? selected.id : (example.model?.placeholder ?? "");
@@ -149,4 +149,17 @@ export function buildOperationSnippets(example: ExampleSpec, baseUrl: string, se
     python: `import os\nimport requests\n\n${pythonAuth}\n${pythonRun.trimEnd()}\nresp.raise_for_status()\n${pythonOutput}`,
     typescript: `${tsImports}${tsForm}const res = await fetch(${JSON.stringify(url)}, {\n  method: "${method}",\n  headers: { ${tsHeaders} }${tsBody},\n});\nif (!res.ok) throw new Error(\`HTTP \${res.status}\`);\n${tsOutput}`,
   };
+}
+
+
+export function buildModelRequestSnippets(baseUrl: string, model: { id: string; modality: CatalogModality }) {
+  const operation = model.modality === "LLM" ? {
+    id: "chat", track: "standard", path: "/chat/completions", labelKey: "docs.protocolOpenaiChat",
+    model: { modality: "LLM", placeholder: model.id },
+    json: (id: string) => ({ model: id, messages: [{ role: "user", content: "Hello" }] }),
+  } satisfies ExampleSpec : API_EXAMPLES.find((entry) =>
+    entry.model?.modality === model.modality && (model.modality !== "Audio" || entry.id === "transcriptions"),
+  );
+  if (!operation?.model) throw new Error(`Missing request example for ${model.modality}`);
+  return buildOperationSnippets({ ...operation, model: { ...operation.model, placeholder: model.id } }, baseUrl, model);
 }

@@ -12,11 +12,6 @@ import {
 import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import {
-  BillingPlanCard,
-  BillingPlanColumn,
-  BillingPlanGrid,
-} from "@/components/ui/portal-billing";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
@@ -100,7 +95,7 @@ export function PortalBillingSection({
       key: "id",
       header: t("portal.orderId"),
       mono: true,
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.id}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.id}</span>,
     },
     {
       key: "kind",
@@ -146,13 +141,13 @@ export function PortalBillingSection({
             href={r.checkout_url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[14px] text-arco-primary-6 hover:underline"
+            className="inline-flex items-center gap-1 text-[14px] text-primary hover:underline"
           >
             <span>{t("portal.checkoutLink")}</span>
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         ) : (
-          <span className="text-[12px] text-arco-text-3">--</span>
+          <span className="text-[12px] text-fg-3">--</span>
         ),
     },
   ];
@@ -164,7 +159,7 @@ export function PortalBillingSection({
       {statusMsg ? (
         <div
           data-testid="portal-billing-status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium border border-arco-success-light-2 bg-arco-success-light-1 px-3.5 py-2.5 text-[14px] text-arco-success-6"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-positive/20 bg-positive-bg px-3.5 py-2.5 text-[14px] text-positive-fg"
         >
           <span>{statusMsg}</span>
           {checkoutUrl ? (
@@ -183,7 +178,7 @@ export function PortalBillingSection({
       {errorMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
+          className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg"
         >
           {errorMsg}
         </div>
@@ -194,7 +189,7 @@ export function PortalBillingSection({
           <PanelHeader
             title={
               <div className="flex items-center gap-2">
-                <Ticket className="h-4 w-4 text-arco-primary-6" />
+                <Ticket className="h-4 w-4 text-primary" />
                 <span>{t("portal.redeemTitle")}</span>
               </div>
             }
@@ -221,7 +216,7 @@ export function PortalBillingSection({
           <PanelHeader
             title={
               <div className="flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-arco-primary-6" />
+                <CreditCard className="h-4 w-4 text-primary" />
                 <span>{t("portal.topupTitle")}</span>
               </div>
             }
@@ -276,55 +271,28 @@ export function PortalBillingSection({
 
       {plans.length > 0 ? (
         <section className="space-y-3">
-          <h2 className="m-0 text-[16px] font-medium text-arco-text-1">{t("portal.plansAvailable")}</h2>
-          <BillingPlanGrid>
-            {plans.map((p) => (
-              <BillingPlanColumn key={`${p.id}-${p.revision}`}>
-                <BillingPlanCard
-                  data-testid="portal-plan-card"
-                  title={p.name}
-                  extra={
-                    <Badge tone="accent" className="text-[12px]">
-                      {tx("surface.planDays").replace("{days}", String(p.duration_days))}
-                    </Badge>
-                  }
-                  price={formatMicroAmount(p.price_micro, currency)}
-                  quotas={[
-                    {
-                      label: t("docs.planWindow5h"),
-                      value: (
-                        <span className="tabular-mono">
-                          {p.quota_5h_micro
-                            ? formatMicroAmount(p.quota_5h_micro, currency)
-                            : "--"}
-                        </span>
-                      ),
-                    },
-                    {
-                      label: t("docs.planWindow7d"),
-                      value: (
-                        <span className="tabular-mono">
-                          {p.quota_7d_micro
-                            ? formatMicroAmount(p.quota_7d_micro, currency)
-                            : "--"}
-                        </span>
-                      ),
-                    },
-                  ]}
-                  action={
-                    <Button
-                      className="w-full"
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => void createOrder({ kind: "plan", plan_id: p.id })}
-                    >
-                      {t("portal.purchasePlan")}
-                    </Button>
-                  }
-                />
-              </BillingPlanColumn>
+          <h2 className="m-0 text-[16px] font-medium text-fg">{t("portal.plansAvailable")}</h2>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {plans.map((plan) => (
+              <article key={`${plan.id}-${plan.revision}`} data-testid="portal-plan-card"
+                className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-semibold">{plan.name}</h3>
+                  <Badge tone="accent">{tx("surface.planDays").replace("{days}", String(plan.duration_days))}</Badge>
+                </div>
+                <p className="text-xl font-semibold tabular-mono">{formatMicroAmount(plan.price_micro, currency)}</p>
+                <dl className="space-y-1 text-sm text-fg-2">
+                  {([[t("docs.planWindow5h"), plan.quota_5h_micro], [t("docs.planWindow7d"), plan.quota_7d_micro]] as const).map(([label, value]) => (
+                    <div key={label} className="flex flex-wrap justify-between gap-x-3">
+                      <dt>{label}</dt><dd className="text-fg tabular-mono">{value ? formatMicroAmount(value, currency) : "--"}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <Button className="mt-auto w-full" variant="secondary" disabled={busy}
+                  onClick={() => void createOrder({ kind: "plan", plan_id: plan.id })}>{t("portal.purchasePlan")}</Button>
+              </article>
             ))}
-          </BillingPlanGrid>
+          </div>
         </section>
       ) : null}
 

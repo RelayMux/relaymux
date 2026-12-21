@@ -25,8 +25,6 @@ export interface PublicModelMetricsResponse {
 
 export type ModalityKey = "llm" | "image" | "video" | "audio" | "embedding" | "rerank";
 
-export const MODALITY_OPTIONS: ModalityKey[] = ["llm", "image", "video", "audio", "embedding", "rerank"];
-
 const MODALITY_LABEL_KEYS: Record<ModalityKey, MarketKey> = {
   llm: "market.modalityLlm",
   image: "market.modalityImage",

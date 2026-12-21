@@ -37,7 +37,7 @@ export function buildPortalUsageColumns({
       sortable: true,
       sortValue: (r) => (r.created_at ? new Date(r.created_at).getTime() : 0),
       cell: (r) => (
-        <span className="whitespace-nowrap tabular-nums text-arco-text-2" title={r.created_at || undefined}>
+        <span className="whitespace-nowrap tabular-nums text-fg-2" title={r.created_at || undefined}>
           {r.created_at ? formatCompactDateTime(r.created_at) : "--"}
         </span>
       ),
@@ -47,8 +47,8 @@ export function buildPortalUsageColumns({
       header: t("portal.usageModel"),
       cell: (r) => (
         <div className="flex flex-col items-start gap-0.5">
-          <span className="font-medium text-arco-text-1">{r.model_id}</span>
-          <span className="text-[12px] text-arco-text-3">
+          <span className="font-medium text-fg">{r.model_id}</span>
+          <span className="text-[12px] text-fg-3">
             {fundingLabel(r.funding_source || "wallet", tx)}
           </span>
         </div>
@@ -57,7 +57,7 @@ export function buildPortalUsageColumns({
     {
       key: "protocol",
       header: t("portal.usageProtocol"),
-      cell: (r) => <span className="text-[12px] text-arco-text-2">{r.protocol || "--"}</span>,
+      cell: (r) => <span className="text-[12px] text-fg-2">{r.protocol || "--"}</span>,
     },
     {
       key: "tokens",
@@ -66,8 +66,8 @@ export function buildPortalUsageColumns({
       sortValue: (r) => (r.input_tokens ?? 0) + (r.output_tokens ?? 0),
       align: "right",
       cell: (r) => (
-        <span className="whitespace-nowrap tabular-nums text-arco-text-1">
-          {r.input_tokens.toLocaleString()} <span className="text-arco-text-3">/</span>{" "}
+        <span className="whitespace-nowrap tabular-nums text-fg">
+          {r.input_tokens.toLocaleString()} <span className="text-fg-3">/</span>{" "}
           {r.output_tokens.toLocaleString()}
         </span>
       ),
@@ -77,7 +77,7 @@ export function buildPortalUsageColumns({
       header: tu("portalUsage.cacheRead"),
       align: "right",
       cell: (r) => (
-        <span className="tabular-nums text-arco-text-2">
+        <span className="tabular-nums text-fg-2">
           {(r.cached_input_tokens ?? 0).toLocaleString()}
         </span>
       ),
@@ -87,7 +87,7 @@ export function buildPortalUsageColumns({
       header: tu("portalUsage.cacheWrite"),
       align: "right",
       cell: (r) => (
-        <span className="tabular-nums text-arco-text-2">
+        <span className="tabular-nums text-fg-2">
           {(r.cache_write_tokens ?? 0).toLocaleString()}
         </span>
       ),
@@ -100,8 +100,8 @@ export function buildPortalUsageColumns({
       align: "right",
       cell: (r) => (
         <span className="inline-flex flex-col items-end gap-0.5 whitespace-nowrap tabular-nums">
-          <span className="text-arco-text-1">{portalUsageTtftLabel(r)}</span>
-          <span className="text-[12px] text-arco-text-3">{portalUsageDurationLabel(r)}</span>
+          <span className="text-fg">{portalUsageTtftLabel(r)}</span>
+          <span className="text-[12px] text-fg-3">{portalUsageDurationLabel(r)}</span>
         </span>
       ),
     },
@@ -110,7 +110,7 @@ export function buildPortalUsageColumns({
       header: tu("portalUsage.outputTps"),
       align: "right",
       cell: (r) => (
-        <span className="whitespace-nowrap tabular-nums text-arco-text-2">
+        <span className="whitespace-nowrap tabular-nums text-fg-2">
           {formatOutputTps(requestOutputTps(r))}
         </span>
       ),
@@ -122,7 +122,7 @@ export function buildPortalUsageColumns({
       sortValue: (r) => r.charge_micro,
       align: "right",
       cell: (r) => (
-        <span className="whitespace-nowrap font-medium tabular-nums text-arco-text-1">
+        <span className="whitespace-nowrap font-medium tabular-nums text-fg">
           {formatMicroAmount(r.charge_micro, currency, 4)}
         </span>
       ),

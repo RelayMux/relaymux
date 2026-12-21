@@ -42,10 +42,10 @@ export function PortalSpendChart({
         subtitle={t("portal.consumptionSubtitle")}
         action={
           <div className="text-right">
-            <div className="text-[16px] font-semibold text-arco-text-1 tabular-mono">
+            <div className="text-[16px] font-semibold text-fg tabular-mono">
               {formatMicroAmount(sevenDayTotal, currency)}
             </div>
-            <div className="text-[12px] text-arco-text-3">{t("portal.chartTotal")}</div>
+            <div className="text-[12px] text-fg-3">{t("portal.chartTotal")}</div>
           </div>
         }
       />
@@ -67,23 +67,23 @@ export function PortalSpendChart({
 
         <div
           data-testid="portal-spend-readout"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-arco-medium bg-arco-fill-2 px-3 py-2 text-[12px]"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-hover px-3 py-2 text-[12px]"
         >
-          <span className="text-arco-text-3">
-            {t("portal.chartDate")}: <span className="text-arco-text-1">{dateRange}</span>
+          <span className="text-fg-3">
+            {t("portal.chartDate")}: <span className="text-fg">{dateRange}</span>
           </span>
-          <span className="inline-flex items-center gap-1.5 text-arco-text-2">
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-arco-primary-6" />
+          <span className="inline-flex items-center gap-1.5 text-fg-2">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-primary" />
             <span>
               {t("portal.chartLlm")}:{" "}
-              <span className="tabular-mono text-arco-text-1">{formatMicroAmount(llmTotal, currency)}</span>
+              <span className="tabular-mono text-fg">{formatMicroAmount(llmTotal, currency)}</span>
             </span>
           </span>
-          <span className="inline-flex items-center gap-1.5 text-arco-text-2">
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-arco-text-3" />
+          <span className="inline-flex items-center gap-1.5 text-fg-2">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-fg-3" />
             <span>
               {t("portal.chartMultimodal")}:{" "}
-              <span className="tabular-mono text-arco-text-1">{formatMicroAmount(multimodalTotal, currency)}</span>
+              <span className="tabular-mono text-fg">{formatMicroAmount(multimodalTotal, currency)}</span>
             </span>
           </span>
         </div>

@@ -1,38 +1,20 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { useMemo, useState } from "react";
-import {
-  Badge,
-  Button,
-  DataTable,
-  Pagination,
-  SkeletonBar,
-  type ColumnDef,
-} from "@/components/ui";
-import { DocsEmpty, DocsWorkArea } from "@/components/ui/docs-layout";
+import { useState } from "react";
+import { Badge, Button, type ColumnDef } from "@/components/ui";
+import { ModelCatalog } from "@/components/ui/model-catalog";
+import { ModelFlowBadge } from "@/components/ui/model-catalog-card";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { MODALITY_LABELS, type CatalogRow } from "./catalog";
-import { DocsCatalogToolbar } from "./DocsCatalogToolbar";
+import type { CatalogRow } from "./catalog";
+import { DocsPriceUnit } from "./DocsCatalogToolbar";
 import { DocsMetricBadges } from "./DocsMetricBadges";
 import { DocsModelCard } from "./DocsModelCard";
-import { DocsModelDrawer } from "./DocsModelDrawer";
 import { DocsModelPrice } from "./DocsModelPrice";
 import { useCopyFeedback } from "./m6-copy";
 import { priceSortValue } from "./m6-pricing";
-import type { CatalogView, PriceUnit, PublicModelMetric } from "./m6-types";
+import type { PriceUnit, PublicModelMetric } from "./m6-types";
 
-const PAGE_SIZE_OPTIONS = [20, 50, 100];
-const CARD_PAGE_SIZE = 20;
-
-export function DocsCatalogSection({
-  models,
-  loading,
-  currency,
-  selectedId,
-  emptyDescription,
-  metrics,
-  onSelectModel,
-}: {
+export function DocsCatalogSection({ models, loading, currency, selectedId, emptyDescription, metrics, onSelectModel }: {
   models: CatalogRow[];
   loading: boolean;
   currency: string;
@@ -44,40 +26,7 @@ export function DocsCatalogSection({
   const { t } = useI18n();
   const tx = useSurfaceText();
   const { copiedKey, copyText } = useCopyFeedback();
-  const [modality, setModality] = useState("all");
-  const [query, setQuery] = useState("");
-  const [view, setView] = useState<CatalogView>("table");
   const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
-  const [cardPage, setCardPage] = useState(1);
-  const [detailId, setDetailId] = useState<string | null>(null);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return models.filter((m) => {
-      const matchModality = modality === "all" || m.modality === modality;
-      const matchQuery =
-        !q ||
-        m.id.toLowerCase().includes(q) ||
-        m.displayName.toLowerCase().includes(q) ||
-        m.endpoint.toLowerCase().includes(q) ||
-        m.capabilities.some((cap) => tx(cap).toLowerCase().includes(q));
-      return matchModality && matchQuery;
-    });
-  }, [models, modality, query, tx]);
-
-  function resetFilters() {
-    setQuery("");
-    setModality("all");
-    setCardPage(1);
-  }
-
-  const cardPageCount = Math.max(1, Math.ceil(filtered.length / CARD_PAGE_SIZE));
-  const currentCardPage = Math.min(cardPage, cardPageCount);
-  const cardRows = filtered.slice(
-    (currentCardPage - 1) * CARD_PAGE_SIZE,
-    currentCardPage * CARD_PAGE_SIZE,
-  );
-
   const columns: ColumnDef<CatalogRow>[] = [
     {
       key: "id",
@@ -90,11 +39,11 @@ export function DocsCatalogSection({
         return (
           <div className="flex min-w-0 flex-col gap-1.5">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="break-all font-medium text-arco-text-1 tabular-mono">
+              <span className="break-all font-medium text-fg tabular-mono">
                 {row.id}
               </span>
               {row.displayName && row.displayName !== row.id ? (
-                <span className="text-[12px] text-arco-text-2">{row.displayName}</span>
+                <span className="text-[12px] text-fg-2">{row.displayName}</span>
               ) : null}
             </div>
             <div className="flex flex-wrap items-center gap-1">
@@ -110,7 +59,7 @@ export function DocsCatalogSection({
                 data-testid={`docs-copy-model-${row.id}`}
               >
                 {copied ? (
-                  <Check className="h-3.5 w-3.5 text-arco-success-6" />
+                  <Check className="h-3.5 w-3.5 text-positive-fg" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -122,7 +71,7 @@ export function DocsCatalogSection({
                 className="h-7 px-2 text-[12px]"
                 onClick={(event) => {
                   event.stopPropagation();
-                  setDetailId(row.id);
+                  onSelectModel(row.id);
                 }}
                 aria-label={`${t("docs.modelDetails")} ${row.id}`}
                 data-testid={`docs-model-detail-${row.id}`}
@@ -142,7 +91,7 @@ export function DocsCatalogSection({
       width: 96,
       sortable: true,
       sortValue: (row) => row.modality,
-      cell: (row) => <Badge className="text-[12px]">{t(MODALITY_LABELS[row.modality])}</Badge>,
+      cell: (row) => <ModelFlowBadge entry={row.catalog} />,
     },
     {
       key: "endpoint",
@@ -151,7 +100,7 @@ export function DocsCatalogSection({
       sortable: true,
       sortValue: (row) => row.endpoint,
       cell: (row) => (
-        <span className="block break-all text-[12px] text-arco-text-3 tabular-mono">
+        <span className="block break-all text-[12px] text-fg-3 tabular-mono">
           {row.endpoint}
         </span>
       ),
@@ -166,6 +115,17 @@ export function DocsCatalogSection({
       cell: (row) => (
         <DocsModelPrice model={row} currency={currency} unit={priceUnit} align="right" />
       ),
+    },
+    {
+      key: "latency",
+      header: t("catalog.latency"),
+      sortable: true,
+      align: "right",
+      sortValue: (row) => metrics[row.id]?.avg_latency_ms ?? Number.MAX_SAFE_INTEGER,
+      cell: (row) => {
+        const ms = metrics[row.id]?.avg_latency_ms;
+        return <span className="text-fg-2 tabular-mono">{ms == null ? "—" : `${Math.round(ms)} ms`}</span>;
+      },
     },
     {
       key: "capabilities",
@@ -184,112 +144,19 @@ export function DocsCatalogSection({
     },
   ];
 
-  if (loading) {
-    return (
-      <div id="catalog-table" className="min-w-0">
-        <DocsWorkArea>
-          <div className="space-y-3 p-5">
-            <SkeletonBar className="h-5 w-1/3" />
-            <SkeletonBar className="h-9 w-full" />
-            <SkeletonBar className="h-9 w-full" />
-          </div>
-        </DocsWorkArea>
-      </div>
-    );
-  }
-
-  if (models.length === 0) {
-    return (
-      <div id="catalog-table" className="min-w-0">
-        <DocsWorkArea>
-          <div className="p-5">
-            <DocsEmpty title={t("docs.emptyCatalog")} description={emptyDescription} />
-          </div>
-        </DocsWorkArea>
-      </div>
-    );
-  }
-
-  const detailModel = detailId ? models.find((model) => model.id === detailId) ?? null : null;
 
   return (
-    <div id="catalog-table" className="min-w-0">
-      <DocsWorkArea>
-        <div className="border-b border-arco-border-2 p-4 md:p-5">
-          <DocsCatalogToolbar
-            query={query}
-            onQueryChange={(value) => {
-              setQuery(value);
-              setCardPage(1);
-            }}
-            modality={modality}
-            onModalityChange={(value) => {
-              setModality(value);
-              setCardPage(1);
-            }}
-            view={view}
-            onViewChange={setView}
-            priceUnit={priceUnit}
-            onPriceUnitChange={setPriceUnit}
-            searchPlaceholder={t("docs.filterModels")}
-          />
-        </div>
-
-        {view === "table" ? (
-          <DataTable
-            framed={false}
-            columns={columns}
-            rows={filtered}
-            rowKey={(row) => row.id}
-            selectedKey={selectedId || undefined}
-            onRowSelect={(row) => onSelectModel(row.id)}
-            emptyMessage={t("docs.noMatchingModels")}
-            enableColumnToggle
-            pageSizeOptions={PAGE_SIZE_OPTIONS}
-            onResetFilters={resetFilters}
-            hasActiveFilters={query.trim() !== "" || modality !== "all"}
-          />
-        ) : filtered.length === 0 ? (
-          <div className="p-4 md:p-5">
-            <DocsEmpty title={t("docs.noMatchingModels")} description={emptyDescription} />
-          </div>
-        ) : (
-          <>
-            <div
-              data-testid="docs-model-cards"
-              className="grid grid-cols-1 gap-4 bg-arco-fill-1 p-4 md:grid-cols-2 md:p-5 xl:grid-cols-3"
-            >
-              {cardRows.map((row) => (
-                <DocsModelCard
-                  key={row.id}
-                  model={row}
-                  metric={metrics[row.id]}
-                  currency={currency}
-                  priceUnit={priceUnit}
-                  selected={Boolean(selectedId) && row.id === selectedId}
-                  copied={copiedKey === `model-${row.id}`}
-                  onCopyId={() => void copyText(`model-${row.id}`, row.id)}
-                  onSelect={() => onSelectModel(row.id)}
-                  onOpenDetails={() => setDetailId(row.id)}
-                />
-              ))}
-            </div>
-            <Pagination
-              page={currentCardPage}
-              pageSize={CARD_PAGE_SIZE}
-              total={filtered.length}
-              onPageChange={setCardPage}
-            />
-          </>
-        )}
-
-        <DocsModelDrawer
-          model={detailModel}
-          metric={detailModel ? metrics[detailModel.id] : undefined}
-          currency={currency}
-          onClose={() => setDetailId(null)}
-        />
-      </DocsWorkArea>
-    </div>
+    <section id="catalog-table" aria-label={t("docs.modelsNav")} className="min-w-0">
+      <ModelCatalog models={models.map((row) => ({ row, entry: row.catalog }))} columns={columns}
+        loading={loading} currency={currency} searchLabel={t("docs.filterModels")} searchId="docs-filter-query"
+        emptyMessage={models.length ? t("docs.noMatchingModels") : `${t("docs.emptyCatalog")} · ${emptyDescription}`}
+        selectedId={selectedId} rowKey={(row) => row.id} onSelect={(row) => onSelectModel(row.id)}
+        testIdPrefix="docs-view" initialListId="docs-model-cards"
+        unitControl={<DocsPriceUnit unit={priceUnit} onChange={setPriceUnit} />}
+        renderCard={(row) => <DocsModelCard model={row} metric={metrics[row.id]} currency={currency}
+          priceUnit={priceUnit} selected={selectedId === row.id} copied={copiedKey === `model-${row.id}`}
+          onCopyId={() => void copyText(`model-${row.id}`, row.id)}
+          onOpenDetails={() => onSelectModel(row.id)} />} />
+    </section>
   );
 }

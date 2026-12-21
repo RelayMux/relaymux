@@ -158,7 +158,7 @@ export function PortalEditKeyModal({
             rows={3}
             className="tabular-mono"
           />
-          <p id="portal-edit-key-allowed-ips-hint" className="text-[13px] text-arco-text-2">
+          <p id="portal-edit-key-allowed-ips-hint" className="text-[13px] text-fg-2">
             {t("portal.keyAllowedIPsHint")}
           </p>
         </div>
@@ -206,7 +206,7 @@ export function PortalEditKeyModal({
         {error ? (
           <div
             role="alert"
-            className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
+            className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg"
           >
             {error}
           </div>

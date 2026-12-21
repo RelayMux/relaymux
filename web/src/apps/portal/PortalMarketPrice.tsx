@@ -29,7 +29,7 @@ export function MarketPrice({
     return (
       <span className={`whitespace-nowrap ${align === "right" ? "text-right" : "text-left"}`}>
         <span className="tabular-mono">{formatPriceMicro(model.fixed_micro, currency)}</span>{" "}
-        <span className="text-arco-text-2">{t("portal.perCall")}</span>
+        <span className="text-fg-2">{t("portal.perCall")}</span>
       </span>
     );
   }
@@ -45,14 +45,14 @@ export function MarketPrice({
       formatPriceMicro,
     );
     if (lines.length === 0) {
-      return <span className="text-arco-text-2">{t("portal.tieredItemized")}</span>;
+      return <span className="text-fg-2">{t("portal.tieredItemized")}</span>;
     }
     return (
       <div className={`flex flex-col gap-0.5 ${alignClass}`}>
         {lines.map((line, idx) => (
           <span
             key={`${model.id}-item-${idx}`}
-            className="break-words text-[12px] text-arco-text-1 tabular-mono"
+            className="break-words text-[12px] text-fg tabular-mono"
           >
             {line}
           </span>
@@ -69,9 +69,9 @@ export function MarketPrice({
   return (
     <span className="whitespace-nowrap" title={`${pairLabel}: ${input} / ${output} ${unitLabel}`}>
       <span className="tabular-mono">{input}</span>
-      <span className="text-arco-text-3"> / </span>
+      <span className="text-fg-3"> / </span>
       <span className="tabular-mono">{output}</span>{" "}
-      <span className="text-arco-text-2">{unitLabel}</span>
+      <span className="text-fg-2">{unitLabel}</span>
     </span>
   );
 }

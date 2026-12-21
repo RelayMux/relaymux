@@ -1,3 +1,4 @@
+import type { PublicModelProfile } from "@/components/ui/model-catalog-data";
 export interface PortalWindowUsage {
   window_kind: string;
   window_start: string;
@@ -149,14 +150,8 @@ export interface PortalOrder {
   paid_at?: string;
 }
 
-export interface PortalPublicModel {
-  id: string;
-  display_name: string;
-  modality: string;
-  billing_mode: string;
-  input_micro_per_1m: number;
+export interface PortalPublicModel extends PublicModelProfile {
   output_micro_per_1m: number;
-  fixed_micro: number;
   retail_spec_json?: string;
 }
 

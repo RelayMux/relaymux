@@ -1,6 +1,6 @@
 import type { MessageKey } from "@/i18n/en";
 import type { CatalogRow } from "./catalog";
-import { API_EXAMPLES, buildOperationSnippets, pyLiteral } from "./api-examples";
+import { API_EXAMPLES, buildOperationSnippets, pyLiteral } from "@/components/ui/model-request-examples";
 
 export type ProtocolId =
   | "openai-chat"

@@ -1,5 +1,4 @@
 import { Accordion, type AccordionItem } from "@/components/ui";
-import { DocsText, DocsTitle } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import type { DocsFaqItem } from "./m6-types";
 
@@ -16,12 +15,12 @@ export function DocsFaqAccordion({ items }: { items: DocsFaqItem[] }) {
   return (
     <section data-testid="docs-faq" className="min-w-0 space-y-3">
       <div>
-        <DocsTitle>
+        <h2 className="text-base font-semibold text-fg">
           {t("docs.faqTitle")}
-        </DocsTitle>
-        <DocsText type="secondary" className="text-[14px]">
+        </h2>
+        <span className="text-fg-2 text-[14px]">
           {t("docs.faqSubtitle")}
-        </DocsText>
+        </span>
       </div>
       <Accordion items={accordionItems} type="single" />
     </section>

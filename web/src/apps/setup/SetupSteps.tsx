@@ -1,13 +1,12 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Button, Input, SkeletonBar } from "@/components/ui";
-import { Checkbox } from "@/components/ui/form-controls";
+import { Alert, Button, Checkbox, Field, Input, SkeletonBar } from "@/components/ui";
 import type { SetupKey } from "@/i18n/en-setup";
 import { useSetupText } from "@/i18n/setup";
 import { ApiError, apiRequest, initializeSetup } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 
 function StepError({ message }: { message: string }) {
-  return <p role="alert" className="break-words rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-sm text-arco-danger-6">{message}</p>;
+  return <Alert type="error" content={message} className="break-words" />;
 }
 
 export function AdministratorStep({
@@ -81,7 +80,7 @@ export function AdministratorStep({
               {text[visible ? "setup.hide" : "setup.show"]}
             </Button>
           } />
-        <p id="setup-password-hint" aria-live="polite" className={lengthMet ? "text-sm text-arco-success-6" : "text-sm text-arco-text-2"}>
+        <p id="setup-password-hint" aria-live="polite" className={lengthMet ? "text-sm text-positive-fg" : "text-sm text-fg-2"}>
           {text[lengthMet ? "setup.passwordMinimumMet" : "setup.passwordMinimum"]}
         </p>
       </div>
@@ -89,7 +88,7 @@ export function AdministratorStep({
         <Input id="setup-password-confirm" label={text["setup.confirmPassword"]} type={visible ? "text" : "password"}
           autoComplete="new-password" value={confirmation} onChange={(e) => setConfirmation(e.target.value)}
           aria-invalid={mismatch || undefined} aria-describedby={mismatch ? "setup-password-match" : undefined} disabled={busy} required />
-        {mismatch && <p id="setup-password-match" className="text-sm text-arco-danger-6">{text["setup.passwordMismatch"]}</p>}
+        {mismatch && <p id="setup-password-match" className="text-sm text-negative-fg">{text["setup.passwordMismatch"]}</p>}
       </div>
       {requiresToken && (
         <Input id="setup-token" label={text["setup.token"]} type="password" autoComplete="off"
@@ -188,21 +187,20 @@ export function SiteSettingsStep({ generatedKey, onContinue }: { generatedKey: b
 
   return (
     <form className="space-y-4" onSubmit={save}>
-      {generatedKey && <p role="note" className="rounded-arco-medium bg-arco-fill-1 p-3 text-sm text-arco-text-1">{text["setup.backupKey"]}</p>}
+      {generatedKey && <p role="note" className="rounded-md bg-surface p-3 text-sm text-fg">{text["setup.backupKey"]}</p>}
       {original ? (
         <>
           <Input id="setup-site-name" label={text["setup.brandName"]} value={name}
             disabled={busy} onChange={(e) => setName(e.target.value)} />
-          <div className="flex flex-col gap-1.5 text-sm text-arco-text-2">
-            <label htmlFor="setup-currency">{text["setup.baseCurrency"]}</label>
+          <Field id="setup-currency" label={text["setup.baseCurrency"]}>
             <select id="setup-currency" value={currency} disabled={busy}
-              className="h-9 w-full rounded-arco-medium border border-arco-border-2 bg-arco-bg-2 px-3 text-arco-text-1 focus-visible:outline-2 focus-visible:outline-arco-primary-6"
+              className="h-9 w-full rounded-md border border-border bg-card px-3 text-fg focus-visible:outline-2 focus-visible:outline-primary"
               onChange={(e) => setCurrency(e.target.value as Currency)}>
               {original.settings.base_currency === "" && <option value="">{text["setup.defaultCurrency"]}</option>}
               <option value="USD">USD</option>
               <option value="CNY">CNY</option>
             </select>
-          </div>
+          </Field>
           <Checkbox checked={registration} disabled={busy} onChange={(e) => setRegistration(e.target.checked)}>
             {text["setup.allowRegistration"]}
           </Checkbox>
@@ -215,7 +213,7 @@ export function SiteSettingsStep({ generatedKey, onContinue }: { generatedKey: b
         </>
       ) : (
         <div role="status" className="space-y-2">
-          <p className="text-sm text-arco-text-2">{text["setup.loadingSettings"]}</p>
+          <p className="text-sm text-fg-2">{text["setup.loadingSettings"]}</p>
           <SkeletonBar className="h-9 w-full" />
         </div>
       )}
@@ -266,12 +264,12 @@ export function SecurityStep({ onComplete }: { onComplete: () => void }) {
 
   return (
     <form className="space-y-4" onSubmit={enable}>
-      <p className="text-sm leading-6 text-arco-text-2">
+      <p className="text-sm leading-6 text-fg-2">
         {text[enrollment ? "setup.totpInstructions" : "setup.totpDescription"]}
       </p>
       {enrollment && (
         <>
-          <dl className="min-w-0 space-y-3 rounded-arco-medium border border-arco-border-1 bg-arco-fill-1 p-3 text-sm">
+          <dl className="min-w-0 space-y-3 rounded-md border border-border bg-surface p-3 text-sm">
             <div>
               <dt className="mb-1 font-medium">{text["setup.totpSecret"]}</dt>
               <dd className="break-all"><code>{enrollment.secret}</code></dd>

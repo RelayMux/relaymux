@@ -52,7 +52,7 @@ export function PortalUsageFilters({
           daysOptions={USAGE_PRESETS}
         />
 
-        <div className="border-t border-arco-border-2 pt-3">
+        <div className="border-t border-border pt-3">
           <Button
             size="sm"
             variant="ghost"
@@ -80,7 +80,7 @@ export function PortalUsageFilters({
                 startTestId="portal-usage-date-from"
                 endTestId="portal-usage-date-to"
               />
-              <p className="text-[12px] text-arco-text-3">{tu("portalUsage.dateOnlyHint")}</p>
+              <p className="text-[12px] text-fg-3">{tu("portalUsage.dateOnlyHint")}</p>
             </div>
           ) : null}
         </div>

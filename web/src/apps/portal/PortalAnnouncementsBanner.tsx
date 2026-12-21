@@ -1,79 +1,38 @@
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Badge, Button, Panel } from "@/components/ui";
+import { Badge, Button } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { apiRequest } from "@/lib/api";
 import { dismissAnnouncement, isAnnouncementDismissed, useDismissedAnnouncements } from "./announcementDismiss";
+import { announcementTone } from "./use-portal-announcements";
 import type { PublicAnnouncement } from "./types";
 
-function levelTone(level: string): "accent" | "warning" | "danger" {
-  if (level === "critical") return "danger";
-  if (level === "warning") return "warning";
-  return "accent";
-}
-
-export function PortalAnnouncementsBanner() {
+export function PortalAnnouncementsBanner({ items }: { items: PublicAnnouncement[] }) {
   const { t } = useI18n();
-  const [items, setItems] = useState<PublicAnnouncement[]>([]);
   const dismissed = useDismissedAnnouncements();
-
-  useEffect(() => {
-    let active = true;
-    apiRequest<{ data: PublicAnnouncement[] }>("/api/v1/public/announcements")
-      .then((res) => {
-        if (active) setItems(res.data ?? []);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const unread = items.filter((item) => !isAnnouncementDismissed(item, dismissed));
-  if (unread.length === 0) return null;
-
-  function levelLabel(level: string): string {
-    if (level === "critical") return t("portal.levelCritical");
-    if (level === "warning") return t("portal.levelWarning");
-    return t("portal.levelInfo");
-  }
+  if (!unread.length) return null;
 
   return (
-    <div data-testid="portal-announcements" className="space-y-3">
+    <section aria-label={t("portal.announcementsTitle")} data-testid="portal-announcements" className="bg-primary-soft">
       {unread.map((item) => (
-        <Panel key={item.id} bodyPadding="default">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                {item.pinned ? (
-                  <Badge tone="accent" className="text-[12px]">{t("portal.pinned")}</Badge>
-                ) : null}
-                <Badge tone={levelTone(item.level)} className="text-[12px]">
-                  {levelLabel(item.level)}
-                </Badge>
-                <span className="text-[14px] font-medium text-arco-text-1">{item.title}</span>
-              </div>
-              <p className="mt-1.5 whitespace-pre-wrap text-[14px] text-arco-text-2">{item.body}</p>
+        <div key={item.id} className="h-11 border-b border-border">
+          <div className="mx-auto flex h-full min-w-0 max-w-[1280px] items-center justify-center gap-2 px-3 sm:px-5">
+            <div className="flex min-w-0 items-center justify-center gap-2">
+              {item.pinned ? <Badge tone="accent" className="hidden sm:inline-flex">{t("portal.pinned")}</Badge> : null}
+              <Badge tone={announcementTone(item.level)} className="shrink-0">
+                {t(item.level === "critical" ? "portal.levelCritical" : item.level === "warning" ? "portal.levelWarning" : "portal.levelInfo")}
+              </Badge>
+              <p className="min-w-0 truncate text-sm" title={`${item.title} — ${item.body}`}>
+                <span className="font-semibold">{item.title}</span>
+                {item.body ? <span className="text-fg-2"> · {item.body}</span> : null}
+              </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {item.created_at ? (
-                <span className="text-[12px] text-arco-text-3">
-                  {new Date(item.created_at).toLocaleDateString()}
-                </span>
-              ) : null}
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={t("portal.dismissAnnouncement")}
-                data-testid="dismiss-announcement"
-                onClick={() => dismissAnnouncement(item)}
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </div>
+            <Button size="icon" variant="ghost" aria-label={t("portal.dismissAnnouncement")} data-testid="dismiss-announcement"
+              onClick={() => dismissAnnouncement(item)}>
+              <X className="size-4" aria-hidden="true" />
+            </Button>
           </div>
-        </Panel>
+        </div>
       ))}
-    </div>
+    </section>
   );
 }

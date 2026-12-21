@@ -1,9 +1,8 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger, Panel, CodeBlock } from "@/components/ui";
 import { useState } from "react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
-import { DocsCard, DocsCodeBlock, DocsText, DocsTitle } from "@/components/ui/docs-layout";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n";
-import { API_EXAMPLES, buildOperationSnippets, type APITrack } from "./api-examples";
+import { API_EXAMPLES, buildOperationSnippets, type APITrack } from "@/components/ui/model-request-examples";
 import type { CatalogRow } from "./catalog";
 
 const LANGUAGES = ["curl", "python", "typescript"] as const;
@@ -29,8 +28,8 @@ export function DocsOperationExamples({ baseUrl, activeModel }: { baseUrl: strin
   }
 
   return (
-    <DocsCard id="api-examples" data-testid="docs-api-examples" className="min-w-0">
-      <DocsTitle>{t("docs.apiExamples")}</DocsTitle>
+    <Panel bodyPadding="default" id="api-examples" data-testid="docs-api-examples" className="min-w-0">
+      <h2 className="text-base font-semibold text-fg">{t("docs.apiExamples")}</h2>
       <Tabs value={track} onValueChange={changeTrack}>
         <TabsList>
           <TabsTrigger value="standard">{t("docs.apiTrackStandard")}</TabsTrigger>
@@ -44,17 +43,17 @@ export function DocsOperationExamples({ baseUrl, activeModel }: { baseUrl: strin
                 <SelectOption key={example.id} value={example.id}>{t(example.labelKey)}</SelectOption>
               ))}
             </Select>
-            <DocsText type="secondary" className="block break-words text-[13px] tabular-mono">
+            <span className="text-fg-2 block break-words text-[13px] tabular-mono">
               {selected.method ?? "POST"} /v1{selected.path.replace("VIDEO_ID", "{id}")}
-            </DocsText>
-            {selected.noteKey ? <DocsText type="secondary" className="block text-[13px]">{t(selected.noteKey)}</DocsText> : null}
+            </span>
+            {selected.noteKey ? <span className="text-fg-2 block text-[13px]">{t(selected.noteKey)}</span> : null}
             <Tabs defaultValue="curl">
               <TabsList>
                 {LANGUAGES.map((language) => <TabsTrigger key={language} value={language}>{LANGUAGE_NAMES[language]}</TabsTrigger>)}
               </TabsList>
               {LANGUAGES.map((language) => (
                 <TabsContent key={language} value={language}>
-                  <DocsCodeBlock code={snippets[language]} copyLabel={t("common.copy")}
+                  <CodeBlock code={snippets[language]} copyLabel={t("common.copy")}
                     copiedLabel={t("common.copied")} copyFailedLabel={t("common.copyFailed")} />
                 </TabsContent>
               ))}
@@ -62,6 +61,6 @@ export function DocsOperationExamples({ baseUrl, activeModel }: { baseUrl: strin
           </div>
         </TabsContent>
       </Tabs>
-    </DocsCard>
+    </Panel>
   );
 }

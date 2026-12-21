@@ -212,7 +212,7 @@ export function ModelScopePicker({
       className={cn("flex min-w-0 flex-col gap-2", className)}
     >
       {label ? (
-        <span className="text-[14px] leading-[1.5715] text-arco-text-2">{label}</span>
+        <span className="text-[14px] leading-[1.5715] text-fg-2">{label}</span>
       ) : null}
 
       <RadioGroup
@@ -231,9 +231,9 @@ export function ModelScopePicker({
       </RadioGroup>
 
       {effectiveMode === "all" ? (
-        <p className="text-[12px] text-arco-text-3">{t("modelScope.allHint")}</p>
+        <p className="text-[12px] text-fg-3">{t("modelScope.allHint")}</p>
       ) : (
-        <div className="space-y-2.5 rounded-arco-large border border-arco-border-2 bg-arco-bg-2 p-3">
+        <div className="space-y-2.5 rounded-xl border border-border bg-card p-3">
           <div className="flex flex-wrap items-center gap-2">
             <Input
               value={query}
@@ -270,7 +270,7 @@ export function ModelScopePicker({
 
           {families.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[12px] text-arco-text-3">{t("modelScope.familyHint")}:</span>
+              <span className="text-[12px] text-fg-3">{t("modelScope.familyHint")}:</span>
               {families.map((fam) => {
                 const active = activeSet.has(fam.pattern);
                 return (
@@ -290,8 +290,8 @@ export function ModelScopePicker({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-arco-border-1 py-1.5 text-[12px]">
-            <span className="font-medium text-arco-text-2 tabular-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border py-1.5 text-[12px]">
+            <span className="font-medium text-fg-2 tabular-mono">
               {t("modelScope.selectedCount").replace("{count}", String(activePatterns.length))}
             </span>
             <div className="flex items-center gap-1.5">
@@ -336,9 +336,9 @@ export function ModelScopePicker({
             </div>
           ) : null}
 
-          <div className="max-h-[220px] overflow-y-auto rounded-arco-medium border border-arco-border-1 bg-arco-bg-1 divide-y divide-arco-border-1">
+          <div className="max-h-[220px] overflow-y-auto rounded-md border border-border bg-bg divide-y divide-border">
             {visibleModels.length === 0 ? (
-              <div className="px-3 py-6 text-center text-[13px] text-arco-text-3">
+              <div className="px-3 py-6 text-center text-[13px] text-fg-3">
                 {t("modelScope.noMatches")}
               </div>
             ) : (
@@ -351,7 +351,7 @@ export function ModelScopePicker({
                 return (
                   <label
                     key={model.id}
-                    className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[13px] transition-colors hover:bg-arco-fill-2"
+                    className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[13px] transition-colors hover:bg-hover"
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <Checkbox
@@ -360,9 +360,9 @@ export function ModelScopePicker({
                         onChange={() => togglePattern(model.id)}
                       />
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-arco-text-1">{model.id}</div>
+                        <div className="truncate font-medium text-fg">{model.id}</div>
                         {model.displayName && model.displayName !== model.id ? (
-                          <div className="truncate text-[12px] text-arco-text-3">
+                          <div className="truncate text-[12px] text-fg-3">
                             {model.displayName}
                           </div>
                         ) : null}
@@ -410,7 +410,7 @@ export function ModelScopePicker({
               variant="ghost"
               disabled={disabled}
               onClick={() => setCustomOpen((prev) => !prev)}
-              className="px-1 text-[12px] text-arco-text-2"
+              className="px-1 text-[12px] text-fg-2"
             >
               {customOpen ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -459,18 +459,18 @@ export function ModelScopeSummary({ patterns }: { patterns: string[] }) {
   const { t } = useI18n();
   const clean = normalizePatterns(patterns);
   if (isWildcardAll(clean)) {
-    return <span className="text-[13px] text-arco-text-2">{t("modelScope.summaryAll")}</span>;
+    return <span className="text-[13px] text-fg-2">{t("modelScope.summaryAll")}</span>;
   }
   if (clean.length <= 2) {
     return (
-      <span className="text-[12px] text-arco-text-2 tabular-mono">
+      <span className="text-[12px] text-fg-2 tabular-mono">
         {clean.join(", ")}
       </span>
     );
   }
   return (
     <Tooltip content={clean.join(", ")}>
-      <span className="inline-flex cursor-default items-center gap-1.5 text-[12px] text-arco-text-2">
+      <span className="inline-flex cursor-default items-center gap-1.5 text-[12px] text-fg-2">
         <Badge tone="accent" className="text-[12px]">
           {t("modelScope.summaryCount").replace("{count}", String(clean.length))}
         </Badge>

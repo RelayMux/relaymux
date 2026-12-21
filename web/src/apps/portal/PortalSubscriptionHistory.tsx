@@ -51,8 +51,8 @@ export function PortalSubscriptionHistory({
       header: t("portal.billingSubPlan"),
       cell: (r) => (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-arco-text-1">{r.plan_name || r.plan_id}</span>
-          <span className="text-[12px] text-arco-text-3">
+          <span className="font-medium text-fg">{r.plan_name || r.plan_id}</span>
+          <span className="text-[12px] text-fg-3">
             {tx("surface.planDays").replace("{days}", String(r.duration_days))} ·{" "}
             <span className="tabular-mono">{formatMicroAmount(r.price_micro, currency)}</span>
           </span>
@@ -83,7 +83,7 @@ export function PortalSubscriptionHistory({
       sortable: true,
       sortValue: (r) => new Date(r.starts_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-arco-text-2">
+        <span className="whitespace-nowrap text-fg-2">
           {new Date(r.starts_at).toLocaleDateString()}
         </span>
       ),
@@ -94,7 +94,7 @@ export function PortalSubscriptionHistory({
       sortable: true,
       sortValue: (r) => new Date(r.expires_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-arco-text-2">
+        <span className="whitespace-nowrap text-fg-2">
           {new Date(r.expires_at).toLocaleDateString()}
         </span>
       ),
@@ -116,13 +116,13 @@ export function PortalSubscriptionHistory({
       <PanelHeader
         title={t("portal.billingSubsTitle")}
         action={
-          <span className="text-[12px] text-arco-text-3">
+          <span className="text-[12px] text-fg-3">
             <span className="tabular-mono">{items.length.toLocaleString()}</span> {t("portal.records")}
           </span>
         }
       />
       {errorMsg ? (
-        <div role="alert" className="m-4 rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+        <div role="alert" className="m-4 rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
           {errorMsg === "load_failed" ? t("portal.loadingFailed") : errorMsg}
         </div>
       ) : null}

@@ -7,6 +7,8 @@ import { useI18n } from "@/i18n";
 import { apiRequest, fetchSession, fetchSetupStatus, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
 import { buildSurfacePath } from "@/lib/router";
+import { PortalAnnouncementsBanner } from "./PortalAnnouncementsBanner";
+import { usePortalAnnouncements } from "./use-portal-announcements";
 import { PortalAccountSection } from "./PortalAccountSection";
 import { PortalBillingSection } from "./PortalBillingSection";
 import { PortalFaq, PortalGatewayEndpoints } from "./PortalFaq";
@@ -50,6 +52,7 @@ export default function PortalApp({
   const [plans, setPlans] = useState<PortalPlan[]>([]);
   const [models, setModels] = useState<PortalPublicModel[]>([]);
   const [optInBusy, setOptInBusy] = useState(false);
+  const announcements = usePortalAnnouncements(Boolean(session));
 
   useEffect(() => {
     let active = true;
@@ -120,7 +123,7 @@ export default function PortalApp({
 
   if (checkingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-arco-fill-1 p-6">
+      <div className="flex min-h-screen items-center justify-center bg-bg p-6">
         <Panel className="w-full max-w-[360px]" bodyPadding="default">
           <div className="space-y-3">
             <SkeletonBar className="h-5 w-1/2" />
@@ -192,7 +195,8 @@ export default function PortalApp({
       searchPlaceholder={t("common.searchPlaceholder")}
       onNavigateSurface={onNavigate}
       commandItems={commandItems}
-      notificationSlot={<PortalTopbarBell />}
+      notificationSlot={<PortalTopbarBell items={announcements} />}
+      announcementSlot={<PortalAnnouncementsBanner items={announcements} />}
       topRightSlot={
         mods.billing && section !== "billing" ? (
           <Button variant="primary" size="default" onClick={() => navigateSection("billing")}>
@@ -215,8 +219,8 @@ export default function PortalApp({
           ) : null}
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[12px] text-arco-text-1 tabular-mono">{session.user.email}</div>
-              <div className="truncate text-[12px] text-arco-text-3">
+              <div className="truncate text-[12px] text-fg tabular-mono">{session.user.email}</div>
+              <div className="truncate text-[12px] text-fg-3">
                 {activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
               </div>
             </div>
@@ -227,7 +231,7 @@ export default function PortalApp({
         </div>
       }
     >
-      <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
+      <div className="w-full min-w-0 space-y-5 px-4 pt-3 pb-6 sm:px-6">
         {!moduleEnabled ? (
           <EmptyState title={t("portal.moduleDisabledTitle")} description={t("portal.moduleDisabledDesc")} />
         ) : section === "overview" ? (
@@ -258,7 +262,7 @@ export default function PortalApp({
             />
           </>
         ) : section === "models" ? (
-          <PortalModelsSection />
+          <PortalModelsSection baseUrl={brand.apiBaseUrl} />
         ) : section === "keys" ? (
           <PortalKeysSection keys={keys} models={models} currency={currency} onReload={loadWorkspace} />
         ) : section === "usage" ? (

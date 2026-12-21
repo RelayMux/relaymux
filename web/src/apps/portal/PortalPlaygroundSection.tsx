@@ -51,7 +51,7 @@ export function PortalPlaygroundSection() {
         <PanelHeader
           title={
             <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-arco-primary-6" />
+              <KeyRound className="h-4 w-4 text-primary" />
               <span>{t("portal.playgroundKey")}</span>
             </div>
           }
@@ -70,7 +70,7 @@ export function PortalPlaygroundSection() {
             className="tabular-mono"
             data-testid="playground-api-key"
           />
-          <p data-testid="playground-memory-note" className="text-[12px] text-arco-text-2">
+          <p data-testid="playground-memory-note" className="text-[12px] text-fg-2">
             {t("portal.playgroundMemoryNote")}
           </p>
         </div>
@@ -194,9 +194,9 @@ function PortalRetrievalPlayground({ apiKey, rerankModels, embeddingModels }: {
       <Button type="submit" variant="primary" loading={busy} disabled={busy || !models.length}>
         {t("portal.playgroundSend")}
       </Button>
-      {error ? <p role="alert" className="m-0 text-[13px] text-arco-danger-6">{error}</p> : null}
+      {error ? <p role="alert" className="m-0 text-[13px] text-negative-fg">{error}</p> : null}
       {result ? (
-        <pre aria-label={t("portal.playgroundResult")} className="m-0 max-h-96 max-w-full overflow-auto rounded-arco-medium bg-arco-fill-1 p-3 text-[12px] tabular-mono">
+        <pre aria-label={t("portal.playgroundResult")} className="m-0 max-h-96 max-w-full overflow-auto rounded-md bg-surface p-3 text-[12px] tabular-mono">
           {result}
         </pre>
       ) : null}
@@ -227,14 +227,14 @@ function PortalExampleLinks() {
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       {REFERENCE_GROUPS.map(({ title, entries }) => (
         <section key={title} className="min-w-0">
-          <h3 className="m-0 mb-2 text-[14px] font-medium text-arco-text-1">{t(title)}</h3>
+          <h3 className="m-0 mb-2 text-[14px] font-medium text-fg">{t(title)}</h3>
           <ul className="m-0 space-y-2 p-0">
             {entries.map(([id, label, path]) => (
               <li key={id} className="list-none">
-                <a className="block rounded-arco-medium border border-arco-border-2 p-2 text-[14px] text-arco-primary-6"
+                <a className="block rounded-md border border-border p-2 text-[14px] text-primary"
                   href={`/docs/quickstart?example=${id}#api-examples`}>
                   {t(label)}
-                  <code className="block break-all text-[12px] text-arco-text-2 tabular-mono">{path}</code>
+                  <code className="block break-all text-[12px] text-fg-2 tabular-mono">{path}</code>
                 </a>
               </li>
             ))}

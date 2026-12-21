@@ -41,13 +41,13 @@ function prettyResult(raw: unknown): string {
 
 function MetaRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-arco-border-2 py-2 text-[14px] last:border-b-0">
-      <span className="shrink-0 text-arco-text-2">{label}</span>
+    <div className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-[14px] last:border-b-0">
+      <span className="shrink-0 text-fg-2">{label}</span>
       <span
         className={
           mono
-            ? "min-w-0 truncate text-right text-arco-text-1 tabular-mono"
-            : "min-w-0 break-words text-right text-arco-text-1"
+            ? "min-w-0 truncate text-right text-fg tabular-mono"
+            : "min-w-0 break-words text-right text-fg"
         }
       >
         {value || "--"}
@@ -135,7 +135,7 @@ export function PortalTaskDrawer({
         </div>
       ) : null}
       {errorMsg ? (
-        <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+        <div role="alert" className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
           {errorMsg === "error" ? t("portal.loadingFailed") : errorMsg}
         </div>
       ) : null}
@@ -159,41 +159,41 @@ export function PortalTaskDrawer({
           </Panel>
 
           <div>
-            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">{t("portal.taskResult")}</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-fg">{t("portal.taskResult")}</h3>
             {resultText ? (
               <CodeBlock code={resultText} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />
             ) : (
-              <div className="rounded-arco-medium bg-arco-fill-2 px-3.5 py-3 text-[14px] text-arco-text-3">
+              <div className="rounded-md bg-hover px-3.5 py-3 text-[14px] text-fg-3">
                 {t("portal.taskResultEmpty")}
               </div>
             )}
           </div>
 
           <div>
-            <h3 className="mb-2 text-[14px] font-semibold text-arco-text-1">{t("portal.mediaGallery")}</h3>
+            <h3 className="mb-2 text-[14px] font-semibold text-fg">{t("portal.mediaGallery")}</h3>
             {media.length === 0 ? (
-              <div className="rounded-arco-medium bg-arco-fill-2 px-3.5 py-3 text-[14px] text-arco-text-3">
+              <div className="rounded-md bg-hover px-3.5 py-3 text-[14px] text-fg-3">
                 {t("portal.mediaEmpty")}
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
                 {media.map((item) => {
                   const contentType = item.content_type.toLowerCase();
                   return (
-                    <div key={item.id} className="space-y-2 rounded-arco-medium bg-arco-fill-2 p-4">
+                    <figure key={item.id} className="min-w-0 space-y-2 rounded-xl border border-border bg-card p-3">
                       {contentType.startsWith("image/") ? (
                         <img
                           src={item.url}
                           alt={item.id}
                           loading="lazy"
-                          className="max-h-72 w-full rounded-arco-medium bg-arco-fill-1 object-contain"
+                          className="max-h-72 w-full rounded-md bg-surface object-contain"
                         />
                       ) : contentType.startsWith("video/") ? (
-                        <video controls src={item.url} className="w-full rounded-arco-medium bg-arco-fill-1" />
+                        <video controls src={item.url} className="w-full rounded-md bg-surface" />
                       ) : contentType.startsWith("audio/") ? (
                         <audio controls src={item.url} className="w-full" />
                       ) : null}
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-arco-text-2">
+                      <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-2">
                         <span className="truncate">
                           <span className="tabular-mono">{item.content_type}</span> ·{" "}
                           <span className="tabular-mono">{formatSize(item.size_bytes)}</span>
@@ -208,11 +208,11 @@ export function PortalTaskDrawer({
                           <Download className="h-3.5 w-3.5" />
                           <span>{t("portal.mediaDownload")}</span>
                         </Button>
-                      </div>
-                      <div className="text-[12px] text-arco-text-3">
+                      </figcaption>
+                      <div className="text-xs text-fg-2">
                         {t("portal.mediaExpires")}: {item.expires_at ? new Date(item.expires_at).toLocaleString() : "--"}
                       </div>
-                    </div>
+                    </figure>
                   );
                 })}
               </div>

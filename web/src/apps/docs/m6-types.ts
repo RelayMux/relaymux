@@ -17,7 +17,6 @@ export interface DocsGatewayEndpoint {
   url: string;
 }
 
-export type CatalogView = "table" | "cards";
 
 export type PriceUnit = "1m" | "1k";
 

@@ -14,7 +14,6 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
-import { PortalAnnouncementsBanner } from "./PortalAnnouncementsBanner";
 import { PortalModelShare } from "./PortalModelShare";
 import { PortalQuickConnectPanel } from "./PortalQuickConnectPanel";
 import { PortalSpendChart } from "./PortalSpendChart";
@@ -60,14 +59,14 @@ export function PortalOverviewSection({
       header: t("portal.colName"),
       sortable: true,
       sortValue: (r) => r.name || t("portal.untitled"),
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.name || t("portal.untitled")}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.name || t("portal.untitled")}</span>,
     },
     {
       key: "prefix",
       header: t("portal.colKeyPrefix"),
       sortable: true,
       sortValue: (r) => r.key_prefix,
-      cell: (r) => <span className="text-arco-text-2 tabular-mono">{r.key_prefix}...</span>,
+      cell: (r) => <span className="text-fg-2 tabular-mono">{r.key_prefix}...</span>,
     },
     {
       key: "budget",
@@ -79,7 +78,7 @@ export function PortalOverviewSection({
         r.budget_micro !== null ? (
           <span className="whitespace-nowrap">
             <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
-            <span className="text-arco-text-3"> / </span>
+            <span className="text-fg-3"> / </span>
             <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
           </span>
         ) : (
@@ -109,10 +108,8 @@ export function PortalOverviewSection({
         }
       />
 
-      <PortalAnnouncementsBanner />
-
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
+        <KpiCard surface="card"
           icon={<Wallet className="h-4 w-4" />}
           iconTone="accent"
           label={t("portal.walletBalance")}
@@ -135,19 +132,19 @@ export function PortalOverviewSection({
             </>
           }
         />
-        <KpiCard
+        <KpiCard surface="card"
           icon={<Activity className="h-4 w-4" />}
           iconTone="healthy"
           label={t("portal.todaySpend")}
           value={formatMicroAmount(overview?.today_spend_micro ?? 0, currency)}
         />
-        <KpiCard
+        <KpiCard surface="card"
           icon={<TrendingUp className="h-4 w-4" />}
           iconTone="accent"
           label={t("portal.chartTotal")}
           value={formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency)}
         />
-        <KpiCard
+        <KpiCard surface="card"
           icon={<KeyRound className="h-4 w-4" />}
           iconTone="neutral"
           label={t("portal.activeKeys")}
@@ -159,7 +156,7 @@ export function PortalOverviewSection({
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+              <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
                 {t("portal.activePlan")}
               </span>
               <Badge tone={activeSub ? "healthy" : "neutral"} className="text-[12px]">
@@ -170,9 +167,9 @@ export function PortalOverviewSection({
               </Badge>
             </div>
             {activeSub ? (
-              <span className="text-[12px] text-arco-text-3">
+              <span className="text-[12px] text-fg-3">
                 {t("portal.expires")}{" "}
-                <span className="tabular-mono text-arco-text-2">
+                <span className="tabular-mono text-fg-2">
                   {new Date(activeSub.subscription.expires_at).toLocaleDateString()}
                 </span>
               </span>
@@ -185,10 +182,10 @@ export function PortalOverviewSection({
               {activeSub.window_7d ? <PortalWindowBar w={activeSub.window_7d} currency={currency} /> : null}
             </div>
           ) : (
-            <p className="m-0 text-[14px] leading-6 text-arco-text-2">{t("portal.paygDescription")}</p>
+            <p className="m-0 text-[14px] leading-6 text-fg-2">{t("portal.paygDescription")}</p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-arco-border-2 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
             {activeSub ? (
               <Button
                 variant="ghost"
@@ -200,8 +197,8 @@ export function PortalOverviewSection({
                 <ShieldCheck
                   className={
                     activeSub.subscription.wallet_opt_in
-                      ? "h-3.5 w-3.5 text-arco-success-6"
-                      : "h-3.5 w-3.5 text-arco-text-3"
+                      ? "h-3.5 w-3.5 text-positive-fg"
+                      : "h-3.5 w-3.5 text-fg-3"
                   }
                 />
                 <span>
@@ -211,7 +208,7 @@ export function PortalOverviewSection({
                 </span>
               </Button>
             ) : (
-              <span className="inline-flex h-8 items-center text-[12px] text-arco-text-3">
+              <span className="inline-flex h-8 items-center text-[12px] text-fg-3">
                 {t("portal.paygMode")}
               </span>
             )}

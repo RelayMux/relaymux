@@ -31,15 +31,15 @@ export function PortalQuickConnectPanel({
   return (
     <Panel className="min-w-0" bodyPadding="default">
       <div className="flex min-w-0 flex-col gap-3">
-        <h2 className="m-0 text-[16px] font-medium leading-6 text-arco-text-1">
+        <h2 className="m-0 text-[16px] font-medium leading-6 text-fg">
           {t("portal.quickConnect")}
         </h2>
-        <div className="flex items-center justify-between gap-2 rounded-arco-medium bg-arco-fill-2 py-1 pl-3 pr-1 text-[14px]">
+        <div className="flex items-center justify-between gap-2 rounded-md bg-hover py-1 pl-3 pr-1 text-[14px]">
           <div className="min-w-0 truncate">
-            <span className="mr-2 text-[12px] uppercase tracking-[0.06em] text-arco-text-3">
+            <span className="mr-2 text-[12px] uppercase tracking-[0.06em] text-fg-3">
               {t("docs.baseUrl")}
             </span>
-            <span className="tabular-mono text-arco-primary-6">{brand.apiBaseUrl}</span>
+            <span className="tabular-mono text-primary">{brand.apiBaseUrl}</span>
           </div>
           <Button
             size="icon"
@@ -48,7 +48,7 @@ export function PortalQuickConnectPanel({
             aria-label={t("docs.copyBaseUrl")}
             className="shrink-0"
           >
-            {copiedBase ? <Check className="h-3.5 w-3.5 text-arco-success-6" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedBase ? <Check className="h-3.5 w-3.5 text-positive-fg" /> : <Copy className="h-3.5 w-3.5" />}
           </Button>
         </div>
         <Tabs defaultValue="openai">

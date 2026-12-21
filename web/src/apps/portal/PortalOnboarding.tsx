@@ -40,26 +40,26 @@ function StepCard({
   children: ReactNode;
 }) {
   return (
-    <li className="flex min-w-0 flex-col justify-between gap-3 rounded-arco-medium bg-arco-fill-2 p-4">
+    <li className="flex min-w-0 flex-col justify-between gap-3 rounded-md bg-hover p-4">
       <div className="flex items-start gap-3">
         <span
           aria-hidden="true"
           className={
             done
-              ? "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-arco-success-light-2 bg-arco-success-light-1 text-arco-success-6"
-              : "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-arco-border-2 bg-arco-bg-2 text-[12px] font-medium text-arco-text-2 tabular-mono"
+              ? "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-positive/20 bg-positive-bg text-positive-fg"
+              : "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-card text-[12px] font-medium text-fg-2 tabular-mono"
           }
         >
           {done ? <Check className="h-3.5 w-3.5" /> : index}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[14px] font-semibold text-arco-text-1">{title}</h3>
+            <h3 className="text-[14px] font-semibold text-fg">{title}</h3>
             <Badge tone={done ? "healthy" : "neutral"} className="text-[12px]">
               {done ? doneLabel : todoLabel}
             </Badge>
           </div>
-          <p className="mt-1 text-[12px] text-arco-text-2">{description}</p>
+          <p className="mt-1 text-[12px] text-fg-2">{description}</p>
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-2">{children}</div>
@@ -153,7 +153,7 @@ export function PortalOnboarding({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[16px] font-semibold text-arco-text-1">{tx("onboardingTitle")}</h2>
+            <h2 className="text-[16px] font-semibold text-fg">{tx("onboardingTitle")}</h2>
             <Badge
               tone={doneCount === 3 ? "healthy" : "neutral"}
               className="text-[12px]"
@@ -162,7 +162,7 @@ export function PortalOnboarding({
               {tx("onboardingProgress").replace("{done}", String(doneCount))}
             </Badge>
           </div>
-          <p className="mt-1 text-[14px] text-arco-text-2">{tx("onboardingSubtitle")}</p>
+          <p className="mt-1 text-[14px] text-fg-2">{tx("onboardingSubtitle")}</p>
         </div>
         <Button
           variant="ghost"
@@ -240,9 +240,9 @@ export function PortalOnboarding({
               </div>
             ) : null}
             {modelDone ? (
-              <div className="truncate text-[12px] text-arco-text-2">
+              <div className="truncate text-[12px] text-fg-2">
                 {tx("onboardingSelectedModel")}{" "}
-                <span className="tabular-mono text-arco-text-1">{selectedModel}</span>
+                <span className="tabular-mono text-fg">{selectedModel}</span>
               </div>
             ) : null}
           </StepCard>

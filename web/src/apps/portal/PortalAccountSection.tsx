@@ -10,9 +10,9 @@ import { roleLabel } from "./portal-labels";
 
 function ProfileItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0 rounded-arco-medium bg-arco-fill-2 px-3.5 py-3">
-      <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">{label}</div>
-      <div className="mt-1 truncate text-[14px] text-arco-text-1">{value || "--"}</div>
+    <div className="min-w-0 rounded-md bg-hover px-3.5 py-3">
+      <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">{label}</div>
+      <div className="mt-1 truncate text-[14px] text-fg">{value || "--"}</div>
     </div>
   );
 }
@@ -118,7 +118,7 @@ export function PortalAccountSection({
         <PanelHeader
           title={
             <div className="flex items-center gap-2">
-              <UserRound className="h-4 w-4 text-arco-primary-6" />
+              <UserRound className="h-4 w-4 text-primary" />
               <span>{t("portal.accountProfileTitle")}</span>
             </div>
           }
@@ -147,7 +147,7 @@ export function PortalAccountSection({
           <PanelHeader
             title={
               <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-arco-primary-6" />
+                <KeyRound className="h-4 w-4 text-primary" />
                 <span>{t("portal.accountPasswordTitle")}</span>
               </div>
             }
@@ -155,12 +155,12 @@ export function PortalAccountSection({
           />
           <div className="p-4">
             {pwMsg ? (
-              <div className="mb-3 rounded-arco-medium border border-arco-success-light-2 bg-arco-success-light-1 px-3.5 py-2.5 text-[14px] text-arco-success-6">
+              <div className="mb-3 rounded-md border border-positive/20 bg-positive-bg px-3.5 py-2.5 text-[14px] text-positive-fg">
                 {pwMsg}
               </div>
             ) : null}
             {pwErr ? (
-              <div role="alert" className="mb-3 rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+              <div role="alert" className="mb-3 rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
                 {pwErr}
               </div>
             ) : null}
@@ -207,7 +207,7 @@ export function PortalAccountSection({
           <PanelHeader
             title={
               <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-arco-primary-6" />
+                <ShieldCheck className="h-4 w-4 text-primary" />
                 <span>{t("portal.accountTotpTitle")}</span>
               </div>
             }
@@ -220,12 +220,12 @@ export function PortalAccountSection({
           />
           <div className="p-4">
             {totpMsg ? (
-              <div className="mb-3 rounded-arco-medium border border-arco-success-light-2 bg-arco-success-light-1 px-3.5 py-2.5 text-[14px] text-arco-success-6">
+              <div className="mb-3 rounded-md border border-positive/20 bg-positive-bg px-3.5 py-2.5 text-[14px] text-positive-fg">
                 {totpMsg}
               </div>
             ) : null}
             {totpErr ? (
-              <div role="alert" className="mb-3 rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+              <div role="alert" className="mb-3 rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
                 {totpErr}
               </div>
             ) : null}
@@ -241,14 +241,14 @@ export function PortalAccountSection({
                 </Button>
               ) : null}
               {totpSecret ? (
-                <div className="space-y-1.5 rounded-arco-medium bg-arco-fill-2 p-4 text-[14px]">
-                  <div className="break-all text-arco-text-1">
-                    <span className="text-arco-text-2">{t("portal.accountTotpSecret")}: </span>
+                <div className="space-y-1.5 rounded-md bg-hover p-4 text-[14px]">
+                  <div className="break-all text-fg">
+                    <span className="text-fg-2">{t("portal.accountTotpSecret")}: </span>
                     <span className="tabular-mono">{totpSecret}</span>
                   </div>
-                  <div className="break-all text-[12px] text-arco-text-2">
+                  <div className="break-all text-[12px] text-fg-2">
                     <span>{t("portal.accountTotpUri")}: </span>
-                    <span className="tabular-mono text-arco-text-3">{totpUri}</span>
+                    <span className="tabular-mono text-fg-3">{totpUri}</span>
                   </div>
                 </div>
               ) : null}

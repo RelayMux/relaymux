@@ -334,7 +334,7 @@ export function PortalUsageSection({
       {displayError ? (
         <div
           role="alert"
-          className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
+          className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg"
         >
           {displayError}
         </div>
@@ -401,13 +401,13 @@ export function PortalUsageSection({
       {selectedBucket ? (
         <div
           data-testid="portal-usage-bucket-range"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-arco-medium border border-arco-primary-light-3 bg-arco-primary-light-1 px-3.5 py-2.5"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary-border bg-primary-soft px-3.5 py-2.5"
         >
           <div className="min-w-0">
-            <div className="text-[12px] font-medium text-arco-primary-6">
+            <div className="text-[12px] font-medium text-primary">
               {tu("portalUsage.bucketActive")}
             </div>
-            <div className="mt-0.5 text-[12px] text-arco-text-2 tabular-mono">
+            <div className="mt-0.5 text-[12px] text-fg-2 tabular-mono">
               {formatUtcRange(selectedBucket.start, selectedBucket.end)}
             </div>
           </div>
@@ -443,7 +443,7 @@ export function PortalUsageSection({
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
             toolbarRight={
-              <span className="flex flex-wrap items-center gap-3 text-[12px] text-arco-text-3">
+              <span className="flex flex-wrap items-center gap-3 text-[12px] text-fg-3">
                 <span>{tx("surface.sortCurrentPage")}</span>
                 <span>
                   <span className="tabular-mono">{(data?.total ?? 0).toLocaleString()}</span>{" "}

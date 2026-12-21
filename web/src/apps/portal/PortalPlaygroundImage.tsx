@@ -169,7 +169,7 @@ export function PortalPlaygroundImage({
       {errorMsg ? (
         <div
           role="alert"
-          className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6"
+          className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg"
         >
           {errorMsg}
         </div>
@@ -183,15 +183,15 @@ export function PortalPlaygroundImage({
             return (
               <div
                 key={`${src.slice(0, 24)}-${idx}`}
-                className="min-w-0 space-y-3 rounded-arco-medium bg-arco-fill-1 p-4"
+                className="min-w-0 space-y-3 rounded-md bg-surface p-4"
               >
                 <img
                   src={src}
                   alt={`${t("portal.generatedOutput")} ${idx + 1}`}
-                  className="w-full rounded-arco-medium bg-arco-fill-2 object-contain"
+                  className="w-full rounded-md bg-hover object-contain"
                 />
                 {item.url ? (
-                  <a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[12px] text-arco-primary-6 hover:underline tabular-mono">
+                  <a href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[12px] text-primary hover:underline tabular-mono">
                     {item.url}
                   </a>
                 ) : null}

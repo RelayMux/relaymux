@@ -1,14 +1,6 @@
+import { Badge, StatusDot, Panel, EmptyState } from "@/components/ui";
 import { Activity } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Badge, StatusDot } from "@/components/ui";
-import {
-  DocsCard,
-  DocsCol,
-  DocsEmpty,
-  DocsRow,
-  DocsText,
-  DocsTitle,
-} from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { apiRequest, formatMicroAmount } from "@/lib/api";
@@ -83,19 +75,19 @@ export function DocsPlansSection({
 
   return (
     <div className="min-w-0 space-y-4 md:space-y-6">
-      <DocsCard data-testid="docs-public-status">
+      <Panel bodyPadding="default" data-testid="docs-public-status">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Activity className="h-4 w-4 shrink-0 text-arco-primary-6" />
-            <DocsTitle>
+            <Activity className="h-4 w-4 shrink-0 text-primary" />
+            <h2 className="text-base font-semibold text-fg">
               {t("docs.publicStatusTitle")}
-            </DocsTitle>
+            </h2>
             <StatusDot
               tone={healthy ? "healthy" : "warning"}
               label={healthy ? t("docs.statusOperational") : t("docs.statusDegraded")}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[12px] text-arco-text-3">
+          <div className="flex flex-wrap items-center gap-3 text-[12px] text-fg-3">
             {status?.version ? (
               <span>
                 {t("docs.version")}: <span className="tabular-mono">{status.version}</span>
@@ -110,7 +102,7 @@ export function DocsPlansSection({
         </div>
         {statusModels.length > 0 ? (
           <div className="mt-4">
-            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
               {t("docs.modelAvailability")}
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -134,16 +126,16 @@ export function DocsPlansSection({
             </div>
           </div>
         ) : null}
-      </DocsCard>
+      </Panel>
 
       {announcements.length > 0 ? (
-        <DocsCard bodyStyle={{ padding: 0 }}>
-          <div className="border-b border-arco-border-2 px-4 py-4 md:px-5">
-            <DocsTitle>
+        <Panel>
+          <div className="border-b border-border px-4 py-4 md:px-5">
+            <h2 className="text-base font-semibold text-fg">
               {t("docs.announcementsTitle")}
-            </DocsTitle>
+            </h2>
           </div>
-          <div className="divide-y divide-arco-border-2">
+          <div className="divide-y divide-border">
             {announcements.map((item) => (
               <div key={item.id} className="p-4 md:p-5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -155,54 +147,54 @@ export function DocsPlansSection({
                   <Badge tone={levelTone(item.level)} className="text-[12px]">
                     {levelLabel(item.level)}
                   </Badge>
-                  <span className="text-[14px] font-medium text-arco-text-1">{item.title}</span>
+                  <span className="text-[14px] font-medium text-fg">{item.title}</span>
                 </div>
-                <p className="m-0 mt-1.5 whitespace-pre-wrap text-[14px] text-arco-text-2">
+                <p className="m-0 mt-1.5 whitespace-pre-wrap text-[14px] text-fg-2">
                   {item.body}
                 </p>
               </div>
             ))}
           </div>
-        </DocsCard>
+        </Panel>
       ) : null}
 
       <section id="subscription-plans" className="min-w-0 space-y-3">
         <div className="min-w-0">
-          <DocsTitle>
+          <h2 className="text-base font-semibold text-fg">
             {t("docs.plansTitle")}
-          </DocsTitle>
-          <DocsText type="secondary" className="text-[14px]">
+          </h2>
+          <span className="text-fg-2 text-[14px]">
             {t("docs.plansSubtitle")}
-          </DocsText>
+          </span>
         </div>
         {plans.length === 0 ? (
-          <DocsCard>
-            <DocsEmpty title={t("docs.plansTitle")} description={t("docs.plansEmpty")} />
-          </DocsCard>
+          <Panel bodyPadding="default">
+            <EmptyState title={t("docs.plansTitle")} description={t("docs.plansEmpty")} />
+          </Panel>
         ) : (
-          <DocsRow gutter={[16, 16]} align="stretch">
+          <div className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {plans.map((plan) => (
-              <DocsCol key={`${plan.id}-${plan.revision}`} xs={24} md={12} xl={8}>
-                <DocsCard hoverable className="h-full">
+              <div key={`${plan.id}-${plan.revision}`} className="min-w-0">
+                <Panel bodyPadding="default" className="h-full">
                   <div className="flex min-w-0 flex-col gap-4">
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[14px] font-medium text-arco-text-1">
+                        <span className="text-[14px] font-medium text-fg">
                           {plan.name}
                         </span>
                         <Badge tone="accent" className="text-[12px]">
                           {tx("surface.planDays").replace("{days}", String(plan.duration_days))}
                         </Badge>
                       </div>
-                      <div className="mt-2 text-[20px] font-semibold text-arco-text-1 tabular-mono">
+                      <div className="mt-2 text-[20px] font-semibold text-fg tabular-mono">
                         {formatMicroAmount(plan.price_micro, currency)}
                       </div>
                     </div>
-                    <div className="space-y-1.5 text-[14px] text-arco-text-2">
+                    <div className="space-y-1.5 text-[14px] text-fg-2">
                       {plan.quota_5h_micro ? (
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <span>{t("docs.planWindow5h")}</span>
-                          <span className="tabular-mono text-arco-text-1">
+                          <span className="tabular-mono text-fg">
                             {formatMicroAmount(plan.quota_5h_micro, currency)}
                           </span>
                         </div>
@@ -210,7 +202,7 @@ export function DocsPlansSection({
                       {plan.quota_7d_micro ? (
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <span>{t("docs.planWindow7d")}</span>
-                          <span className="tabular-mono text-arco-text-1">
+                          <span className="tabular-mono text-fg">
                             {formatMicroAmount(plan.quota_7d_micro, currency)}
                           </span>
                         </div>
@@ -218,17 +210,17 @@ export function DocsPlansSection({
                       {plan.model_scope?.length ? (
                         <div className="break-words">
                           {t("docs.planScope")}:{" "}
-                          <span className="tabular-mono text-arco-text-1">
+                          <span className="tabular-mono text-fg">
                             {plan.model_scope.join(", ")}
                           </span>
                         </div>
                       ) : null}
                     </div>
                   </div>
-                </DocsCard>
-              </DocsCol>
+                </Panel>
+              </div>
             ))}
-          </DocsRow>
+          </div>
         )}
       </section>
     </div>

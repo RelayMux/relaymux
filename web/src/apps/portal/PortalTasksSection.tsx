@@ -113,7 +113,7 @@ export function PortalTasksSection() {
       mono: true,
       sortable: true,
       sortValue: (r) => r.id.slice(0, 16),
-      cell: (r) => <span className="font-medium text-arco-text-1">{r.id.slice(0, 16)}</span>,
+      cell: (r) => <span className="font-medium text-fg">{r.id.slice(0, 16)}</span>,
     },
     {
       key: "model",
@@ -121,7 +121,7 @@ export function PortalTasksSection() {
       mono: true,
       sortable: true,
       sortValue: (r) => r.model,
-      cell: (r) => <span className="text-arco-text-2">{r.model}</span>,
+      cell: (r) => <span className="text-fg-2">{r.model}</span>,
     },
     {
       key: "modality",
@@ -150,7 +150,7 @@ export function PortalTasksSection() {
       cell: (r) => {
         const ms = resolveTaskDurationMs(r);
         return (
-          <span className="whitespace-nowrap text-arco-text-2 tabular-mono" title={`${ms} ms`}>
+          <span className="whitespace-nowrap text-fg-2 tabular-mono" title={`${ms} ms`}>
             {formatDurationMs(ms)}
           </span>
         );
@@ -171,7 +171,7 @@ export function PortalTasksSection() {
       sortable: true,
       sortValue: (r) => new Date(r.created_at).getTime(),
       cell: (r) => (
-        <span className="whitespace-nowrap text-arco-text-2">
+        <span className="whitespace-nowrap text-fg-2">
           {new Date(r.created_at).toLocaleString()}
         </span>
       ),
@@ -194,7 +194,7 @@ export function PortalTasksSection() {
             {cancellingId === r.id ? t("portal.taskCancelling") : t("portal.taskCancel")}
           </Button>
         ) : (
-          <span className="text-[12px] text-arco-text-3">--</span>
+          <span className="text-[12px] text-fg-3">--</span>
         ),
     },
   ];
@@ -212,7 +212,7 @@ export function PortalTasksSection() {
       />
 
       {errorMsg ? (
-        <div role="alert" className="rounded-arco-medium border border-arco-danger-light-2 bg-arco-danger-light-1 px-3.5 py-2.5 text-[14px] text-arco-danger-6">
+        <div role="alert" className="rounded-md border border-negative/20 bg-negative-bg px-3.5 py-2.5 text-[14px] text-negative-fg">
           {errorMsg}
         </div>
       ) : null}
@@ -277,7 +277,7 @@ export function PortalTasksSection() {
             onResetFilters={resetFilters}
             hasActiveFilters={hasActiveFilters}
             toolbarRight={
-              <span className="text-[12px] text-arco-text-3">
+              <span className="text-[12px] text-fg-3">
                 <span className="tabular-nums">{tasks.length.toLocaleString()}</span> {t("portal.records")}
               </span>
             }

@@ -1,7 +1,8 @@
 import { Check, Copy } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge, Button, Drawer } from "@/components/ui";
-import { DocsTitle } from "@/components/ui/docs-layout";
+import { ModelExampleTabs } from "@/components/ui/model-example-tabs";
+import { buildModelRequestSnippets } from "@/components/ui/model-request-examples";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
@@ -16,11 +17,13 @@ export function DocsModelDrawer({
   model,
   metric,
   currency,
+  baseUrl,
   onClose,
 }: {
   model: CatalogRow | null;
   metric?: PublicModelMetric;
   currency: string;
+  baseUrl: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -36,11 +39,11 @@ export function DocsModelDrawer({
 
   function field(label: string, value: ReactNode) {
     return (
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-arco-border-2 py-2.5 text-[14px] last:border-b-0">
-        <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border py-2.5 text-[14px] last:border-b-0">
+        <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
           {label}
         </span>
-        <span className="min-w-0 text-right text-arco-text-1">{value}</span>
+        <span className="min-w-0 text-right text-fg">{value}</span>
       </div>
     );
   }
@@ -62,14 +65,14 @@ export function DocsModelDrawer({
     >
       {model ? (
         <div data-testid="docs-model-drawer" className="space-y-6">
-          <p className="m-0 text-[14px] text-arco-text-2">{t("docs.modelDetailsSubtitle")}</p>
+          <p className="m-0 text-[14px] text-fg-2">{t("docs.modelDetailsSubtitle")}</p>
 
           <div>
-            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
+            <div className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
               {t("common.modelId")}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="break-all rounded-arco-medium bg-arco-fill-2 px-2.5 py-1 text-[12px] text-arco-text-1 tabular-mono">
+              <code className="break-all rounded-md bg-hover px-2.5 py-1 text-[12px] text-fg tabular-mono">
                 {model.id}
               </code>
               <Button
@@ -79,7 +82,7 @@ export function DocsModelDrawer({
                 aria-label={`${copied ? t("common.copied") : t("docs.copyModelId")} ${model.id}`}
               >
                 {copied ? (
-                  <Check className="h-3.5 w-3.5 text-arco-success-6" />
+                  <Check className="h-3.5 w-3.5 text-positive-fg" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -92,31 +95,31 @@ export function DocsModelDrawer({
             {field(t("common.modality"), <Badge className="text-[12px]">{t(MODALITY_LABELS[model.modality])}</Badge>)}
             {field(
               t("docs.endpoint"),
-              <span className="break-all text-[12px] text-arco-text-2 tabular-mono">
+              <span className="break-all text-[12px] text-fg-2 tabular-mono">
                 {model.endpoint}
               </span>,
             )}
           </div>
 
           <section className="space-y-2">
-            <DocsTitle>
+            <h2 className="text-base font-semibold text-fg">
               {t("docs.pricing")}
-            </DocsTitle>
+            </h2>
             {model.billingMode === "per_call" ? (
-              <div className="rounded-arco-medium bg-arco-fill-2 p-4 text-[14px]">
+              <div className="rounded-md bg-hover p-4 text-[14px]">
                 <span className="tabular-mono">{formatMicroAmount(model.fixedMicro, currency)}</span>{" "}
-                <span className="text-arco-text-2">{t("portal.perCall")}</span>
+                <span className="text-fg-2">{t("portal.perCall")}</span>
               </div>
             ) : details.length > 0 ? (
-              <div className="space-y-1.5 rounded-arco-medium bg-arco-fill-2 p-4">
+              <div className="space-y-1.5 rounded-md bg-hover p-4">
                 {details.map((line, idx) => (
-                  <div key={idx} className="break-words text-[12px] text-arco-text-1 tabular-mono">
+                  <div key={idx} className="break-words text-[12px] text-fg tabular-mono">
                     {line}
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="space-y-2 rounded-arco-medium bg-arco-fill-2 p-4 text-[14px]">
+              <div className="space-y-2 rounded-md bg-hover p-4 text-[14px]">
                 {(
                   [
                     [t("docs.pricingInput"), model.inputMicroPer1m],
@@ -127,14 +130,14 @@ export function DocsModelDrawer({
                     key={label}
                     className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2"
                   >
-                    <span className="text-arco-text-2">{label}</span>
-                    <span className="tabular-mono text-arco-text-1">
+                    <span className="text-fg-2">{label}</span>
+                    <span className="tabular-mono text-fg">
                       {formatTokenPrice(micro, currency, "1m")}{" "}
-                      <span className="text-arco-text-3">/</span>{" "}
+                      <span className="text-fg-3">/</span>{" "}
                       {t("portal.per1m")}{" "}
-                      <span className="text-arco-text-3">·</span>{" "}
+                      <span className="text-fg-3">·</span>{" "}
                       {formatTokenPrice(micro, currency, "1k")}{" "}
-                      <span className="text-arco-text-3">/</span>{" "}
+                      <span className="text-fg-3">/</span>{" "}
                       {t("docs.per1k")}
                     </span>
                   </div>
@@ -144,9 +147,9 @@ export function DocsModelDrawer({
           </section>
 
           <section className="space-y-2">
-            <DocsTitle>
+            <h2 className="text-base font-semibold text-fg">
               {t("docs.capabilities")}
-            </DocsTitle>
+            </h2>
             <div className="flex flex-wrap gap-1.5">
               {model.capabilities.map((cap) => (
                 <Badge key={cap} tone="neutral" className="text-[12px]">
@@ -156,11 +159,13 @@ export function DocsModelDrawer({
             </div>
           </section>
 
+          <ModelExampleTabs snippets={buildModelRequestSnippets(baseUrl, model)} />
+
           <section className="space-y-2">
-            <DocsTitle>
+            <h2 className="text-base font-semibold text-fg">
               {t("docs.metricsTitle")}
-            </DocsTitle>
-            <div className="rounded-arco-medium bg-arco-fill-2 p-4">
+            </h2>
+            <div className="rounded-md bg-hover p-4">
               {metric ? (
                 <DocsMetricBadges
                   metric={metric}
@@ -172,7 +177,7 @@ export function DocsModelDrawer({
                   {t("docs.metricsNoData")}
                 </Badge>
               )}
-              <p className="m-0 mt-2.5 text-[12px] leading-5 text-arco-text-3">
+              <p className="m-0 mt-2.5 text-[12px] leading-5 text-fg-3">
                 {t("docs.metricsAnonNote")}
               </p>
             </div>

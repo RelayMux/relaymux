@@ -1,64 +1,61 @@
-import { ArrowLeftRight, Eye, LayoutGrid, Search, Table2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, Eye } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
+  Alert,
   Badge,
   Button,
-  DataTable,
-  Input,
-  Panel,
-  SkeletonBar,
   type ColumnDef,
 } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { PageHeader } from "@/components/ui/pro-layout";
+import { ModelCatalog } from "@/components/ui/model-catalog";
+import { ModelFlowBadge } from "@/components/ui/model-catalog-card";
+import { modelCatalogEntry } from "@/components/ui/model-catalog-data";
 import { useI18n } from "@/i18n";
 import { useMarketText } from "@/i18n/market";
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { PortalMarketCard } from "./PortalMarketCard";
 import { CopyModelIdButton } from "./PortalMarketCopy";
 import { MarketHealthCell } from "./PortalMarketHealth";
 import { MarketPrice } from "./PortalMarketPrice";
 import {
-  modalityKey,
   modalityLabel,
-  MODALITY_OPTIONS,
   priceSortValue,
   type MarketModelMetric,
-  type ModalityKey,
   type PortalModelsResponse,
   type PriceUnit,
   type PublicModelMetricsResponse,
 } from "./PortalMarketUtils";
 import { PortalModelDetailDrawer } from "./PortalModelDetailDrawer";
-import { TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalModelItem } from "./types";
 
 type AvailabilityFilter = "all" | "available" | "restricted";
 
-export function PortalModelsSection() {
+export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
   const { t } = useI18n();
   const mtx = useMarketText();
   const [items, setItems] = useState<PortalModelItem[]>([]);
   const [tierName, setTierName] = useState("");
   const [currency, setCurrency] = useState("");
   const [loading, setLoading] = useState(true);
-  const [modality, setModality] = useState<"all" | ModalityKey>("all");
+  const [error, setError] = useState("");
   const [availability, setAvailability] = useState<AvailabilityFilter>("all");
-  const [query, setQuery] = useState("");
-  const [view, setView] = useState<"table" | "cards">("table");
   const [unit, setUnit] = useState<PriceUnit>("1M");
   const [metricsById, setMetricsById] = useState<Record<string, MarketModelMetric>>({});
   const [selectedModel, setSelectedModel] = useState<PortalModelItem | null>(null);
 
-  const load = useCallback(async () => {
+  const loadingError = t("portal.loadingFailed");
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    try {
-      const [modelsRes, metricsRes] = await Promise.all([
-        apiRequest<PortalModelsResponse>("/api/v1/portal/models"),
-        apiRequest<PublicModelMetricsResponse>("/api/v1/public/models/metrics").catch(
-          () => ({ data: [] }) as PublicModelMetricsResponse,
-        ),
-      ]);
+    setError("");
+    void Promise.all([
+      apiRequest<PortalModelsResponse>("/api/v1/portal/models"),
+      apiRequest<PublicModelMetricsResponse>("/api/v1/public/models/metrics").catch(
+        (): PublicModelMetricsResponse => ({ data: [] }),
+      ),
+    ]).then(([modelsRes, metricsRes]) => {
+      if (!active) return;
       setCurrency(modelsRes.base_currency ?? "");
       setTierName(modelsRes.tier_name ?? "");
       setItems(Array.isArray(modelsRes.data) ? modelsRes.data : []);
@@ -67,44 +64,18 @@ export function PortalModelsSection() {
         if (metric && typeof metric.id === "string") nextMetrics[metric.id] = metric;
       }
       setMetricsById(nextMetrics);
-    } catch {
-      setItems([]);
-      setMetricsById({});
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return items.filter((m) => {
-      const key = modalityKey(m.modality);
-      const matchModality = modality === "all" || key === modality;
-      const matchAvailability =
-        availability === "all" || (availability === "available" ? m.available : !m.available);
-      const localizedModality = modalityLabel(m.modality, mtx).toLowerCase();
-      const matchQuery =
-        !q ||
-        m.id.toLowerCase().includes(q) ||
-        (m.display_name || "").toLowerCase().includes(q) ||
-        localizedModality.includes(q) ||
-        m.modality.toLowerCase().includes(q);
-      return matchModality && matchAvailability && matchQuery;
+    }).catch((reason: unknown) => {
+      if (active) setError(reason instanceof ApiError ? reason.message : loadingError);
+    }).finally(() => {
+      if (active) setLoading(false);
     });
-  }, [items, modality, availability, query, mtx]);
+    return () => { active = false; };
+  }, [loadingError]);
 
-  const hasActiveFilters =
-    query.trim() !== "" || modality !== "all" || availability !== "all";
-
-  function resetFilters() {
-    setQuery("");
-    setModality("all");
-    setAvailability("all");
-  }
+  const models = items.map((row) => ({
+    row, entry: modelCatalogEntry(row, [modalityLabel(row.modality, mtx)]),
+  }));
+  const byId = new Map(models.map(({ entry }) => [entry.id, entry]));
 
   const columns: ColumnDef<PortalModelItem>[] = [
     {
@@ -114,7 +85,7 @@ export function PortalModelsSection() {
       sortValue: (r) => r.id,
       cell: (r) => (
         <div className="flex flex-col items-start gap-1">
-          <span className="break-all font-medium text-arco-text-1 tabular-mono">{r.id}</span>
+          <span className="break-all font-medium text-fg tabular-mono">{r.id}</span>
           <CopyModelIdButton modelId={r.id} />
         </div>
       ),
@@ -124,14 +95,17 @@ export function PortalModelsSection() {
       header: t("portal.displayName"),
       sortable: true,
       sortValue: (r) => r.display_name || r.id,
-      cell: (r) => <span className="text-arco-text-2">{r.display_name || r.id}</span>,
+      cell: (r) => <span className="text-fg-2">{r.display_name || r.id}</span>,
     },
     {
       key: "modality",
       header: t("portal.modality"),
       sortable: true,
       sortValue: (r) => modalityLabel(r.modality, mtx),
-      cell: (r) => <Badge className="text-[12px]">{modalityLabel(r.modality, mtx)}</Badge>,
+      cell: (r) => {
+        const entry = byId.get(r.id);
+        return entry ? <ModelFlowBadge entry={entry} /> : modalityLabel(r.modality, mtx);
+      },
     },
     {
       key: "availability",
@@ -155,6 +129,8 @@ export function PortalModelsSection() {
     {
       key: "health",
       header: mtx("market.columnHealth"),
+      sortable: true,
+      sortValue: (r) => metricsById[r.id]?.avg_latency_ms ?? Number.MAX_SAFE_INTEGER,
       align: "right",
       cell: (r) => <MarketHealthCell metric={metricsById[r.id]} modelId={r.id} />,
     },
@@ -170,7 +146,7 @@ export function PortalModelsSection() {
           data-testid="portal-model-detail"
           aria-haspopup="dialog"
           aria-label={mtx("market.viewDetailsAria").replace("{model}", r.id)}
-          onClick={() => setSelectedModel(r)}
+          onClick={(event) => { event.stopPropagation(); setSelectedModel(r); }}
         >
           <Eye className="h-3.5 w-3.5" />
           <span>{mtx("market.details")}</span>
@@ -193,129 +169,31 @@ export function PortalModelsSection() {
         }
       />
 
-      <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
-        <div className="flex min-w-0 flex-col gap-3 border-b border-arco-border-2 p-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <Input
-              id="portal-models-query"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("portal.searchModels")}
-              aria-label={t("portal.searchModels")}
-              leadingIcon={<Search className="h-3.5 w-3.5" />}
-              containerClassName="min-w-0"
-            />
-            <Select
-              id="portal-models-modality"
-              value={modality}
-              onChange={(value) => setModality(String(value) as "all" | ModalityKey)}
-              aria-label={t("portal.modality")}
-              className="w-full min-w-0"
-            >
-              <SelectOption value="all">{mtx("market.modalityAll")}</SelectOption>
-              {MODALITY_OPTIONS.map((key) => (
-                <SelectOption key={key} value={key}>
-                  {modalityLabel(key, mtx)}
-                </SelectOption>
-              ))}
-            </Select>
-            <Select
-              id="portal-models-availability"
-              value={availability}
-              onChange={(value) => setAvailability(String(value) as AvailabilityFilter)}
-              aria-label={mtx("market.availabilityFilterAria")}
-              className="w-full min-w-0"
-            >
-              <SelectOption value="all">{t("common.all")}</SelectOption>
-              <SelectOption value="available">{t("portal.available")}</SelectOption>
-              <SelectOption value="restricted">{t("portal.restricted")}</SelectOption>
-            </Select>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 xl:justify-end">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              data-testid="portal-market-unit"
-              aria-label={mtx("market.unitToggleAria")}
-              title={mtx("market.unitToggleAria")}
-              onClick={() => setUnit((prev) => (prev === "1M" ? "1K" : "1M"))}
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span className="tabular-mono">/{unit}</span>
-            </Button>
-            <div
-              role="group"
-              aria-label={mtx("market.viewToggleAria")}
-              className="flex items-center gap-1.5"
-            >
-              <Button
-                type="button"
-                size="sm"
-                variant={view === "table" ? "primary" : "secondary"}
-                aria-pressed={view === "table"}
-                data-testid="portal-market-table"
-                onClick={() => setView("table")}
-              >
-                <Table2 className="h-3.5 w-3.5" />
-                <span>{mtx("market.viewTable")}</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={view === "cards" ? "primary" : "secondary"}
-                aria-pressed={view === "cards"}
-                data-testid="portal-market-cards"
-                onClick={() => setView("cards")}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>{mtx("market.viewCards")}</span>
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {loading && items.length === 0 ? (
-          <div className="p-4">
-            <SkeletonBar className="h-32 w-full" />
-          </div>
-        ) : view === "table" ? (
-          <DataTable
-            columns={columns}
-            rows={filtered}
-            rowKey={(r) => r.id}
-            emptyMessage={items.length === 0 ? t("portal.noModels") : t("portal.noMatchingModels")}
-            framed={false}
-            enableColumnToggle
-            pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
-            onResetFilters={resetFilters}
-            hasActiveFilters={hasActiveFilters}
-          />
-        ) : filtered.length === 0 ? (
-          <div className="p-8 text-center text-[14px] text-arco-text-2">
-            {items.length === 0 ? t("portal.noModels") : t("portal.noMatchingModels")}
-          </div>
-        ) : null}
-      </Panel>
-
-      {view === "cards" && filtered.length > 0 && !(loading && items.length === 0) ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((model) => (
-            <PortalMarketCard
-              key={model.id}
-              model={model}
-              currency={currency}
-              unit={unit}
-              metric={metricsById[model.id]}
-              onDetails={setSelectedModel}
-            />
-          ))}
-        </div>
-      ) : null}
+      {error ? <Alert type="error" content={error} /> : null}
+      <ModelCatalog models={models} columns={columns} loading={loading} currency={currency}
+        searchLabel={t("portal.searchModels")} searchId="portal-models-query" testIdPrefix="portal-market"
+        emptyMessage={items.length ? t("portal.noMatchingModels") : t("portal.noModels")}
+        externalFilterActive={availability !== "all"} onResetExternal={() => setAvailability("all")}
+        isEligible={(row) => availability === "all" || row.available === (availability === "available")}
+        extraFilters={<Select value={availability} label={t("portal.availability")}
+          aria-label={mtx("market.availabilityFilterAria")} data-testid="portal-models-availability"
+          onChange={(value) => setAvailability(value as AvailabilityFilter)}>
+          <SelectOption value="all">{t("common.all")}</SelectOption>
+          <SelectOption value="available">{t("portal.available")}</SelectOption>
+          <SelectOption value="restricted">{t("portal.restricted")}</SelectOption>
+        </Select>}
+        unitControl={<Button variant="outline" data-testid="portal-market-unit" aria-label={mtx("market.unitToggleAria")}
+          onClick={() => setUnit((previous) => previous === "1M" ? "1K" : "1M")}>
+          <ArrowLeftRight aria-hidden="true" className="size-3.5" />
+          <span className="tabular-mono">/{unit}</span>
+        </Button>}
+        rowKey={(row) => row.id} onSelect={setSelectedModel} selectedId={selectedModel?.id}
+        renderCard={(row, entry) => <PortalMarketCard model={row} entry={entry} currency={currency}
+          unit={unit} metric={metricsById[row.id]} onDetails={setSelectedModel} />} />
 
       <PortalModelDetailDrawer
         model={selectedModel}
+        baseUrl={baseUrl}
         metric={selectedModel ? metricsById[selectedModel.id] : undefined}
         currency={currency}
         unit={unit}

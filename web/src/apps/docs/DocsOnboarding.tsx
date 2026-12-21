@@ -1,7 +1,6 @@
+import { Button, Panel } from "@/components/ui";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui";
-import { DocsCard, DocsText, DocsTitle } from "@/components/ui/docs-layout";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 
@@ -16,19 +15,19 @@ export function DocsOnboarding() {
   const [open, setOpen] = useState(true);
 
   return (
-    <DocsCard
+    <Panel bodyPadding="default"
       id="docs-quickstart-onboarding"
       data-testid="docs-quickstart-onboarding"
       bodyStyle={{ padding: 0 }}
     >
       <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4 md:px-5">
         <div className="min-w-0">
-          <DocsTitle>
+          <h2 className="text-base font-semibold text-fg">
             {t("docs.onboardingTitle")}
-          </DocsTitle>
-          <DocsText type="secondary" className="text-[13px]">
+          </h2>
+          <span className="text-fg-2 text-[13px]">
             {t("docs.onboardingSubtitle")}
-          </DocsText>
+          </span>
         </div>
         <Button
           size="sm"
@@ -50,7 +49,7 @@ export function DocsOnboarding() {
       {open ? (
         <ol
           id="docs-onboarding-steps"
-          className="m-0 grid list-none grid-cols-1 divide-y divide-arco-border-2 border-t border-arco-border-2 p-0 md:grid-cols-3 md:divide-x md:divide-y-0"
+          className="m-0 grid list-none grid-cols-1 divide-y divide-border border-t border-border p-0 md:grid-cols-3 md:divide-x md:divide-y-0"
         >
           {STEPS.map((step, index) => (
             <li
@@ -59,18 +58,18 @@ export function DocsOnboarding() {
               className="flex min-w-0 flex-col gap-2 px-4 py-4 md:px-5"
             >
               <div className="flex items-center gap-2.5">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-arco-medium border border-arco-primary-light-3 bg-arco-primary-light-1 text-[12px] font-semibold text-arco-primary-6 tabular-mono">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-primary-border bg-primary-soft text-[12px] font-semibold text-primary tabular-mono">
                   {index + 1}
                 </span>
-                <span className="text-[14px] font-medium text-arco-text-1">
+                <span className="text-[14px] font-medium text-fg">
                   {t(step.titleKey)}
                 </span>
               </div>
-              <p className="m-0 text-[14px] leading-5 text-arco-text-2">{t(step.bodyKey)}</p>
+              <p className="m-0 text-[14px] leading-5 text-fg-2">{t(step.bodyKey)}</p>
             </li>
           ))}
         </ol>
       ) : null}
-    </DocsCard>
+    </Panel>
   );
 }

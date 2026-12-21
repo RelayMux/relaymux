@@ -1,6 +1,7 @@
 import { Moon, Sun } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button, Panel } from "@/components/ui";
+import { BrandMark } from "@/components/shell/topbar";
 import { useI18n } from "@/i18n";
 import { useSetupText } from "@/i18n/setup";
 import { fetchSession, fetchSetupStatus, type SetupStatus } from "@/lib/api";
@@ -61,10 +62,10 @@ export default function SetupWizard({
   const ready = status !== null || step !== 1;
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-arco-bg-1 px-4 py-6 text-arco-text-1 sm:px-6 sm:py-10">
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-bg px-4 py-6 text-fg sm:px-6 sm:py-10">
       <div className="w-full min-w-0 max-w-[520px]">
         <header className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <span className="min-w-0 break-words text-lg font-semibold">{brandName}</span>
+          <BrandMark name={brandName} />
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" aria-label={text["setup.switchLanguage"]} onClick={toggleLocale}>
               {locale === "en" ? "中文" : "English"}
@@ -81,14 +82,14 @@ export default function SetupWizard({
               <ol aria-label={text["setup.progress"]} className="mb-6 grid grid-cols-3 gap-2 sm:gap-3">
                 {stepLabels.map((label, index) => (
                   <li key={index} aria-current={index + 1 === step ? "step" : undefined}
-                    className={index + 1 === step ? "min-w-0 font-semibold text-arco-text-1" : "min-w-0 text-arco-text-2"}>
-                    <div aria-hidden="true" className={index + 1 <= step ? "mb-2 h-1 rounded-full bg-arco-primary-6" : "mb-2 h-1 rounded-full bg-arco-fill-2"} />
+                    className={index + 1 === step ? "min-w-0 font-semibold text-fg" : "min-w-0 text-fg-2"}>
+                    <div aria-hidden="true" className={index + 1 <= step ? "mb-2 h-1 rounded-full bg-primary" : "mb-2 h-1 rounded-full bg-hover"} />
                     <span className="break-words text-sm">{label}</span>
                   </li>
                 ))}
               </ol>
             ) : null}
-            <h1 ref={heading} tabIndex={-1} className="mb-4 text-2xl font-semibold leading-tight sm:text-[28px]">
+            <h1 ref={heading} tabIndex={-1} className="mb-4 text-2xl font-bold leading-tight tracking-(--tracking-display) sm:text-[28px]">
               {ready ? stepTitles[step - 1] : text["setup.title"]}
             </h1>
 
@@ -101,11 +102,11 @@ export default function SetupWizard({
               />
             ) : unavailable ? (
               <div className="space-y-3">
-                <p role="alert" className="text-arco-danger-6">{text["setup.unavailable"]}</p>
+                <p role="alert" className="text-negative-fg">{text["setup.unavailable"]}</p>
                 <Button onClick={checkAgain}>{text["setup.retry"]}</Button>
               </div>
             ) : (
-              <p role="status" className="text-arco-text-2">{text["setup.checking"]}</p>
+              <p role="status" className="text-fg-2">{text["setup.checking"]}</p>
             ))}
             {step === 2 && (
               <SiteSettingsStep

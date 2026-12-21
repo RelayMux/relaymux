@@ -27,24 +27,24 @@ export function ChatHistory({
   return (
     <div
       data-testid="playground-chat-output"
-      className="min-w-0 space-y-3 rounded-arco-medium bg-arco-fill-1 p-4"
+      className="min-w-0 space-y-3 rounded-md bg-surface p-4"
     >
       {stats ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-arco-text-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-2">
           <span data-testid="playground-ttft">
             {tChat("portal.playgroundTtft")}:{" "}
-            <span className="tabular-mono text-arco-text-1">
+            <span className="tabular-mono text-fg">
               {stats.ttftMs === null ? "—" : `${stats.ttftMs} ms`}
             </span>
           </span>
           <span data-testid="playground-tokens">
             {tChat("portal.playgroundTokens")}:{" "}
-            <span className="tabular-mono text-arco-text-1">
+            <span className="tabular-mono text-fg">
               {stats.tokens === null ? "—" : `${stats.estimated ? "~" : ""}${stats.tokens}`}
             </span>
           </span>
           {streaming ? (
-            <span className="text-arco-primary-6">{t("portal.playgroundStreaming")}</span>
+            <span className="text-primary">{t("portal.playgroundStreaming")}</span>
           ) : null}
         </div>
       ) : null}
@@ -59,9 +59,9 @@ export function ChatHistory({
           return (
             <div
               key={`${message.role}-${index}`}
-              className={index > 0 ? "border-t border-arco-border-2 pt-3" : undefined}
+              className={index > 0 ? "border-t border-border pt-3" : undefined}
             >
-              <div className="text-[12px] font-medium text-arco-text-3">
+              <div className="text-[12px] font-medium text-fg-3">
                 {message.role === "user"
                   ? tChat("portal.playgroundRoleUser")
                   : tChat("portal.playgroundRoleAssistant")}
@@ -69,8 +69,8 @@ export function ChatHistory({
               <div
                 className={
                   message.role === "user"
-                    ? "mt-1 whitespace-pre-wrap break-words text-[14px] text-arco-text-2"
-                    : "mt-1 whitespace-pre-wrap break-words text-[14px] text-arco-text-1"
+                    ? "mt-1 whitespace-pre-wrap break-words text-[14px] text-fg-2"
+                    : "mt-1 whitespace-pre-wrap break-words text-[14px] text-fg"
                 }
               >
                 {message.content ||
