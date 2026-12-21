@@ -175,6 +175,7 @@ func TestM13LegacyConsoleConfigDefaultsPlansOn(t *testing.T) {
 func TestM14RedeemPurchaseURLStorePatchAndAudit(t *testing.T) {
 	st := openM5Store(t)
 	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+	seen := map[string]bool{}
 	const purchaseURL = "https://codes.example.test/buy?lang=zh"
 	padded := " \u3000" + purchaseURL + "\u00a0 "
 	clear := ""
@@ -199,14 +200,29 @@ func TestM14RedeemPurchaseURLStorePatchAndAudit(t *testing.T) {
 			if err != nil || cfg.RedeemPurchaseURL != tc.wantURL {
 				t.Fatalf("reload redeem purchase URL = %q, %v", cfg.RedeemPurchaseURL, err)
 			}
-			logs, err := st.ListAuditLogs(t.Context(), 1)
-			if err != nil || len(logs) != 1 || logs[0].Action != "settings.console_config.update" {
-				t.Fatalf("redeem purchase URL audit missing: %+v, %v", logs, err)
+			logs, err := st.ListAuditLogs(t.Context(), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Consecutive settings writes can share a timestamp.
+			var added []domain.AuditEntry
+			for _, entry := range logs {
+				if !seen[entry.ID] {
+					added = append(added, entry)
+				}
+			}
+			if len(added) != 1 {
+				t.Fatalf("expected one new redeem purchase URL audit entry, got %d", len(added))
+			}
+			entry := added[0]
+			seen[entry.ID] = true
+			if entry.Action != "settings.console_config.update" {
+				t.Fatalf("unexpected redeem purchase URL audit action: %q", entry.Action)
 			}
 			var detail map[string]any
-			if err := json.Unmarshal(logs[0].Detail, &detail); err != nil || detail["redeem_purchase_url_changed"] != tc.changed ||
-				detail["has_redeem_purchase_url"] != (tc.wantURL != "") || strings.Contains(string(logs[0].Detail), purchaseURL) {
-				t.Fatalf("unexpected redeem purchase URL audit detail: %s, %v", logs[0].Detail, err)
+			if err := json.Unmarshal(entry.Detail, &detail); err != nil || detail["redeem_purchase_url_changed"] != tc.changed ||
+				detail["has_redeem_purchase_url"] != (tc.wantURL != "") || strings.Contains(string(entry.Detail), purchaseURL) {
+				t.Fatalf("unexpected redeem purchase URL audit detail: %s, %v", entry.Detail, err)
 			}
 		})
 	}

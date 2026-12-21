@@ -135,6 +135,9 @@ function tokenUsage(raw) {
     if (n === undefined && keys[1]) n = tokenCount(raw[keys[1]]);
     if (n !== undefined) out[keys[0]] = n;
   });
+  if (out.output_tokens === undefined && out.total_tokens !== undefined) {
+    out.output_tokens = out.input_tokens !== undefined ? Math.max(0, out.total_tokens - out.input_tokens) : out.total_tokens;
+  }
   return out;
 }
 

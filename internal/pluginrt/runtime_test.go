@@ -345,15 +345,54 @@ func TestM14OpenAIImagesExtensionsAndUsage(t *testing.T) {
 	}
 }
 
+func TestM14OpenAIImagesDerivesMissingOutputUsage(t *testing.T) {
+	bundle := m14Builtin(t, "openai-images")
+	rt := NewRuntime(nil)
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want NormalizedUsage
+	}{
+		{"total only", `{"total_tokens":21}`, NormalizedUsage{"images": 1, "total_tokens": 21, "output_tokens": 21}},
+		{"input and total", `{"input_tokens":13,"total_tokens":34}`, NormalizedUsage{"images": 1, "input_tokens": 13, "total_tokens": 34, "output_tokens": 21}},
+		{"total below input", `{"input_tokens":13,"total_tokens":8}`, NormalizedUsage{"images": 1, "input_tokens": 13, "total_tokens": 8, "output_tokens": 0}},
+		{"measured zero output", `{"input_tokens":13,"output_tokens":0,"total_tokens":34}`, NormalizedUsage{"images": 1, "input_tokens": 13, "total_tokens": 34, "output_tokens": 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := rt.Submit(t.Context(), bundle.ID, bundle.SourceJS, SubmitInput{
+				Endpoint: "/v1/images/generations",
+				Provider: ProviderConfig{BaseURL: "https://image.example.test/v1"},
+			}, ExecutionContext{
+				HTTPExec: func(_ context.Context, _ HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+					return HTTPResponseOutput{Status: 200, Body: `{"data":[{"b64_json":"QQ=="}],"usage":` + tc.raw + `}`}, nil
+				},
+				MediaStager: func(_ context.Context, in StageMediaInput, _ egress.RequestOptions) (StageMediaOutput, error) {
+					return StageMediaOutput{AssetID: "fixture-image", URL: "/v1/media/fixture-image", ContentType: in.ContentType}, nil
+				},
+			})
+			if err != nil || result.Status != "completed" {
+				t.Fatalf("image submit: %+v, %v", result, err)
+			}
+			if result.Usage["output_tokens"] != float64(tc.want["output_tokens"]) {
+				t.Errorf("image submit returned unexpected output usage: %+v", result.Usage)
+			}
+			got, err := rt.NormalizeUsage(t.Context(), bundle.ID, bundle.SourceJS, UsageInput{RawUsage: result.Usage})
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("normalized image usage: got %+v, want %+v, err %v", got, tc.want, err)
+			}
+		})
+	}
+}
+
 func TestM14OpenAIVideosProfilesAndCustody(t *testing.T) {
 	bundle := m14Builtin(t, "openai-videos")
 	rt := NewRuntime(nil)
 	provider := ProviderConfig{BaseURL: "https://video.example.test", APIKey: "fixture-video"}
-	const resource = "https://video.example.test/v1/videos/video_42"
-	for _, tc := range []struct{ profile, submitPath, completion, mediaURL, auth string }{
-		{"", "/videos", `{"status":"completed","usage":{"output_video_ms":5500,"input_video_ms":2100,"output_tokens":33}}`, resource + "/content", "provider_bearer"},
-		{"videos_generations", "/videos/generations", `{"data":{"status":"succeeded","video_url":"https://cdn.example.test/a.mp4","duration_ms":5500,"usage":{"input_video_ms":2100,"completion_tokens":33}}}`, "https://cdn.example.test/a.mp4", "none"},
-		{"video_generations", "/video/generations", `{"status":"success","output":{"url":"https://cdn.example.test/b.mp4","seconds":5.5,"usage":{"input_video_ms":2100,"output_tokens":33}}}`, "https://cdn.example.test/b.mp4", "none"},
+	const videosURL = "https://video.example.test/v1/videos/"
+	for _, tc := range []struct{ profile, submitPath, id, encodedID, completion, mediaURL, auth string }{
+		{"", "/videos", "sora:123", "sora%3A123", `{"status":"completed","usage":{"output_video_ms":5500,"input_video_ms":2100,"output_tokens":33}}`, videosURL + "sora%3A123/content", "provider_bearer"},
+		{"videos_generations", "/videos/generations", "veo_3.1_abc", "veo_3.1_abc", `{"data":{"status":"succeeded","video_url":"https://cdn.example.test/a.mp4","duration_ms":5500,"usage":{"input_video_ms":2100,"completion_tokens":33}}}`, "https://cdn.example.test/a.mp4", "none"},
+		{"video_generations", "/video/generations", "video_42", "video_42", `{"status":"success","output":{"url":"https://cdn.example.test/b.mp4","seconds":5.5,"usage":{"input_video_ms":2100,"output_tokens":33}}}`, "https://cdn.example.test/b.mp4", "none"},
 	} {
 		t.Run(tc.submitPath, func(t *testing.T) {
 			ctx := t.Context()
@@ -371,6 +410,7 @@ func TestM14OpenAIVideosProfilesAndCustody(t *testing.T) {
 			}
 			states := []string{"queued", "submitted", "pending", "in_progress", "running", "processing"}
 			next := 0
+			resource := videosURL + tc.encodedID
 			exec := ExecutionContext{HTTPExec: func(_ context.Context, in HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
 				if in.Headers["Authorization"] != "Bearer fixture-video" {
 					t.Error("video request lost its static key")
@@ -388,7 +428,7 @@ func TestM14OpenAIVideosProfilesAndCustody(t *testing.T) {
 					} else if in.Body != `{"model":"up-video","prompt":"Orbit","seed":0,"generate_audio":false}` {
 						t.Errorf("video JSON field allowlist: %s", in.Body)
 					}
-					return HTTPResponseOutput{Status: 202, Body: `{"data":{"task_id":"video_42"}}`}, nil
+					return HTTPResponseOutput{Status: 202, Body: `{"data":{"task_id":"` + tc.id + `"}}`}, nil
 				case http.MethodGet:
 					if in.URL != resource {
 						t.Errorf("poll URL = %s", in.URL)
@@ -409,7 +449,7 @@ func TestM14OpenAIVideosProfilesAndCustody(t *testing.T) {
 				}
 			}}
 			created, err := rt.Submit(ctx, bundle.ID, bundle.SourceJS, SubmitInput{Request: request, Model: "public-video", UpstreamModel: "up-video", Provider: provider, RouteConfig: config}, exec)
-			if err != nil || created.Status != "in_progress" || created.UpstreamTaskID != "video_42" {
+			if err != nil || created.Status != "in_progress" || created.UpstreamTaskID != tc.id {
 				t.Fatalf("video submit: %+v, %v", created, err)
 			}
 			in := PollInput{UpstreamTaskID: created.UpstreamTaskID, Provider: provider, RouteConfig: config}
@@ -457,12 +497,12 @@ func TestM14OpenAIVideosRejectsInvalidRoutingAndNormalizesFallback(t *testing.T)
 	if got, err := rt.Cancel(ctx, bundle.ID, bundle.SourceJS, CancelInput{Provider: provider, UpstreamTaskID: "valid-id", RouteConfig: config}, noIO); err != nil || got.Cancelled || got.Message != "invalid_path_profile" {
 		t.Fatalf("invalid cancel profile: %+v, %v", got, err)
 	}
-	for _, id := range []string{"", "../video", "video/2", "video%20", "video\n", strings.Repeat("a", 129)} {
+	for _, id := range []string{"", "../video", "video..2", "video/2", "video?2", "video%20", "-video", "video\n", strings.Repeat("a", 193)} {
 		if got, err := rt.Poll(ctx, bundle.ID, bundle.SourceJS, PollInput{Provider: provider, UpstreamTaskID: id}, noIO); err != nil || got.ErrorCode != "invalid_task_id" {
-			t.Fatalf("poll should reject malformed task IDs: %+v, %v", got, err)
+			t.Fatalf("poll should reject task ID %q: %+v, %v", id, got, err)
 		}
 		if got, err := rt.Cancel(ctx, bundle.ID, bundle.SourceJS, CancelInput{Provider: provider, UpstreamTaskID: id}, noIO); err != nil || got.Cancelled || got.Message != "invalid_task_id" {
-			t.Fatalf("cancel should reject malformed task IDs: %+v, %v", got, err)
+			t.Fatalf("cancel should reject task ID %q: %+v, %v", id, got, err)
 		}
 	}
 	stub := func(body string) ExecutionContext {

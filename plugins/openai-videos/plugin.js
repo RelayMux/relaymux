@@ -32,7 +32,7 @@ function headers(ctx) {
 }
 
 function validTaskID(id) {
-  return typeof id === "string" && id.length > 0 && id.length <= 128 && !/[^A-Za-z0-9_-]/.test(id);
+  return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,191}$/.test(id) && id.indexOf("..") === -1;
 }
 
 function fail(code) {
@@ -71,7 +71,7 @@ function poll(ctx) {
   if (!submitPath(ctx)) return fail("invalid_path_profile");
   var id = ctx.upstream_task_id;
   if (!validTaskID(id)) return fail("invalid_task_id");
-  var response = host.http.request({method: "GET", url: baseURL(ctx) + "/videos/" + id, headers: headers(ctx)});
+  var response = host.http.request({method: "GET", url: baseURL(ctx) + "/videos/" + encodeURIComponent(id), headers: headers(ctx)});
   if (response.status < 200 || response.status >= 300) return fail("upstream_http_" + response.status);
   var wire = JSON.parse(response.body || "{}");
   if (!wire || wire.error) return fail("video_upstream_error");
@@ -96,7 +96,7 @@ function finish(ctx, id, wire, defaultStatus) {
   }).find(function (value) { return typeof value === "string" && value !== ""; });
   if (direct && !/^https?:\/\//i.test(direct)) return fail("invalid_video_url");
   var media = {
-    result_key: "video", url: direct || baseURL(ctx) + "/videos/" + id + "/content",
+    result_key: "video", url: direct || baseURL(ctx) + "/videos/" + encodeURIComponent(id) + "/content",
     filename_hint: "video.mp4", auth_mode: direct ? "none" : "provider_bearer"
   };
   if (!direct) media.content_type = "video/mp4";
@@ -110,7 +110,7 @@ function cancel(ctx) {
   if (!submitPath(ctx)) return {cancelled: false, message: "invalid_path_profile"};
   var id = ctx.upstream_task_id;
   if (!validTaskID(id)) return {cancelled: false, message: "invalid_task_id"};
-  var response = host.http.request({method: "DELETE", url: baseURL(ctx) + "/videos/" + id, headers: headers(ctx)});
+  var response = host.http.request({method: "DELETE", url: baseURL(ctx) + "/videos/" + encodeURIComponent(id), headers: headers(ctx)});
   if (response.status < 200 || response.status >= 300) return {cancelled: false};
   var wire = JSON.parse(response.body || "{}");
   return {cancelled: !!wire && !wire.error && wire.deleted !== false && wire.cancelled !== false};
