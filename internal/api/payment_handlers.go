@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -46,7 +47,20 @@ func (s *Server) handlePortalCreateOrder(w http.ResponseWriter, r *http.Request)
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid order payload", "")
 		return
 	}
-	order, err := s.payment.CreateOrder(r.Context(), sessionUser(r.Context()).ID, in)
+	ctx := r.Context()
+	// Match the payment service's normalization before applying the purchase rule.
+	if strings.TrimSpace(in.Kind) == "plan" {
+		enabled, err := s.portalPlansEnabled(ctx)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		if !enabled {
+			writeProtocolError(w, "", http.StatusForbidden, "plans_disabled", "subscription plan purchases are disabled", "")
+			return
+		}
+	}
+	order, err := s.payment.CreateOrder(ctx, sessionUser(ctx).ID, in)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

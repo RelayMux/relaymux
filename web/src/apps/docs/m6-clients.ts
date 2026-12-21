@@ -1,16 +1,29 @@
 import type { MessageKey } from "@/i18n/en";
+import type { StorefrontKey } from "@/i18n/storefront";
 
-export type ClientTemplateId =
-  | "claude-code"
-  | "codex-cli"
-  | "cursor"
-  | "cherry-studio"
-  | "openai-sdk"
-  | "anthropic-sdk";
+export const CLIENT_TEMPLATE_LABELS = {
+  "claude-code": "docs.clientClaudeCode",
+  "codex-cli": "docs.clientCodexCli",
+  cursor: "docs.clientCursor",
+  "cherry-studio": "docs.clientCherryStudio",
+  "openai-sdk": "docs.clientOpenaiSdk",
+  "anthropic-sdk": "docs.clientAnthropicSdk",
+  "gemini-sdk": "sfGeminiSdk",
+  cline: "sfCline",
+  opencode: "sfOpenCode",
+  mcp: "sfMcpTemplate",
+} as const satisfies Record<string, MessageKey | StorefrontKey>;
+
+export type ClientTemplateId = keyof typeof CLIENT_TEMPLATE_LABELS;
+type ClientLabelKey = (typeof CLIENT_TEMPLATE_LABELS)[ClientTemplateId];
+
+export function clientTemplateLabel(key: ClientLabelKey, t: (key: MessageKey) => string, ts: (key: StorefrontKey) => string) {
+  return key.startsWith("docs.") ? t(key as MessageKey) : ts(key as StorefrontKey);
+}
 
 export interface ClientTemplate {
   id: ClientTemplateId;
-  labelKey: MessageKey;
+  labelKey: ClientLabelKey;
   code: string;
 }
 
@@ -25,6 +38,7 @@ export function buildClientTemplates(
   baseUrl: string,
   brandName: string,
   modelId: string,
+  discoveryOrigin?: string,
 ): ClientTemplate[] {
   const { openAiBase, rootBase } = normalizeBases(baseUrl);
   const key = "sk-rm-YOUR_API_KEY";
@@ -91,12 +105,43 @@ message = client.messages.create(
 )
 print(message.content[0].text)`;
 
-  return [
-    { id: "claude-code", labelKey: "docs.clientClaudeCode", code: claudeCode },
-    { id: "codex-cli", labelKey: "docs.clientCodexCli", code: codexCli },
-    { id: "cursor", labelKey: "docs.clientCursor", code: cursor },
-    { id: "cherry-studio", labelKey: "docs.clientCherryStudio", code: cherryStudio },
-    { id: "openai-sdk", labelKey: "docs.clientOpenaiSdk", code: openaiSdk },
-    { id: "anthropic-sdk", labelKey: "docs.clientAnthropicSdk", code: anthropicSdk },
-  ];
+  const geminiSdk = `# pip install google-genai
+from google import genai
+from google.genai import types
+
+client = genai.Client(
+    api_key=${JSON.stringify(key)},
+    http_options=types.HttpOptions(base_url=${JSON.stringify(rootBase)}, api_version="v1beta"),
+)
+response = client.models.generate_content(model=${JSON.stringify(model)}, contents="Hello")
+print(response.text)`;
+
+  const cline = `# Cline — Settings → OpenAI Compatible
+Base URL: ${openAiBase}
+API Key: ${key}
+Model ID: ${model}`;
+
+  const opencode = JSON.stringify({
+    model: "relaymux/gateway-model",
+    providers: {
+      relaymux: {
+        name: brand,
+        env: ["RELAYMUX_API_KEY"],
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: openAiBase },
+        models: { "gateway-model": { name: model, modelID: model } },
+      },
+    },
+  }, null, 2);
+
+  const mcp = JSON.stringify({
+    mcpServers: { relaymux: { type: "http", url: `${discoveryOrigin || rootBase}/mcp` } },
+  }, null, 2);
+
+  const code: Record<ClientTemplateId, string> = {
+    "claude-code": claudeCode, "codex-cli": codexCli, cursor, "cherry-studio": cherryStudio,
+    "openai-sdk": openaiSdk, "anthropic-sdk": anthropicSdk, "gemini-sdk": geminiSdk, cline, opencode, mcp,
+  };
+  return (Object.keys(CLIENT_TEMPLATE_LABELS) as ClientTemplateId[])
+    .map((id) => ({ id, labelKey: CLIENT_TEMPLATE_LABELS[id], code: code[id] }));
 }

@@ -13,6 +13,7 @@ const PORTAL_MODULES = [
   { key: "usage", labelKey: "moduleUsage" },
   { key: "tasks", labelKey: "moduleTasks" },
   { key: "billing", labelKey: "moduleBilling" },
+  { key: "plans", labelKey: "modulePlans" },
   { key: "playground", labelKey: "modulePlayground" },
 ] as const;
 
@@ -22,6 +23,8 @@ export function ConsoleModulesPanel() {
   const [modules, setModules] = useState<Record<string, boolean>>({});
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const loadConfig = useCallback(async () => {
     const res = await apiRequest<AdminSettingsPayload>("/api/v1/admin/settings");
@@ -30,15 +33,19 @@ export function ConsoleModulesPanel() {
     const next: Record<string, boolean> = {};
     for (const mod of PORTAL_MODULES) next[mod.key] = cfg?.portal_modules?.[mod.key] ?? true;
     setModules(next);
+    setLoaded(true);
   }, []);
 
   useEffect(() => {
-    void loadConfig();
-  }, [loadConfig]);
+    void loadConfig().catch((err: unknown) => {
+      setErrMsg(err instanceof ApiError ? err.message : ta("consoleConfigLoadFailed"));
+    });
+  }, [loadConfig, ta]);
 
   async function handleSaveConfig() {
     setErrMsg("");
     setMsg("");
+    setSaving(true);
     try {
       const portalModules: Record<string, boolean> = {};
       for (const mod of PORTAL_MODULES) portalModules[mod.key] = Boolean(modules[mod.key]);
@@ -52,9 +59,10 @@ export function ConsoleModulesPanel() {
         },
       });
       setMsg(ta("consoleConfigSavedMsg"));
-      await loadConfig();
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("consoleConfigSaveFailed"));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -65,7 +73,7 @@ export function ConsoleModulesPanel() {
           title={ta("consoleModulesTitle")}
           subtitle={ta("consoleModulesDesc")}
           action={
-            <Button type="button" size="sm" variant="primary" onClick={() => void handleSaveConfig()}>
+            <Button type="button" size="sm" variant="primary" disabled={!loaded || saving} onClick={() => void handleSaveConfig()}>
               {ta("saveConsoleConfigBtn")}
             </Button>
           }
@@ -90,6 +98,7 @@ export function ConsoleModulesPanel() {
           ) : null}
           <Checkbox
             checked={registrationEnabled}
+            disabled={!loaded || saving}
             onChange={(e) => setRegistrationEnabled(e.target.checked)}
           >
             {ta("registrationEnabledLabel")}
@@ -103,6 +112,9 @@ export function ConsoleModulesPanel() {
                 <div key={mod.key} className="flex items-center justify-between gap-3">
                   <Checkbox
                     checked={Boolean(modules[mod.key])}
+                    disabled={!loaded || saving}
+                    data-testid={mod.key === "plans" ? "console-module-plans" : undefined}
+                    aria-describedby={mod.key === "plans" ? "console-module-plans-hint" : undefined}
                     onChange={(e) =>
                       setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))
                     }
@@ -112,6 +124,9 @@ export function ConsoleModulesPanel() {
                   <span className="text-[12px] text-fg-2 tabular-mono">{mod.key}</span>
                 </div>
               ))}
+              <p id="console-module-plans-hint" className="text-[12px] text-fg-2">
+                {ta("modulePlansHint")}
+              </p>
             </div>
           </div>
         </div>

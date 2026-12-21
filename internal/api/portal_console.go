@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -54,11 +55,21 @@ func portalModuleEnabled(m domain.PortalModulesConfig, module string) bool {
 		return m.Tasks
 	case "billing":
 		return m.Billing
+	case "plans":
+		return m.Plans
 	case "playground":
 		return m.Playground
 	default:
 		return false
 	}
+}
+
+func (s *Server) portalPlansEnabled(ctx context.Context) (bool, error) {
+	if s.fullStore == nil {
+		return false, nil
+	}
+	cfg, err := s.fullStore.ConsoleConfig(ctx)
+	return portalModuleEnabled(cfg.PortalModules, "plans"), err
 }
 
 func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +202,32 @@ func portalUsageFromRecord(rec domain.UsageRecord) portalUsageView {
 }
 
 func (s *Server) handlePortalListSubscriptions(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListUserSubscriptions(r.Context(), sessionUser(r.Context()).ID, time.Now().UTC())
+	ctx := r.Context()
+	userID := sessionUser(ctx).ID
+	if r.URL.Query().Get("summary") == "active" {
+		active, err := s.subscription.ActiveSummary(ctx, userID)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		commerce, err := s.fullStore.CommerceSettings(ctx)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		var summary map[string]any
+		if active != nil {
+			summary = map[string]any{
+				"subscription": map[string]any{"expires_at": active.Subscription.ExpiresAt},
+				"window_5h":    active.Window5h,
+				"window_7d":    active.Window7d,
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"active_subscription": summary, "base_currency": commerce.BaseCurrency})
+		return
+	}
+	items, err := s.fullStore.ListUserSubscriptions(ctx, userID, time.Now().UTC())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

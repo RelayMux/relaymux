@@ -13,19 +13,24 @@ import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { PortalRemainingSubscription } from "./PortalOverviewSection";
 import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
-import type { PortalOrder, PortalPlan } from "./types";
+import type { PortalOrder, PortalPlan, PortalRemainingSub } from "./types";
 
 const TOPUP_PRESETS = [10, 50, 100, 500];
 
 export function PortalBillingSection({
   currency,
+  plansEnabled,
+  activeSub,
   plans,
   orders,
   onReload,
 }: {
   currency: string;
+  plansEnabled: boolean;
+  activeSub: PortalRemainingSub | null;
   plans: PortalPlan[];
   orders: PortalOrder[];
   onReload: () => Promise<void>;
@@ -267,9 +272,10 @@ export function PortalBillingSection({
         </Panel>
       </div>
 
-      <PortalSubscriptionHistory currency={currency} refreshKey={reloadTick} />
+      {plansEnabled ? <PortalSubscriptionHistory currency={currency} refreshKey={reloadTick} /> : null}
+      {!plansEnabled && activeSub ? <PortalRemainingSubscription activeSub={activeSub} currency={currency} /> : null}
 
-      {plans.length > 0 ? (
+      {plansEnabled && plans.length > 0 ? (
         <section className="space-y-3">
           <h2 className="m-0 text-[16px] font-medium text-fg">{t("portal.plansAvailable")}</h2>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

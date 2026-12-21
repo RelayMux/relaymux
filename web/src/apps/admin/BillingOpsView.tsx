@@ -20,11 +20,12 @@ import { BillingPlanDrawer } from "./BillingPlanDrawer";
 import { BillingRedeemPanel } from "./BillingRedeemPanel";
 import { BillingSubsOrdersPanel } from "./BillingSubsOrdersPanel";
 import { useCommerceText } from "./commerceI18n";
-import type { AdminPlan, AdminUser } from "./types";
+import type { AdminPlan, AdminSettingsPayload, AdminUser } from "./types";
 
 export function BillingOpsView() {
   const ta = useCommerceText();
   const [plans, setPlans] = useState<AdminPlan[]>([]);
+  const [plansEnabled, setPlansEnabled] = useState(true);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [currency, setCurrency] = useState("");
   const [msg, setMsg] = useState("");
@@ -42,11 +43,12 @@ export function BillingOpsView() {
       const [pRes, uRes, sRes] = await Promise.all([
         apiRequest<{ data: AdminPlan[] }>("/api/v1/admin/plans"),
         apiRequest<{ data: AdminUser[] }>("/api/v1/admin/users"),
-        apiRequest<{ settings: { base_currency: string } }>("/api/v1/admin/settings"),
+        apiRequest<AdminSettingsPayload>("/api/v1/admin/settings"),
       ]);
       const pList = pRes.data ?? [];
       const uList = uRes.data ?? [];
       setPlans(pList);
+      setPlansEnabled(sRes.console_config?.portal_modules?.plans ?? true);
       setUsers(uList);
       setCurrency(sRes.settings?.base_currency || "");
       if (pList.length > 0) {
@@ -219,6 +221,11 @@ export function BillingOpsView() {
         </TabsList>
 
         <TabsContent value="plans" className="space-y-4">
+          {!plansEnabled ? (
+            <div role="status" className="rounded-md bg-warning-bg px-3 py-2 text-[14px] text-warning-fg">
+              {ta("commercePlansDisabled")}
+            </div>
+          ) : null}
           <Panel>
             <PanelHeader
               title={ta("subscriptionPlansTitle")}

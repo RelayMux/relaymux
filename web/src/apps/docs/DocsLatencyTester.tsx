@@ -158,7 +158,7 @@ export function DocsLatencyTester({
 
   return (
     <Panel bodyPadding="default"
-      id="latency-tester"
+      id="latency"
       data-testid="docs-latency-tester"
       bodyStyle={{ padding: 0 }}
     >

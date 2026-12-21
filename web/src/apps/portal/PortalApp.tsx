@@ -21,13 +21,13 @@ import { PortalRegisterView } from "./PortalRegisterView";
 import { PortalTasksSection } from "./PortalTasksSection";
 import { PortalTopbarBell } from "./PortalTopbarBell";
 import { PortalUsageSection } from "./PortalUsageSection";
-import { usePortalConsoleConfig } from "./portal-m6-types";
+import { DEFAULT_PORTAL_CONFIG, usePortalConsoleConfig } from "./portal-m6-types";
 import {
   buildPortalNavigation,
   isPortalRegisterRoute,
   resolvePortalSection,
 } from "./portal-nav";
-import { loadPortalWorkspace } from "./portal-workspace";
+import { loadPortalWorkspace, type BillingSubscriptionSummary } from "./portal-workspace";
 import type { PortalApiKey, PortalOrder, PortalOverview, PortalPlan, PortalPublicModel } from "./types";
 
 export default function PortalApp({
@@ -43,10 +43,12 @@ export default function PortalApp({
   const section = resolvePortalSection(pathname);
   const registerRoute = isPortalRegisterRoute(pathname);
 
-  const config = usePortalConsoleConfig();
+  const loadedConfig = usePortalConsoleConfig();
+  const config = loadedConfig ?? DEFAULT_PORTAL_CONFIG;
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [overview, setOverview] = useState<PortalOverview | null>(null);
+  const [billingSummary, setBillingSummary] = useState<BillingSubscriptionSummary | null>(null);
   const [keys, setKeys] = useState<PortalApiKey[]>([]);
   const [orders, setOrders] = useState<PortalOrder[]>([]);
   const [plans, setPlans] = useState<PortalPlan[]>([]);
@@ -71,6 +73,7 @@ export default function PortalApp({
   const loadWorkspace = useCallback(async () => {
     const data = await loadPortalWorkspace(config.portal_modules);
     setOverview(data.overview);
+    setBillingSummary(data.billingSummary);
     setKeys(data.keys);
     setOrders(data.orders);
     setPlans(data.plans);
@@ -78,8 +81,8 @@ export default function PortalApp({
   }, [config.portal_modules]);
 
   useEffect(() => {
-    if (session) void loadWorkspace();
-  }, [session, loadWorkspace]);
+    if (session && loadedConfig) void loadWorkspace();
+  }, [session, loadedConfig, loadWorkspace]);
 
   const reloadSession = useCallback(async () => {
     setSession(await fetchSession());
@@ -114,6 +117,7 @@ export default function PortalApp({
     } finally {
       setSession(null);
       setOverview(null);
+      setBillingSummary(null);
       setKeys([]);
       setOrders([]);
       setPlans([]);
@@ -121,7 +125,7 @@ export default function PortalApp({
     }
   }
 
-  if (checkingAuth) {
+  if (checkingAuth || (session && !loadedConfig)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-bg p-6">
         <Panel className="w-full max-w-[360px]" bodyPadding="default">
@@ -160,7 +164,7 @@ export default function PortalApp({
   }
 
   const mods = config.portal_modules;
-  const currency = overview?.base_currency || "";
+  const currency = overview?.base_currency || billingSummary?.base_currency || "";
   const activeSub = overview?.active_subscription ?? null;
   const activeKeys = keys.filter((k) => k.status === "active");
   const moduleEnabled = section === "account" ? true : mods[section];
@@ -220,9 +224,11 @@ export default function PortalApp({
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="truncate text-[12px] text-fg tabular-mono">{session.user.email}</div>
-              <div className="truncate text-[12px] text-fg-3">
-                {activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
-              </div>
+              {mods.plans ? (
+                <div className="truncate text-[12px] text-fg-3">
+                  {activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
+                </div>
+              ) : null}
             </div>
             <Button size="icon" variant="ghost" onClick={handleSignOut} aria-label={t("common.signOut")}>
               <LogOut className="h-3.5 w-3.5" />
@@ -240,6 +246,7 @@ export default function PortalApp({
               brand={brand}
               overview={overview}
               currency={currency}
+              plansEnabled={mods.plans}
               activeSub={activeSub}
               activeKeys={activeKeys}
               models={models}
@@ -272,7 +279,14 @@ export default function PortalApp({
         ) : section === "playground" ? (
           <PortalPlaygroundSection />
         ) : section === "billing" ? (
-          <PortalBillingSection currency={currency} plans={plans} orders={orders} onReload={loadWorkspace} />
+          <PortalBillingSection
+            currency={currency}
+            plansEnabled={mods.plans}
+            activeSub={activeSub ?? billingSummary?.active_subscription ?? null}
+            plans={plans}
+            orders={orders}
+            onReload={loadWorkspace}
+          />
         ) : (
           <PortalAccountSection session={session} onSessionRefresh={reloadSession} />
         )}

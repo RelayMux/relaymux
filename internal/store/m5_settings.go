@@ -86,6 +86,7 @@ func mergeConsolePatch(cur domain.ConsoleConfig, p *domain.ConsoleConfigPatch) d
 		copyPatch(&next.PortalModules.Usage, pm.Usage)
 		copyPatch(&next.PortalModules.Tasks, pm.Tasks)
 		copyPatch(&next.PortalModules.Billing, pm.Billing)
+		copyPatch(&next.PortalModules.Plans, pm.Plans)
 		copyPatch(&next.PortalModules.Playground, pm.Playground)
 	}
 	if p.FAQItems != nil {
@@ -95,6 +96,9 @@ func mergeConsolePatch(cur domain.ConsoleConfig, p *domain.ConsoleConfigPatch) d
 	if p.GatewayEndpoints != nil {
 		endpoints := normalizeConsoleGatewayEndpoints(*p.GatewayEndpoints)
 		next.GatewayEndpoints = &endpoints
+	}
+	if p.FooterLinks != nil {
+		next.FooterLinks = normalizeConsoleFooterLinks(*p.FooterLinks)
 	}
 	return next
 }
@@ -289,6 +293,8 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		if err := s.writeSimpleSettingTx(ctx, tx, actor, "console_config", string(payload), "settings.console_config.update", map[string]any{
 			"registration_enabled": nextConsole.RegistrationEnabled,
 			"portal_modules":       nextConsole.PortalModules,
+			"footer_links_changed": nextConsole.FooterLinksValue() != oldConsole.FooterLinksValue(),
+			"has_footer_links":     nextConsole.FooterLinks != nil,
 		}); err != nil {
 			return snap, err
 		}

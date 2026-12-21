@@ -42,6 +42,7 @@ func (s *Server) handlePublicConsoleConfig(w http.ResponseWriter, r *http.Reques
 		"portal_modules":       cfg.PortalModules,
 		"faq_items":            cfg.FAQList(),
 		"gateway_endpoints":    cfg.GatewayEndpointList(),
+		"footer_links":         cfg.FooterLinksValue(),
 	})
 }
 

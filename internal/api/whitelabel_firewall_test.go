@@ -233,6 +233,14 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	_ = json.Unmarshal([]byte(rawPlan), &plan)
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/users/"+customer.ID+"/subscriptions", map[string]any{"plan_id": plan.ID}, 201)
 
+	const termsURL = "https://example.test/terms"
+	call(adminTok, adminSess.CSRFToken, "PUT", "/api/v1/admin/settings", map[string]any{
+		"console_config": map[string]any{
+			"portal_modules": map[string]bool{"plans": false},
+			"footer_links":   map[string]string{"terms_url": termsURL},
+		},
+	}, 200)
+
 	// Mint the inference key directly so POST /api/v1/portal/keys is exercised and walked inside the endpoint loop.
 	portalKey, portalSecret, err := srv.AuthService().CreateAPIKey(ctx, customer.ID, "portal-key", []string{"*"}, nil, nil, nil)
 	if err != nil {
@@ -245,6 +253,10 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	srv.ServeHTTP(infW, infReq)
 	if infW.Code != 200 {
 		t.Fatalf("inference failed: %d %s", infW.Code, infW.Body.String())
+	}
+	activeSub, err := srv.subscription.ActiveSummary(ctx, customer.ID)
+	if err != nil || activeSub == nil || activeSub.Window5h == nil || activeSub.Window5h.UsedMicro != 2_000_000 {
+		t.Fatalf("existing subscription did not settle after disabling plans: %+v, %v", activeSub, err)
 	}
 
 	now := time.Now().UTC()
@@ -369,8 +381,10 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		{userTok, "", "GET", "/api/v1/portal/tasks/" + seededTask.ID, nil, 200},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/tasks/" + seededTask.ID + "/cancel", nil, 200},
 		{userTok, "", "GET", "/api/v1/portal/subscriptions", nil, 200},
+		{userTok, "", "GET", "/api/v1/portal/subscriptions?summary=active", nil, 200},
 		{userTok, userSess.CSRFToken, "PUT", "/api/v1/portal/subscription/wallet-opt-in", map[string]any{"wallet_opt_in": true}, 200},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/redeem", map[string]any{"code": batch.Codes[0]}, 200},
+		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/orders", map[string]any{"kind": " plan ", "plan_id": plan.ID}, 403},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/orders", map[string]any{"kind": "topup", "amount_micro": 3_000_000}, 201},
 		{userTok, "", "GET", "/api/v1/portal/orders", nil, 200},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/auth/totp/setup", nil, 200},
@@ -407,6 +421,22 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 			}
 		}
 		switch ep.url {
+		case "/api/v1/public/console-config":
+			if !strings.Contains(raw, `"plans":false`) || !strings.Contains(raw, `"footer_links":{"terms_url":"`+termsURL+`"}`) {
+				t.Errorf("public console config did not project saved footer and plans settings: %s", raw)
+			}
+		case "/api/v1/public/plans":
+			if !strings.Contains(raw, `"plans_enabled":false`) || !strings.Contains(raw, `"data":[]`) {
+				t.Errorf("public plans did not hide the seeded subscription plan: %s", raw)
+			}
+		case "/api/v1/portal/subscriptions?summary=active":
+			if !strings.Contains(raw, `"window_5h"`) || !strings.Contains(raw, `"expires_at"`) {
+				t.Errorf("active subscription summary omitted quota or expiration: %s", raw)
+			}
+		case "/api/v1/portal/orders":
+			if ep.want == http.StatusForbidden && !strings.Contains(raw, `"code":"plans_disabled"`) {
+				t.Errorf("plan checkout did not return plans_disabled: %s", raw)
+			}
 		case "/api/v1/portal/tasks/" + seededTask.ID:
 			taskDetailRaw = raw
 		case "/api/v1/public/announcements":

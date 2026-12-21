@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { dismissAnnouncement, isAnnouncementDismissed, useDismissedAnnouncements } from "./announcementDismiss";
+import { dismissAnnouncement, isAnnouncementDismissed, useDismissedAnnouncements } from "@/lib/announcement-dismiss";
 import { announcementTone } from "./use-portal-announcements";
 import type { PublicAnnouncement } from "./types";
 

@@ -138,6 +138,35 @@ func TestM6PublicMetricsEmptyStore(t *testing.T) {
 	}
 }
 
+func TestM13LegacyConsoleConfigDefaultsPlansOn(t *testing.T) {
+	st := openM5Store(t)
+	ctx := t.Context()
+	cfg, err := st.ConsoleConfig(ctx)
+	if err != nil || !cfg.PortalModules.Plans {
+		t.Fatalf("fresh console config: %+v, %v", cfg, err)
+	}
+	if _, err := st.SQLDB().ExecContext(ctx,
+		`INSERT INTO settings (key, value_json, revision, updated_by, updated_at) VALUES ('console_config', ?, 1, 'admin', ?)`,
+		`{"portal_modules":{"billing":false,"keys":false}}`, st.nowParam(time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = st.ConsoleConfig(ctx)
+	if err != nil || !cfg.PortalModules.Plans || cfg.PortalModules.Billing || cfg.PortalModules.Keys {
+		t.Fatalf("legacy console config: %+v, %v", cfg, err)
+	}
+	plans := false
+	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+	if _, err := st.SaveSettingsAtomic(ctx, actor, domain.SettingsAtomicPatch{
+		ConsoleConfig: &domain.ConsoleConfigPatch{PortalModules: &domain.PortalModulesPatch{Plans: &plans}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = st.ConsoleConfig(ctx)
+	if err != nil || cfg.PortalModules.Plans {
+		t.Fatalf("stored explicit false: %+v, %v", cfg, err)
+	}
+}
+
 func TestM6ConsoleConfigStorePatchPreserveClearAtomic(t *testing.T) {
 	ctx := t.Context()
 	st := openM5Store(t)

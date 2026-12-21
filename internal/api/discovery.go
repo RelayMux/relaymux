@@ -45,20 +45,38 @@ func (s *Server) storefrontModels(ctx context.Context) ([]publicModelView, domai
 	return out, cur
 }
 
-func (s *Server) storefrontPlans(ctx context.Context) ([]domain.SubscriptionPlan, domain.Currency) {
+type storefrontPlansView struct {
+	Currency     domain.Currency           `json:"currency"`
+	PlansEnabled bool                      `json:"plans_enabled"`
+	Plans        []domain.SubscriptionPlan `json:"data"`
+}
+
+func (s *Server) storefrontPlans(ctx context.Context) (storefrontPlansView, error) {
+	out := storefrontPlansView{Currency: domain.USD, Plans: []domain.SubscriptionPlan{}}
 	if s.subscription == nil || s.fullStore == nil {
-		return nil, domain.USD
+		return out, nil
 	}
-	cfg, _ := s.fullStore.CommerceSettings(ctx)
-	cur := cfg.BaseCurrency
-	if !cur.Valid() {
-		cur = domain.USD
+	enabled, err := s.portalPlansEnabled(ctx)
+	if err != nil {
+		return out, err
+	}
+	cfg, err := s.fullStore.CommerceSettings(ctx)
+	if err != nil {
+		return out, err
+	}
+	if cfg.BaseCurrency.Valid() {
+		out.Currency = cfg.BaseCurrency
+	}
+	out.PlansEnabled = enabled
+	if !enabled {
+		return out, nil
 	}
 	plans, err := s.subscription.ListPublicPlans(ctx)
 	if err != nil {
-		return nil, cur
+		return out, err
 	}
-	return plans, cur
+	out.Plans = append(out.Plans, plans...)
+	return out, nil
 }
 
 func formatMicroPrice(micro int64, cur domain.Currency) string {
@@ -121,9 +139,9 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if len(plans) > 0 {
+	if len(plans.Plans) > 0 {
 		fmt.Fprintf(&b, "\n## Subscription Plans\n")
-		for _, p := range plans {
+		for _, p := range plans.Plans {
 			fmt.Fprintf(&b, "- **%s** (`%s`): %s / %d days\n", p.Name, p.ID, formatMicroPrice(p.PriceMicro, cur), p.DurationDays)
 		}
 	}
@@ -247,41 +265,47 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		writeMCPResult(map[string]any{})
 	case "tools/list":
-		writeMCPResult(map[string]any{
-			"tools": []map[string]any{
-				{
-					"name":        "list_models",
-					"description": "List published catalog models and pricing metadata (read-only).",
-					"inputSchema": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"modality": map[string]any{"type": "string", "description": "Optional modality filter: llm, image, video, audio"},
-						},
+		enabled, err := s.portalPlansEnabled(r.Context())
+		if err != nil {
+			writeMCPError(-32603, "could not read plan availability")
+			return
+		}
+		tools := []map[string]any{
+			{
+				"name":        "list_models",
+				"description": "List published catalog models and pricing metadata (read-only).",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"modality": map[string]any{"type": "string", "description": "Optional modality filter: llm, image, video, audio"},
 					},
-				},
-				{
-					"name":        "get_model_spec",
-					"description": "Fetch full public specification for a published model ID (read-only).",
-					"inputSchema": map[string]any{
-						"type":     "object",
-						"required": []string{"model_id"},
-						"properties": map[string]any{
-							"model_id": map[string]any{"type": "string"},
-						},
-					},
-				},
-				{
-					"name":        "list_api_operations",
-					"description": "Discover API endpoints including /v1/rerank, /v1/images/edits and /v1/audio/translations.",
-					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
-				},
-				{
-					"name":        "list_plans",
-					"description": "List active public subscription plans and rolling allowances (read-only).",
-					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 				},
 			},
-		})
+			{
+				"name":        "get_model_spec",
+				"description": "Fetch full public specification for a published model ID (read-only).",
+				"inputSchema": map[string]any{
+					"type":     "object",
+					"required": []string{"model_id"},
+					"properties": map[string]any{
+						"model_id": map[string]any{"type": "string"},
+					},
+				},
+			},
+			{
+				"name":        "list_api_operations",
+				"description": "Discover API endpoints including /v1/rerank, /v1/images/edits and /v1/audio/translations.",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+			},
+		}
+		if enabled {
+			tools = append(tools, map[string]any{
+				"name":        "list_plans",
+				"description": "List active public subscription plans and rolling allowances (read-only).",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+			})
+		}
+		writeMCPResult(map[string]any{"tools": tools})
 	case "tools/call":
 		var params struct {
 			Name      string         `json:"name"`
@@ -345,8 +369,12 @@ func (s *Server) handleMCPToolCall(
 	case "list_api_operations":
 		wrapPayload(map[string]any{"operations": discoveryOperations})
 	case "list_plans":
-		plans, cur := s.storefrontPlans(r.Context())
-		wrapPayload(map[string]any{"currency": cur, "plans": plans})
+		plans, err := s.storefrontPlans(r.Context())
+		if err != nil {
+			writeError(-32603, "could not list subscription plans")
+			return
+		}
+		wrapPayload(map[string]any{"currency": plans.Currency, "plans_enabled": plans.PlansEnabled, "plans": plans.Plans})
 
 	default:
 		writeError(-32601, "unknown tool: "+name)

@@ -6,9 +6,22 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
+
+func normalizeConsoleFooterLinks(links domain.FooterLinksConfig) *domain.FooterLinksConfig {
+	trimPadding := func(r rune) bool { return unicode.IsSpace(r) && !unicode.IsControl(r) }
+	links.TermsURL = strings.TrimFunc(links.TermsURL, trimPadding)
+	links.PrivacyURL = strings.TrimFunc(links.PrivacyURL, trimPadding)
+	links.SupportURL = strings.TrimFunc(links.SupportURL, trimPadding)
+	links.CommunityURL = strings.TrimFunc(links.CommunityURL, trimPadding)
+	if links == (domain.FooterLinksConfig{}) {
+		return nil
+	}
+	return &links
+}
 
 const (
 	publicMetricsHourBuckets = 24

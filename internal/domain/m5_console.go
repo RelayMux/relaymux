@@ -7,6 +7,7 @@ type PortalModulesConfig struct {
 	Usage      bool `json:"usage"`
 	Tasks      bool `json:"tasks"`
 	Billing    bool `json:"billing"`
+	Plans      bool `json:"plans"`
 	Playground bool `json:"playground"`
 }
 
@@ -17,6 +18,7 @@ type ConsoleConfig struct {
 	// omitted patch from an explicit empty list ([] clears stored entries).
 	FAQItems         *[]FAQItem         `json:"faq_items,omitempty"`
 	GatewayEndpoints *[]GatewayEndpoint `json:"gateway_endpoints,omitempty"`
+	FooterLinks      *FooterLinksConfig `json:"footer_links,omitempty"`
 }
 
 func DefaultConsoleConfig() ConsoleConfig {
@@ -29,6 +31,7 @@ func DefaultConsoleConfig() ConsoleConfig {
 			Usage:      true,
 			Tasks:      true,
 			Billing:    true,
+			Plans:      true,
 			Playground: true,
 		},
 	}
@@ -38,7 +41,10 @@ func (c ConsoleConfig) Validate() error {
 	if err := c.validateFAQItems(); err != nil {
 		return err
 	}
-	return c.validateGatewayEndpoints()
+	if err := c.validateGatewayEndpoints(); err != nil {
+		return err
+	}
+	return c.validateFooterLinks()
 }
 
 // CommerceSettingsPatch merges onto stored commerce settings; nil fields keep stored values.
@@ -95,6 +101,7 @@ type PortalModulesPatch struct {
 	Usage      *bool `json:"usage"`
 	Tasks      *bool `json:"tasks"`
 	Billing    *bool `json:"billing"`
+	Plans      *bool `json:"plans"`
 	Playground *bool `json:"playground"`
 }
 
@@ -103,6 +110,7 @@ type ConsoleConfigPatch struct {
 	PortalModules       *PortalModulesPatch `json:"portal_modules"`
 	FAQItems            *[]FAQItem          `json:"faq_items"`
 	GatewayEndpoints    *[]GatewayEndpoint  `json:"gateway_endpoints"`
+	FooterLinks         *FooterLinksConfig  `json:"footer_links"`
 }
 
 type SettingsAtomicPatch struct {

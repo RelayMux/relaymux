@@ -242,9 +242,17 @@ export interface AdminS3Config {
   schedule_hours?: number;
 }
 
+export interface AdminFooterLinks {
+  terms_url?: string;
+  privacy_url?: string;
+  support_url?: string;
+  community_url?: string;
+}
+
 export interface AdminConsoleConfig {
   registration_enabled?: boolean;
   portal_modules?: Record<string, boolean>;
+  footer_links?: AdminFooterLinks;
 }
 
 export interface AdminGuardrailEndpoint {

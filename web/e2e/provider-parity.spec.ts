@@ -99,7 +99,7 @@ for (const theme of ["light", "dark"]) {
           fixed_micro: 1000, enabled: true, visible_in_storefront: true },
       });
       expect(seeded.ok()).toBe(true);
-      await page.goto(`/docs?theme=${theme}`);
+      await page.goto(`/models?theme=${theme}`);
       await page.getByRole("tab", { name: /^Rerank/ }).click();
       await page.getByTestId("docs-view-table").click();
       await expect(page.getByText(model, { exact: true }).first()).toBeVisible();

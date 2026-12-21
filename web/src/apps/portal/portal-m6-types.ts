@@ -39,6 +39,7 @@ const MODULE_KEYS: Array<keyof ConsoleConfig["portal_modules"]> = [
   "usage",
   "tasks",
   "billing",
+  "plans",
   "playground",
 ];
 
@@ -115,15 +116,15 @@ export function mergePortalConsoleConfig(
   };
 }
 
-export function usePortalConsoleConfig(): PortalConsoleConfig {
-  const [config, setConfig] = useState<PortalConsoleConfig>(DEFAULT_PORTAL_CONFIG);
+export function usePortalConsoleConfig(): PortalConsoleConfig | null {
+  const [config, setConfig] = useState<PortalConsoleConfig | null>(null);
   useEffect(() => {
     let active = true;
     apiRequest<PortalConsoleConfigResponse>("/api/v1/public/console-config")
       .then((res) => {
-        if (active && res) setConfig(mergePortalConsoleConfig(res));
+        if (active) setConfig(mergePortalConsoleConfig(res));
       })
-      .catch(() => undefined);
+      .catch(() => { if (active) setConfig(DEFAULT_PORTAL_CONFIG); });
     return () => {
       active = false;
     };

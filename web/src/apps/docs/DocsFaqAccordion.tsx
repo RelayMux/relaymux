@@ -13,15 +13,8 @@ export function DocsFaqAccordion({ items }: { items: DocsFaqItem[] }) {
   }));
 
   return (
-    <section data-testid="docs-faq" className="min-w-0 space-y-3">
-      <div>
-        <h2 className="text-base font-semibold text-fg">
-          {t("docs.faqTitle")}
-        </h2>
-        <span className="text-fg-2 text-[14px]">
-          {t("docs.faqSubtitle")}
-        </span>
-      </div>
+    <section id="faq" data-testid="docs-faq" aria-labelledby="storefront-faq-title" className="min-w-0 space-y-4">
+      <h2 id="storefront-faq-title" className="text-3xl font-bold tracking-tight md:text-4xl">{t("docs.faqTitle")}</h2>
       <Accordion items={accordionItems} type="single" />
     </section>
   );

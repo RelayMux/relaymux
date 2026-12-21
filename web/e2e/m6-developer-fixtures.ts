@@ -97,6 +97,7 @@ export interface ConsoleConfigSnapshot {
   portal_modules: Record<string, boolean>;
   faq_items: Array<{ question: string; answer: string }>;
   gateway_endpoints: Array<{ name: string; description: string; url: string }>;
+  footer_links: Partial<Record<"terms_url" | "privacy_url" | "support_url" | "community_url", string>>;
 }
 
 export interface AdminResponse<T> {
@@ -286,6 +287,7 @@ export async function snapshotConsoleConfig(
           url: String(item.url ?? ""),
         }))
       : [],
+    footer_links: { ...cfg.footer_links },
   };
 }
 
@@ -316,6 +318,7 @@ export async function restoreConsoleConfig(
     portal_modules: snapshot.portal_modules,
     faq_items: snapshot.faq_items,
     gateway_endpoints: snapshot.gateway_endpoints,
+    footer_links: snapshot.footer_links,
   });
 }
 

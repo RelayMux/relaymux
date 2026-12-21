@@ -9,7 +9,7 @@ import {
   dismissAllAnnouncements,
   isAnnouncementDismissed,
   useDismissedAnnouncements,
-} from "./announcementDismiss";
+} from "@/lib/announcement-dismiss";
 import { announcementTone } from "./use-portal-announcements";
 import type { PublicAnnouncement } from "./types";
 

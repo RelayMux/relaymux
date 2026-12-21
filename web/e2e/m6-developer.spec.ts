@@ -185,7 +185,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
         ],
       });
 
-      await page.goto("/docs?theme=light", { waitUntil: "networkidle" });
+      await page.goto("/models?theme=light", { waitUntil: "networkidle" });
       await assertNoHorizontalOverflow(page);
 
       const catalog = page.locator("#catalog-table");
@@ -264,6 +264,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await page.getByTestId("docs-view-table").click();
       await expect(catalog.locator("tbody tr")).toHaveCount(3);
 
+      await page.goto("/?theme=light#faq", { waitUntil: "networkidle" });
       const docsFaq = page.getByTestId("docs-faq");
       await expect(docsFaq).toContainText(faqItems[0].question);
       const firstQuestion = docsFaq.getByRole("button", { name: faqItems[0].question });
@@ -311,6 +312,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       const firstTemplate = clientConfig.getByTestId("docs-client-template-claude-code");
       await copyAndExpectClipboard(page, firstTemplate.locator("button").first(), templates[0].code);
 
+      await page.goto("/status?theme=light#latency", { waitUntil: "networkidle" });
       const latencyTester = page.getByTestId("docs-latency-tester");
       await expect(latencyTester).toBeVisible();
       const latencyRow = latencyTester

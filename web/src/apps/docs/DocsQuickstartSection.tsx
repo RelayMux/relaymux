@@ -6,11 +6,10 @@ import { useSurfaceText } from "@/i18n/surface";
 import type { BrandConfig } from "@/lib/brand";
 import type { CatalogRow } from "./catalog";
 import { ClientQuickConfig } from "./ClientQuickConfig";
-import { DocsLatencyTester } from "./DocsLatencyTester";
 import { DocsOperationExamples } from "./DocsOperationExamples";
 import { DocsOnboarding } from "./DocsOnboarding";
 import { useCopyFeedback } from "./m6-copy";
-import type { DocsGatewayEndpoint } from "./m6-types";
+import type { ClientTemplateId } from "./m6-clients";
 import { buildProtocolMatrix, PROTOCOL_TABS, type ProtocolId } from "./protocols";
 
 const DISCOVERY_PATHS = [
@@ -28,12 +27,16 @@ export function DocsQuickstartSection({
   brand,
   activeModel,
   defaultModelId,
-  gatewayEndpoints,
+  client,
+  operation,
+  onClientChange,
 }: {
   brand: BrandConfig;
   activeModel: CatalogRow | null;
   defaultModelId: string;
-  gatewayEndpoints: DocsGatewayEndpoint[];
+  client: string | null;
+  operation: string | null;
+  onClientChange: (client: ClientTemplateId) => void;
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
@@ -52,7 +55,7 @@ export function DocsQuickstartSection({
   return (
     <div className="min-w-0 space-y-4 md:space-y-6">
       <DocsOnboarding />
-      <DocsOperationExamples baseUrl={brand.apiBaseUrl} activeModel={activeModel} />
+      <DocsOperationExamples key={operation ?? ""} baseUrl={brand.apiBaseUrl} activeModel={activeModel} />
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0">
@@ -176,6 +179,7 @@ export function DocsQuickstartSection({
 
         <div className="min-w-0">
           <Panel bodyPadding="default"
+            id="mcp"
             data-testid="docs-mcp-discovery"
             bodyStyle={{ padding: 0 }}
             className="h-full"
@@ -300,9 +304,9 @@ export function DocsQuickstartSection({
         baseUrl={brand.apiBaseUrl}
         brandName={brand.brandName}
         modelId={clientModelId}
+        client={client}
+        onClientChange={onClientChange}
       />
-
-      <DocsLatencyTester baseUrl={brand.apiBaseUrl} endpoints={gatewayEndpoints} />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { Globe, HelpCircle, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Panel, PanelHeader } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { ConsoleFooterLinksCard } from "./ConsoleFooterLinksCard";
 import {
   FAQItemDrawer,
   GatewayEndpointDrawer,
@@ -10,6 +11,7 @@ import {
 } from "./ConsoleResourcesForms";
 import { useAdminText } from "./i18n";
 import { useAdminResourcesText } from "./resources";
+import type { AdminFooterLinks } from "./types";
 
 const MAX_FAQ_ITEMS = 30;
 const MAX_GATEWAY_ENDPOINTS = 10;
@@ -18,12 +20,14 @@ interface ConsoleResourcesSettings {
   console_config?: {
     faq_items?: FAQItem[] | null;
     gateway_endpoints?: GatewayEndpoint[] | null;
+    footer_links?: AdminFooterLinks;
   };
 }
 
 type ResourcePatch = {
   faq_items?: FAQItem[];
   gateway_endpoints?: GatewayEndpoint[];
+  footer_links?: AdminFooterLinks;
 };
 
 async function putConsolePatch(patch: ResourcePatch): Promise<void> {
@@ -38,6 +42,7 @@ export function ConsoleResourcesPanel() {
   const tr = useAdminResourcesText();
   const [faqItems, setFaqItems] = useState<FAQItem[]>([]);
   const [endpoints, setEndpoints] = useState<GatewayEndpoint[]>([]);
+  const [footerLinks, setFooterLinks] = useState<AdminFooterLinks>({});
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -54,6 +59,7 @@ export function ConsoleResourcesPanel() {
       const cfg = res.console_config;
       setFaqItems(Array.isArray(cfg?.faq_items) ? cfg.faq_items : []);
       setEndpoints(Array.isArray(cfg?.gateway_endpoints) ? cfg.gateway_endpoints : []);
+      setFooterLinks(cfg?.footer_links ?? {});
     } catch (error) {
       setLoadErr(error instanceof ApiError ? error.message : tr("resourcesLoadFailed"));
     } finally {
@@ -161,6 +167,21 @@ export function ConsoleResourcesPanel() {
       await putConsolePatch({ gateway_endpoints: next });
       setEndpoints(next);
       setMsg(tr("resourcesEndpointDeletedMsg"));
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : tr("resourcesSaveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleFooterLinksSave(next: AdminFooterLinks) {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await putConsolePatch({ footer_links: next });
+      setFooterLinks(next);
+      setMsg(tr("resourcesFooterSaved"));
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : tr("resourcesSaveFailed"));
     } finally {
@@ -370,6 +391,12 @@ export function ConsoleResourcesPanel() {
         </div>
       </Panel>
 
+      <ConsoleFooterLinksCard
+        links={footerLinks}
+        disabled={locked}
+        onChange={setFooterLinks}
+        onSave={handleFooterLinksSave}
+      />
       <FAQItemDrawer
         open={faqEditor !== null}
         initial={faqEditingItem}

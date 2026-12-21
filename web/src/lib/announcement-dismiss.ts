@@ -1,5 +1,11 @@
 import { useSyncExternalStore } from "react";
-import type { PublicAnnouncement } from "./types";
+export interface AnnouncementIdentity {
+  id: string;
+  title: string;
+  body: string;
+  created_at?: string;
+  updated_at?: string;
+}
 
 const storageKey = "relaymux:portal:dismissed_announcements:v1";
 const dismissEvent = "portal:announcements-dismissed";
@@ -14,7 +20,7 @@ let observedStorage: string | null = null;
 let retained: Dismissal[] = [];
 let sessionOnly: Dismissal[] = [];
 
-export function announcementFingerprint(item: PublicAnnouncement): string {
+export function announcementFingerprint(item: AnnouncementIdentity): string {
   return item.updated_at || (item.created_at || "") + "|" + item.title + "|" + item.body;
 }
 
@@ -57,11 +63,11 @@ export function readDismissedAnnouncements(): DismissedAnnouncements {
   return snapshot;
 }
 
-export function isAnnouncementDismissed(item: PublicAnnouncement, map: DismissedAnnouncements): boolean {
+export function isAnnouncementDismissed(item: AnnouncementIdentity, map: DismissedAnnouncements): boolean {
   return Object.hasOwn(map, item.id) && map[item.id] === announcementFingerprint(item);
 }
 
-function dismissItems(items: readonly PublicAnnouncement[], all: boolean) {
+function dismissItems(items: readonly AnnouncementIdentity[], all: boolean) {
   if (typeof window === "undefined" || items.length === 0) return;
   readDismissedAnnouncements();
   const next = new Map(retained);
@@ -88,15 +94,15 @@ function dismissItems(items: readonly PublicAnnouncement[], all: boolean) {
   window.dispatchEvent(new Event(dismissEvent));
 }
 
-export function dismissAnnouncement(item: PublicAnnouncement) {
+export function dismissAnnouncement(item: AnnouncementIdentity) {
   dismissItems([item], false);
 }
 
-export function dismissAllAnnouncements(items: readonly PublicAnnouncement[]) {
+export function dismissAllAnnouncements(items: readonly AnnouncementIdentity[]) {
   dismissItems(items, true);
 }
 
-export function countUnreadAnnouncements(items: readonly PublicAnnouncement[], map: DismissedAnnouncements): number {
+export function countUnreadAnnouncements(items: readonly AnnouncementIdentity[], map: DismissedAnnouncements): number {
   return items.reduce((unread, item) => unread + Number(!isAnnouncementDismissed(item, map)), 0);
 }
 

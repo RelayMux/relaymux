@@ -1,18 +1,37 @@
 import { useEffect, useState } from "react";
-import { toCatalogRow, type CatalogRow, type PublicModel, type PublicPlan } from "./catalog";
+import type { StorefrontKey } from "@/i18n/storefront";
+import { toCatalogRow, type CatalogRow, type PublicModel } from "./catalog";
 import type {
+  DocsAnnouncement,
   DocsFaqItem,
+  DocsFooterLinks,
   DocsGatewayEndpoint,
+  DocsPortalModules,
+  DocsPublicStatus,
   PublicModelMetric,
 } from "./m6-types";
+
+export function statusAppearance(status: DocsPublicStatus | null): {
+  tone: "healthy" | "warning" | "neutral";
+  label: StorefrontKey;
+} {
+  if (status?.status === "ok") return { tone: "healthy", label: "sfOperational" };
+  if (status?.status === "degraded") return { tone: "warning", label: "sfDegraded" };
+  return { tone: "neutral", label: "sfStatusUnknown" };
+}
 
 export interface DocsDataState {
   loading: boolean;
   currency: string;
   models: CatalogRow[];
-  plans: PublicPlan[];
+  configReady: boolean;
+  registrationEnabled: boolean;
+  portalModules: DocsPortalModules;
   faqItems: DocsFaqItem[];
   gatewayEndpoints: DocsGatewayEndpoint[];
+  footerLinks: DocsFooterLinks;
+  status: DocsPublicStatus | null;
+  announcements: DocsAnnouncement[];
   metrics: Record<string, PublicModelMetric>;
 }
 
@@ -20,17 +39,23 @@ const EMPTY_DATA: DocsDataState = {
   loading: true,
   currency: "",
   models: [],
-  plans: [],
+  configReady: false,
+  registrationEnabled: false,
+  portalModules: { plans: false, billing: false, playground: false, keys: false },
   faqItems: [],
   gatewayEndpoints: [],
+  footerLinks: {},
+  status: null,
+  announcements: [],
   metrics: {},
 };
 
-async function fetchPublicJson<T>(path: string): Promise<T> {
+async function fetchPublicJson<T>(path: string, signal: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method: "GET",
     credentials: "omit",
     cache: "no-store",
+    signal,
     headers: { Accept: "application/json" },
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -81,6 +106,22 @@ function sanitizeSparkline(raw: unknown): Array<number | null> {
   return Array.from({ length: 24 }, (_, idx) => finiteNumberOrNull(source[idx]));
 }
 
+function sanitizeFooterLinks(raw: unknown): DocsFooterLinks {
+  const record = asRecord(raw);
+  const links: DocsFooterLinks = {};
+  for (const key of ["terms_url", "privacy_url", "support_url", "community_url"] as const) {
+    const value = record?.[key];
+    if (typeof value !== "string" || !/^https?:\/\/[^/?#]/i.test(value) || /[\s\\]/u.test(value)) continue;
+    try {
+      const url = new URL(value);
+      if (!url.username && !url.password) links[key] = url.href;
+    } catch {
+      continue;
+    }
+  }
+  return links;
+}
+
 function sanitizeMetrics(raw: unknown): Record<string, PublicModelMetric> {
   const metrics: Record<string, PublicModelMetric> = {};
   if (!Array.isArray(raw)) return metrics;
@@ -102,39 +143,58 @@ export function useDocsData(): DocsDataState {
   const [state, setState] = useState<DocsDataState>(EMPTY_DATA);
 
   useEffect(() => {
-    let active = true;
-
-    async function load() {
-      const [modelsRes, plansRes, configRes, metricsRes] = await Promise.allSettled([
-        fetchPublicJson<{ base_currency?: string; data?: PublicModel[] }>("/api/v1/public/models"),
-        fetchPublicJson<{ currency?: string; data?: PublicPlan[] }>("/api/v1/public/plans"),
-        fetchPublicJson<Record<string, unknown>>("/api/v1/public/console-config"),
-        fetchPublicJson<{ data?: unknown }>("/api/v1/public/models/metrics"),
-      ]);
-      if (!active) return;
-      const modelsBody = modelsRes.status === "fulfilled" ? modelsRes.value : null;
-      const plansBody = plansRes.status === "fulfilled" ? plansRes.value : null;
-      const configBody = configRes.status === "fulfilled" ? configRes.value : null;
-      const metricsBody = metricsRes.status === "fulfilled" ? metricsRes.value : null;
-      const models = (Array.isArray(modelsBody?.data) ? modelsBody.data : []).map((model) =>
-        toCatalogRow(model),
-      );
-      const plans = Array.isArray(plansBody?.data) ? plansBody.data : [];
-      const currency = modelsBody?.base_currency || plansBody?.currency || "";
-      setState({
-        loading: false,
-        currency,
-        models,
-        plans,
-        faqItems: sanitizeFaqItems(configBody?.faq_items),
-        gatewayEndpoints: sanitizeGatewayEndpoints(configBody?.gateway_endpoints),
-        metrics: sanitizeMetrics(metricsBody?.data),
-      });
+    const controller = new AbortController();
+    const { signal } = controller;
+    function update(next: Partial<DocsDataState>) {
+      if (!signal.aborted) setState((current) => ({ ...current, ...next }));
     }
 
-    void load();
+    void fetchPublicJson<{ base_currency?: string; data?: PublicModel[] }>("/api/v1/public/models", signal)
+      .then((body) => update({
+        loading: false,
+        currency: body.base_currency ?? "",
+        models: Array.isArray(body.data) ? body.data.map(toCatalogRow) : [],
+      }))
+      .catch(() => update({ loading: false }));
+    void fetchPublicJson<Record<string, unknown>>("/api/v1/public/console-config", signal)
+      .then((body) => {
+        const modules = asRecord(body.portal_modules);
+        update({
+          configReady: true,
+          registrationEnabled: body.registration_enabled === true,
+          portalModules: {
+            plans: modules?.plans !== false,
+            billing: modules?.billing !== false,
+            playground: modules?.playground !== false,
+            keys: modules?.keys !== false,
+          },
+          faqItems: sanitizeFaqItems(body.faq_items),
+          gatewayEndpoints: sanitizeGatewayEndpoints(body.gateway_endpoints),
+          footerLinks: sanitizeFooterLinks(body.footer_links),
+        });
+      })
+      .catch(() => update({ configReady: true }));
+    void fetchPublicJson<{ data?: unknown }>("/api/v1/public/models/metrics", signal)
+      .then((body) => update({ metrics: sanitizeMetrics(body.data) }))
+      .catch(() => undefined);
+
+    let timer: number | undefined;
+    async function refreshPublicStatus() {
+      if (!document.hidden) {
+        await Promise.allSettled([
+          fetchPublicJson<DocsPublicStatus>("/api/v1/public/status", signal)
+            .then((status) => update({ status }))
+            .catch(() => update({ status: null })),
+          fetchPublicJson<{ data?: DocsAnnouncement[] }>("/api/v1/public/announcements", signal)
+            .then((body) => update({ announcements: Array.isArray(body.data) ? body.data : [] })),
+        ]);
+      }
+      if (!signal.aborted) timer = window.setTimeout(() => void refreshPublicStatus(), 30_000);
+    }
+    void refreshPublicStatus();
     return () => {
-      active = false;
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, []);
 

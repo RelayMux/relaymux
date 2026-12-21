@@ -634,17 +634,17 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     }
   });
 
-  test("Light mode live surface verification (/docs, /portal, /admin)", async ({ page, context, baseURL }) => {
+  test("Light mode live surface verification (/models, /docs, /portal, /admin)", async ({ page, context, baseURL }) => {
     test.setTimeout(180_000);
     await seedLiveBackend(baseURL!);
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL! });
     const errors = attachErrorCollector(page);
 
-    // 1. Live Docs catalog fetched from /api/v1/public/models & /api/v1/public/plans.
-    await page.goto("/docs?theme=light", { waitUntil: "networkidle" });
+    // 1. Live model catalog.
+    await page.goto("/models?theme=light", { waitUntil: "networkidle" });
     await expectTheme(page, "light");
     await expect(page.locator("style#brand-tokens")).toHaveCount(0);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Developer Documentation & Model Catalog");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Models");
     await expect(page.getByTestId("agpl-attribution")).toBeVisible();
 
     const catalog = page.locator("#catalog-table");
@@ -672,12 +672,13 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(modelDialog).toBeHidden();
 
     await catalog.getByTestId("docs-view-table").click();
+    await expect(page).toHaveURL(/[?&]view=table(?:&|$)/);
+    await page.reload({ waitUntil: "networkidle" });
     await expect(catalog.locator("tbody tr")).toHaveCount(2);
     const rootFontSize = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
     expect(rootFontSize).toBe("16px");
     const bodyFontSize = await page.evaluate(() => getComputedStyle(document.body).fontSize);
     expect(bodyFontSize).toBe("14px");
-    await expect(page.getByRole("button", { name: "Get API key", exact: true })).toHaveCSS("background-color", "rgb(118, 36, 244)");
     await expect(page.getByTestId("theme-toggle")).toBeVisible();
     await expect(catalog.locator("thead th").first()).toBeVisible();
     await expect(catalog.locator("tbody td").first()).toBeVisible();
@@ -685,37 +686,55 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     // M6-1: Real Docs DataTable column visibility, sort, reset filters, and page-size controls.
     const columnsToggle = catalog.getByTestId("table-columns-toggle");
     await expect(columnsToggle).toBeVisible();
-    await columnsToggle.click();
     const columnsMenu = page.getByTestId("table-columns-menu");
-    await expect(columnsMenu).toBeVisible();
-    const toggleColumn = (name: string | RegExp) =>
-      columnsMenu.getByRole("checkbox", { name, exact: typeof name === "string" }).click();
+    const openColumns = async () => {
+      await columnsToggle.press("ArrowDown", { timeout: 5_000 });
+      await expect(columnsMenu).toBeVisible();
+    };
+    const closeColumns = async () => {
+      await page.keyboard.press("Escape");
+      await expect(columnsMenu).toBeHidden();
+      await expect(columnsToggle).toBeFocused();
+    };
+    const toggleColumn = async (name: string | RegExp) => {
+      await openColumns();
+      const control = columnsMenu.getByRole("checkbox", { name, exact: typeof name === "string" });
+      await control.click({ timeout: 5_000 });
+      // Reopen for each column so the next click uses the updated toolbar position.
+      if (await columnsMenu.isVisible()) await closeColumns();
+    };
+    await openColumns();
     const capItem = columnsMenu.getByRole("checkbox", { name: "Capabilities", exact: true });
     await expect(capItem).toBeChecked();
+    await closeColumns();
     await toggleColumn("Capabilities");
+    await openColumns();
     await expect(capItem).not.toBeChecked();
+    await closeColumns();
     await expect(catalog.locator("thead th", { hasText: "Capabilities" })).toHaveCount(0);
     await toggleColumn("Capabilities");
+    await openColumns();
     await expect(capItem).toBeChecked();
+    await closeColumns();
     await expect(catalog.locator("thead th", { hasText: "Capabilities" })).toBeVisible();
     for (const name of ["Endpoint", "Modality", "Capabilities", "Latency"]) {
       await toggleColumn(name);
     }
     await toggleColumn(/Price/);
+    await openColumns();
     const modelIdItem = columnsMenu.getByRole("checkbox", { name: "Model ID", exact: true });
     await expect(modelIdItem).toBeDisabled();
+    await closeColumns();
     for (const name of ["Endpoint", "Modality", "Capabilities", "Latency"]) {
       await toggleColumn(name);
     }
     await toggleColumn(/Price/);
+    await openColumns();
     await expect(modelIdItem).toBeEnabled();
-    await page.keyboard.press("Escape");
-    await expect(columnsMenu).toBeHidden();
-    await expect(columnsToggle).toBeFocused();
-    await columnsToggle.click();
-    await expect(columnsMenu).toBeVisible();
+    await closeColumns();
+    await openColumns();
     const heading = page.getByRole("main").getByRole("heading", {
-      name: /^(Developer Documentation & Model Catalog|开发者文档与实时模型目录)$/,
+      name: /^(Models|模型)$/,
     });
     await heading.click();
     await expect(columnsMenu).toBeHidden();
@@ -754,7 +773,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
 
     // M6-1: Locale toggles <html lang>, persists in localStorage across reload, and toggles back.
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expect(heading).toHaveText("Developer Documentation & Model Catalog");
+    await expect(heading).toHaveText("Models");
     const enLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
     expect(parseFloat(enLetterSpacing)).toBeLessThan(0);
     await page.getByTestId("locale-toggle").click();
@@ -764,7 +783,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     expect(cjkFontStack.toLowerCase()).toContain("noto sans");
     const zhLetterSpacing = await heading.evaluate((el) => getComputedStyle(el).letterSpacing);
     expect(zhLetterSpacing === "normal" || parseFloat(zhLetterSpacing) === 0).toBe(true);
-    await expect(heading).toHaveText("开发者文档与实时模型目录");
+    await expect(heading).toHaveText("模型");
     await expect
       .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_locale")))
       .toBe("zh-CN");
@@ -778,7 +797,11 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect
       .poll(() => page.evaluate(() => window.localStorage.getItem("relaymux_locale")))
       .toBe("en");
-    await expect(page.getByText("Developer Documentation & Model Catalog")).toBeVisible();
+    await expect(heading).toHaveText("Models");
+
+    await page.goto("/?theme=light");
+    await expect(page.getByTestId("storefront-hero").getByRole("link", { name: "Get API Key", exact: true }))
+      .toHaveCSS("background-color", "rgb(118, 36, 244)");
 
     // M5-3: Multi-protocol Quickstart & MCP discovery.
     await page.goto("/docs/quickstart?theme=light", { waitUntil: "networkidle" });
@@ -793,13 +816,23 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await expect(page.locator("#request-inspector")).toContainText("x-goog-api-key");
     await assertNoHorizontalOverflow(page);
 
-    // M5-3: Public status strip, announcements, and plan comparison.
-    await page.goto("/docs/plans?theme=light", { waitUntil: "networkidle" });
+    // M5-3: Public model status, announcements, and the published plans API.
+    const publicStatus = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/v1/public/status" && res.ok());
+    await page.goto("/status?theme=light", { waitUntil: "networkidle" });
     await expect(page.getByTestId("docs-public-status")).toBeVisible();
-    await expect(page.getByTestId("docs-public-status")).toContainText("claude-sonnet-4-6");
-    await expect(page.getByTestId("docs-public-status")).toContainText("kling-v2-master");
+    expect((await (await publicStatus).json()).models).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "claude-sonnet-4-6", available: true }),
+      expect.objectContaining({ id: "kling-v2-master", available: true }),
+    ]));
+    await expect(page.getByTestId("docs-public-status")).toContainText("Claude Sonnet 4.6");
+    await expect(page.getByTestId("docs-public-status")).toContainText("Kling V2 Master");
     await expect(page.locator("main").getByText(ANNOUNCEMENT_TITLE).first()).toBeVisible();
-    await expect(page.locator("main").getByText("Pro Monthly").first()).toBeVisible();
+    const publishedPlans = await page.request.get("/api/v1/public/plans");
+    expect(publishedPlans.ok()).toBe(true);
+    expect(await publishedPlans.json()).toMatchObject({
+      plans_enabled: true,
+      data: expect.arrayContaining([expect.objectContaining({ name: "Pro Monthly" })]),
+    });
     await assertNoHorizontalOverflow(page);
 
     // 2. Live Customer Portal login, 2-group navigation, modules & voucher redeem.

@@ -88,17 +88,13 @@ func (s *Server) handlePublicModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePublicPlans(w http.ResponseWriter, r *http.Request) {
-	plans, err := s.subscription.ListPublicPlans(r.Context())
+	plans, err := s.storefrontPlans(r.Context())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	cfg, _ := s.fullStore.CommerceSettings(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"currency": cfg.BaseCurrency,
-		"data":     plans,
-	})
+	writeJSON(w, http.StatusOK, plans)
 }
 
 func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {

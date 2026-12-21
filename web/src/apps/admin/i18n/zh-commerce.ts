@@ -3,6 +3,7 @@ import type { AdminCommerceKey } from "./en-commerce";
 export const adminZhCommerce: Record<AdminCommerceKey, string> = {
   commerceLoadFailed: "加载数据失败",
   commerceNewPlanBtn: "新建套餐",
+  commercePlansDisabled: "用户端套餐选购当前已关闭，可在「系统设置」的「控制台模块」中开启。",
   commerceUserModalDesc: "创建本地账号，可设置角色与初始余额。",
   commerceUserEmailPlaceholder: "dev@company.com",
   commerceNewTierBtn: "新建层级",

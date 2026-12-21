@@ -20,17 +20,6 @@ export interface PublicModel extends PublicModelProfile {
   retail_spec_json: string;
 }
 
-export interface PublicPlan {
-  id: string;
-  revision: number;
-  name: string;
-  price_micro: number;
-  duration_days: number;
-  quota_5h_micro: number | null;
-  quota_7d_micro: number | null;
-  model_scope: string[];
-}
-
 export interface CatalogParam {
   name: string;
   type: string;

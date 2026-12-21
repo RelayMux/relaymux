@@ -20,7 +20,13 @@ export interface PortalPlan {
   model_scope: string[];
 }
 
-export interface PortalActiveSub {
+export interface PortalRemainingSub {
+  subscription: { expires_at: string };
+  window_5h?: PortalWindowUsage | null;
+  window_7d?: PortalWindowUsage | null;
+}
+
+export interface PortalActiveSub extends PortalRemainingSub {
   subscription: {
     id: string;
     plan_id: string;
@@ -31,8 +37,6 @@ export interface PortalActiveSub {
     wallet_opt_in: boolean;
   };
   plan: PortalPlan;
-  window_5h?: PortalWindowUsage;
-  window_7d?: PortalWindowUsage;
 }
 
 export interface PortalOverview {
@@ -168,6 +172,7 @@ export interface ConsoleConfig {
     usage: boolean;
     tasks: boolean;
     billing: boolean;
+    plans: boolean;
     playground: boolean;
   };
 }

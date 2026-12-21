@@ -1,4 +1,29 @@
 export type Surface = "docs" | "portal" | "admin" | "setup";
+export type DocsRoute = "home" | "models" | "docs" | "status" | "plans-redirect";
+
+export function resolveDocsRoute(pathname: string): DocsRoute {
+  switch (normalizePath(pathname).replace(/\/+$/, "")) {
+    case "": return "home";
+    case "/models":
+    case "/docs/catalog": return "models";
+    case "/status": return "status";
+    case "/docs/plans": return "plans-redirect";
+    default: return "docs";
+  }
+}
+
+export function navigateToAnchor(hash: string): void {
+  if (!hash) return;
+  let id: string;
+  try {
+    id = decodeURIComponent(hash.slice(1));
+  } catch {
+    return;
+  }
+  const anchor = id === "operations" ? "api-examples" : id === "latency-tester" ? "latency" : id;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById(anchor)?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "start" });
+}
 
 export function resolveSurface(pathname: string): Surface {
   if (pathname.startsWith("/admin")) return "admin";

@@ -1,3 +1,5 @@
+import type { AnnouncementIdentity } from "@/lib/announcement-dismiss";
+
 export interface PublicModelMetric {
   id: string;
   success_rate_bps: number | null;
@@ -17,6 +19,32 @@ export interface DocsGatewayEndpoint {
   url: string;
 }
 
+export interface DocsFooterLinks {
+  terms_url?: string;
+  privacy_url?: string;
+  support_url?: string;
+  community_url?: string;
+}
+
+export interface DocsPortalModules {
+  plans: boolean;
+  billing: boolean;
+  playground: boolean;
+  keys: boolean;
+}
+
+export interface DocsPublicStatus {
+  status: "ok" | "degraded";
+  version?: string;
+  checked_at?: string;
+  models?: Array<{ id: string; display_name?: string; modality: string; available: boolean }>;
+}
+
+export interface DocsAnnouncement extends AnnouncementIdentity {
+  level: "info" | "warning" | "critical";
+  pinned: boolean;
+  created_at: string;
+}
 
 export type PriceUnit = "1m" | "1k";
 

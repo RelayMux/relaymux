@@ -16,7 +16,8 @@ import { Tabs, TabsList, TabsTrigger } from "./tabs";
 
 const emptyFacets: ModelFacets = { inputs: [], outputs: [], capabilities: [], context: "", series: "", basis: "", min: "", max: "" };
 const listSize = 20;
-type ModalityTab = "all" | CatalogModality;
+export type ModalityTab = "all" | CatalogModality;
+export type CatalogView = "list" | "table";
 interface CatalogModel<T> { entry: ModelCatalogEntry; row: T }
 
 function matchesFacets(entry: ModelCatalogEntry, facets: ModelFacets): boolean {
@@ -45,7 +46,8 @@ function getSortValue<T>(row: T, column: ColumnDef<T>) {
 
 export function ModelCatalog<T>({ models, columns, loading, currency, searchLabel, searchId, emptyMessage,
   selectedId, onSelect, extraFilters, externalFilterActive, onResetExternal, unitControl,
-  renderCard, rowKey, isEligible, testIdPrefix, initialListId }: {
+  renderCard, rowKey, isEligible, testIdPrefix, initialListId,
+  modality, initialModality = "all", onModalityChange, view: controlledView, initialView = "list", onViewChange }: {
   models: CatalogModel<T>[];
   columns: ColumnDef<T>[];
   loading: boolean;
@@ -64,12 +66,20 @@ export function ModelCatalog<T>({ models, columns, loading, currency, searchLabe
   isEligible?: (row: T) => boolean;
   testIdPrefix: string;
   initialListId?: string;
+  modality?: ModalityTab;
+  initialModality?: ModalityTab;
+  onModalityChange?: (modality: ModalityTab) => void;
+  view?: CatalogView;
+  initialView?: CatalogView;
+  onViewChange?: (view: CatalogView) => void;
 }) {
   const { locale, t } = useI18n();
   const tx = useSurfaceText();
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<ModalityTab>("all");
-  const [view, setView] = useState<"list" | "table">("list");
+  const [localTab, setLocalTab] = useState(initialModality);
+  const [localView, setLocalView] = useState(initialView);
+  const tab = modality ?? localTab;
+  const view = controlledView ?? localView;
   const [sort, setSort] = useState<DataTableSort | null>(null);
   const [facets, setFacets] = useState(emptyFacets);
   const [page, setPage] = useState(1);
@@ -100,11 +110,21 @@ export function ModelCatalog<T>({ models, columns, loading, currency, searchLabe
   const sortingOptions = columns.filter((column) => column.sortable);
   const listTestId = initialListId ?? `${testIdPrefix}-list`;
 
+  function chooseModality(next: ModalityTab) {
+    if (modality === undefined) setLocalTab(next);
+    onModalityChange?.(next);
+    setPage(1);
+  }
+
+  function chooseView(next: CatalogView) {
+    if (controlledView === undefined) setLocalView(next);
+    onViewChange?.(next);
+  }
+
   function reset() {
     setQuery("");
-    setTab("all");
+    chooseModality("all");
     setFacets(emptyFacets);
-    setPage(1);
     onResetExternal?.();
   }
 
@@ -147,14 +167,14 @@ export function ModelCatalog<T>({ models, columns, loading, currency, searchLabe
               { key: "table", text: t("catalog.table"), Icon: Table2, test: "table" }] as const)
               .map(({ key, text, Icon, test }) => (
                 <Button key={key} size="sm" variant="ghost" aria-pressed={view === key} data-testid={`${testIdPrefix}-${test}`}
-                  className={cn(view === key && "bg-selected text-fg")} onClick={() => setView(key)}>
+                  className={cn(view === key && "bg-selected text-fg")} onClick={() => chooseView(key)}>
                   <Icon className="size-3.5" aria-hidden="true" />{text}
                 </Button>
               ))}
           </div>
         </div>
 
-        <Tabs value={tab} onValueChange={(next) => { setTab(next as ModalityTab); setPage(1); }}>
+        <Tabs value={tab} onValueChange={(next) => chooseModality(next as ModalityTab)}>
           <TabsList aria-label={t("catalog.filterModality")}>
             {(["all", ...catalogModalities] as const).map((item) =>
               <TabsTrigger key={item} value={item} aria-controls={resultId} count={counts.get(item) ?? 0}>{tabLabels[item]}</TabsTrigger>)}

@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -17,6 +19,7 @@ const (
 	maxConsoleEndpointNameRunes     = 100
 	maxConsoleEndpointDescRunes     = 400
 	maxConsoleEndpointURLBytes      = 2048
+	maxConsoleFooterURLBytes        = 512
 	maxPublicMetricSparklineBuckets = 24
 )
 
@@ -31,6 +34,53 @@ type GatewayEndpoint struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	URL         string `json:"url"`
+}
+
+type FooterLinksConfig struct {
+	TermsURL     string `json:"terms_url,omitempty"`
+	PrivacyURL   string `json:"privacy_url,omitempty"`
+	SupportURL   string `json:"support_url,omitempty"`
+	CommunityURL string `json:"community_url,omitempty"`
+}
+
+// UnmarshalJSON accepts the empty string as another way to clear all links.
+func (f *FooterLinksConfig) UnmarshalJSON(raw []byte) error {
+	type fields FooterLinksConfig
+	var next fields
+	if !bytes.Equal(raw, []byte(`""`)) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&next); err != nil {
+			return err
+		}
+	}
+	*f = FooterLinksConfig(next)
+	return nil
+}
+
+func (c ConsoleConfig) FooterLinksValue() FooterLinksConfig {
+	if c.FooterLinks == nil {
+		return FooterLinksConfig{}
+	}
+	return *c.FooterLinks
+}
+
+func (c ConsoleConfig) validateFooterLinks() error {
+	f := c.FooterLinksValue()
+	for _, link := range []struct{ field, url string }{
+		{"terms_url", f.TermsURL},
+		{"privacy_url", f.PrivacyURL},
+		{"support_url", f.SupportURL},
+		{"community_url", f.CommunityURL},
+	} {
+		if link.url == "" {
+			continue
+		}
+		if err := validatePublicHTTPURL(link.url, maxConsoleFooterURLBytes); err != nil {
+			return fmt.Errorf("%w: footer_links.%s %v", ErrInvalidConfig, link.field, err)
+		}
+	}
+	return nil
 }
 
 // PublicModelMetrics is anonymized 24h storefront telemetry for one model.
@@ -143,8 +193,12 @@ func validateGatewayEndpointURL(raw string) error {
 	if s == "" {
 		return fmt.Errorf("is required")
 	}
-	if len(s) > maxConsoleEndpointURLBytes {
-		return fmt.Errorf("must be at most %d bytes", maxConsoleEndpointURLBytes)
+	return validatePublicHTTPURL(s, maxConsoleEndpointURLBytes)
+}
+
+func validatePublicHTTPURL(s string, maxBytes int) error {
+	if len(s) > maxBytes {
+		return fmt.Errorf("must be at most %d bytes", maxBytes)
 	}
 	for _, r := range s {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {

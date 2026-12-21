@@ -2,6 +2,7 @@ import { Languages, Moon, Search, Sun } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Button } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import type { ThemeMode } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { useTheme } from "@/lib/theme";
 
@@ -24,27 +25,33 @@ export function TopbarIcon({ label, children, ...props }: ComponentProps<typeof 
   return <Button size="icon" variant="ghost" aria-label={label} title={label} {...props}>{children}</Button>;
 }
 
-export function AppearanceControls() {
+export function AppearanceControls({ testIds = true, onThemeChange }: {
+  testIds?: boolean;
+  onThemeChange?: (theme: ThemeMode) => void;
+} = {}) {
   const { locale, t, toggleLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
 
   return (
     <>
-      <TopbarIcon label={t("common.toggleLanguage")} onClick={toggleLocale} data-testid="locale-toggle">
+      <TopbarIcon label={t("common.toggleLanguage")} onClick={toggleLocale} data-testid={testIds ? "locale-toggle" : undefined}>
         <Languages className="size-4" aria-hidden="true" />
         <span className="sr-only">{locale === "en" ? "EN" : "ZH"}</span>
       </TopbarIcon>
-      <TopbarIcon label={t("common.toggleTheme")} onClick={toggleTheme} data-testid="theme-toggle">
+      <TopbarIcon label={t("common.toggleTheme")} onClick={() => {
+        toggleTheme();
+        onThemeChange?.(theme === "dark" ? "light" : "dark");
+      }} data-testid={testIds ? "theme-toggle" : undefined}>
         {theme === "dark" ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
       </TopbarIcon>
     </>
   );
 }
 
-export function SearchTrigger({ label, onOpen }: { label: string; onOpen: () => void }) {
+export function SearchTrigger({ label, onOpen, className }: { label: string; onOpen: () => void; className?: string }) {
   return (
     <Button variant="outline" aria-label={label} aria-haspopup="dialog" data-testid="command-palette-trigger"
-      onClick={onOpen} className="size-8 justify-center gap-2 rounded-full border-border bg-input-bg p-0 text-fg-2 lg:w-48 lg:justify-start lg:px-2.5 xl:w-60">
+      onClick={onOpen} className={cn("size-8 justify-center gap-2 rounded-full border-border bg-input-bg p-0 text-fg-2 lg:w-48 lg:justify-start lg:px-2.5 xl:w-60", className)}>
       <Search className="size-4 shrink-0" aria-hidden="true" />
       <span className="hidden min-w-0 flex-1 truncate text-left text-xs lg:block">{label}</span>
       <span aria-hidden="true" className="hidden shrink-0 gap-0.5 lg:flex">

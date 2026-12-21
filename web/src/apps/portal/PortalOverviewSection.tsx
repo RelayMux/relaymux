@@ -24,12 +24,40 @@ import type {
   PortalApiKey,
   PortalOverview,
   PortalPublicModel,
+  PortalRemainingSub,
 } from "./types";
+
+export function PortalRemainingSubscription({ activeSub, currency }: {
+  activeSub: PortalRemainingSub;
+  currency: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <Panel className="min-w-0" bodyPadding="default">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-[14px] font-medium text-fg">{t("portal.activePlan")}</h2>
+          <span className="text-[12px] text-fg-3">
+            {t("portal.expires")}{" "}
+            <span className="tabular-mono text-fg-2">
+              {new Date(activeSub.subscription.expires_at).toLocaleDateString()}
+            </span>
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {activeSub.window_5h ? <PortalWindowBar w={activeSub.window_5h} currency={currency} /> : null}
+          {activeSub.window_7d ? <PortalWindowBar w={activeSub.window_7d} currency={currency} /> : null}
+        </div>
+      </div>
+    </Panel>
+  );
+}
 
 export function PortalOverviewSection({
   brand,
   overview,
   currency,
+  plansEnabled,
   activeSub,
   activeKeys,
   models,
@@ -40,6 +68,7 @@ export function PortalOverviewSection({
   brand: BrandConfig;
   overview: PortalOverview | null;
   currency: string;
+  plansEnabled: boolean;
   activeSub: PortalActiveSub | null;
   activeKeys: PortalApiKey[];
   models: PortalPublicModel[];
@@ -152,7 +181,8 @@ export function PortalOverviewSection({
         />
       </div>
 
-      <Panel className="min-w-0" bodyPadding="default">
+      {!plansEnabled && activeSub ? <PortalRemainingSubscription activeSub={activeSub} currency={currency} /> : null}
+      {plansEnabled && <Panel className="min-w-0" bodyPadding="default">
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -222,7 +252,7 @@ export function PortalOverviewSection({
             </Button>
           </div>
         </div>
-      </Panel>
+      </Panel>}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <PortalSpendChart daily={overview?.daily_usage ?? []} currency={currency} />

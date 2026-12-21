@@ -1,6 +1,7 @@
 export const adminEnCommerce = {
   commerceLoadFailed: "Failed to load data",
   commerceNewPlanBtn: "New Plan",
+  commercePlansDisabled: "Plan purchases are turned off for customers. Enable them in System Settings under Console Modules.",
   commerceUserModalDesc: "Create a local account with role and optional initial balance.",
   commerceUserEmailPlaceholder: "dev@company.com",
   commerceNewTierBtn: "New Tier",
