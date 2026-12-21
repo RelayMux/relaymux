@@ -30,13 +30,14 @@ import tempfile
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-RUNNER_VERSION = "1.2.1"
+RUNNER_VERSION = "1.2.2"
 ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"})
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SECRET_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 MODAL_URL_RE = re.compile(r"https://[a-z0-9-]+--[a-z0-9-]+(?:\.[a-z0-9-]+)*\.modal\.run", re.IGNORECASE)
+MODAL_ENDPOINT_LOG_RE = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)*modal\.run\b", re.IGNORECASE)
 GENERIC_SECRET_RE = re.compile(r"\b(?:ak|as|wk|ws|sk|hf)[-_][A-Za-z0-9._-]{6,}\b")
 PROXY_CRED_RE = re.compile(r"\b((?:https?|socks5h?)://)([^/\s:@\"'<>]+(?::[^/\s@\"'<>]*)?)@", re.IGNORECASE)
 RESERVED_ENV = frozenset({
@@ -370,7 +371,13 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         env["RELAYMUX_AUTH_SECRET_NAME"] = secret_name
         env["RELAYMUX_PROXY_AUTH"] = "true"
 
-        sec_argv = [modal_exec, "secret", "create", "--force", secret_name, "RELAYMUX_PROXY_AUTH=true", "RELAYMUX_MODAL_TOKEN="]
+        # Modal imports the artifact again in the remote container. Its
+        # process environment does not inherit the local CLI's app metadata.
+        sec_argv = [
+            modal_exec, "secret", "create", "--force", secret_name,
+            "RELAYMUX_PROXY_AUTH=true", "RELAYMUX_MODAL_TOKEN=",
+            f"RELAYMUX_APP_NAME={app_name}", f"RELAYMUX_AUTH_SECRET_NAME={secret_name}",
+        ]
         secret_env = env.copy()
         if hf_token:
             # Modal's dotenv loader expands the reference in the child environment.
@@ -435,6 +442,10 @@ def main() -> int:
             "runner_version": RUNNER_VERSION,
             "error": scrub(str(exc), secrets),
         }
+
+    for field in ("logs", "error"):
+        if field in result:
+            result[field] = MODAL_ENDPOINT_LOG_RE.sub("[redacted endpoint]", result[field])
 
     # A failed response after a remote mutation must never become a definitive
     # deployment failure. No valid reply makes the driver require reconciliation.

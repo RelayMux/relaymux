@@ -231,6 +231,8 @@ elif args[:3] == ["workspace", "proxy-tokens", "allow"]:
     sys.exit(0)
 elif args[:2] == ["secret", "create"]:
     assert not any(arg.startswith("HF_TOKEN=") for arg in args)
+    assert "RELAYMUX_APP_NAME=" + os.environ["RELAYMUX_APP_NAME"] in args
+    assert "RELAYMUX_AUTH_SECRET_NAME=" + os.environ["RELAYMUX_AUTH_SECRET_NAME"] in args
     if "--from-dotenv" in args:
         with open(args[args.index("--from-dotenv") + 1]) as ref:
             assert ref.read().strip() == "HF_TOKEN=${RELAYMUX_JOB_HF_TOKEN}"
@@ -260,6 +262,7 @@ elif args[:1] == ["deploy"]:
         assert os.environ["RELAYMUX_SCALEDOWN_WINDOW"] == {"pro":"120","highspeed":"90","lite":"60"}[tier]
     with open(args[1], "rb") as source:
         compile(source.read(), args[1], "exec")
+    print("Deployment preview: https://org--rm-ace-demo-preview.modal.run")
     print("✓ Created web function web_app => https://org--rm-ace-demo-web-app.modal.run")
 elif args[:2] == ["app", "stop"]:
     print("Stopped app rm-ace-demo")
@@ -323,6 +326,9 @@ else:
 	}
 	if strings.Contains(dRes.Logs, "as-mock-secret-8888") || strings.Contains(dRes.Logs, "ws-mocksecret789012") {
 		t.Fatalf("modal deploy logs leaked secret: %s", dRes.Logs)
+	}
+	if strings.Contains(dRes.Logs, "modal.run") {
+		t.Fatal("deployment endpoint leaked in the job log")
 	}
 
 	for _, other := range BuiltinArtifacts()[1:] {
