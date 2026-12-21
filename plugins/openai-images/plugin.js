@@ -1,7 +1,7 @@
 function manifest() {
   return {
     id: "openai-images",
-    version: "1.1.0",
+    version: "1.2.0",
     modality: "image",
     endpoints: ["/v1/images/generations", "/v1/images/edits"],
     async: false,
@@ -26,6 +26,10 @@ function submit(ctx) {
   if (req.size) payload.size = req.size;
   if (req.quality) payload.quality = req.quality;
   if (req.style) payload.style = req.style;
+  ["output_format", "output_compression", "background", "moderation", "response_format", "resolution",
+    "aspect_ratio", "seed", "negative_prompt", "watermark", "thinking_level", "user"].forEach(function (key) {
+    if (req[key] !== undefined) payload[key] = req[key];
+  });
 
   var edit = ctx.endpoint === "/v1/images/edits";
   var outgoing = {method: "POST", url: base + (edit ? "/images/edits" : "/images/generations"), headers: headers};
@@ -36,8 +40,7 @@ function submit(ctx) {
       if (!refs.length && !req.previous_request_id) return {status: "failed", error_code: "missing_image"};
       payload.images = refs.map(imageRef);
       if (req.mask) payload.mask = imageRef(req.mask);
-      ["background", "input_fidelity", "output_format", "output_compression", "response_format", "user",
-        "previous_request_id", "encrypted_edit_state"].forEach(function (key) {
+      ["input_fidelity", "previous_request_id", "encrypted_edit_state"].forEach(function (key) {
         if (req[key] !== undefined) payload[key] = req[key];
       });
       outgoing.body = JSON.stringify(payload);
@@ -66,17 +69,23 @@ function submit(ctx) {
   var outData = [];
   for (var i = 0; i < items.length; i++) {
     var item = items[i] || {};
+    var b64 = item.b64_json;
+    var dataHeader = typeof b64 === "string" && /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(b64);
+    if (dataHeader) b64 = b64.slice(dataHeader[0].length);
+    var format = imageFormat(item.mime_type) || imageFormat(dataHeader && dataHeader[1]) ||
+      imageFormat(parsed.output_format) || imageFormat(req.output_format) || imageFormat("png");
     var staged;
-    if (item.b64_json) {
+    if (b64) {
       staged = host.media.stage({
-        data_base64: item.b64_json,
-        content_type: "image/png"
+        data_base64: b64,
+        content_type: format.mime,
+        filename_hint: "image." + format.ext
       });
     } else if (item.url) {
       staged = host.media.stage({
         url: item.url,
-        content_type: "image/png",
-        filename_hint: "image.png"
+        content_type: format.mime,
+        filename_hint: "image." + format.ext
       });
     } else {
       continue;
@@ -90,6 +99,8 @@ function submit(ctx) {
     outData.push(entry);
   }
   if (!outData.length) return {status: "failed", error_code: "missing_image"};
+  var usage = tokenUsage(parsed.usage || {});
+  usage.images = outData.length;
   return {
     status: "completed",
     result: {
@@ -97,10 +108,34 @@ function submit(ctx) {
       model: ctx.model,
       data: outData
     },
-    usage: {
-      images: outData.length || 1
-    }
+    usage: usage
   };
+}
+
+function imageFormat(raw) {
+  switch (typeof raw === "string" ? raw.trim().toLowerCase() : "") {
+    case "jpeg": case "jpg": case "image/jpeg": case "image/jpg":
+      return {mime: "image/jpeg", ext: "jpg"};
+    case "webp": case "image/webp":
+      return {mime: "image/webp", ext: "webp"};
+    case "png": case "image/png":
+      return {mime: "image/png", ext: "png"};
+  }
+}
+
+function tokenCount(value) {
+  if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+}
+
+function tokenUsage(raw) {
+  var out = {};
+  [["input_tokens", "prompt_tokens"], ["output_tokens", "completion_tokens"], ["total_tokens"]].forEach(function (keys) {
+    var n = tokenCount(raw[keys[0]]);
+    if (n === undefined && keys[1]) n = tokenCount(raw[keys[1]]);
+    if (n !== undefined) out[keys[0]] = n;
+  });
+  return out;
 }
 
 function imageRef(ref) {
@@ -125,7 +160,9 @@ function normalizeUsage(ctx) {
     count = ctx.result.data.length;
   }
   if (!count) count = Number((ctx && ctx.request && ctx.request.n) || 1);
-  return { images: count > 0 ? count : 1 };
+  var usage = tokenUsage(raw);
+  usage.images = count > 0 ? count : 1;
+  return usage;
 }
 
 module.exports = {

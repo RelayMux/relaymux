@@ -6,7 +6,11 @@
   "request": {
     "prompt": "A minimalist architectural studio in warm daylight",
     "n": 2,
-    "size": "1024x1024"
+    "size": "1024x1024",
+    "resolution": "2K",
+    "aspect_ratio": "1:1",
+    "output_format": "jpeg",
+    "output_compression": 75
   },
   "mock_responses": [
     {
@@ -14,10 +18,11 @@
       "url_contains": "/images/generations",
       "status": 200,
       "headers": { "content-type": "application/json" },
-      "body": "{\"created\":1765800000,\"data\":[{\"url\":\"https://api.openai-upstream.test/raw/img1.png\",\"revised_prompt\":\"Studio\"},{\"b64_json\":\"iVBORw0KGgo=\"}]}"
+      "body": "{\"created\":1765800000,\"output_format\":\"jpeg\",\"data\":[{\"url\":\"https://api.openai-upstream.test/raw/img1.jpg\",\"revised_prompt\":\"Studio\"},{\"b64_json\":\"data:image/webp;base64,UklGRg==\"}],\"usage\":{\"prompt_tokens\":13,\"completion_tokens\":21,\"total_tokens\":34}}"
     }
   ],
   "expected_status": "completed",
   "expected_usage_key": "images",
+  "expected_usage": {"images": 2, "input_tokens": 13, "output_tokens": 21, "total_tokens": 34},
   "test_cancel": true
 }

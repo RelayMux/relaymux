@@ -18,6 +18,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/multimodal"
+	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
 )
@@ -302,12 +303,20 @@ func walkMediaReferences(ctx context.Context, v any, reference bool, checked map
 	switch value := v.(type) {
 	case map[string]any:
 		for k, child := range value {
-			key := strings.ToLower(k)
-			isRef := key == "url" || key == "image" || key == "images" || key == "mask" || key == "input_reference" || key == "first_frame_image" || key == "last_frame_image" ||
-				key == "image_tail" || key == "image_list" || key == "video_list" || key == "reference_urls" ||
-				(strings.HasSuffix(key, "_url") && key != "webhook_url")
-			if err := walkMediaReferences(ctx, child, isRef, checked, depth+1); err != nil {
+			if err := walkMediaReferences(ctx, child, isMediaReferenceField(k), checked, depth+1); err != nil {
 				return err
+			}
+		}
+	case pluginrt.MultipartInput:
+		// The top-level payload contains only the first value of a repeated form field.
+		for key, values := range value.Fields {
+			if !isMediaReferenceField(key) {
+				continue
+			}
+			for _, raw := range values {
+				if err := validateMediaReference(ctx, raw, checked); err != nil {
+					return err
+				}
 			}
 		}
 	case []any:
@@ -322,6 +331,16 @@ func walkMediaReferences(ctx context.Context, v any, reference bool, checked map
 		}
 	}
 	return nil
+}
+
+func isMediaReferenceField(key string) bool {
+	key = strings.TrimSuffix(strings.ToLower(key), "[]")
+	switch key {
+	case "url", "image", "images", "mask", "input_reference", "first_frame_image", "last_frame_image",
+		"image_tail", "image_list", "video_list", "reference_urls", "reference_images", "reference_videos", "reference_audios":
+		return true
+	}
+	return strings.HasSuffix(key, "_url") && key != "webhook_url"
 }
 
 func validateMediaReference(ctx context.Context, raw string, checked map[string]bool) error {

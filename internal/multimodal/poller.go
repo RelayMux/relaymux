@@ -557,11 +557,15 @@ func normalizedToQuantities(u pluginrt.NormalizedUsage, modality domain.Modality
 	if v := u["characters"]; v > 0 {
 		q[pricing.Characters] = v
 	}
-	if v := u["input_tokens"]; v > 0 {
-		q[pricing.Input] = v
-	}
-	if v := u["output_tokens"]; v > 0 {
-		q[pricing.Output] = v
+	input, hasInput := u["input_tokens"]
+	output, hasOutput := u["output_tokens"]
+	if hasInput || hasOutput {
+		// Multimodal adapters report plain token counts. Per-token retail books
+		// also require explicit quantities for the two cache meters.
+		q[pricing.Input] = input
+		q[pricing.Output] = output
+		q[pricing.Cached] = 0
+		q[pricing.Written] = 0
 	}
 	if modality == domain.ModalityAudio {
 		for _, key := range []string{"audio_ms", "final_duration_ms", "duration_ms"} {
