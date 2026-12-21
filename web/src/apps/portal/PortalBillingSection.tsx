@@ -1,5 +1,5 @@
 import { CreditCard, ExternalLink, Ticket } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { PortalRemainingSubscription } from "./PortalOverviewSection";
 import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
@@ -23,6 +24,8 @@ const TOPUP_PRESETS = [10, 50, 100, 500];
 export function PortalBillingSection({
   currency,
   plansEnabled,
+  onlineCheckoutEnabled,
+  redeemPurchaseUrl,
   activeSub,
   plans,
   orders,
@@ -30,6 +33,8 @@ export function PortalBillingSection({
 }: {
   currency: string;
   plansEnabled: boolean;
+  onlineCheckoutEnabled: boolean;
+  redeemPurchaseUrl: string;
   activeSub: PortalRemainingSub | null;
   plans: PortalPlan[];
   orders: PortalOrder[];
@@ -37,6 +42,7 @@ export function PortalBillingSection({
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
+  const redeemInput = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
   const [topupAmount, setTopupAmount] = useState("50");
   const [statusMsg, setStatusMsg] = useState("");
@@ -75,6 +81,7 @@ export function PortalBillingSection({
     amount_micro?: number;
     plan_id?: string;
   }) {
+    if (!onlineCheckoutEnabled || busy) return;
     setErrorMsg("");
     setStatusMsg("");
     setCheckoutUrl("");
@@ -135,7 +142,9 @@ export function PortalBillingSection({
         </Badge>
       ),
     },
-    {
+  ];
+  if (onlineCheckoutEnabled) {
+    orderColumns.push({
       key: "action",
       header: t("portal.orderCheckout"),
       align: "right",
@@ -154,8 +163,8 @@ export function PortalBillingSection({
         ) : (
           <span className="text-[12px] text-fg-3">--</span>
         ),
-    },
-  ];
+    });
+  }
 
   return (
     <div className="space-y-4">
@@ -167,7 +176,7 @@ export function PortalBillingSection({
           className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-positive/20 bg-positive-bg px-3.5 py-2.5 text-[14px] text-positive-fg"
         >
           <span>{statusMsg}</span>
-          {checkoutUrl ? (
+          {onlineCheckoutEnabled && checkoutUrl ? (
             <a
               href={checkoutUrl}
               target="_blank"
@@ -189,8 +198,8 @@ export function PortalBillingSection({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Panel className="min-w-0">
+      <div className={cn("grid grid-cols-1 gap-4", onlineCheckoutEnabled && "lg:grid-cols-2")}>
+        <Panel className="min-w-0" data-testid="portal-redeem-card">
           <PanelHeader
             title={
               <div className="flex items-center gap-2">
@@ -202,6 +211,7 @@ export function PortalBillingSection({
           />
           <form onSubmit={handleRedeem} className="flex flex-wrap items-end gap-2.5 p-4">
             <Input
+              ref={redeemInput}
               id="portal-redeem-input"
               label={t("portal.redeemCode")}
               value={code}
@@ -214,10 +224,16 @@ export function PortalBillingSection({
             <Button type="submit" variant="primary" disabled={busy} data-testid="portal-redeem-btn">
               {t("portal.redeemButton")}
             </Button>
+            {redeemPurchaseUrl ? (
+              <Button href={redeemPurchaseUrl} target="_blank" rel="noopener noreferrer" variant="secondary" data-testid="portal-buy-code-link">
+                {t("portal.buyCode")}
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            ) : null}
           </form>
         </Panel>
 
-        <Panel className="min-w-0">
+        {onlineCheckoutEnabled ? <Panel className="min-w-0" data-testid="portal-online-topup">
           <PanelHeader
             title={
               <div className="flex items-center gap-2">
@@ -269,7 +285,7 @@ export function PortalBillingSection({
               </Button>
             </div>
           </form>
-        </Panel>
+        </Panel> : null}
       </div>
 
       {plansEnabled ? <PortalSubscriptionHistory currency={currency} refreshKey={reloadTick} /> : null}
@@ -295,14 +311,16 @@ export function PortalBillingSection({
                   ))}
                 </dl>
                 <Button className="mt-auto w-full" variant="secondary" disabled={busy}
-                  onClick={() => void createOrder({ kind: "plan", plan_id: plan.id })}>{t("portal.purchasePlan")}</Button>
+                  onClick={onlineCheckoutEnabled ? () => void createOrder({ kind: "plan", plan_id: plan.id }) : () => redeemInput.current?.focus()}>
+                  {t(onlineCheckoutEnabled ? "portal.purchasePlan" : "portal.redeemCodeCta")}
+                </Button>
               </article>
             ))}
           </div>
         </section>
       ) : null}
 
-      <Panel bodyPadding="none" className="min-w-0 overflow-hidden">
+      {onlineCheckoutEnabled || orders.length > 0 ? <Panel bodyPadding="none" className="min-w-0 overflow-hidden" data-testid="portal-order-history">
         <PanelHeader title={t("portal.ordersTitle")} />
         <DataTable
           columns={orderColumns}
@@ -312,7 +330,7 @@ export function PortalBillingSection({
           framed={false}
           pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
         />
-      </Panel>
+      </Panel> : null}
     </div>
   );
 }

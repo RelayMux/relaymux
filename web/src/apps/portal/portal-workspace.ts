@@ -11,6 +11,8 @@ import type {
 
 export const DEFAULT_CONSOLE_CONFIG: ConsoleConfig = {
   registration_enabled: false,
+  online_checkout_enabled: false,
+  redeem_purchase_url: "",
   portal_modules: {
     overview: true,
     models: true,

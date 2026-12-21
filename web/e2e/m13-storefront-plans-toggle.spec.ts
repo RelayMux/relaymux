@@ -350,6 +350,14 @@ test("M13 live plans toggle, wallet and voucher, footer links, and shared announ
     await customer.getByTestId("portal-redeem-btn").click();
     await expect(customer.getByTestId("portal-billing-status")).toContainText("Redeemed into wallet");
 
+    const orderHistory = customer.getByTestId("portal-order-history");
+    await expect(orderHistory.getByRole("link", { name: "Open Checkout" })).toBeVisible();
+    await api(base, admin, "PUT", settingsPath, 200, { paymux: { enabled: false } });
+    await customer.reload();
+    await expect(orderHistory.getByRole("row").filter({ hasText: "Top-up" })).toBeVisible();
+    await expect(orderHistory.getByRole("link", { name: "Open Checkout" })).toHaveCount(0);
+    await expect(customer.getByTestId("portal-online-topup")).toHaveCount(0);
+
     await api(base, admin, "POST", "/api/v1/admin/users/" + buyer.id + "/subscriptions", 201, { plan_id: planId });
     await customer.reload();
     await expect(customer.locator("main").getByText(/Expires/).first()).toBeVisible();

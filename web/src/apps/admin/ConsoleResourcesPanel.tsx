@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge, Button, Panel, PanelHeader } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import { ConsoleFooterLinksCard } from "./ConsoleFooterLinksCard";
+import { ConsoleRedeemLinkCard } from "./ConsoleRedeemLinkCard";
 import {
   FAQItemDrawer,
   GatewayEndpointDrawer,
@@ -11,16 +12,15 @@ import {
 } from "./ConsoleResourcesForms";
 import { useAdminText } from "./i18n";
 import { useAdminResourcesText } from "./resources";
-import type { AdminFooterLinks } from "./types";
+import type { AdminConsoleConfig, AdminFooterLinks } from "./types";
 
 const MAX_FAQ_ITEMS = 30;
 const MAX_GATEWAY_ENDPOINTS = 10;
 
 interface ConsoleResourcesSettings {
-  console_config?: {
+  console_config?: Pick<AdminConsoleConfig, "footer_links" | "redeem_purchase_url"> & {
     faq_items?: FAQItem[] | null;
     gateway_endpoints?: GatewayEndpoint[] | null;
-    footer_links?: AdminFooterLinks;
   };
 }
 
@@ -28,7 +28,29 @@ type ResourcePatch = {
   faq_items?: FAQItem[];
   gateway_endpoints?: GatewayEndpoint[];
   footer_links?: AdminFooterLinks;
+  redeem_purchase_url?: string;
 };
+
+function normalizeConsoleUrl(input: string): string | null {
+  const raw = input.replace(/^\p{Z}+|\p{Z}+$/gu, "");
+  if (raw === "") return raw;
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1];
+  if (!authority || authority.includes("@") || new TextEncoder().encode(raw).length > 512) return null;
+  if (/[\p{White_Space}\p{Cc}<>"\\]|%(?![0-9a-f]{2})/iu.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    if (url.search.includes(";")) return null;
+    for (const param of url.searchParams.keys()) {
+      const key = param.trim().toLowerCase();
+      if (/^(key|auth|authorization)$|secret|token|password|passwd|credential|signature|api[_-]?key|access[_-]key|private[_-]key|[_-]key$/.test(key)) {
+        return null;
+      }
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}
 
 async function putConsolePatch(patch: ResourcePatch): Promise<void> {
   await apiRequest("/api/v1/admin/settings", {
@@ -43,6 +65,7 @@ export function ConsoleResourcesPanel() {
   const [faqItems, setFaqItems] = useState<FAQItem[]>([]);
   const [endpoints, setEndpoints] = useState<GatewayEndpoint[]>([]);
   const [footerLinks, setFooterLinks] = useState<AdminFooterLinks>({});
+  const [redeemPurchaseUrl, setRedeemPurchaseUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -60,6 +83,7 @@ export function ConsoleResourcesPanel() {
       setFaqItems(Array.isArray(cfg?.faq_items) ? cfg.faq_items : []);
       setEndpoints(Array.isArray(cfg?.gateway_endpoints) ? cfg.gateway_endpoints : []);
       setFooterLinks(cfg?.footer_links ?? {});
+      setRedeemPurchaseUrl(cfg?.redeem_purchase_url ?? "");
     } catch (error) {
       setLoadErr(error instanceof ApiError ? error.message : tr("resourcesLoadFailed"));
     } finally {
@@ -182,6 +206,21 @@ export function ConsoleResourcesPanel() {
       await putConsolePatch({ footer_links: next });
       setFooterLinks(next);
       setMsg(tr("resourcesFooterSaved"));
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : tr("resourcesSaveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRedeemLinkSave(next: string) {
+    setBusy(true);
+    setErr("");
+    setMsg("");
+    try {
+      await putConsolePatch({ redeem_purchase_url: next });
+      setRedeemPurchaseUrl(next);
+      setMsg(tr("resourcesRedeemLinkSaved"));
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : tr("resourcesSaveFailed"));
     } finally {
@@ -391,9 +430,17 @@ export function ConsoleResourcesPanel() {
         </div>
       </Panel>
 
+      <ConsoleRedeemLinkCard
+        url={redeemPurchaseUrl}
+        disabled={locked}
+        normalizeUrl={normalizeConsoleUrl}
+        onChange={setRedeemPurchaseUrl}
+        onSave={handleRedeemLinkSave}
+      />
       <ConsoleFooterLinksCard
         links={footerLinks}
         disabled={locked}
+        normalizeUrl={normalizeConsoleUrl}
         onChange={setFooterLinks}
         onSave={handleFooterLinksSave}
       />

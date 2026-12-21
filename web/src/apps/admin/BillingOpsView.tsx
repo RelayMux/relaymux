@@ -26,6 +26,8 @@ export function BillingOpsView() {
   const ta = useCommerceText();
   const [plans, setPlans] = useState<AdminPlan[]>([]);
   const [plansEnabled, setPlansEnabled] = useState(true);
+  const [defaultTab, setDefaultTab] = useState<"plans" | "redeem" | null>(null);
+  const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [currency, setCurrency] = useState("");
   const [msg, setMsg] = useState("");
@@ -48,7 +50,9 @@ export function BillingOpsView() {
       const pList = pRes.data ?? [];
       const uList = uRes.data ?? [];
       setPlans(pList);
-      setPlansEnabled(sRes.console_config?.portal_modules?.plans ?? true);
+      const nextPlansEnabled = sRes.console_config?.portal_modules?.plans ?? true;
+      setPlansEnabled(nextPlansEnabled);
+      setDefaultTab((current) => current ?? (!nextPlansEnabled && !sRes.paymux?.enabled ? "redeem" : "plans"));
       setUsers(uList);
       setCurrency(sRes.settings?.base_currency || "");
       if (pList.length > 0) {
@@ -212,7 +216,7 @@ export function BillingOpsView() {
         </div>
       ) : null}
 
-      <Tabs defaultValue="plans">
+      <Tabs value={selectedTab ?? defaultTab ?? "plans"} onValueChange={setSelectedTab}>
         <TabsList>
           <TabsTrigger value="plans">{ta("billingTabPlans")}</TabsTrigger>
           <TabsTrigger value="subscriptions">{ta("billingTabSubscriptions")}</TabsTrigger>

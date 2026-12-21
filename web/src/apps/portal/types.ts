@@ -165,6 +165,8 @@ export interface PortalModelItem extends PortalPublicModel {
 
 export interface ConsoleConfig {
   registration_enabled: boolean;
+  online_checkout_enabled: boolean;
+  redeem_purchase_url: string;
   portal_modules: {
     overview: boolean;
     models: boolean;

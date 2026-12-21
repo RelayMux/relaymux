@@ -1,4 +1,4 @@
-import { Ban, Ticket } from "lucide-react";
+import { Ban, Download, Ticket } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   Badge,
@@ -17,6 +17,17 @@ import { adminEnumLabel } from "./adminEnums";
 import { useCommerceText } from "./commerceI18n";
 import { RedeemCodeRowsPanel } from "./RedeemCodeRowsPanel";
 import type { AdminPlan, AdminRedeemBatch } from "./types";
+
+function downloadCodeFile(filename: string, data: string, contentType: string) {
+  const url = URL.createObjectURL(new Blob([data], { type: contentType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export function BillingRedeemPanel({
   plans,
@@ -37,7 +48,7 @@ export function BillingRedeemPanel({
   const [bExpires, setBExpires] = useState("");
   const [creating, setCreating] = useState(false);
   const [mintErr, setMintErr] = useState("");
-  const [mintedCsv, setMintedCsv] = useState("");
+  const [mintedBatch, setMintedBatch] = useState<{ id: string; codes: string[]; csv: string } | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [rowsRefreshToken, setRowsRefreshToken] = useState(0);
 
@@ -108,7 +119,7 @@ export function BillingRedeemPanel({
         ...(codeExpiresAt ? { code_expires_at: codeExpiresAt } : {}),
       };
       const targetPlan = bPlanId || plans[0]?.id || "";
-      const res = await apiRequest<{ csv: string; codes: string[] }>(
+      const res = await apiRequest<{ batch: AdminRedeemBatch; csv: string; codes: string[] }>(
         "/api/v1/admin/redeem-batches",
         {
           method: "POST",
@@ -118,7 +129,7 @@ export function BillingRedeemPanel({
               : { kind: "plan", plan_id: targetPlan, ...common },
         },
       );
-      setMintedCsv(res.csv);
+      setMintedBatch({ id: res.batch.id, csv: res.csv, codes: res.codes });
       setMsg(
         ta("redeemGeneratedMsg").replace("{count}", String(res.codes.length)),
       );
@@ -234,7 +245,7 @@ export function BillingRedeemPanel({
         </div>
       ) : null}
 
-      {mintedCsv ? (
+      {mintedBatch ? (
         <section className="space-y-2">
           <div>
             <h2 className="text-[16px] font-semibold text-fg">
@@ -244,8 +255,20 @@ export function BillingRedeemPanel({
               {ta("commerceMintOneTimeDesc")}
             </p>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" data-testid="download-redeem-txt"
+              onClick={() => downloadCodeFile(`${mintedBatch.id}.txt`, `${mintedBatch.codes.join("\n")}\n`, "text/plain;charset=utf-8")}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              {ta("commerceRedeemDownloadTxt")}
+            </Button>
+            <Button variant="secondary" size="sm" data-testid="download-redeem-csv"
+              onClick={() => downloadCodeFile(`${mintedBatch.id}.csv`, mintedBatch.csv, "text/csv;charset=utf-8")}>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              {ta("commerceRedeemDownloadCsv")}
+            </Button>
+          </div>
           <CodeBlock
-            code={mintedCsv}
+            code={mintedBatch.csv}
             copyLabel={ta("copyCsvLabel")}
             copiedLabel={ta("copiedLabel")}
           />

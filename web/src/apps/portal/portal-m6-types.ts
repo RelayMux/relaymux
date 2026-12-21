@@ -21,6 +21,8 @@ export interface PortalConsoleConfig extends ConsoleConfig {
 
 export interface PortalConsoleConfigResponse {
   registration_enabled?: boolean;
+  online_checkout_enabled?: boolean;
+  redeem_purchase_url?: unknown;
   portal_modules?: Partial<Record<keyof ConsoleConfig["portal_modules"], boolean>>;
   faq_items?: unknown;
   gateway_endpoints?: unknown;
@@ -70,7 +72,8 @@ function parseFaqItems(raw: unknown): PortalFaqItem[] {
 }
 
 export function isSafeHttpUrl(raw: string): boolean {
-  if (!raw || /\s/.test(raw)) return false;
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1];
+  if (!authority || authority.includes("@") || /[\p{White_Space}\p{Cc}<>"\\]/u.test(raw)) return false;
   try {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
@@ -105,11 +108,14 @@ export function mergePortalConsoleConfig(
     const value = (modules as Record<string, unknown>)[key];
     if (typeof value === "boolean") portalModules[key] = value;
   }
+  const purchaseUrl = raw?.redeem_purchase_url;
   return {
     registration_enabled:
       typeof raw?.registration_enabled === "boolean"
         ? raw.registration_enabled
         : DEFAULT_CONSOLE_CONFIG.registration_enabled,
+    online_checkout_enabled: raw?.online_checkout_enabled === true,
+    redeem_purchase_url: typeof purchaseUrl === "string" && isSafeHttpUrl(purchaseUrl) ? purchaseUrl : "",
     portal_modules: portalModules,
     faq_items: parseFaqItems(raw?.faq_items),
     gateway_endpoints: parseGatewayEndpoints(raw?.gateway_endpoints),

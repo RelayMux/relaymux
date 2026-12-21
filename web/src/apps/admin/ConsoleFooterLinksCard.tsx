@@ -10,29 +10,10 @@ const fields = [
   { key: "community_url", label: "resourcesFooterCommunity" },
 ] as const;
 
-function validFooterUrl(raw: string): boolean {
-  if (raw === "") return true;
-  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1];
-  if (!authority || authority.includes("@") || new TextEncoder().encode(raw).length > 512) return false;
-  if (/[\p{White_Space}\p{Cc}<>"\\]|%(?![0-9a-f]{2})/iu.test(raw)) return false;
-  try {
-    const url = new URL(raw);
-    if (url.search.includes(";")) return false;
-    for (const param of url.searchParams.keys()) {
-      const key = param.trim().toLowerCase();
-      if (/^(key|auth|authorization)$|secret|token|password|passwd|credential|signature|api[_-]?key|access[_-]key|private[_-]key|[_-]key$/.test(key)) {
-        return false;
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function ConsoleFooterLinksCard({ links, disabled, onChange, onSave }: {
+export function ConsoleFooterLinksCard({ links, disabled, normalizeUrl, onChange, onSave }: {
   links: AdminFooterLinks;
   disabled: boolean;
+  normalizeUrl: (raw: string) => string | null;
   onChange: (links: AdminFooterLinks) => void;
   onSave: (links: AdminFooterLinks) => Promise<void>;
 }) {
@@ -43,8 +24,8 @@ export function ConsoleFooterLinksCard({ links, disabled, onChange, onSave }: {
     event.preventDefault();
     const next: AdminFooterLinks = {};
     for (const { key } of fields) {
-      const value = (links[key] ?? "").replace(/^\p{Z}+|\p{Z}+$/gu, "");
-      if (!validFooterUrl(value)) {
+      const value = normalizeUrl(links[key] ?? "");
+      if (value === null) {
         setInvalid(key);
         return;
       }

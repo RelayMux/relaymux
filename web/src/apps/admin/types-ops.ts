@@ -253,6 +253,7 @@ export interface AdminConsoleConfig {
   registration_enabled?: boolean;
   portal_modules?: Record<string, boolean>;
   footer_links?: AdminFooterLinks;
+  redeem_purchase_url?: string;
 }
 
 export interface AdminGuardrailEndpoint {

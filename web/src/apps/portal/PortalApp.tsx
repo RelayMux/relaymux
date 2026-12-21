@@ -204,7 +204,7 @@ export default function PortalApp({
       topRightSlot={
         mods.billing && section !== "billing" ? (
           <Button variant="primary" size="default" onClick={() => navigateSection("billing")}>
-            {t("portal.redeemTopUp")}
+            {t(config.online_checkout_enabled ? "portal.redeemTopUp" : "portal.redeemCodeCta")}
           </Button>
         ) : undefined
       }
@@ -282,6 +282,8 @@ export default function PortalApp({
           <PortalBillingSection
             currency={currency}
             plansEnabled={mods.plans}
+            onlineCheckoutEnabled={config.online_checkout_enabled}
+            redeemPurchaseUrl={config.redeem_purchase_url}
             activeSub={activeSub ?? billingSummary?.active_subscription ?? null}
             plans={plans}
             orders={orders}

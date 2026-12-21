@@ -1388,8 +1388,8 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("admin-request-logs").getByRole("button", { name: "Clear date range", exact: true }).click();
     await expect(page.getByTestId("logs-date-from")).toHaveValue("");
 
-    await openAdminSection("Plugins & Tasks");
-    await expect(page.getByText("Goja Multimodal Plugin Bundles", { exact: true }).first()).toBeVisible();
+    await openAdminSection("Adapters & Tasks");
+    await expect(page.getByText("Multimodal Adapters", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("fal-video").first()).toBeVisible();
     await page.getByTestId("test-plugin-fal-video").click();
     await expect(page.getByTestId("plugin-test-report")).toBeVisible();
