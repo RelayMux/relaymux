@@ -82,6 +82,9 @@ func TestMultimodalEndpointsKeyless401AndSyncImageFlow(t *testing.T) {
 	}
 
 	// 1. Keyless 401 probe guard on EVERY M3 data-plane endpoint.
+	if err := srv.AuthService().BootstrapAdmin(ctx, "probe@relaymux.test", "ProbeAdmin123!"); err != nil {
+		t.Fatal(err)
+	}
 	for _, ep := range [][2]string{
 		{http.MethodPost, "/v1/images/generations"},
 		{http.MethodPost, "/v1/images/edits"},

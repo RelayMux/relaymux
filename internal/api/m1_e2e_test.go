@@ -42,6 +42,9 @@ func openM1TestServer(t *testing.T) (*Server, *store.Store) {
 
 func TestM1KeylessProbeGuardUniform401(t *testing.T) {
 	srv, _ := openM1TestServer(t)
+	if err := srv.AuthService().BootstrapAdmin(t.Context(), "probe@relaymux.test", "ProbeAdmin123!"); err != nil {
+		t.Fatal(err)
+	}
 
 	endpoints := [][2]string{
 		{http.MethodPost, "/v1/chat/completions"},

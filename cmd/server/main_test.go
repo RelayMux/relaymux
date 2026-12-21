@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +14,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/store"
 )
 
 func discardLogger() *slog.Logger {
@@ -548,5 +553,182 @@ func TestUnknownSubcommandRejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unknown subcommand") || !strings.Contains(err.Error(), "bogus") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestM11ProductionKeyPersistsAcrossServerRestarts(t *testing.T) {
+	dir := t.TempDir()
+	dsn, path := filepath.Join(dir, "relaymux.db"), filepath.Join(dir, ".relaymux.key")
+	t.Setenv("RELAYMUX_ENV", "production")
+	t.Setenv("RELAYMUX_SECRET_KEY", "")
+	t.Setenv("RELAYMUX_SECRET_KEY_FILE", "")
+	t.Setenv("RELAYMUX_SETUP_TOKEN", "setup-fixture")
+	t.Setenv("RELAYMUX_ADMIN_EMAIL", "")
+	t.Setenv("RELAYMUX_ADMIN_PASSWORD", "")
+
+	args := []string{"serve", "--addr", "127.0.0.1:0", "--db-driver", "sqlite", "--db-dsn", dsn}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	readStatus := func(want string) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		addr, done := startTestServer(t, ctx, args, logger)
+		client := &http.Client{Timeout: 5 * time.Second}
+		client.CloseIdleConnections()
+		defer client.CloseIdleConnections()
+		resp, err := client.Get("http://" + addr + "/api/v1/public/setup/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		cancel()
+		waitForServerExit(t, done)
+		if err != nil || resp.StatusCode != 200 || strings.TrimSpace(string(body)) != want {
+			t.Fatalf("status returned %d: %s (%v)", resp.StatusCode, body, err)
+		}
+	}
+
+	readStatus(`{"needs_setup":true,"requires_token":true,"secret_key_auto_generated":true}`)
+	key, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hex.DecodeString(string(key))
+	if err != nil || len(raw) != 32 {
+		t.Fatal("persisted key is not a 32-byte hex value")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %o, want 0600", info.Mode().Perm())
+	}
+
+	// The existing environment bootstrap accepts the legacy six-character minimum.
+	t.Setenv("RELAYMUX_ADMIN_EMAIL", "existing-automation@example.test")
+	t.Setenv("RELAYMUX_ADMIN_PASSWORD", "legacy")
+	readStatus(`{"needs_setup":false,"requires_token":false}`)
+	reopened, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(reopened, key) {
+		t.Fatal("restart did not preserve the original key")
+	}
+	if strings.Contains(logs.String(), string(key)) || !strings.Contains(logs.String(), "Back up the generated RelayMux secret key") {
+		t.Fatal("startup log leaked key material or omitted the backup warning")
+	}
+	st, err := store.Open(t.Context(), store.Config{Driver: store.DriverSQLite, DSN: dsn, SecretKey: string(key)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	u, err := st.GetUserByEmail(t.Context(), "existing-automation@example.test")
+	if err != nil || u.Role != domain.RoleAdmin {
+		t.Fatalf("environment bootstrap did not create the administrator: %v", err)
+	}
+}
+
+func TestM11SecretKeyMissingWithStoredData(t *testing.T) {
+	for _, seed := range []string{"user", "encrypted settings"} {
+		t.Run(seed, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := serverConfig{Env: "production", DBDSN: filepath.Join(dir, "relaymux.db")}
+			st, err := store.Open(t.Context(), store.Config{Driver: store.DriverSQLite, DSN: cfg.DBDSN, SecretKey: strings.Repeat("x", 32)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			switch seed {
+			case "user":
+				_, err = st.CreateUser(t.Context(), domain.User{Email: "existing@example.test", PasswordHash: "fixture"})
+			case "encrypted settings":
+				_, err = st.SaveMediaS3Settings(t.Context(), domain.Actor{UserID: "fixture"}, domain.S3Config{
+					Enabled: true, Endpoint: "https://storage.example.test", Region: "auto", Bucket: "fixtures",
+					AccessKeyID: "fixture-id", SecretAccessKey: "fixture-credential",
+				}, false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = resolveSecretKey(t.Context(), cfg, store.DriverSQLite, discardLogger())
+			if err == nil || !strings.Contains(err.Error(), "RELAYMUX_SECRET_KEY") || !strings.Contains(err.Error(), "contains data") {
+				t.Fatalf("expected missing-original-key error, got %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".relaymux.key")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("non-empty database resulted in key creation: %v", err)
+			}
+		})
+	}
+}
+
+func TestM11SecretKeyFileAndExplicitKeyPriority(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "my.key")
+	cfg := serverConfig{Env: "production", DBDSN: filepath.Join(dir, "missing.db"), SecretKeyFile: path}
+	if err := os.WriteFile(path, []byte("short-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SecretKey = strings.Repeat("e", 32)
+	if key, auto, err := resolveSecretKey(t.Context(), cfg, store.DriverSQLite, discardLogger()); err != nil || auto || key != cfg.SecretKey {
+		t.Fatalf("explicit key did not take priority: auto=%v, err=%v", auto, err)
+	}
+
+	cfg.SecretKey = ""
+	if _, _, err := resolveSecretKey(t.Context(), cfg, store.DriverSQLite, discardLogger()); err == nil {
+		t.Fatal("short key file was accepted")
+	}
+	fileKey := strings.Repeat("f", 32)
+	if err := os.WriteFile(path, []byte(fileKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if key, auto, err := resolveSecretKey(t.Context(), cfg, store.DriverSQLite, discardLogger()); err != nil || !auto || key != fileKey {
+		t.Fatalf("explicit file was not read: auto=%v, err=%v", auto, err)
+	}
+
+	cfg.SecretKeyFile = ""
+	for _, dsn := range []string{":memory:", "file::memory:?cache=shared", "file:virtual?mode=memory"} {
+		cfg.DBDSN = dsn
+		if _, _, err := resolveSecretKey(t.Context(), cfg, store.DriverSQLite, discardLogger()); err == nil {
+			t.Fatalf("automatic key allowed for in-memory DSN %q", dsn)
+		}
+	}
+}
+
+func TestM11ConcurrentKeyResolutionReusesOneKey(t *testing.T) {
+	dir := t.TempDir()
+	cfg := serverConfig{Env: "production", DBDSN: filepath.Join(dir, "relaymux.db")}
+	type result struct {
+		key  string
+		auto bool
+		err  error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 4)
+	for range 4 {
+		go func() {
+			<-start
+			key, auto, err := resolveSecretKey(t.Context(), cfg, store.DriverSQLite, discardLogger())
+			results <- result{key: key, auto: auto, err: err}
+		}()
+	}
+	close(start)
+	var key string
+	for range 4 {
+		r := <-results
+		if r.err != nil || !r.auto || len(r.key) != 64 {
+			t.Fatalf("concurrent key resolution failed: automatic=%v err=%v", r.auto, r.err)
+		}
+		if key != "" && key != r.key {
+			t.Fatal("concurrent starts received different keys")
+		}
+		key = r.key
+	}
+	if files, err := filepath.Glob(filepath.Join(dir, ".relaymux*")); err != nil || len(files) != 1 ||
+		filepath.Base(files[0]) != ".relaymux.key" {
+		t.Fatalf("unexpected key directory entries: %v %v", files, err)
 	}
 }

@@ -164,6 +164,8 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 	}
 
 	switch {
+	case errors.Is(err, domain.ErrSetupRequired):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "setup_required", "complete initial setup to use this endpoint", reqID)
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeProtocolError(w, proto, http.StatusUnauthorized, "invalid_api_key", "invalid or missing API key", reqID)
 	case errors.Is(err, domain.ErrTOTPRequired):

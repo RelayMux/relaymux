@@ -5,6 +5,7 @@ import "errors"
 var (
 	ErrNotFound             = errors.New("resource not found")
 	ErrConflict             = errors.New("resource already exists or conflicts")
+	ErrSetupRequired        = errors.New("initial setup required")
 	ErrInvalidConfig        = errors.New("invalid configuration")
 	ErrUnsupportedDriver    = errors.New("unsupported storage driver")
 	ErrMarginInversion      = errors.New("route retail price violates gross margin floor")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/auth"
+	"github.com/RelayMux/relaymux/internal/domain"
 )
 
 type publicAnnouncementView struct {
@@ -94,6 +95,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusServiceUnavailable, "auth_unavailable", "auth service unavailable", "")
 		return
 	}
+	if !s.requireInitialSetupComplete(w, r, "") {
+		return
+	}
 	ip := s.clientIP(r)
 	if allowed, retryAfter := s.registerLimiter.Allow(ip); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
@@ -122,6 +126,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
+	writeCreatedSession(w, r, user, rawToken, sess)
+}
+
+func writeCreatedSession(w http.ResponseWriter, r *http.Request, user domain.User, rawToken string, sess domain.Session) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.SessionCookieName,
 		Value:    rawToken,

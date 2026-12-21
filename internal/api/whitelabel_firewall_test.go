@@ -356,6 +356,7 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		{"", "", "GET", "/api/v1/public/console-config", nil, 200},
 		{"", "", "GET", "/api/v1/public/announcements", nil, 200},
 		{"", "", "GET", "/api/v1/public/status", nil, 200},
+		{"", "", "GET", "/api/v1/public/setup/status", nil, 200},
 		{userTok, "", "GET", "/api/v1/portal/overview", nil, 200},
 		{userTok, "", "GET", "/api/v1/portal/models", nil, 200},
 		{userTok, userSess.CSRFToken, "POST", "/api/v1/portal/keys", map[string]any{"name": "walked-key", "budget_micro": 5_000_000, "allowed_ips": []string{"192.0.2.0/24"}}, 201},

@@ -353,3 +353,65 @@ func TestSessionLifecycleAndBootstrapAdmin(t *testing.T) {
 		t.Fatalf("expected ErrUnauthorized after logout, got %v", err)
 	}
 }
+
+func TestM11SetupPasswordAndEmailValidation(t *testing.T) {
+	st, svc := openAuthTestStore(t)
+	for _, password := range []string{"123456", "password", "admin123", "1234567890",
+		" Password123 ", "          ", "九个中文字符呀哈哈", "short"} {
+		if err := ValidateSetupPassword(password); !errors.Is(err, domain.ErrInvalidConfig) {
+			t.Error("an invalid setup password was accepted")
+		}
+	}
+	if err := ValidateSetupPassword("长密码可以正常使用呀哈"); err != nil {
+		t.Fatalf("valid Unicode password rejected: %v", err)
+	}
+	for _, email := range []string{"invalid", "name <someone@example.test>", "two@@example.test"} {
+		_, _, _, err := svc.CompleteInitialSetup(t.Context(), InitialSetupInput{
+			Email: email, Password: "Valid Setup Password!",
+		})
+		if !errors.Is(err, domain.ErrInvalidConfig) {
+			t.Fatalf("invalid email did not return a validation error: %v", err)
+		}
+	}
+	if n, err := st.CountUsers(t.Context()); n != 0 || err != nil {
+		t.Fatalf("invalid setup created a user: %d %v", n, err)
+	}
+}
+
+func TestM11VerifyUserTOTPCodeConsumesStep(t *testing.T) {
+	st, svc := openAuthTestStore(t)
+	ctx := t.Context()
+	user, err := svc.CreateUser(ctx, "setup-totp@example.test", "fixture-password", domain.RoleAdmin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.VerifyUserTOTPCode(ctx, user.ID, ""); err != nil {
+		t.Fatalf("TOTP is optional for an unenrolled user: %v", err)
+	}
+	actor := domain.Actor{UserID: user.ID}
+	secret, err := GenerateTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetUserTOTP(ctx, actor, user.ID, secret, true, "fixture.enable"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_770_000_000, 0)
+	svc.SetClockForTest(func() time.Time { return now })
+	if err := svc.VerifyUserTOTPCode(ctx, user.ID, ""); !errors.Is(err, domain.ErrTOTPRequired) {
+		t.Fatalf("missing code: %v", err)
+	}
+	if err := svc.VerifyUserTOTPCode(ctx, user.ID, "bad-code"); !errors.Is(err, domain.ErrInvalidTOTP) {
+		t.Fatalf("invalid code: %v", err)
+	}
+	code, err := GenerateTOTPCode(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.VerifyUserTOTPCode(ctx, user.ID, code); err != nil {
+		t.Fatalf("valid code rejected: %v", err)
+	}
+	if err := svc.VerifyUserTOTPCode(ctx, user.ID, code); !errors.Is(err, domain.ErrInvalidTOTP) {
+		t.Fatalf("used code was accepted: %v", err)
+	}
+}
