@@ -6,11 +6,12 @@ import { GuardrailsCategoryPicker } from "./GuardrailsCategoryPicker";
 import { useAdminText } from "./i18n";
 
 export function RuleBatchModal({
-  categories, settingsBusy, onCreateCategory, onClose, onSaved,
+  categories, settingsBusy, onCreateCategory, onDeleteCategory, onClose, onSaved,
 }: {
   categories: string[];
   settingsBusy: boolean;
   onCreateCategory: (category: string) => Promise<void>;
+  onDeleteCategory: (category: string) => Promise<void>;
   onClose: () => void;
   onSaved: (count: number) => Promise<void>;
 }) {
@@ -64,6 +65,7 @@ export function RuleBatchModal({
             disabled={busy || settingsBusy}
             onChange={setCategory}
             onCreate={onCreateCategory}
+            onDelete={onDeleteCategory}
           />
         </div>
         <Select id="guardrails-batch-scope" label={ta("scopeCol")} value={scope} onChange={setScope}>

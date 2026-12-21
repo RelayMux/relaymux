@@ -98,9 +98,34 @@ export function GuardrailsEndpointDrawer({
             <SelectOption key={backend} value={backend}>{adminEnumLabel(ta, backend)}</SelectOption>
           ))}
         </Select>
+        <p id="guardrails-provider-hint" className="rounded-md border border-border bg-surface px-3 py-2 text-[12px] leading-[1.6] text-fg-2 sm:col-span-2">
+          {ta(
+            provider === "openai_chat_guard"
+              ? "guardrailsProviderHintChatGuard"
+              : provider === "custom_classifier"
+                ? "guardrailsProviderHintClassifier"
+                : "guardrailsProviderHintModeration",
+          )}
+        </p>
         <Input id="guardrails-endpoint-url" label={ta("guardrailsExtUrlLabel")} type="url" required value={url}
+          aria-describedby="guardrails-provider-hint"
+          placeholder={
+            provider === "openai_moderation"
+              ? "https://api.openai.com/v1/moderations"
+              : provider === "openai_chat_guard"
+                ? "https://guard.example.net/v1/chat/completions"
+                : "https://guard.example.net/classify"
+          }
           onChange={(event) => setURL(event.target.value)} containerClassName="sm:col-span-2" />
         <Input id="guardrails-endpoint-model" label={ta("guardrailsExtModelLabel")} required={chatGuard} value={model}
+          aria-describedby="guardrails-provider-hint"
+          placeholder={
+            provider === "openai_moderation"
+              ? "omni-moderation-latest"
+              : provider === "openai_chat_guard"
+                ? "Qwen3Guard-Gen-0.6B"
+                : undefined
+          }
           onChange={(event) => setModel(event.target.value)} />
         <Input id="guardrails-endpoint-timeout" label={ta("externalTimeout")} type="number" min="200" max="15000" step="1"
           required value={timeout} onChange={(event) => setTimeoutValue(event.target.value)} />
@@ -140,11 +165,16 @@ export function GuardrailsEndpointDrawer({
             {proxyLoadFailed ? <p role="alert" className="text-[13px] text-negative-fg">{ta("guardrailsEndpointProxiesFailed")}</p> : null}
           </div>
         ) : null}
-        <div className="grid grid-cols-2 gap-3 sm:col-span-2">
-          <Input id="guardrails-endpoint-priority" label={ta("guardrailsPriority")} type="number" min="0" max="1000" step="1"
-            required value={priority} onChange={(event) => setPriority(event.target.value)} />
-          <Input id="guardrails-endpoint-weight" label={ta("guardrailsWeight")} type="number" min="1" max="1000" step="1"
-            required value={weight} onChange={(event) => setWeight(event.target.value)} />
+        <div className="space-y-1.5 sm:col-span-2">
+          <div className="grid grid-cols-2 gap-3">
+            <Input id="guardrails-endpoint-priority" label={ta("guardrailsPriority")} type="number" min="0" max="1000" step="1"
+              aria-describedby="guardrails-priority-weight-hint"
+              required value={priority} onChange={(event) => setPriority(event.target.value)} />
+            <Input id="guardrails-endpoint-weight" label={ta("guardrailsWeight")} type="number" min="1" max="1000" step="1"
+              aria-describedby="guardrails-priority-weight-hint"
+              required value={weight} onChange={(event) => setWeight(event.target.value)} />
+          </div>
+          <p id="guardrails-priority-weight-hint" className="text-[12px] text-fg-2">{ta("guardrailsPriorityWeightHint")}</p>
         </div>
         <Checkbox checked={enabled} onChange={(event) => setEnabled(event.target.checked)}>
           {ta("guardrailsEndpointEnabled")}

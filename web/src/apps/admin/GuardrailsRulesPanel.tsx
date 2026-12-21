@@ -93,11 +93,18 @@ export function GuardrailsRulesPanel({
     }
   }
 
+  async function deleteCategoryPreset(category: string) {
+    await onCategoriesChange(categories.filter((item) => item !== category));
+    if (!rules.some((rule) => rule.category === category)) {
+      setCategoryFilter((filter) => filter === `category:${category}` ? "all" : filter);
+    }
+  }
+
   async function removeCategory(category: string) {
     setErrMsg("");
     setMsg("");
     try {
-      await onCategoriesChange(categories.filter((item) => item !== category));
+      await deleteCategoryPreset(category);
       setMsg(ta("guardrailsCategoryRemoved"));
     } catch (error) {
       setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsSaveFailed"));
@@ -328,6 +335,7 @@ export function GuardrailsRulesPanel({
         categories={categories}
         settingsBusy={settingsBusy}
         onCreateCategory={addCategory}
+        onDeleteCategory={deleteCategoryPreset}
         onClose={() => setBatchOpen(false)}
         onSaved={async (count) => {
           setBatchOpen(false);
@@ -341,6 +349,7 @@ export function GuardrailsRulesPanel({
         categories={categories}
         settingsBusy={settingsBusy}
         onCreateCategory={addCategory}
+        onDeleteCategory={deleteCategoryPreset}
         onClose={closeDrawer}
         onSaved={handleSaved}
       />

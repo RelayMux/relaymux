@@ -135,4 +135,9 @@ export const adminEnM10 = {
   guardrailsImportEndpointKey: "Re-enter the existing API key or enter a replacement to complete the import.",
   guardrailsTestEndpoint: "Target Endpoint",
   guardrailsTestUsePool: "Use endpoint pool",
+  guardrailsProviderHintModeration: "OpenAI /v1/moderations protocol (e.g. omni-moderation-latest, text & images). Sends {model, input} and reads results[].flagged. Leave Model blank to default to omni-moderation-latest.",
+  guardrailsProviderHintChatGuard: "OpenAI /v1/chat/completions protocol for dedicated guard LLMs (e.g. Qwen3Guard, Llama Guard via vLLM/Ollama/cloud). Model is required; parses safe / unsafe / controversial from the first line.",
+  guardrailsProviderHintClassifier: "Lightweight JSON webhook for internal risk-control or third-party moderation adapters. POSTs {stage, text, images, model} and accepts {flagged, category, reason} or {score, threshold}.",
+  guardrailsPriorityWeightHint: "Lower priority runs first with automatic failover; endpoints with the same priority share traffic by weight.",
+  guardrailsCategoryPresetsHint: "Removing a saved preset keeps existing rule assignments.",
 } as const;

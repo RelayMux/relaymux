@@ -13,6 +13,7 @@ export function RuleFormDrawer({
   categories,
   settingsBusy,
   onCreateCategory,
+  onDeleteCategory,
   onClose,
   onSaved,
 }: {
@@ -21,6 +22,7 @@ export function RuleFormDrawer({
   categories: string[];
   settingsBusy: boolean;
   onCreateCategory: (category: string) => Promise<void>;
+  onDeleteCategory: (category: string) => Promise<void>;
   onClose: () => void;
   onSaved: (editing: boolean) => Promise<void> | void;
 }) {
@@ -149,10 +151,12 @@ export function RuleFormDrawer({
             id="rule-category"
             value={ruleCategory}
             categories={categories}
+            savedCategory={editing?.category}
             disabled={busy || settingsBusy}
             readOnly={legacy}
             onChange={setRuleCategory}
             onCreate={onCreateCategory}
+            onDelete={onDeleteCategory}
           />
         </div>
         <Select

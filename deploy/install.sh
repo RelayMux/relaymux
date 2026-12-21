@@ -15,6 +15,19 @@ for tool in curl sha256sum systemctl useradd install; do
   command -v "$tool" >/dev/null || { echo "Missing required tool $tool" >&2; exit 1; }
 done
 
+# Fail before installing the binary if a new config cannot get a secure token.
+generate_setup_token() {
+  local token
+  if command -v openssl >/dev/null && token=$(openssl rand -hex 32) && [[ "$token" =~ ^[a-fA-F0-9]{64}$ ]]; then
+    printf '%s\n' "$token"
+  elif token=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n') && [[ "$token" =~ ^[a-fA-F0-9]{64}$ ]]; then
+    printf '%s\n' "$token"
+  else
+    echo "Could not generate a secure initialization token." >&2
+    return 1
+  fi
+}
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 bin=/opt/relaymux/bin
@@ -40,18 +53,20 @@ fi
 group=$(id -gn relaymux)
 install -d -m 0755 /opt/relaymux /etc/relaymux
 install -d -o relaymux -g "$group" -m 0750 "$bin" "$data" "$data/backups"
-install -o relaymux -g "$group" -m 0755 "$tmp/$asset" "$bin/relaymux"
 if [[ ! -e "$conf" ]]; then
-  cat > "$conf" <<'ENV'
+  setup_token=$(generate_setup_token)
+  cat > "$tmp/relaymux.env" <<ENV
 RELAYMUX_ENV=production
-RELAYMUX_ADDR=:8080
+RELAYMUX_ADDR=127.0.0.1:8080
 RELAYMUX_DB_DRIVER=sqlite
 RELAYMUX_DB_DSN=/var/lib/relaymux/relaymux.db
 RELAYMUX_SHUTDOWN_TIMEOUT_SEC=30
-RELAYMUX_SETUP_TOKEN=
+RELAYMUX_SETUP_TOKEN=$setup_token
 ENV
+  install -o root -g root -m 0600 "$tmp/relaymux.env" "$conf"
 fi
 chmod 0600 "$conf"
+install -o relaymux -g "$group" -m 0755 "$tmp/$asset" "$bin/relaymux"
 
 cat > "$tmp/health-guard.sh" <<'GUARD'
 #!/usr/bin/env bash
@@ -147,6 +162,7 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable --now relaymux.service
-ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
-printf 'Open http://%s:8080/setup\n' "${ip:-127.0.0.1}"
+printf 'Open http://127.0.0.1:8080/setup\n'
+printf 'When prompted, use the one-time initialization token. Read it privately with:\n'
+printf '  sudo grep "^RELAYMUX_SETUP_TOKEN=" %s\n' "$conf"
 printf 'systemctl status relaymux | systemctl restart relaymux | journalctl -u relaymux -f\n'

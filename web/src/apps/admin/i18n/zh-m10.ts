@@ -135,4 +135,9 @@ export const adminZhM10 = {
   guardrailsImportEndpointKey: "请重新输入原 API Key 或填写新密钥以完成导入。",
   guardrailsTestEndpoint: "目标端点",
   guardrailsTestUsePool: "使用审核端点池",
+  guardrailsProviderHintModeration: "兼容 OpenAI /v1/moderations 协议（如 omni-moderation-latest，支持文本与图片）。发送 {model, input} 并按 results[].flagged 判定；模型留空默认使用 omni-moderation-latest。",
+  guardrailsProviderHintChatGuard: "兼容 OpenAI /v1/chat/completions 协议，适合自建或云端护栏模型（如 Qwen3Guard、Llama Guard）。必填模型名，按回复首行 safe / unsafe / controversial 判定。",
+  guardrailsProviderHintClassifier: "通用 JSON 回调协议，适合自研风控或国内内容安全网关适配层。POST {stage, text, images, model}，返回 {flagged, category, reason} 或 {score, threshold}（score >= threshold 即拦截）。",
+  guardrailsPriorityWeightHint: "优先级数字越小越先调用，故障时自动切换备端点；同优先级端点按权重轮询分流。",
+  guardrailsCategoryPresetsHint: "移除分类预设后，已有规则保留原分类。",
 } as const;

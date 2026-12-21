@@ -5,7 +5,6 @@ FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web-builder
 RUN npm install -g --no-fund --no-audit pnpm@9.15.5
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml ./
-COPY web/patches/ ./patches/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build
@@ -50,7 +49,7 @@ EXPOSE 8090
 ENTRYPOINT ["/usr/local/bin/relaymux-updater"]
 
 # Stage 3: minimal non-root runtime with CA certs, tzdata and /data volume.
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim AS runtime-base
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
@@ -82,3 +81,22 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/relaymux", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/relaymux"]
 CMD ["serve"]
+
+FROM runtime-base AS runtime-compute
+USER 0:0
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv \
+    && python3 -m venv /opt/relaymux/venv \
+    && /opt/relaymux/venv/bin/pip install --no-cache-dir modal==1.7.1 python-dotenv==1.2.4 \
+    && chmod -R go-w /opt/relaymux/venv \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+COPY --chown=0:0 --chmod=0444 scripts/compute/relaymux-modal-runner.py /opt/relaymux/scripts/relaymux-modal-runner.py
+# Match the release checksum even when the source comes from a Windows checkout.
+RUN sed -i 's/\r$//' /opt/relaymux/scripts/relaymux-modal-runner.py
+ENV RELAYMUX_COMPUTE_MODAL_RUNNER=/opt/relaymux/scripts/relaymux-modal-runner.py \
+    RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
+    RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
+USER 65532:65532
+
+# Keep ordinary builds on the minimal image.
+FROM runtime-base AS runtime

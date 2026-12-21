@@ -71,6 +71,7 @@ jobs:
           grep -Fq "$COMMIT" <<<"$VERSION_OUTPUT"
           dist/adapter-cli-linux-amd64 verify ./plugins/
 
+          cp scripts/compute/relaymux-modal-runner.py dist/relaymux-modal-runner.py
           (
             cd dist
             sha256sum \
@@ -78,6 +79,7 @@ jobs:
               relaymux-linux-arm64 \
               adapter-cli-linux-amd64 \
               adapter-cli-linux-arm64 \
+              relaymux-modal-runner.py \
               > checksums.txt
           )
           cat dist/checksums.txt
@@ -88,6 +90,7 @@ jobs:
           subject-path: |
             dist/relaymux-linux-*
             dist/adapter-cli-linux-*
+            dist/relaymux-modal-runner.py
             dist/checksums.txt
 
       - name: Publish GitHub Release
@@ -105,6 +108,7 @@ jobs:
             dist/relaymux-linux-arm64 \
             dist/adapter-cli-linux-amd64 \
             dist/adapter-cli-linux-arm64 \
+            dist/relaymux-modal-runner.py \
             dist/checksums.txt \
             --title "RelayMux ${GITHUB_REF_NAME}" \
             --generate-notes \

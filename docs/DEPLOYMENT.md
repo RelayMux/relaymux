@@ -62,6 +62,31 @@ sudo chmod 0750 ./data
 
 Then mount `./data:/data` in your Compose override. Logs stream with `docker compose logs -f relaymux`. `docker compose down` stops the stack without deleting volumes; `docker compose down -v` deletes `relaymux_data` and `relaymux_pgdata` and requires a confirmed backup.
 
+### 1.4 Optional Modal Compute
+
+The default `runtime` image keeps Compute disabled. For the Modal control plane, build the optional `runtime-compute` target from the checkout that matches your release. It includes Python 3, Modal `1.7.1`, `python-dotenv`, and a root-owned read-only Runner. The gateway still runs as UID/GID `65532` with the read-only root filesystem.
+
+Download `relaymux-modal-runner.py` and `checksums.txt` from the same GitHub Release as the checkout or native binary. Run these commands from the download directory to verify the Runner and read its digest.
+
+```bash
+grep -E '^[[:xdigit:]]{64} [ *]relaymux-modal-runner\.py$' checksums.txt | sha256sum --check --strict
+awk '$2 == "relaymux-modal-runner.py" || $2 == "*relaymux-modal-runner.py" {print $1}' checksums.txt
+```
+
+Set the following values in the protected Compose `.env`. Use the verified digest and a local image tag for the chosen release.
+
+```dotenv
+RELAYMUX_IMAGE=relaymux:modal-compute
+RELAYMUX_DOCKER_TARGET=runtime-compute
+RELAYMUX_COMPUTE_ENABLED=true
+RELAYMUX_COMPUTE_MODAL_RUNNER=/opt/relaymux/scripts/relaymux-modal-runner.py
+RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3
+RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
+RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256=<verified-runner-sha256>
+```
+
+The three path settings can be empty to use the image defaults shown above. The gateway checks the pinned digest before running the script. Build and start the local image with `docker compose build relaymux` followed by `docker compose up -d --no-build --pull never relaymux`. The direct build equivalent is `docker build --target runtime-compute -t relaymux:modal-compute .`. Build the same target and update the Runner pin when upgrading to a new release. Configure Modal deployment credentials in Admin → Compute.
+
 ---
 
 ## 2. PostgreSQL 16 and External `paymux` Integration
@@ -298,7 +323,9 @@ sudo systemctl status relaymux
 sudo journalctl -u relaymux -f
 ```
 
-The binary is `/opt/relaymux/bin/relaymux`. SQLite, its generated key, and upgrade backups live in `/var/lib/relaymux`. The service reads `/etc/relaymux/relaymux.env` with mode `0600`. The installer listens on port 8080. Restrict access to that port during first boot, then open the printed `/setup` URL from a trusted client. For remote setup, use HTTPS and configure `RELAYMUX_SETUP_TOKEN` in the environment file.
+The binary is `/opt/relaymux/bin/relaymux`. SQLite, its generated key, and upgrade backups live in `/var/lib/relaymux`. On a fresh install the service binds to `127.0.0.1:8080`. The installer generates a 32-byte random setup token and saves it as 64 hexadecimal characters in `/etc/relaymux/relaymux.env` with mode `0600`. Open `http://127.0.0.1:8080/setup`, read the `RELAYMUX_SETUP_TOKEN` value locally with `sudo grep '^RELAYMUX_SETUP_TOKEN=' /etc/relaymux/relaymux.env`, and enter it in the setup wizard. For setup from another machine, use `ssh -L 8080:127.0.0.1:8080 <user>@<host>` and the same local URL. After initialization, remove the setup token from the environment file and restart the service.
+
+For native Modal Compute, install Python 3 with `venv` support and create a root-owned `/opt/relaymux/venv` with `python3 -m venv /opt/relaymux/venv`. Install `modal==1.7.1` and `python-dotenv==1.2.4` with that environment's `pip`. Verify the release Runner as described in [Optional Modal Compute](#14-optional-modal-compute), then install it at `/opt/relaymux/scripts/relaymux-modal-runner.py` with owner `root:root` and mode `0444`. Add the five `RELAYMUX_COMPUTE_*` settings from that section to `/etc/relaymux/relaymux.env` and restart RelayMux. The `relaymux` service user needs read access to the script and execute access to the venv tools.
 
 In **Ops & Audit → System Upgrade**, review the release notes, keep the backup option selected, and choose **Upgrade now**. When TOTP is enabled, enter a current six-digit code. The server creates a local SQLite snapshot under `/var/lib/relaymux/backups` and also runs the configured S3 backup when enabled. It verifies the download and runs a version preflight before replacing the executable. The service drains and restarts. If the new process fails its 30-second health check during a pending upgrade, the guard verifies and restores the retained binary. Use **Roll back to the previous version** when the console reports that a verified previous binary is available.
 
