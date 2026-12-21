@@ -315,19 +315,20 @@ jobs:
           set -euo pipefail
 
           IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          TAG_ARGS=()
+          TAGS=()
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME#v}"
-            TAG_ARGS+=(-t "${IMAGE}:${VER}")
+            TAGS+=("${VER}")
             if [[ "$VER" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
-              TAG_ARGS+=(-t "${IMAGE}:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
-              TAG_ARGS+=(-t "${IMAGE}:latest")
+              TAGS+=("${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" latest)
             fi
-            PRIMARY_TAG="${IMAGE}:${VER}"
           else
-            TAG_ARGS+=(-t "${IMAGE}:edge")
-            PRIMARY_TAG="${IMAGE}:edge"
+            TAGS+=(edge)
           fi
+          TAG_ARGS=()
+          for tag in "${TAGS[@]}"; do
+            TAG_ARGS+=(-t "${IMAGE}:${tag}")
+          done
 
           mapfile -t DIGEST_FILES < <(find /tmp/digests -maxdepth 1 -type f | sort)
           if [ "${#DIGEST_FILES[@]}" -ne 2 ]; then
@@ -341,7 +342,14 @@ jobs:
 
           docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
 
-          INSPECT_OUTPUT="$(docker buildx imagetools inspect "${PRIMARY_TAG}")"
+          for tag in "${TAGS[@]}"; do
+            echo "==> verify ${IMAGE}:${tag}"
+            docker buildx imagetools inspect --raw "${IMAGE}:${tag}" | jq -e '
+              [.manifests[].platform | select(.os == "linux") | .architecture]
+              | sort == ["amd64", "arm64"]'
+          done
+
+          INSPECT_OUTPUT="$(docker buildx imagetools inspect "${IMAGE}:${TAGS[0]}")"
           printf '%s\n' "$INSPECT_OUTPUT"
           DIGEST="$(printf '%s\n' "$INSPECT_OUTPUT" | awk '$1 == "Digest:" {print $2; exit}')"
           if [ -z "$DIGEST" ]; then

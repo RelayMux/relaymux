@@ -1,6 +1,6 @@
 # M14 · Wanflux 全面替代就绪、纯兑换码变现、通用视频/图像适配、Modal 算力交付与真上游实机验收规格
 
-**状态：Batch A/B/C 已实施，Batch D 已验证 Sub2API 图像、New API 视频、方舟 LLM 与音频及纯兑换码闭环，L4 等待 New API 图像授权 · T1 基线 `main@19bc75b` · 零 DDL 迁移 · 纯兑换码收款**
+**状态：Batch A–E 已实施并完成本地验收。Batch D 的 New API 图像实测仍待授权。Batch E 覆盖 10 个本轮 Modal 真机闭环和 3 个历史基线。Linux 部署包已本地验收。发布状态见第 7 节。**
 
 本规格书基于 2026-12-21 已确认的四项产品与采购边界，及对两家真实上游公开文档（`scpyx.com/docs`、`ai.cangyuansuanli.cn/docs`）的实查结果，锁定 RelayMux **「纯兑换码变现、全面替代 Wanflux（含全部 Modal 自托管在售模型）」** 的完整实施与验收方案。
 
@@ -53,10 +53,10 @@
    - 首次安装自动生成 32 字节随机 `RELAYMUX_SETUP_TOKEN`（存入 mode `0600` 的 `/etc/relaymux/relaymux.env` 并在终端打印一次性初始化提示），关闭公网首启抢注窗口。
 3. **随 Release 发布 `relaymux-modal-runner.py`**：
    - 更新 [.github/workflows/release.yml](../../.github/workflows/release.yml)，将 `scripts/compute/relaymux-modal-runner.py` 纳入 GitHub Release 产物与 `checksums.txt`（并在 `docs/DEPLOYMENT.md` 写明一键校验 `RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256` 步骤）。
-4. **收口 7 个护栏 UI 未提交文件 + 远端全量 CI + 首个 `v*` Tag**：
+4. **收口护栏 UI、远端全量 CI 与首个 `v*` Tag**：
    - 审查并提交当前工作区 7 个护栏 UI 改动（[GuardrailsCategoryPicker.tsx](../../web/src/apps/admin/GuardrailsCategoryPicker.tsx) 等）；
    - 本机执行 `docker build`（`runtime`、`runtime-compute`、`updater`）并验证容器启动；
-   - 离线阶段只做本地提交。获人工授权后推送 `main` 至 GitHub，确认 `test.yml`（Linux `-race`、PG16、Windows、Chromium+WebKit E2E）、`docker.yml`（`amd64/arm64` 烟测）、`plugins-verify.yml` 全绿，再按人工确认推送首个 `v0.1.0` 标签。
+   - T4 已获授权推送 `main`。`test.yml`（Linux `-race`、PG16、Windows、Chromium+WebKit E2E）、`docker.yml`（`amd64/arm64` 烟测）及 `plugins-verify.yml` 对同一提交全绿后发布 `v0.1.0`。
 
 ### 1.1 Batch A 本地验证记录
 
@@ -161,9 +161,9 @@ Batch D 使用真实 RelayMux HTTP 路由、内存 SQLite 和隔离 S3 媒体托
 
 | 分类 | 内嵌 Modal 蓝图（[catalog.json](../../internal/compute/artifacts/modal/catalog.json)） | 北向网关入口 | 适配器 | 当前实机状态 |
 | :--- | :--- | :--- | :--- | :--- |
-| 音乐（3） | `ace-step-1-5`、`minimax-music-3`、`yue2`（含 SheetSage2） | `POST /v1/audio/music` | `ace-step-music` / `managed-music` | `ace-step-1-5` 已实机；其余 2 项待按在售清单接入 |
-| 视频（4） | `flashvsr-video`、`minimax-h3-lite`、`minimax-h3-highspeed`、`minimax-h3` | `POST /v1/videos` | `managed-video` | 均已通过离线 ASGI/契约校验，待按在售清单接入 |
-| 图像/CV（5） | `comfyui-workflow-starter`、`seedvr2-upscale`、`ming-image-design-layer`、`qwen-image-layered`、`lokarts-cv-onnx` | `/v1/images/generations`、`/upscale`、`/layer-split`、`/v1/cv/infer` | `managed-image` | `comfyui` 已实机；其余 4 项待按在售清单接入 |
+| 音乐（3） | `ace-step-1-5`、`minimax-music-3`、`yue2`（含 SheetSage2） | `POST /v1/audio/music` | `ace-step-music` / `managed-music` | ACE-Step 保留历史实机基线；MiniMax 和 YuE2 本轮通过 |
+| 视频（4） | `flashvsr-video`、`minimax-h3-lite`、`minimax-h3-highspeed`、`minimax-h3` | `POST /v1/videos` | `managed-video` | 四项本轮实机通过 |
+| 图像/CV（5） | `comfyui-workflow-starter`、`seedvr2-upscale`、`ming-image-design-layer`、`qwen-image-layered`、`lokarts-cv-onnx` | `/v1/images/generations`、`/upscale`、`/layer-split`、`/v1/cv/infer` | `managed-image` | SDXL 保留历史实机基线；其余四项本轮通过 |
 | 文本（1） | `vllm-serverless-llm` | `POST /v1/chat/completions` | 原生 `openai_chat` | 已 Modal 真机验通（含真 SSE） |
 
 ### 5.2 两阶段无缝接入策略（不丢现有流量，不浪费权重重拉）
@@ -221,5 +221,14 @@ Batch D 使用真实 RelayMux HTTP 路由、内存 SQLite 和隔离 S3 媒体托
    - Batch A：`Dockerfile` 修复 + `runtime-compute` 可选目标 + `docker-compose.yml` 算力变量透传 + `install.sh` 安全加固 + `release.yml` 附带 Modal Runner + 收口 7 个护栏 UI 文件；
    - Batch B：纯兑换码模式（`online_checkout_enabled` + `redeem_purchase_url` + Portal 自适应隐藏 + Admin `.txt/.csv` 导出）+ Admin 全量更名为「多模态适配器 / 适配器与任务」；
    - Batch C：新增 `plugins/openai-videos` + 升级 `plugins/openai-images` v1.2.0 + 契约/单测/Playwright E2E 全绿 + 本地 `docker build` 验证；
-2. **统一验收离线门禁并本地提交**。远端推送、CI 和首个 Release Tag 按人工授权推进；
-3. **Batch D & E 真上游实机验收**：离线验收后统一申请 Sub2API / New API / 火山方舟 Seed Audio 1.5 Key、Modal 端点与凭据，以及付费测试预算。获得授权后逐项验证 L1–L7 与全部在售 Modal 模型，再按切流清单上线。
+2. **Batch D 与 E 真机验收**：逐项结果、计量边界和清理记录见第 4.1 和 5.4 节。New API 图像上游实际授权待补，真实费用与测试钱包微单位账本分开记录。
+3. **发布门禁**：编译、测试和核验当前 `main`；通过门禁后创建 `v0.1.0`，再独立核对发行资产和镜像平台。
+
+## 7. M14 交付验收记录
+
+- **Batch A**。验证了非 root 精简镜像、环回首启、计算运行时、Runner 哈希和护栏 UI，历史定向与全量结果见第 1.1 节。
+- **Batch B 与 C**。关闭在线支付后验证了纯兑换码入账、TXT/CSV 导出和受限 Key；后台公开术语统一为「多模态适配器」。图像改图、视频托管和失败退款的真机证据见第 4.1 节。
+- **Batch D 与 E**。D 的上游账单尚未对账，测试钱包已逐笔对账且无尾挂预扣。E 独立 Modal CLI 收尾核验的活跃 App、容器及临时凭据资源均为零，保留既有共享卷。E 两轮结束的计量增量为 $2.18654291，本地保守累计估算为 $5.64022316，最终发票待出账。
+- **Linux 部署包**。T3 `117d960` 交付一键安装器、代理模板和独立 Compose，已在 Linux 演练安装、回滚与卸载，验证 PostgreSQL 16、Updater 和计算镜像。发行包包含 LF 文件和初始化环境模板，独立部署文件和发行包均纳入校验清单与 provenance。[部署手册](../DEPLOYMENT.md)
+- **T4 发布回归**。修复 WebKit 遥测跳转、路由编辑和移动筛选抽屉的焦点恢复，验证浏览器原生剪贴板、抽屉退场期间重开和默认宿主强调色复位。Chromium 与 WebKit 的桌面和移动项目共通过 184 项，Web 七项检查、双平台 `go vet`、Linux `-race`、PostgreSQL 16、Windows Go 测试与 28 个插件契约均通过。`linux/amd64` 与 `linux/arm64` 镜像均通过健康检查、文档页和隔离 Updater 探活。
+- **远端门禁与发行资产**。以 [main 的 Actions 记录](https://github.com/RelayMux/relaymux/actions?query=branch%3Amain) 核对 CI、Docker 和适配器契约结果；以 [v0.1.0 发行页](https://github.com/RelayMux/relaymux/releases/tag/v0.1.0) 核对签发状态与资产。

@@ -115,7 +115,10 @@ export function ModelRoutesTable({
             size="icon"
             variant="ghost"
             aria-label={ta("ariaEditRoute").replace("{id}", r.id)}
-            onClick={() => onEditRoute(r.rawRoute)}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              onEditRoute(r.rawRoute);
+            }}
           >
             <Pencil className="h-3.5 w-3.5 text-fg-2" />
           </Button>

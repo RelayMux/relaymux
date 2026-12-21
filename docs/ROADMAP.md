@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -24,6 +24,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | `[x]` | **M10 · Pricing Visibility, Guardrails & Transport Performance** | `Mod 0` hot configuration and signed object ranges + `Mod 4` single-pass SSE + `Mod 5` concurrent Poller and failover + `Mod 6` keyword and external moderation + `Mod 7` Admin pricing and moderation | M8 pins, existing M9 workload contracts, approved M10 spec | [subsystems/m10-pricing-guardrails-perf.md](subsystems/m10-pricing-guardrails-perf.md) | A `2323bfd` · B `90f3b43` · C `acf662d` |
 | Complete locally | **M11 · First-Run Setup & One-Click Upgrade** | `Mod 0` first-admin storage and upgrade operations, `Mod 1` first-admin auth, `Mod 7` setup and Admin upgrade UI, `Mod 8` systemd and Compose upgrades | M10 baseline, M11-0 before feature development | [subsystems/m11-setup-and-upgrade.md](subsystems/m11-setup-and-upgrade.md) | [Local verification](subsystems/m11-setup-and-upgrade.md#5-本地验收记录) |
 | Complete locally | **M12 · OpenRouter-Inspired UI Rebuild** | `Mod 7` semantic dark and light themes, SSR branding, accessible shared primitives, and redesigned Docs, Portal, setup, and Admin | M11 | [subsystems/m12-openrouter-ui-rebuild.md](subsystems/m12-openrouter-ui-rebuild.md) | [Local acceptance](subsystems/m12-openrouter-ui-rebuild.md#6-本地验收记录) |
+| Local acceptance complete | **M14 · Wanflux Cutover Readiness** | Redemption-only billing, provider and media contracts, Modal live validation, Linux deployment assets, and first release | M13 storefront and existing M8 controls | [subsystems/m14-wanflux-cutover-readiness.md](subsystems/m14-wanflux-cutover-readiness.md) | [Acceptance and release evidence](subsystems/m14-wanflux-cutover-readiness.md#7-m14-交付验收记录) |
 
 ---
 

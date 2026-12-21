@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
+import { grantClipboardAccess } from "./clipboard";
 import {
   apiRequestWithSession, assertNoHorizontalOverflow, attachErrorCollector, deleteAnnouncement,
   getAdminSession, loginForSession, readClipboard, restoreConsoleConfig, seedAnnouncement,
@@ -44,7 +45,7 @@ async function openGroup(page: Page, group: "Models" | "Developers", mobile: boo
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`M13 storefront, navigation, comparison, and reduced motion · ${theme}`, async ({ page, context, baseURL }, testInfo) => {
+  test(`M13 storefront, navigation, comparison, and reduced motion · ${theme}`, async ({ page, context, browserName, baseURL }, testInfo) => {
     test.setTimeout(75_000);
     const base = baseURL!;
     const mobile = testInfo.project.name.endsWith("-mobile");
@@ -63,7 +64,7 @@ for (const theme of ["dark", "light"] as const) {
     page.on("request", (req) => {
       if (new URL(req.url()).pathname === "/api/v1/public/plans") planFetches.push(req.url());
     });
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await grantClipboardAccess(context, browserName, base);
 
     try {
       await updateConsoleConfig(base, admin, {

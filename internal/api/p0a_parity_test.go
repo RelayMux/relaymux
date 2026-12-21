@@ -284,10 +284,11 @@ func TestP0AEmbeddingsSettlementAndFailover(t *testing.T) {
 		if strings.TrimSpace(w.Body.String()) != tc.expected {
 			t.Fatalf("%s output differed: %s", tc.path, w.Body.String())
 		}
-		rows, err := st.ListUsageRecords(ctx, user.ID, 1)
-		if err != nil || len(rows) != 1 || rows[0].RequestID != w.Header().Get("X-RelayMux-Request-Id") ||
-			rows[0].InputTokens != tc.tokens || rows[0].ChargeMicro != 3*tc.tokens || rows[0].OutputTokens != 0 {
-			t.Fatalf("wrong embedding token settlement: %+v %v", rows, err)
+		requestID := w.Header().Get("X-RelayMux-Request-Id")
+		usage, _, err := st.GetUsageByRequestID(ctx, requestID)
+		if err != nil || usage.RequestID != requestID || usage.UserID != user.ID ||
+			usage.InputTokens != tc.tokens || usage.ChargeMicro != 3*tc.tokens || usage.OutputTokens != 0 {
+			t.Fatalf("wrong embedding token settlement: %+v %v", usage, err)
 		}
 	}
 	bill, err := st.GetUserByID(ctx, user.ID)

@@ -427,7 +427,11 @@ export function ModelsRoutesView({
                 variant="primary"
                 size="default"
                 data-testid="create-route"
-                onClick={openAttachRoute}
+                onClick={(event) => {
+                  // WebKit can activate a button without focusing it. Preserve the drawer opener.
+                  event.currentTarget.focus({ preventScroll: true });
+                  openAttachRoute();
+                }}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{ta("attachRoute")}</span>

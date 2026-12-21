@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { grantClipboardAccess } from "./clipboard";
 import { chooseSelectOption } from "./select";
 import {
   ADMIN_EMAIL,
@@ -147,6 +148,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
   test("Docs catalog cards/table/unit, copy ID, six templates, drawer, FAQ, onboarding, configured /health latency", async ({
     page,
     context,
+    browserName,
     baseURL,
   }) => {
     test.setTimeout(120_000);
@@ -171,7 +173,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
     const healthRequests = collectHealthProbeRequests(page);
 
     await installFakeCatalogRoutes(page);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await grantClipboardAccess(context, browserName, base);
 
     try {
       await updateConsoleConfig(base, admin, {
@@ -236,6 +238,8 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
         docsDrawer.locator("button").filter({ hasText: /Copy ID|Copied/ }),
         FAKE_MODEL_IDS.llm,
       );
+      // Keep the closing layer mounted while switching views and opening the card drawer.
+      const drawerExit = await page.addStyleTag({ content: '.rm-drawer[data-state="closed"] { animation-duration: 5s; }' });
       await page.getByRole("button", { name: "Close drawer" }).click();
       await expect(docsDrawer).toBeHidden();
 
@@ -259,6 +263,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await alphaCard.getByTestId(`docs-model-detail-${FAKE_MODEL_IDS.llm}`).click();
       await expect(docsDrawer).toBeVisible();
       await expect(docsDrawer).toContainText(FAKE_MODEL_IDS.llm);
+      await drawerExit.evaluate((style) => style.parentNode?.removeChild(style));
       await page.getByRole("button", { name: "Close drawer" }).click();
       await expect(docsDrawer).toBeHidden();
       await page.getByTestId("docs-view-table").click();
@@ -341,6 +346,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
   test("Portal models cards/table/unit, copy ID, drawer, FAQ, bell, onboarding, multi-turn SSE chat without credentials", async ({
     page,
     context,
+    browserName,
     baseURL,
   }) => {
     test.setTimeout(150_000);
@@ -365,7 +371,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
     const healthRequests = collectHealthProbeRequests(page);
 
     await installFakeCatalogRoutes(page);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await grantClipboardAccess(context, browserName, base);
 
     try {
       user = await seedUniqueUser(base, admin, "portal");

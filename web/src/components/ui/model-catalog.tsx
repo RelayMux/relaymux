@@ -144,7 +144,10 @@ export function ModelCatalog<T>({ models, columns, loading, currency, searchLabe
       <div className="min-w-0 space-y-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button variant="outline" className="lg:hidden" data-testid={`${testIdPrefix}-filters`}
-            aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+            aria-haspopup="dialog" onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              setFiltersOpen(true);
+            }}>
             <SlidersHorizontal aria-hidden="true" className="size-4" />{t("catalog.filters")}
           </Button>
           <Input id={searchId} data-testid={searchId ?? `${testIdPrefix}-query`} aria-label={searchLabel} placeholder={searchLabel}

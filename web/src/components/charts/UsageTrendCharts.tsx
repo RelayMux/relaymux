@@ -333,6 +333,8 @@ export function UsageTrendCharts({
               variant="secondary"
               data-testid="usage-bucket-open"
               disabled={!activeBucket}
+              // Keep the keyboard chart readout in place until the pointer click commits.
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 if (activeBucket) onSelectBucket(activeBucket);
               }}

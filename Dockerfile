@@ -11,8 +11,8 @@ RUN pnpm run build
 
 # Stage 2: compile the static CGO-free Go server with embedded web assets.
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go-builder
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
@@ -33,8 +33,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /out/relaymux ./cmd/server
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS updater-builder
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/updater/ ./cmd/updater/

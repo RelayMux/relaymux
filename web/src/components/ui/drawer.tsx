@@ -1,5 +1,5 @@
 import { Dialog } from "radix-ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { DialogBackdrop, DialogHeading } from "./dialog-parts";
@@ -60,6 +60,11 @@ export function Drawer({
   const { t } = useI18n();
   const isMobile = useMobileViewport();
   const focus = useDialogFocus();
+  const openedAt = useRef(0);
+
+  useLayoutEffect(() => {
+    if (open) openedAt.current = performance.now();
+  }, [open]);
 
   const effectivePlacement: DrawerEffectivePlacement = isMobile
     ? (mobilePlacement ?? (placement === "left" ? "left" : "bottom"))
@@ -83,6 +88,10 @@ export function Drawer({
         <DialogBackdrop />
         <Dialog.Content
           {...focus}
+          onPointerDownOutside={(event) => {
+            // Radix can defer an outside press from the exit animation until the click reopens the drawer.
+            if (event.detail.originalEvent.timeStamp < openedAt.current) event.preventDefault();
+          }}
           {...(!subtitle ? { "aria-describedby": undefined } : {})}
           data-placement={effectivePlacement}
           style={{ width: resolvedWidth, height: resolvedHeight }}

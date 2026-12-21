@@ -33,7 +33,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (builtIn) await rm(builtIn, { recursive: true, force: true });
+  if (builtIn) await rm(builtIn, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 async function listeningURL(child: ChildProcess) {

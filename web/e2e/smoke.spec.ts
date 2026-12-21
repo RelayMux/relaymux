@@ -1,5 +1,6 @@
 import http from "node:http";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { grantClipboardAccess } from "./clipboard";
 import { chooseSelectOption } from "./select";
 import { ADMIN_EMAIL, ADMIN_PASS, getAdminSession, useAdminSession } from "./m6-developer-fixtures";
 import {
@@ -634,10 +635,10 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     }
   });
 
-  test("Light mode live surface verification (/models, /docs, /portal, /admin)", async ({ page, context, baseURL }) => {
+  test("Light mode live surface verification (/models, /docs, /portal, /admin)", async ({ page, context, browserName, baseURL }) => {
     test.setTimeout(180_000);
     await seedLiveBackend(baseURL!);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL! });
+    await grantClipboardAccess(context, browserName, baseURL!);
     const errors = attachErrorCollector(page);
 
     // 1. Live model catalog.
@@ -1219,7 +1220,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("command-palette-input").fill("providers");
     await page.getByTestId("command-palette-input").press("Enter");
     await expect(page.getByTestId("command-palette")).toBeHidden();
-    expect(new URL(page.url()).pathname).toBe("/admin/providers");
+    await expect(page).toHaveURL(/\/admin\/providers(?:\?|$)/);
     await expect(page.getByText("Isolated Egress Proxy Pool")).toBeVisible();
 
     async function openAdminSection(label: string) {
@@ -1384,9 +1385,11 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await page.getByTestId("logs-date-to").fill(today);
     await logsDateResponse;
     await expect(page.getByTestId("admin-request-logs").getByRole("alert")).toBeHidden();
+    await expect(page.getByTestId("admin-request-logs").getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
     await assertNoHorizontalOverflow(page);
     await page.getByTestId("admin-request-logs").getByRole("button", { name: "Clear date range", exact: true }).click();
     await expect(page.getByTestId("logs-date-from")).toHaveValue("");
+    await expect(page.getByTestId("logs-date-to")).toHaveValue("");
 
     await openAdminSection("Adapters & Tasks");
     await expect(page.getByText("Multimodal Adapters", { exact: true }).first()).toBeVisible();
@@ -1466,7 +1469,10 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       await useAdminSession(page, baseURL!);
       await page.goto("/admin/settings/brand?theme=light", { waitUntil: "networkidle" });
       await expectTheme(page, "light");
+      await expect(page.getByRole("button", { name: "default", exact: true })).toBeVisible();
       await expect(page.locator("#brand-host")).toHaveValue("default");
+      const stockPrimary = await page.locator("html").evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--primary").trim().toLowerCase());
 
       await page.locator("#brand-accent-dark").fill("#10b981");
       await page.locator("#brand-accent-light").fill("#e11d48");
@@ -1504,11 +1510,17 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
 
       // Clearing accents on default restores stock Volt/Grape immediately and removes brand-tokens.
       await page.goto("/admin/settings/brand?theme=light", { waitUntil: "networkidle" });
+      await expect(page.locator("#brand-accent-light")).toHaveValue(/^#e11d48$/i);
       await page.locator("#brand-accent-dark").fill("");
       await page.locator("#brand-accent-light").fill("");
       await page.getByRole("button", { name: "Save Brand", exact: true }).click();
       await expect(page.getByRole("status")).toContainText("default");
       await expect(page.locator("style#brand-tokens")).toHaveCount(0);
+      await expect.poll(() => page.locator("html").evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--primary").trim().toLowerCase())).toBe(stockPrimary);
+      const resetDocs = await rawHttpGet(`${baseURL}/docs`, new URL(baseURL!).host);
+      expect(resetDocs.status).toBe(200);
+      expect(resetDocs.body).not.toContain('id="brand-tokens"');
       await expectTheme(page, "light");
       expect(errors).toEqual([]);
     } finally {
