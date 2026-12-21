@@ -60,7 +60,13 @@ function submit(ctx) {
   var staged=images.filter(function (v) {return v.data;}).map(function (v) {
     return host.media.stage({data_base64:v.data,content_type:v.mimeType || "image/png"});
   });
-  return staged.length ? {status:"completed",result:{model:ctx.model,data:staged},usage:{images:staged.length}} : bad("missing_media");
+  if (!staged.length) return bad("missing_media");
+  var usage={images:staged.length};
+  var meta=(data || {}).usageMetadata || {};
+  if (Number.isSafeInteger(meta.promptTokenCount) && meta.promptTokenCount >= 0) usage.input_tokens=meta.promptTokenCount;
+  if (Number.isSafeInteger(meta.candidatesTokenCount) && meta.candidatesTokenCount >= 0) usage.output_tokens=meta.candidatesTokenCount;
+  else if (Number.isSafeInteger(meta.totalTokenCount) && meta.totalTokenCount >= 0) usage.output_tokens=meta.totalTokenCount;
+  return {status:"completed",result:{model:ctx.model,data:staged},usage:usage};
 }
 
 module.exports = {manifest: manifest, submit: submit, poll: function () { return {status: 'failed'}; }, cancel: function () { return {cancelled: false}; }, normalizeUsage: function (ctx) { return ctx.raw_usage || {}; }};

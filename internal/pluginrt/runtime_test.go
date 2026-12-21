@@ -206,3 +206,54 @@ func TestSandboxRejectsUnstagedUpstreamMediaURL(t *testing.T) {
 		t.Fatalf("expected ErrPluginError when plugin returns un-staged vendor URL, got %v", err)
 	}
 }
+
+func TestGeminiImageReportsTokenUsageMetadata(t *testing.T) {
+	builtins, err := plugins.ListBuiltin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var src string
+	for _, bp := range builtins {
+		if bp.ID == "gemini-image" {
+			src = bp.SourceJS
+			break
+		}
+	}
+	if src == "" {
+		t.Fatal("gemini-image builtin plugin not found")
+	}
+	rt := NewRuntime(nil)
+	res, err := rt.Submit(context.Background(), "gemini-image", src, SubmitInput{
+		Model:         "gemini-2.5-flash-image",
+		UpstreamModel: "gemini-2.5-flash-image",
+		Endpoint:      "/v1/images/generations",
+		Provider:      ProviderConfig{BaseURL: "https://generativelanguage.googleapis.com", APIKey: "test-key"},
+		Request:       map[string]any{"prompt": "a red panda", "image_size": "2K"},
+	}, ExecutionContext{
+		HTTPExec: func(_ context.Context, req HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+			if !strings.Contains(req.URL, ":generateContent") {
+				t.Fatalf("unexpected URL: %s", req.URL)
+			}
+			return HTTPResponseOutput{
+				Status: 200,
+				Body:   `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}}],"usageMetadata":{"promptTokenCount":38,"candidatesTokenCount":1290,"totalTokenCount":1328}}`,
+			}, nil
+		},
+		MediaStager: func(_ context.Context, _ StageMediaInput, _ egress.RequestOptions) (StageMediaOutput, error) {
+			return StageMediaOutput{AssetID: "med_test", URL: "/v1/media/med_test", ContentType: "image/png"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "completed" {
+		t.Fatalf("expected completed, got %+v", res)
+	}
+	norm, err := rt.NormalizeUsage(context.Background(), "gemini-image", src, UsageInput{RawUsage: res.Usage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if norm["images"] != 1 || norm["input_tokens"] != 38 || norm["output_tokens"] != 1290 {
+		t.Fatalf("expected images=1 input_tokens=38 output_tokens=1290, got %+v", norm)
+	}
+}

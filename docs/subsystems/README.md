@@ -41,6 +41,7 @@ Living index of RelayMux's 10 modules (including Mod 9 `compute`) + companion `p
 - **M9** · [Multi-cloud workloads and GPU resources](m9-multi-cloud-compute.md) covers accepted M9.1 contracts, M9.2 workload import, cloud CPU preparation, streaming and GPU leases. [Acceptance A](m9-multi-cloud-compute.md#12-验收-a-第三轮实测) recorded live SDXL inference on all three targets and rollback between revisions on one Pod. Cross-cloud switching remains unverified. M9.3 awaits acceptance of A.
 - **New API provider parity research**. [Clean-Room provider and protocol audit](newapi-provider-parity-research.md) covers the RelayMux and Wanflux gap analysis, implementation phases, and merge decisions.
 - **M10 ([docs/subsystems/m10-pricing-guardrails-perf.md](m10-pricing-guardrails-perf.md))**: Approved & implemented on local `main` (A `2323bfd`, B `90f3b43`, C `acf662d`). Covers procurement forms and margin visibility, keyword and external moderation, and transport performance.
+- **M10.1 ([docs/subsystems/m10-1-multimodal-pricing-ux.md](m10-1-multimodal-pricing-ux.md))**: Implemented on local `main`. Adds unit-native multimodal retail forms (per-second / per-image / per-1K-chars + resolution/size tiers), cross-meter `max_per_unit` margin guard without truncating settlement, `gemini-image` token usage reporting, and readable pricing across Admin, Portal, and Docs.
 
 ## Invariant Checklist for Adding a New Subsystem
 

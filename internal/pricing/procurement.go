@@ -151,34 +151,87 @@ func (p Purchase) Guard(retail Book, floor int64) error {
 	return p.guardFlat(retail, floor)
 }
 
+func isCrossMeterRetailUnit(m Meter) bool {
+	switch m {
+	case Calls, Images, OutputMS, InputMS, AudioMS, Characters:
+		return true
+	}
+	return false
+}
+
+// CrossMeterBound resolves the worst-case single-unit quantities and normalized unit retail book
+// when a single flat unit-priced retail book (e.g. per-call, per-second video, per-image) is
+// backed by supplier items on different meters (e.g. output_tokens with max_per_unit).
+// Returns ok=false when the route should be evaluated via the standard same-meter path.
+func (p Purchase) CrossMeterBound(retail Book) (Quantities, Book, bool, error) {
+	if len(retail.Items) != 1 || len(retail.Items[0].Tiers) != 1 {
+		return nil, Book{}, false, nil
+	}
+	sale := retail.Items[0]
+	hasMismatch := false
+	for _, i := range p.Items {
+		if i.Meter != sale.Meter {
+			hasMismatch = true
+			break
+		}
+	}
+	if sale.Meter != Calls && !hasMismatch {
+		return nil, Book{}, false, nil
+	}
+	if !isCrossMeterRetailUnit(sale.Meter) {
+		return nil, Book{}, false, nil
+	}
+	if sale.Meter != Calls && sale.Max > 0 {
+		return nil, Book{}, true, invalid("cross-meter pricing forbids a retail usage cap")
+	}
+	bound := Quantities{sale.Meter: sale.Basis}
+	for _, i := range p.Items {
+		if i.Meter == Written || i.Meter == Write5m || i.Meter == Write1h {
+			return nil, Book{}, true, invalid("cache write caps require matching retail meters")
+		}
+		if i.Meter == sale.Meter {
+			if len(i.Tiers) > 1 {
+				return nil, Book{}, true, invalid("per-unit cost needs a single bounded rate")
+			}
+			if sale.Meter != Calls && (i.Min > 0 || i.Step > 0) {
+				return nil, Book{}, true, invalid("cross-meter supplier rate cannot set min or step")
+			}
+			continue
+		}
+		if len(i.Tiers) != 1 {
+			return nil, Book{}, true, invalid("cross-meter price requires a single supplier tier")
+		}
+		if sale.Meter != Calls && (i.Min > 0 || i.Step > 0) {
+			return nil, Book{}, true, invalid("cross-meter supplier rate cannot set min or step")
+		}
+		capQty := i.MaxPerUnit
+		if capQty == 0 && sale.Meter == Calls {
+			capQty = i.Max
+		}
+		if capQty == 0 {
+			return nil, Book{}, true, invalid("cross-meter price requires bounded supplier usage")
+		}
+		bound[i.Meter] = capQty
+	}
+	if _, ok := p.Book.item(Output); ok {
+		if _, split := p.Book.item(Reasoning); !split {
+			bound[Reasoning] = 0
+		}
+	}
+	unitRetail := Book{Version: 1, Items: []Item{flat(sale.Meter, sale.Basis, *sale.Tiers[0].Price)}}
+	return bound, unitRetail, true, nil
+}
+
 func (p Purchase) guardFlat(retail Book, floor int64) error {
 	fx, err := p.ratio(p.Base)
 	if err != nil {
 		return err
 	}
-	if len(retail.Items) == 1 && retail.Items[0].Meter == Calls && len(retail.Items[0].Tiers) == 1 {
-		bound := Quantities{Calls: 1}
-		for _, i := range p.Items {
-			if i.Meter == Written || i.Meter == Write5m || i.Meter == Write1h {
-				return invalid("cache write caps require matching retail meters")
-			}
-			if i.Meter == Calls {
-				if len(i.Tiers) > 1 {
-					return invalid("per-call cost needs a single bounded rate")
-				}
-				continue
-			}
-			if i.Max == 0 || len(i.Tiers) != 1 {
-				return invalid("per-call price requires bounded supplier usage")
-			}
-			bound[i.Meter] = i.Max
+	if bound, unitRetail, cross, err := p.CrossMeterBound(retail); cross {
+		if err != nil {
+			return err
 		}
-		if _, ok := p.Book.item(Output); ok {
-			if _, split := p.Book.item(Reasoning); !split {
-				bound[Reasoning] = 0
-			}
-		}
-		_, err := p.Compare(retail, bound, floor)
+		_, err = p.Compare(unitRetail, bound, floor)
 		return err
 	}
 	for _, cost := range p.Items {

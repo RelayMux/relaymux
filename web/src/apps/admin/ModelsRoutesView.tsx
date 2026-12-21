@@ -460,6 +460,7 @@ export function ModelsRoutesView({
               <PriceSimulatorPanel
                 key={activeModel.id}
                 modelId={activeModel.id}
+                modality={activeModel.modality}
                 onClose={() => setSimulateOpen(false)}
               />
             ) : null}

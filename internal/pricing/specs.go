@@ -15,6 +15,7 @@ const (
 var requestOptionKeys = []string{
 	"service_tier",
 	"size",
+	"image_size",
 	"quality",
 	"resolution",
 	"aspect_ratio",
@@ -232,6 +233,12 @@ func (b Book) Select(opts Options) (Book, error) {
 		selected = append(selected, *picked)
 	}
 	return Book{Version: b.Version, Items: selected}, nil
+}
+
+// GuardSpecs returns all option combinations that must be checked when comparing retail and cost books.
+// Returns nil when neither book defines conditional specifications.
+func GuardSpecs(retail, cost Book) ([]Options, error) {
+	return collectGuardSpecs(retail, cost)
 }
 
 func collectGuardSpecs(retail, cost Book) ([]Options, error) {

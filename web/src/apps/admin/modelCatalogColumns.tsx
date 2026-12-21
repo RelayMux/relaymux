@@ -3,6 +3,7 @@ import { Badge, Button, StatusDot, type ColumnDef } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel, adminModalityLabel, marginPresentation } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
+import { formatRetailSpecSummary } from "./retailSpecForm";
 import type { AdminModel, ModelMarginSummary } from "./types";
 
 type AdminText = (key: AdminMessageKey) => string;
@@ -19,18 +20,34 @@ function renderModelMargin(summary: ModelMarginSummary | undefined, ta: AdminTex
   );
 }
 
+function retailSummaryLabels(ta: AdminText) {
+  return {
+    perCall: ta("pricingPerCall"),
+    perSecond: ta("pricingPerSecondSummary"),
+    perImage: ta("pricingPerImageSummary"),
+    per1KChars: ta("pricingPer1KCharsSummary"),
+    tierCountSuffix: ta("pricingTierCountSuffix"),
+  };
+}
+
 export function formatRetailPricing(model: AdminModel, currency: string, ta: AdminText): string {
   if (model.billing_mode === "per_call") {
     return ta("pricingPerCall").replace("{amount}", formatMicroAmount(model.fixed_micro, currency));
   }
   if (model.billing_mode === "items") {
-    return ta("pricingTieredSpec");
+    const formatted = formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta));
+    return formatted?.summary ?? ta("pricingTieredSpec");
   }
   const input = formatMicroAmount(model.input_micro_per_1m, currency);
   if (model.modality === "embedding") return ta("pricingEmbeddingSummary").replace("{input}", input);
   return ta("pricingTokenSummary")
     .replace("{input}", input)
     .replace("{output}", formatMicroAmount(model.output_micro_per_1m, currency));
+}
+
+function retailPricingTooltip(model: AdminModel, currency: string, ta: AdminText): string | undefined {
+  if (model.billing_mode !== "items") return undefined;
+  return formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta))?.tooltip;
 }
 
 export function modelCatalogColumns(
@@ -64,7 +81,14 @@ export function modelCatalogColumns(
       key: "pricing",
       header: ta("catalogColRetailPricing"),
       mono: true,
-      cell: (r) => <span className="text-[13px] text-arco-text-2">{formatRetailPricing(r, currency, ta)}</span>,
+      cell: (r) => (
+        <span
+          className="text-[13px] text-arco-text-2"
+          title={retailPricingTooltip(r, currency, ta)}
+        >
+          {formatRetailPricing(r, currency, ta)}
+        </span>
+      ),
     },
     {
       key: "primary-cost",

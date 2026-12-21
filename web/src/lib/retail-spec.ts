@@ -96,21 +96,37 @@ export function parseRetailSpec(
     const meter =
       typeof item.meter === "string" && item.meter.trim() ? item.meter.trim() : "usage";
     const basis = asNumber(item.basis) ?? 1;
+    const when = asRecord(item.when);
+    const whenPrefix = when
+      ? Object.values(when)
+        .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+        .join(" / ")
+      : "";
+    const friendlyUnit =
+      (meter === "output_video_ms" || meter === "audio_ms") && basis === 1000
+        ? "/ s"
+        : meter === "images" && basis === 1
+          ? "/ image"
+          : meter === "characters" && basis === 1000
+            ? "/ 1K chars"
+            : null;
     const basisLabel =
-      basis >= 1_000_000
+      friendlyUnit ??
+      (basis >= 1_000_000
         ? labels.perUnit.replace("{basis}", `${basis / 1_000_000}M`)
         : basis === 1
           ? labels.perCall
-          : labels.perUnit.replace("{basis}", basis.toLocaleString("en-US"));
+          : labels.perUnit.replace("{basis}", basis.toLocaleString("en-US")));
     const prices = extractTierPrices(item.tiers ?? item.price_micro ?? item.price);
+    const prefix = whenPrefix ? `${whenPrefix} · ` : friendlyUnit ? "" : `${meter} `;
     if (prices.length === 0) {
       const direct = asNumber(item.amount_micro) ?? asNumber(item.unit_micro);
       if (direct === null) continue;
-      lines.push(`${meter} ${formatPrice(direct, currency)} ${basisLabel}`);
+      lines.push(`${prefix}${formatPrice(direct, currency)} ${basisLabel}`);
       continue;
     }
     const formatted = prices.map((price) => formatPrice(price, currency)).join(" / ");
-    lines.push(`${meter} ${formatted} ${basisLabel}`);
+    lines.push(`${prefix}${formatted} ${basisLabel}`);
   }
   return lines;
 }

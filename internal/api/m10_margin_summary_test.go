@@ -151,6 +151,74 @@ func TestM10AdminModelMargins(t *testing.T) {
 	}
 }
 
+func TestM101CrossMeterAndSpecMarginSummary(t *testing.T) {
+	srv, st := openM1TestServer(t)
+	ctx := t.Context()
+	pass := rand.Text() + "A1!"
+	user, err := srv.AuthService().CreateUser(ctx, "m101@example.test", pass, domain.RoleAdmin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, _, err := srv.AuthService().Login(ctx, user.Email, pass, "127.0.0.1", "m101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := domain.Actor{UserID: user.ID}
+	if _, err := st.SaveCommerceSettings(ctx, actor, domain.CommerceSettings{BaseCurrency: domain.CNY, MarginFloorBPS: 1500}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.CreateProvider(ctx, domain.Provider{Name: "m101-p", ProtocolType: domain.ProtocolOpenAIChat, BaseURL: "http://127.0.0.1", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resolution-tiered video retail: 480p ¥0.25/s, 720p ¥0.45/s, 1080p ¥0.95/s.
+	retailJSON := `{"v":1,"specs":[{"resolution":"480p"},{"resolution":"720p"},{"resolution":"1080p"}],"items":[{"meter":"output_video_ms","basis":1000,"when":{"resolution":"480p"},"tiers":[{"price_micro":250000}]},{"meter":"output_video_ms","basis":1000,"when":{"resolution":"720p"},"tiers":[{"price_micro":450000}]},{"meter":"output_video_ms","basis":1000,"when":{"resolution":"1080p"},"tiers":[{"price_micro":950000}]}]}`
+	if _, err := st.UpsertModel(ctx, domain.Model{
+		ID:             "seedance-mixed",
+		Modality:       domain.ModalityVideo,
+		BillingMode:    domain.BillingItems,
+		RetailSpecJSON: retailJSON,
+		Enabled:        true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Route 1 (priority 1): Volcengine token-billed ¥15/1M out (480p: 10k->40%, 720p: 22k->26.67%, 1080p: 50k->21.05%).
+	routeTok := `{"v":1,"currency":"CNY","specs":[{"resolution":"480p"},{"resolution":"720p"},{"resolution":"1080p"}],"items":[{"meter":"output_tokens","basis":1000000,"max_per_unit":10000,"when":{"resolution":"480p"},"tiers":[{"price_micro":15000000}]},{"meter":"output_tokens","basis":1000000,"max_per_unit":22000,"when":{"resolution":"720p"},"tiers":[{"price_micro":15000000}]},{"meter":"output_tokens","basis":1000000,"max_per_unit":50000,"when":{"resolution":"1080p"},"tiers":[{"price_micro":15000000}]}]}`
+	// Route 2 (priority 2): Native per-second supplier (480p: ¥0.15/s->40%, 720p: ¥0.30/s->33.3%, 1080p: ¥0.85/s->10.52% < 15% floor!).
+	routeSec := `{"v":1,"currency":"CNY","specs":[{"resolution":"480p"},{"resolution":"720p"},{"resolution":"1080p"}],"items":[{"meter":"output_video_ms","basis":1000,"when":{"resolution":"480p"},"tiers":[{"price_micro":150000}]},{"meter":"output_video_ms","basis":1000,"when":{"resolution":"720p"},"tiers":[{"price_micro":300000}]},{"meter":"output_video_ms","basis":1000,"when":{"resolution":"1080p"},"tiers":[{"price_micro":850000}]}]}`
+	if _, err := st.CreateRoute(ctx, domain.ModelRoute{ModelID: "seedance-mixed", ProviderID: p.ID, UpstreamModel: "seedance-tok", CostSpecJSON: routeTok, Priority: 1, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateRoute(ctx, domain.ModelRoute{ModelID: "seedance-mixed", ProviderID: p.ID, UpstreamModel: "seedance-sec", CostSpecJSON: routeSec, Priority: 2, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/models", nil)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	var out struct {
+		Data []struct {
+			ID     string              `json:"id"`
+			Margin *ModelMarginSummary `json:"margin_summary"`
+		} `json:"data"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Data) != 1 || out.Data[0].Margin == nil {
+		t.Fatalf("unexpected response %d: %s", w.Code, w.Body)
+	}
+	mg := out.Data[0].Margin
+	// Worst tier across both routes is Route 2's 1080p (10.52% = 1052 bps), below 15% floor -> low_margin.
+	if mg.Status != "low_margin" {
+		t.Fatalf("expected low_margin from worst 1080p tier, got %+v", mg)
+	}
+	if mg.MinMarginBPS == nil || *mg.MinMarginBPS != 1052 {
+		t.Fatalf("expected min_margin_bps=1052, got %+v", mg.MinMarginBPS)
+	}
+	if mg.PrimaryCostSummary != "¥15.00 / 1M out" {
+		t.Fatalf("expected crisp primary cost summary, got %q", mg.PrimaryCostSummary)
+	}
+}
+
 func BenchmarkM10AdminModelMargins100(b *testing.B) {
 	ctx := b.Context()
 	st, err := store.Open(ctx, store.Config{Driver: store.DriverSQLite, DSN: ":memory:"})

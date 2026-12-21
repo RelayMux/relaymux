@@ -218,3 +218,93 @@ for (const theme of ["light", "dark"]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("M10.1 multimodal per-second tiered retail and mixed native/token routes", async ({ page, baseURL }) => {
+  const login = await page.request.post("/api/v1/auth/login", {
+    data: {
+      email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
+      password: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
+    },
+  });
+  expect(login.ok()).toBeTruthy();
+  const { csrf_token } = await login.json();
+  const headers = { "X-CSRF-Token": csrf_token };
+  const write = async (path: string, data: unknown, method = "POST") => {
+    const response = await page.request.fetch(`/api/v1/admin/${path}`, { method, headers, data });
+    expect(response.ok(), `${path} returned ${response.status()}`).toBeTruthy();
+    return response.json();
+  };
+  const { settings } = await (await page.request.get("/api/v1/admin/settings")).json();
+  const currency = settings.revision ? settings.base_currency : "CNY";
+  if (!settings.revision) {
+    await write("settings", { revision: 0, base_currency: currency, margin_floor_bps: 1000, sync_fx: false }, "PUT");
+  }
+  const symbol = currency === "CNY" ? "¥" : "$";
+  const modelId = uniqueToken("m101-vid");
+  await write("providers", {
+    name: `${modelId}-prov`, protocol_type: "openai_chat", base_url: "http://127.0.0.1:1/v1", enabled: true,
+  });
+
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+
+  await page.goto("/admin/models?theme=light");
+  await page.getByTestId("create-model").click();
+  const modelDrawer = page.getByRole("dialog");
+  await modelDrawer.locator("#model-id").fill(modelId);
+  await modelDrawer.locator("#model-display-name").fill("M10.1 Tiered Video");
+  await chooseSelectOption(page, modelDrawer.getByRole("combobox", { name: "Modality" }), "Video");
+  await expect(modelDrawer.locator("#model-unit-price")).toBeVisible();
+  await modelDrawer.getByText("Price by resolution / quality tier", { exact: true }).click();
+  await modelDrawer.getByRole("button", { name: "480p / 720p / 1080p" }).click();
+  await expect(modelDrawer.locator("#model-tier-val-0")).toHaveValue("480p");
+  await expect(modelDrawer.locator("#model-tier-price-2")).toHaveValue("0.95");
+  const savedModel = page.waitForResponse((response) =>
+    response.url() === `${baseURL}/api/v1/admin/models` && response.request().method() === "POST",
+  );
+  await modelDrawer.getByRole("button", { name: "Save Model" }).click();
+  expect((await savedModel).ok()).toBeTruthy();
+
+  await page.locator("#models-filter-query").fill(modelId);
+  const row = page.getByRole("row").filter({ has: page.getByText(modelId, { exact: true }) });
+  await expect(row).toContainText(`${symbol}0.25–${symbol}0.95 / s (3 tiers)`);
+
+  await row.getByTestId("manage-model-routes").click();
+  const inspector = page.getByRole("dialog").first();
+
+  // Route 1: Native per-second supplier (zero token conversion).
+  await inspector.getByTestId("create-route").click();
+  let routeDrawer = page.getByRole("dialog").last();
+  await routeDrawer.locator("#route-upstream-model").fill("native-sec-video");
+  await routeDrawer.locator("#cost-builder-spec-480p").fill("0.15");
+  await routeDrawer.locator("#cost-builder-spec-720p").fill("0.30");
+  await routeDrawer.locator("#cost-builder-spec-1080p").fill("0.65");
+  await expect(routeDrawer.getByTestId("route-margin-preview")).toContainText("+31.6%");
+  const pub1 = page.waitForResponse((r) =>
+    r.url() === `${baseURL}/api/v1/admin/models/${modelId}/routes` && r.request().method() === "POST",
+  );
+  await routeDrawer.getByRole("button", { name: "Publish Route" }).click();
+  expect((await pub1).ok()).toBeTruthy();
+
+  // Route 2: Cross-meter token-billed supplier (e.g. Seedance) on the SAME per-second video model.
+  await inspector.getByTestId("create-route").click();
+  routeDrawer = page.getByRole("dialog").last();
+  await routeDrawer.locator("#route-upstream-model").fill("token-billed-video");
+  await chooseSelectOption(page, routeDrawer.getByRole("combobox", { name: "Mode" }), "Token Metered (Cross-Unit)");
+  await routeDrawer.locator("#cost-builder-output_tokens").fill("15");
+  await routeDrawer.getByRole("button", { name: "Reference ceilings" }).click();
+  await expect(routeDrawer.locator("#cost-builder-spec-cap-720p")).toHaveValue("22000");
+  await expect(routeDrawer.getByTestId("route-margin-preview")).toContainText("+21.1%");
+  const pub2 = page.waitForResponse((r) =>
+    r.url() === `${baseURL}/api/v1/admin/models/${modelId}/routes` && r.request().method() === "POST",
+  );
+  await routeDrawer.getByRole("button", { name: "Publish Route" }).click();
+  expect((await pub2).ok()).toBeTruthy();
+
+  await inspector.getByRole("button", { name: "Close drawer" }).click();
+  await expect(row.getByTestId("model-margin-status")).toHaveText("+21.1%");
+  expect(errors).toEqual([]);
+});

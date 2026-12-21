@@ -473,7 +473,7 @@ func (s *Service) recordSupplierAttempt(ctx context.Context, reqID string, r dom
 func estimateMultimodalHold(m domain.Model, book pricing.Book, payload map[string]any, cfg ledger.HoldConfig) int64 {
 	q := pricing.Quantities{pricing.Calls: 1}
 	n := readPositiveInt64(payload["n"], 1)
-	dur := readPositiveInt64(payload["duration"], 5)
+	dur := readPositiveInt64(payload["duration"], readPositiveInt64(payload["seconds"], 5))
 	chars := int64(len(fmt.Sprintf("%v", payload["input"])))
 	if payload["input"] == nil {
 		chars = 100

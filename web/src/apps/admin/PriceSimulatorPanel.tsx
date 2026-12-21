@@ -8,17 +8,23 @@ import type { PriceSimulationResponse } from "./types";
 
 export function PriceSimulatorPanel({
   modelId,
+  modality = "llm",
   onClose,
 }: {
   modelId: string;
+  modality?: string;
   onClose: () => void;
 }) {
   const ta = useAdminText();
-  const [inTok, setInTok] = useState("10000");
-  const [outTok, setOutTok] = useState("2000");
+  const [inTok, setInTok] = useState(modality === "llm" || modality === "embedding" ? "10000" : "0");
+  const [outTok, setOutTok] = useState(modality === "llm" ? "2000" : modality === "video" ? "108000" : modality === "image" ? "1200" : "0");
   const [cacheRead, setCacheRead] = useState("0");
   const [cacheWrite, setCacheWrite] = useState("0");
   const [calls, setCalls] = useState("1");
+  const [videoSec, setVideoSec] = useState("5");
+  const [images, setImages] = useState("1");
+  const [audioSec, setAudioSec] = useState("10");
+  const [characters, setCharacters] = useState("1000");
   const [optionsJSON, setOptionsJSON] = useState("");
   const [result, setResult] = useState<PriceSimulationResponse | null>(null);
   const [errMsg, setErrMsg] = useState("");
@@ -39,6 +45,12 @@ export function PriceSimulatorPanel({
         cache_write_tokens: Number(cacheWrite || 0),
         calls: Number(calls || 1),
       };
+      if (modality === "video") usage.output_video_ms = Math.round(Number(videoSec || 0) * 1000);
+      if (modality === "image") usage.images = Math.round(Number(images || 0));
+      if (modality === "audio") {
+        usage.audio_ms = Math.round(Number(audioSec || 0) * 1000);
+        usage.characters = Math.round(Number(characters || 0));
+      }
       let options: Record<string, string> | undefined;
       if (optionsJSON.trim()) {
         options = JSON.parse(optionsJSON.trim()) as Record<string, string>;
@@ -85,12 +97,34 @@ export function PriceSimulatorPanel({
 
         <form onSubmit={handleRun} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {modality === "video" ? (
+              <Input label={ta("simVideoSeconds")} type="number" min="0" value={videoSec} onChange={(e) => setVideoSec(e.target.value)} className="tabular-mono" />
+            ) : null}
+            {modality === "image" ? (
+              <Input label={ta("simImages")} type="number" min="0" value={images} onChange={(e) => setImages(e.target.value)} className="tabular-mono" />
+            ) : null}
+            {modality === "audio" ? (
+              <>
+                <Input label={ta("simAudioSeconds")} type="number" min="0" value={audioSec} onChange={(e) => setAudioSec(e.target.value)} className="tabular-mono" />
+                <Input label={ta("simCharacters")} type="number" min="0" value={characters} onChange={(e) => setCharacters(e.target.value)} className="tabular-mono" />
+              </>
+            ) : null}
             <Input label={ta("simInputTokens")} type="number" min="0" value={inTok} onChange={(e) => setInTok(e.target.value)} className="tabular-mono" />
             <Input label={ta("simOutputTokens")} type="number" min="0" value={outTok} onChange={(e) => setOutTok(e.target.value)} className="tabular-mono" />
-            <Input label={ta("simCacheRead")} type="number" min="0" value={cacheRead} onChange={(e) => setCacheRead(e.target.value)} className="tabular-mono" />
-            <Input label={ta("simCacheWrite")} type="number" min="0" value={cacheWrite} onChange={(e) => setCacheWrite(e.target.value)} className="tabular-mono" />
+            {modality === "llm" ? (
+              <>
+                <Input label={ta("simCacheRead")} type="number" min="0" value={cacheRead} onChange={(e) => setCacheRead(e.target.value)} className="tabular-mono" />
+                <Input label={ta("simCacheWrite")} type="number" min="0" value={cacheWrite} onChange={(e) => setCacheWrite(e.target.value)} className="tabular-mono" />
+              </>
+            ) : null}
             <Input label={ta("simCalls")} type="number" min="1" value={calls} onChange={(e) => setCalls(e.target.value)} className="tabular-mono" />
-            <Input label={ta("simOptionsJson")} value={optionsJSON} onChange={(e) => setOptionsJSON(e.target.value)} placeholder='{"quality":"hd"}' className="tabular-mono" />
+            <Input
+              label={ta("simOptionsJson")}
+              value={optionsJSON}
+              onChange={(e) => setOptionsJSON(e.target.value)}
+              placeholder={modality === "video" ? '{"resolution":"720p"}' : modality === "image" ? '{"image_size":"2K"}' : '{"quality":"hd"}'}
+              className="tabular-mono"
+            />
           </div>
           <div className="flex justify-end">
             <Button type="submit" variant="primary" size="sm" disabled={busy} data-testid="run-simulation-btn">

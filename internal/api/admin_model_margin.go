@@ -99,21 +99,23 @@ func summarizeModelMargin(model domain.Model, routes []domain.ModelRoute, cfg do
 			}
 			continue
 		}
-		result, err := representativeMargin(model.Modality, retail, purchase)
+		results, err := representativeMargins(model.Modality, retail, purchase)
 		if err != nil {
 			unknown = true
 			continue
 		}
-		lossy = lossy || result.ProfitMicro < 0
-		if result.Retail.Total > 0 {
-			bps := marginBasisPoints(result.ProfitMicro, result.Retail.Total)
-			if summary.MinMarginBPS == nil || bps < *summary.MinMarginBPS {
-				summary.MinMarginBPS = &bps
+		for _, result := range results {
+			lossy = lossy || result.ProfitMicro < 0
+			if result.Retail.Total > 0 {
+				bps := marginBasisPoints(result.ProfitMicro, result.Retail.Total)
+				if summary.MinMarginBPS == nil || bps < *summary.MinMarginBPS {
+					summary.MinMarginBPS = &bps
+				}
+				if summary.MaxMarginBPS == nil || bps > *summary.MaxMarginBPS {
+					summary.MaxMarginBPS = &bps
+				}
+				low = low || bps < cfg.MarginFloorBPS
 			}
-			if summary.MaxMarginBPS == nil || bps > *summary.MaxMarginBPS {
-				summary.MaxMarginBPS = &bps
-			}
-			low = low || bps < cfg.MarginFloorBPS
 		}
 	}
 	switch {
@@ -140,18 +142,44 @@ func marginBasisPoints(profit, retail int64) int64 {
 	return scaled.Int64()
 }
 
-func representativeMargin(modality domain.Modality, retail pricing.Book, p pricing.Purchase) (pricing.Simulation, error) {
-	var opts pricing.Options
-	if len(retail.Specs) > 0 {
-		opts = retail.Specs[0]
-	} else if len(p.Specs) > 0 {
-		opts = p.Specs[0]
+func representativeMargins(modality domain.Modality, retail pricing.Book, p pricing.Purchase) ([]pricing.Simulation, error) {
+	specs, err := pricing.GuardSpecs(retail, p.Book)
+	if err != nil {
+		return nil, err
 	}
-	result, err := p.CompareWithOptions(retail, representativeUsage(modality, retail, p.Book), opts, 0)
-	if errors.Is(err, domain.ErrMarginInversion) {
-		err = nil
+	if len(specs) == 0 {
+		specs = []pricing.Options{nil}
 	}
-	return result, err
+	out := make([]pricing.Simulation, 0, len(specs))
+	for _, opts := range specs {
+		rSel, err := retail.Select(opts)
+		if err != nil {
+			return nil, err
+		}
+		cSel, err := p.Book.Select(opts)
+		if err != nil {
+			return nil, err
+		}
+		sub := p
+		sub.Book = cSel
+		var result pricing.Simulation
+		if bound, unitRetail, cross, bErr := sub.CrossMeterBound(rSel); cross {
+			if bErr != nil {
+				return nil, bErr
+			}
+			result, err = sub.Compare(unitRetail, bound, 0)
+		} else {
+			result, err = sub.Compare(rSel, representativeUsage(modality, rSel, cSel), 0)
+		}
+		if errors.Is(err, domain.ErrMarginInversion) {
+			err = nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, result)
+	}
+	return out, nil
 }
 
 func representativeUsage(modality domain.Modality, books ...pricing.Book) pricing.Quantities {
@@ -173,7 +201,13 @@ func primaryRouteCost(modality domain.Modality, p pricing.Purchase) string {
 	if p.MonthlyMicro > 0 {
 		return purchaseAmount(p.Currency, p.MonthlyMicro) + " / month"
 	}
-	if p.BundlePoints != 0 || len(p.Specs) > 0 {
+	if p.BundlePoints != 0 {
+		return sampleRouteCost(modality, p)
+	}
+	if summary, ok := specRangeCost(p); ok {
+		return summary
+	}
+	if len(p.Specs) > 0 {
 		return sampleRouteCost(modality, p)
 	}
 	var parts []string
@@ -187,6 +221,44 @@ func primaryRouteCost(modality domain.Modality, p pricing.Purchase) string {
 		parts = append(parts, purchaseAmount(p.Currency, *item.Tiers[0].Price)+" / "+purchaseUnit(item))
 	}
 	return strings.Join(parts, " · ")
+}
+
+func specRangeCost(p pricing.Purchase) (string, bool) {
+	if len(p.Items) == 0 {
+		return "", false
+	}
+	hasCond := len(p.Specs) > 0
+	if !hasCond {
+		for _, item := range p.Items {
+			if len(item.When) > 0 {
+				hasCond = true
+				break
+			}
+		}
+	}
+	if !hasCond {
+		return "", false
+	}
+	first := p.Items[0]
+	var minP, maxP int64
+	for idx, item := range p.Items {
+		if item.Meter != first.Meter || item.Basis != first.Basis || len(item.Tiers) != 1 ||
+			item.Step > 0 || item.Min > 0 || item.Max > 0 || item.Incremental {
+			return "", false
+		}
+		price := *item.Tiers[0].Price
+		if idx == 0 || price < minP {
+			minP = price
+		}
+		if idx == 0 || price > maxP {
+			maxP = price
+		}
+	}
+	unit := purchaseUnit(first)
+	if minP == maxP {
+		return purchaseAmount(p.Currency, minP) + " / " + unit, true
+	}
+	return purchaseAmount(p.Currency, minP) + "–" + purchaseAmount(p.Currency, maxP) + " / " + unit, true
 }
 
 func sampleRouteCost(modality domain.Modality, p pricing.Purchase) string {

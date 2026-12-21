@@ -46,6 +46,7 @@ type Item struct {
 	Basis       int64   `json:"basis"`
 	Min         int64   `json:"min,omitempty"`
 	Max         int64   `json:"max,omitempty"`
+	MaxPerUnit  int64   `json:"max_per_unit,omitempty"`
 	Step        int64   `json:"step,omitempty"`
 	Incremental bool    `json:"incremental,omitempty"`
 	When        Options `json:"when,omitempty"`
@@ -100,7 +101,7 @@ func (b Book) Validate() error {
 			return invalid("unknown meter")
 		}
 		seen[i.Meter] = true
-		if i.Basis <= 0 || i.Min < 0 || i.Step < 0 || i.Max < 0 || i.Max > 0 && i.Min > i.Max {
+		if i.Basis <= 0 || i.Min < 0 || i.Step < 0 || i.Max < 0 || i.MaxPerUnit < 0 || i.Max > 0 && i.Min > i.Max {
 			return invalid("invalid quote basis, step, minimum or cap")
 		}
 		if len(i.Tiers) == 0 || len(i.Tiers) > 64 {
