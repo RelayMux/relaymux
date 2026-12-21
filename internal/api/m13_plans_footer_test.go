@@ -144,3 +144,37 @@ func TestM13FooterLinksValidationAndAtomicRollback(t *testing.T) {
 		}
 	}
 }
+
+func TestM14RedeemPurchaseURLValidationAndAtomicRollback(t *testing.T) {
+	_, st, admin := m5NewAdminCaller(t)
+	const settings = "/api/v1/admin/settings"
+	const purchaseURL = "https://codes.example.test/buy"
+	admin.do(http.MethodPut, settings, `{"revision":0,"base_currency":"CNY","margin_floor_bps":100,"sync_fx":false,"console_config":{"registration_enabled":true,"redeem_purchase_url":`+m5JSON(t, purchaseURL)+`}}`, http.StatusOK)
+	for _, tc := range []struct{ name, url string }{
+		{"scheme", "javascript:alert(1)"},
+		{"credentials", "https://name:pass@codes.example.test/buy"},
+		{"sensitive query", "https://codes.example.test/?%61pi_key=private-fixture"},
+		{"control at edge", "https://codes.example.test/buy\t"},
+		{"byte limit", "https://codes.example.test/" + strings.Repeat("界", 170)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := admin
+			caller.t = t
+			body := `{"commerce":{"revision":1,"margin_floor_bps":500},"console_config":{"registration_enabled":false,"portal_modules":{"plans":false},"redeem_purchase_url":` + m5JSON(t, tc.url) + `}}`
+			raw := caller.do(http.MethodPut, settings, body, http.StatusBadRequest)
+			if !strings.Contains(raw, "redeem_purchase_url") {
+				t.Fatal("rejection did not identify redeem_purchase_url")
+			}
+			commerce, err := st.CommerceSettings(t.Context())
+			if err != nil || commerce.Revision != 1 || commerce.MarginFloorBPS != 100 {
+				t.Fatalf("commerce changed after rejected redeem link: %+v, %v", commerce, err)
+			}
+			raw = caller.do(http.MethodGet, settings, "", http.StatusOK)
+			var snap domain.SettingsSnapshot
+			if err := json.Unmarshal([]byte(raw), &snap); err != nil || !snap.ConsoleConfig.RegistrationEnabled ||
+				!snap.ConsoleConfig.PortalModules.Plans || snap.ConsoleConfig.RedeemPurchaseURL != purchaseURL {
+				t.Fatalf("console settings changed after rejected redeem link: %+v, %v", snap.ConsoleConfig, err)
+			}
+		})
+	}
+}

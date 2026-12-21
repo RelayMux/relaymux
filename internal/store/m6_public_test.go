@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -151,19 +152,63 @@ func TestM13LegacyConsoleConfigDefaultsPlansOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err = st.ConsoleConfig(ctx)
-	if err != nil || !cfg.PortalModules.Plans || cfg.PortalModules.Billing || cfg.PortalModules.Keys {
+	if err != nil || !cfg.PortalModules.Plans || cfg.PortalModules.Billing || cfg.PortalModules.Keys || cfg.RedeemPurchaseURL != "" {
 		t.Fatalf("legacy console config: %+v, %v", cfg, err)
 	}
 	plans := false
+	purchaseURL := "https://codes.example.test/buy"
 	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
 	if _, err := st.SaveSettingsAtomic(ctx, actor, domain.SettingsAtomicPatch{
-		ConsoleConfig: &domain.ConsoleConfigPatch{PortalModules: &domain.PortalModulesPatch{Plans: &plans}},
+		ConsoleConfig: &domain.ConsoleConfigPatch{PortalModules: &domain.PortalModulesPatch{Plans: &plans}, RedeemPurchaseURL: &purchaseURL},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err = st.ConsoleConfig(ctx)
-	if err != nil || cfg.PortalModules.Plans {
-		t.Fatalf("stored explicit false: %+v, %v", cfg, err)
+	if err != nil || cfg.PortalModules.Plans || cfg.PortalModules.Billing || cfg.PortalModules.Keys || cfg.RedeemPurchaseURL != purchaseURL {
+		t.Fatalf("stored legacy console config patch: %+v, %v", cfg, err)
+	}
+	if revision := m6PublicConsoleRowRevision(t, st); revision != 2 {
+		t.Fatalf("legacy console_config revision = %d, want 2", revision)
+	}
+}
+
+func TestM14RedeemPurchaseURLStorePatchAndAudit(t *testing.T) {
+	st := openM5Store(t)
+	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+	const purchaseURL = "https://codes.example.test/buy?lang=zh"
+	padded := " \u3000" + purchaseURL + "\u00a0 "
+	clear := ""
+	reg := true
+	for _, tc := range []struct {
+		name    string
+		patch   domain.ConsoleConfigPatch
+		wantURL string
+		changed bool
+	}{
+		{"set and trim", domain.ConsoleConfigPatch{RedeemPurchaseURL: &padded}, purchaseURL, true},
+		{"omit and preserve", domain.ConsoleConfigPatch{RegistrationEnabled: &reg}, purchaseURL, false},
+		{"clear", domain.ConsoleConfigPatch{RedeemPurchaseURL: &clear}, "", true},
+		{"clear again", domain.ConsoleConfigPatch{RedeemPurchaseURL: &clear}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap, err := st.SaveSettingsAtomic(t.Context(), actor, domain.SettingsAtomicPatch{ConsoleConfig: &tc.patch})
+			if err != nil || snap.ConsoleConfig.RedeemPurchaseURL != tc.wantURL {
+				t.Fatalf("save redeem purchase URL = %q, %v", snap.ConsoleConfig.RedeemPurchaseURL, err)
+			}
+			cfg, err := st.ConsoleConfig(t.Context())
+			if err != nil || cfg.RedeemPurchaseURL != tc.wantURL {
+				t.Fatalf("reload redeem purchase URL = %q, %v", cfg.RedeemPurchaseURL, err)
+			}
+			logs, err := st.ListAuditLogs(t.Context(), 1)
+			if err != nil || len(logs) != 1 || logs[0].Action != "settings.console_config.update" {
+				t.Fatalf("redeem purchase URL audit missing: %+v, %v", logs, err)
+			}
+			var detail map[string]any
+			if err := json.Unmarshal(logs[0].Detail, &detail); err != nil || detail["redeem_purchase_url_changed"] != tc.changed ||
+				detail["has_redeem_purchase_url"] != (tc.wantURL != "") || strings.Contains(string(logs[0].Detail), purchaseURL) {
+				t.Fatalf("unexpected redeem purchase URL audit detail: %s, %v", logs[0].Detail, err)
+			}
+		})
 	}
 }
 
@@ -430,16 +475,18 @@ func exerciseM6ConsoleConfigConcurrency(t *testing.T, st *Store) {
 	}
 
 	// Existing row with disjoint non-list fields versus list fields: the
-	// registration/module patch and the FAQ/endpoint patch must both survive.
+	// registration/module/purchase link patch and the FAQ/endpoint patch must both survive.
 	reg := true
 	keysOff := false
 	tasksOff := false
+	purchaseURL := "https://codes.example.test/concurrent"
 	faqFinal := []domain.FAQItem{{Question: "Q-final", Answer: "A-final"}}
 	epFinal := []domain.GatewayEndpoint{{Name: "EP-final", Description: "D-final", URL: "https://gateway.example.test/final"}}
 	errs = m6PublicRunConcurrentPatches(st, actor, [2]domain.SettingsAtomicPatch{
 		{ConsoleConfig: &domain.ConsoleConfigPatch{
 			RegistrationEnabled: &reg,
 			PortalModules:       &domain.PortalModulesPatch{Keys: &keysOff, Tasks: &tasksOff},
+			RedeemPurchaseURL:   &purchaseURL,
 		}},
 		{ConsoleConfig: &domain.ConsoleConfigPatch{FAQItems: &faqFinal, GatewayEndpoints: &epFinal}},
 	})
@@ -452,6 +499,9 @@ func exerciseM6ConsoleConfigConcurrency(t *testing.T, st *Store) {
 	}
 	if !cfg.RegistrationEnabled || cfg.PortalModules.Keys || cfg.PortalModules.Tasks || !cfg.PortalModules.Overview {
 		t.Fatalf("disjoint concurrent race lost registration/module patch: %+v", cfg)
+	}
+	if cfg.RedeemPurchaseURL != purchaseURL {
+		t.Fatalf("disjoint concurrent race lost redeem purchase URL: %q", cfg.RedeemPurchaseURL)
 	}
 	if got := cfg.FAQList(); len(got) != 1 || got[0].Question != "Q-final" {
 		t.Fatalf("disjoint concurrent race lost FAQ patch: %+v", got)

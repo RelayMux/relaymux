@@ -14,6 +14,7 @@ type PortalModulesConfig struct {
 type ConsoleConfig struct {
 	RegistrationEnabled bool                `json:"registration_enabled"`
 	PortalModules       PortalModulesConfig `json:"portal_modules"`
+	RedeemPurchaseURL   string              `json:"redeem_purchase_url,omitempty"`
 	// Pointer fields keep ConsoleConfig comparable while distinguishing an
 	// omitted patch from an explicit empty list ([] clears stored entries).
 	FAQItems         *[]FAQItem         `json:"faq_items,omitempty"`
@@ -44,7 +45,10 @@ func (c ConsoleConfig) Validate() error {
 	if err := c.validateGatewayEndpoints(); err != nil {
 		return err
 	}
-	return c.validateFooterLinks()
+	if err := c.validateFooterLinks(); err != nil {
+		return err
+	}
+	return c.validateRedeemPurchaseURL()
 }
 
 // CommerceSettingsPatch merges onto stored commerce settings; nil fields keep stored values.
@@ -108,6 +112,7 @@ type PortalModulesPatch struct {
 type ConsoleConfigPatch struct {
 	RegistrationEnabled *bool               `json:"registration_enabled"`
 	PortalModules       *PortalModulesPatch `json:"portal_modules"`
+	RedeemPurchaseURL   *string             `json:"redeem_purchase_url"`
 	FAQItems            *[]FAQItem          `json:"faq_items"`
 	GatewayEndpoints    *[]GatewayEndpoint  `json:"gateway_endpoints"`
 	FooterLinks         *FooterLinksConfig  `json:"footer_links"`

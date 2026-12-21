@@ -11,12 +11,15 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
+func normalizeConsoleLink(link string) string {
+	return strings.TrimFunc(link, func(r rune) bool { return unicode.IsSpace(r) && !unicode.IsControl(r) })
+}
+
 func normalizeConsoleFooterLinks(links domain.FooterLinksConfig) *domain.FooterLinksConfig {
-	trimPadding := func(r rune) bool { return unicode.IsSpace(r) && !unicode.IsControl(r) }
-	links.TermsURL = strings.TrimFunc(links.TermsURL, trimPadding)
-	links.PrivacyURL = strings.TrimFunc(links.PrivacyURL, trimPadding)
-	links.SupportURL = strings.TrimFunc(links.SupportURL, trimPadding)
-	links.CommunityURL = strings.TrimFunc(links.CommunityURL, trimPadding)
+	links.TermsURL = normalizeConsoleLink(links.TermsURL)
+	links.PrivacyURL = normalizeConsoleLink(links.PrivacyURL)
+	links.SupportURL = normalizeConsoleLink(links.SupportURL)
+	links.CommunityURL = normalizeConsoleLink(links.CommunityURL)
 	if links == (domain.FooterLinksConfig{}) {
 		return nil
 	}

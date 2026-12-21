@@ -83,6 +83,16 @@ func (c ConsoleConfig) validateFooterLinks() error {
 	return nil
 }
 
+func (c ConsoleConfig) validateRedeemPurchaseURL() error {
+	if c.RedeemPurchaseURL == "" {
+		return nil
+	}
+	if err := validatePublicHTTPURL(c.RedeemPurchaseURL, maxConsoleFooterURLBytes); err != nil {
+		return fmt.Errorf("%w: redeem_purchase_url %v", ErrInvalidConfig, err)
+	}
+	return nil
+}
+
 // PublicModelMetrics is anonymized 24h storefront telemetry for one model.
 // Pointer fields are null when there are no samples in the rolling window.
 type PublicModelMetrics struct {

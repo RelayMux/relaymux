@@ -86,3 +86,32 @@ func TestM6ConsoleConfigPlainTextUTF8(t *testing.T) {
 		t.Fatalf("boundary-length CJK FAQ rejected: %v", err)
 	}
 }
+
+func TestM14RedeemPurchaseURLValidation(t *testing.T) {
+	const prefix = "https://codes.example.test/"
+	const remaining = 512 - len(prefix)
+	boundary := prefix + strings.Repeat("界", remaining/3) + strings.Repeat("a", remaining%3)
+	for _, valid := range []string{"", "http://codes.example.test/buy?lang=zh", boundary} {
+		if err := (ConsoleConfig{RedeemPurchaseURL: valid}).Validate(); err != nil {
+			t.Fatalf("valid redeem purchase URL rejected: %v", err)
+		}
+	}
+	for _, tc := range []struct{ name, url string }{
+		{"javascript", "javascript:alert(1)"},
+		{"missing host", "https:///buy"},
+		{"credentials", "https://name:pass@codes.example.test/buy"},
+		{"sensitive query", prefix + "?%61pi_key=private-fixture"},
+		{"malformed query", prefix + "?ref=%ZZ"},
+		{"control", prefix + "buy\r"},
+		{"whitespace", prefix + "buy now"},
+		{"markup", prefix + "<b>buy</b>"},
+		{"byte limit", boundary + "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := (ConsoleConfig{RedeemPurchaseURL: tc.url}).Validate()
+			if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "redeem_purchase_url") {
+				t.Fatalf("Validate() = %v, want a redeem_purchase_url config error", err)
+			}
+		})
+	}
+}

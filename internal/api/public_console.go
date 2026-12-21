@@ -31,18 +31,26 @@ func (s *Server) versionOrDefault() string {
 }
 
 func (s *Server) handlePublicConsoleConfig(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.fullStore.ConsoleConfig(r.Context())
+	ctx := r.Context()
+	cfg, err := s.fullStore.ConsoleConfig(ctx)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	pmCfg, err := s.fullStore.PaymuxSettings(ctx, false)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"registration_enabled": cfg.RegistrationEnabled,
-		"portal_modules":       cfg.PortalModules,
-		"faq_items":            cfg.FAQList(),
-		"gateway_endpoints":    cfg.GatewayEndpointList(),
-		"footer_links":         cfg.FooterLinksValue(),
+		"registration_enabled":    cfg.RegistrationEnabled,
+		"portal_modules":          cfg.PortalModules,
+		"faq_items":               cfg.FAQList(),
+		"gateway_endpoints":       cfg.GatewayEndpointList(),
+		"footer_links":            cfg.FooterLinksValue(),
+		"online_checkout_enabled": pmCfg.Enabled,
+		"redeem_purchase_url":     cfg.RedeemPurchaseURL,
 	})
 }
 

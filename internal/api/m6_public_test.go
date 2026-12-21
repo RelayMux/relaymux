@@ -159,6 +159,37 @@ type m6PublicConsoleConfig struct {
 	GatewayEndpoints    []domain.GatewayEndpoint   `json:"gateway_endpoints"`
 }
 
+func TestM14PublicRedeemCheckoutConfig(t *testing.T) {
+	srv, _, admin := m5NewAdminCaller(t)
+	const settings = "/api/v1/admin/settings"
+	const purchaseURL = "https://codes.example.test/redeem?lang=zh"
+	assertPublic := func(enabled bool, purchaseURL string) {
+		t.Helper()
+		res := m6PublicGET(t, srv, "/api/v1/public/console-config")
+		var cfg struct {
+			OnlineCheckoutEnabled *bool   `json:"online_checkout_enabled"`
+			RedeemPurchaseURL     *string `json:"redeem_purchase_url"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &cfg); err != nil || res.Code != http.StatusOK ||
+			res.Header().Get("Cache-Control") != "no-store" || cfg.OnlineCheckoutEnabled == nil ||
+			*cfg.OnlineCheckoutEnabled != enabled || cfg.RedeemPurchaseURL == nil || *cfg.RedeemPurchaseURL != purchaseURL {
+			t.Fatalf("public redeem config want enabled=%t and URL=%q: %d %s", enabled, purchaseURL, res.Code, res.Body.String())
+		}
+	}
+
+	assertPublic(false, "")
+	admin.do(http.MethodPut, settings, `{"paymux":{"enabled":false,"endpoint":"https://internal-payment.example.test","secret":"fixture-webhook-key"},"console_config":{"redeem_purchase_url":" `+purchaseURL+` "}}`, http.StatusOK)
+	assertPublic(false, purchaseURL)
+	admin.do(http.MethodPut, settings, `{"paymux":{"enabled":true}}`, http.StatusOK)
+	assertPublic(true, purchaseURL)
+	admin.do(http.MethodPut, settings, `{"console_config":{"online_checkout_enabled":false}}`, http.StatusBadRequest)
+	assertPublic(true, purchaseURL)
+	admin.do(http.MethodPut, settings, `{"paymux":{"enabled":false},"console_config":{"registration_enabled":true}}`, http.StatusOK)
+	assertPublic(false, purchaseURL)
+	admin.do(http.MethodPut, settings, `{"console_config":{"redeem_purchase_url":""}}`, http.StatusOK)
+	assertPublic(false, "")
+}
+
 func TestM6PublicConsoleConfigAPIValidationAndRoundTrip(t *testing.T) {
 	srv, st, c := m5NewAdminCaller(t)
 	ctx := t.Context()

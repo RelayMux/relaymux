@@ -100,6 +100,9 @@ func mergeConsolePatch(cur domain.ConsoleConfig, p *domain.ConsoleConfigPatch) d
 	if p.FooterLinks != nil {
 		next.FooterLinks = normalizeConsoleFooterLinks(*p.FooterLinks)
 	}
+	if p.RedeemPurchaseURL != nil {
+		next.RedeemPurchaseURL = normalizeConsoleLink(*p.RedeemPurchaseURL)
+	}
 	return next
 }
 
@@ -291,10 +294,12 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 			return snap, err
 		}
 		if err := s.writeSimpleSettingTx(ctx, tx, actor, "console_config", string(payload), "settings.console_config.update", map[string]any{
-			"registration_enabled": nextConsole.RegistrationEnabled,
-			"portal_modules":       nextConsole.PortalModules,
-			"footer_links_changed": nextConsole.FooterLinksValue() != oldConsole.FooterLinksValue(),
-			"has_footer_links":     nextConsole.FooterLinks != nil,
+			"registration_enabled":        nextConsole.RegistrationEnabled,
+			"portal_modules":              nextConsole.PortalModules,
+			"footer_links_changed":        nextConsole.FooterLinksValue() != oldConsole.FooterLinksValue(),
+			"has_footer_links":            nextConsole.FooterLinks != nil,
+			"redeem_purchase_url_changed": nextConsole.RedeemPurchaseURL != oldConsole.RedeemPurchaseURL,
+			"has_redeem_purchase_url":     nextConsole.RedeemPurchaseURL != "",
 		}); err != nil {
 			return snap, err
 		}

@@ -22,7 +22,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token|paymux)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -234,10 +234,12 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/users/"+customer.ID+"/subscriptions", map[string]any{"plan_id": plan.ID}, 201)
 
 	const termsURL = "https://example.test/terms"
+	const redeemPurchaseURL = "https://codes.example.test/buy"
 	call(adminTok, adminSess.CSRFToken, "PUT", "/api/v1/admin/settings", map[string]any{
 		"console_config": map[string]any{
-			"portal_modules": map[string]bool{"plans": false},
-			"footer_links":   map[string]string{"terms_url": termsURL},
+			"portal_modules":      map[string]bool{"plans": false},
+			"footer_links":        map[string]string{"terms_url": termsURL},
+			"redeem_purchase_url": redeemPurchaseURL,
 		},
 	}, 200)
 
@@ -394,7 +396,7 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	leakValues := []string{
 		secretSupplierName, secretUpstreamModel, secretProviderRef,
 		mediaStorageKey, taskWebhookURL, taskWebhookSecret, taskUpstreamID, "vendor-expired.example",
-		providerAPIKey, providerAuth, paymuxSecret, portalSecret, portalKey.KeyHash, seededKeyCiphertext,
+		providerAPIKey, providerAuth, pm.URL, paymuxSecret, portalSecret, portalKey.KeyHash, seededKeyCiphertext,
 		computeConnSecretToken, computeConnSecretKey, computeInferenceBearer, computeRunnerLogSentinel,
 		"wl-modal-secret-conn", "rm-wl-secret-app", "wl-secret--rm-wl-secret-app.modal.run",
 		userTok, userSess.TokenHash, userSess.CSRFToken,
@@ -424,6 +426,17 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		case "/api/v1/public/console-config":
 			if !strings.Contains(raw, `"plans":false`) || !strings.Contains(raw, `"footer_links":{"terms_url":"`+termsURL+`"}`) {
 				t.Errorf("public console config did not project saved footer and plans settings: %s", raw)
+			}
+			cfg, ok := decoded.(map[string]any)
+			if !ok || cfg["online_checkout_enabled"] != true || cfg["redeem_purchase_url"] != redeemPurchaseURL {
+				t.Error("public console config did not project the checkout flag and purchase URL")
+			}
+			for key := range cfg {
+				switch key {
+				case "registration_enabled", "portal_modules", "faq_items", "gateway_endpoints", "footer_links", "online_checkout_enabled", "redeem_purchase_url":
+				default:
+					t.Errorf("public console config leaked unexpected field %q", key)
+				}
 			}
 		case "/api/v1/public/plans":
 			if !strings.Contains(raw, `"plans_enabled":false`) || !strings.Contains(raw, `"data":[]`) {
