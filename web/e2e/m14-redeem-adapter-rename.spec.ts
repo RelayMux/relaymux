@@ -61,7 +61,8 @@ for (const theme of ["light", "dark"] as const) {
       });
       seededPlan = await adminWrite<{ id: string; revision: number }>(base, admin, "POST", "/api/v1/admin/plans", 201, plan);
       const buyer = await seedUniqueUser(base, admin, "m14-redeem");
-      await useSession(customer, base, await loginForSession(base, buyer.email, buyer.password, "M14 redeem buyer"));
+      const buyerSession = await loginForSession(base, buyer.email, buyer.password, "M14 redeem buyer");
+      await useSession(customer, base, buyerSession);
       await useSession(page, base, admin);
 
       await customer.goto(`/portal?theme=${theme}`);
@@ -117,13 +118,35 @@ for (const theme of ["light", "dark"] as const) {
       await drawer.getByRole("button", { name: "Generate Codes", exact: true }).click();
       const response = await minted;
       expect(response.status()).toBe(201);
-      const payload = await response.json() as { batch: { id: string }; codes: string[]; csv: string };
+      const payload = await response.json() as { batch: { id: string; amount_micro: number }; codes: string[]; csv: string };
       batchId = payload.batch.id;
       expect(payload.codes.length).toBe(2);
       await expect(drawer).toBeHidden();
       await expect(page.getByText("One-Time Code Export", { exact: true })).toBeVisible();
       await assertDownload(page, "txt", batchId, `${payload.codes.join("\n")}\n`);
       await assertDownload(page, "csv", batchId, payload.csv);
+      const balance = async () => {
+        const result = await apiRequestWithSession<{ balance_micro: number }>(base, buyerSession, "GET", "/api/v1/portal/overview");
+        expect(result.status).toBe(200);
+        return result.data.balance_micro;
+      };
+      const redeemPath = "/api/v1/portal/redeem";
+      const before = await balance();
+      const submitted = customer.waitForResponse((res) =>
+        new URL(res.url()).pathname === redeemPath && res.request().method() === "POST");
+      await customer.locator("#portal-redeem-input").fill(payload.codes[0]);
+      await customer.getByTestId("portal-redeem-btn").click();
+      expect((await submitted).status()).toBe(200);
+      await expect(customer.getByTestId("portal-billing-status")).toContainText("Redeemed into wallet");
+      expect(await balance()).toBe(before + payload.batch.amount_micro);
+      const duplicate = await apiRequestWithSession<{ error: { code: string } }>(
+        base, buyerSession, "POST", redeemPath, { code: payload.codes[0] });
+      expect(duplicate.status).toBe(400);
+      expect(duplicate.data.error.code).toBe("invalid_redeem_code");
+      expect(await balance()).toBe(before + payload.batch.amount_micro);
+      await expect(topup).toHaveCount(0);
+      await expect(orderHistory).toHaveCount(0);
+      expect(orderWrites).toEqual([]);
       await assertNoHorizontalOverflow(page);
 
       let releaseSettings!: () => void;

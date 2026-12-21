@@ -1,0 +1,13 @@
+{
+  "data": [
+    {
+      "b64_json": "iVBORw0KGgpmaXh0dXJl",
+      "mime_type": "image/png"
+    }
+  ],
+  "usage": {
+    "input_tokens": 109,
+    "output_tokens": 425,
+    "total_tokens": 534
+  }
+}

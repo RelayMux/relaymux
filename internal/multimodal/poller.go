@@ -177,7 +177,8 @@ func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.Asyn
 	if s.dispatchManaged(ctx, task, bundle, cand, slot) {
 		return
 	}
-	if manifest.LongSubmitFor(task.Endpoint) {
+	// A queued adapter with a general submit timeout can outlive this poll pass.
+	if manifest.LongSubmitFor(task.Endpoint) || (manifest.SubmitTimeoutSec > 0 && len(manifest.LongSubmitEndpoints) == 0) {
 		s.startLongSubmit(ctx, workers, task, bundle, cand, manifest, slot)
 		return
 	}

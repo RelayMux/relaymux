@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -125,6 +126,10 @@ func TestP1OpenAIMultipartAndTranscriptionFormats(t *testing.T) {
 	const png = "\x89PNG\r\n\x1a\nfixture"
 	const wave = "RIFF\x04\x00\x00\x00WAVEtest"
 	const callRetail = `{"v":1,"items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":7}]}]}`
+	editResponse, err := os.ReadFile("../../tests/golden/multimodal/openai-image-edit.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var images, transcripts atomic.Int32
 	s, st, key, owner, base := newArkTestServer(t, func(_ string, w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -140,6 +145,9 @@ func TestP1OpenAIMultipartAndTranscriptionFormats(t *testing.T) {
 			} else {
 				checkP1Parts(t, r, "private-p1-image", "edit",
 					p1Upload{"image", "one.png", "image/png", png}, p1Upload{"image[]", "two.png", "image/png", png}, p1Upload{"mask", "mask.png", "image/png", png})
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(editResponse)
+				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"b64_json": base64.StdEncoding.EncodeToString([]byte(png))}}})
 		case "/v1/audio/transcriptions", "/v1/audio/translations":
@@ -164,10 +172,14 @@ func TestP1OpenAIMultipartAndTranscriptionFormats(t *testing.T) {
 	})
 	arkTestModel(t, st, base, "p1-image", domain.ModalityImage, "openai-images", callRetail)
 	arkTestModel(t, st, base, "p1-whisper", domain.ModalityAudio, "openai-audio", callRetail)
-	body, headers := p1Multipart(t, map[string]string{"model": "p1-image", "prompt": "edit"}, p1Upload{"image", "one.png", "image/png", png}, p1Upload{"image[]", "two.png", "image/png", png}, p1Upload{"mask", "mask.png", "image/png", png})
+	body, headers := p1Multipart(t, map[string]string{"model": "p1-image", "prompt": "edit"}, p1Upload{"image", "one.png", "application/octet-stream", png}, p1Upload{"image[]", "two.png", "image/png", png}, p1Upload{"mask", "mask.png", "image/jpeg", png})
 	response := arkCall(t, s, key, "POST", "/v1/images/edits", body, headers, 200)
 	if !strings.Contains(response.Body.String(), "/v1/media/") {
 		t.Fatal("edited image not hosted")
+	}
+	usage, _, err := st.GetUsageByRequestID(t.Context(), response.Header().Get("X-RelayMux-Request-Id"))
+	if err != nil || usage.InputTokens != 109 || usage.OutputTokens != 425 || usage.ChargeMicro != 7 {
+		t.Fatalf("multipart edit usage mismatch: %+v %v", usage, err)
 	}
 	arkCall(t, s, key, "POST", "/v1/images/edits", fmt.Sprintf(`{"model":"p1-image","images":[{"image_url":"data:image/png;base64,%s"}],"prompt":"edit"}`, base64.StdEncoding.EncodeToString([]byte(png))), nil, 200)
 	for _, path := range []string{"/v1/audio/transcriptions", "/v1/audio/translations"} {

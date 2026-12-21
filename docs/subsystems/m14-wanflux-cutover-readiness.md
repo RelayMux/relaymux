@@ -1,6 +1,6 @@
 # M14 · Wanflux 全面替代就绪、纯兑换码变现、通用视频/图像适配、Modal 算力交付与真上游实机验收规格
 
-**状态：Batch A 已实施，M14 离线统一验收待完成 · 基线：`main@4823d34`，另纳入工作区 7 项护栏 UI 优化 · 零 DDL 迁移（Zero-Migration） · 不上线 `paymux` 在线支付**
+**状态：Batch A/B/C 已实施，Batch D 图像、视频与兑换码已实测，L3/L4/L6 待解决模型权限和鉴权问题 · T1 基线 `main@19bc75b` · 零 DDL 迁移 · 纯兑换码收款**
 
 本规格书基于 2026-12-21 已确认的四项产品与采购边界，及对两家真实上游公开文档（`scpyx.com/docs`、`ai.cangyuansuanli.cn/docs`）的实查结果，锁定 RelayMux **「纯兑换码变现、全面替代 Wanflux（含全部 Modal 自托管在售模型）」** 的完整实施与验收方案。
 
@@ -122,17 +122,33 @@
 
 ## 4. Batch D · 真实上游端到端实机验收矩阵（3 组真实 Key）
 
-在本地隔离 SQLite/PG + 私有 R2/MinIO 媒体托管环境下逐项跑通；**所有真实 Key 仅通过本机临时环境变量注入，绝不落盘进仓库、测试代码或提交日志**。
+Batch D 使用真实 RelayMux HTTP 路由、内存 SQLite 和隔离 S3 媒体托管，测试凭据仅在运行期内存中加载。
 
 | 编号 | 上游 | 模态与适配器 | 最小实机用例 | 必须核验的门禁 |
 | :---: | :--- | :--- | :--- | :--- |
-| **L1** | **Sub2API** (`scpyx.com`) | LLM（OpenAI Chat / Responses / Anthropic / Gemini 按提供分组） | 非流 + SSE 流式 + 工具调用 + 故意触发 4xx 错误 | 模型名还原、首字延迟正常、流式/非流 `usage` 与微单位扣款一致、4xx 脱敏零上游域名 |
+| **L1** | **Sub2API** (`scpyx.com`) | 图像组授权 | 查询授权目录 | 目录仅覆盖图像，LLM 实测归入 L3 |
 | **L2** | **Sub2API** (`scpyx.com`) | 图像（`openai-images` v1.2.0） | `POST /v1/images/generations` + `POST /v1/images/edits`（multipart 改图） | 返回白标 `/v1/media/{id}` 可下载、MIME 正确、按张或跨计量 token 扣费与毛利健康 |
-| **L3** | **New API** (`ai.cangyuansuanli.cn`) | LLM | `POST /v1/chat/completions`（非流 + SSE）+ 跨协议调用 + 与 Sub2API 组主备 Failover | SSE 完整、主通道模拟故障时自动切备、账本精确 |
+| **L3** | **New API** (`ai.cangyuansuanli.cn`) | LLM | Chat Completions、Responses、Messages、Gemini 非流、SSE、工具调用和跨协议转换 | 检查响应协议、模型名、尾帧用量、精确扣费及 4xx 脱敏 |
 | **L4** | **New API** (`ai.cangyuansuanli.cn`) | 图像（`openai-images` v1.2.0） | `POST /v1/images/generations`（含 `1K/2K` 分档或 `per_token` 模型）+ `edits` | 规格分档定价与 `usage` 提取正确、R2 白标托管零上游 URL 泄露 |
 | **L5** | **New API** (`ai.cangyuansuanli.cn`) | 视频（`openai-videos` v1.0.0） | `POST /v1/videos` → `GET /v1/videos/{id}` → `HEAD/GET /v1/videos/{id}/content`（含 `Range` 测 `206`）+ 1 笔失败/取消单 | 异步 6 态完整、白标媒体支持拖动播放、按秒/按条精确扣费、失败/取消预扣 100% 释放 |
 | **L6** | **火山引擎方舟** | 音频（**Seed Audio 1.5** · `volcengine-audio`） | `POST /v1/audio/generations`（文生音频最小片段；如权限支持再测 1 笔分轨或配音）→ `GET /v1/tasks/{id}` → 下载 `/v1/media/{id}` | 音频可播放、按真实 `final_duration_ms`/`duration_ms` 精确结算、零方舟签名 URL 泄露 |
 | **L7** | **纯兑换码闭环** | 商业化全链路 | Admin 批量生码并导出 `.txt` → Portal 核销入账 → 创建受限虚拟 Key → 执行 L1–L6 → 对账 | Portal 无报错在线充值卡、重复核销幂等拒绝、余额变动 = 各笔 `usage_records` 精确之和 |
+
+### 4.1 T1 实测记录（2026-12-22）
+
+| 验收项 | 状态 | 脱敏证据 |
+| :--- | :--- | :--- |
+| L1–L2 Sub2API | 图像链路通过 | 用同一授权图像模型确认 1 张 JPEG 生图和 1 张 PNG 改图。两个白标签名媒体地址均返回 HTTP 200，头部 MIME 与文件字节一致。生成记录为 8 输入 / 425 输出 token，改图为 109 / 425 token，每张零售扣 100,000 微单位。两次先行改图调用在 25 秒 I/O 窗口超时，本地均退回预扣，上游是否已计费仍待核对。共发出 4 笔单张请求。 |
+| L3 New API LLM | 授权阻塞 | 当前 Key 的目录返回 74 个模型，候选文本家系的四个代表模型查询均返回 `model_not_found`。真实 RelayMux 四协议非流和 Responses 转 Chat 工具请求只得到拒绝。Responses 的 400 已检查脱敏，五笔用量均为 0 token、0 微单位。成功非流、SSE、工具调用和跨协议转换仍待具备相应模型权限的 Key 实测。 |
+| L4 New API 图像 | 授权阻塞 | 所选图像模型的授权查询返回 `model_not_found`。实机图像请求返回通用 502、扣费为 0。规格分档、按张零售和跨计量 token 成本已通过离线回归。 |
+| L5 New API 视频 | 生成、托管和失败退款通过 | 两条请求各 5 秒，共按 10 秒结算。第二条的无效分辨率被上游忽略，仍完成生成。首条由 `queued` 经 `submitting`、`in_progress` 至 `completed`，白标 `HEAD` 全量和 `GET` 均返回 200，`Range: bytes=0-31` 返回 206 且字节与全量一致，MIME 为 `video/mp4`。随后以无效时长和宽高比验证上游 400、任务 `failed`、100,000 微单位全额释放。取消路径由离线用例覆盖。 |
+| L6 方舟音频 | 认证阻塞 | 用确认的北京区端点和模型提交，任务进入 `failed`，用量记录为 0。查询模型和空内容校验请求均返回上游 401，无法验收可播放音频、真实时长计价或签名 URL 托管。离线回归覆盖 `final_duration_ms` 优先、`duration_ms` 回退及多轨托管。 [方舟 Seed Audio 1.5 教程](https://console.volcengine.com/ark/region%3Acn-beijing/docs/seed-audio-1-5) |
+| L7 纯兑换码 | 已授权模态闭环通过 | 关闭在线付款，Admin 批量生码并验证 TXT/CSV 下载。Portal 核销后可签发按模型、环回 IP 和预算限制的虚拟 Key，重复核销返回 400。Chromium 和 WebKit 定向测试确认核销只入账一次，在线充值卡、空订单表和订单提交均为零。 |
+
+- 首轮充值 5,000,000 微单位，余额降至 4,890,000，11 条 `usage_records` 合计 110,000，毛利面板收入 110,000、配置采购成本 20,000、毛利率 81.81%。改图复测使用独立钱包，余额由 5,000,000 降至 4,900,000，单条账本和面板收入均为 100,000，配置采购成本 20,000、毛利率 80%。视频失败单的独立钱包余额保持 5,000,000。各轮结束 `held_micro = 0`。这些金额来自本地测试定价，上游实际账单尚未对账。
+- S3 桩在环回上验证 SigV4 PUT、GET、Range，客户侧验证视频 HEAD 和签名图像 GET。首轮及改图复测共写入 4 个内存对象，测试结束均清零。抽查的客户响应、任务详情、重定向头及本次网关日志未发现供应商标识、凭据或回源签名。SQLite 和 S3 均采用临时内存实例。
+- 改图复现了上传 MIME 与图像字节不一致的问题，现按已识别的图像类型转发 multipart 文件。图像适配器 v1.2.1 将提交预算显式设为 110 秒并覆盖同步提交和主动异步提交的租约续期。实测改图复跑用时 17 秒，离线回归验证慢提交跨租约和轮询周期仍只执行一次。已有数据库可在 Admin 更新图像适配器，新库随内置版本初始化。
+- Linux/Windows Go vet、Go 全量测试、28 个适配器契约、前端七项门禁和 Docker 三个目标的本地构建与烟测通过。Playwright Chromium 桌面和移动端共 92/92，使用本机缓存的 Chromium。WebKit 的 8 条 M14 用例通过，全量 79/92，13 条失败均在本次改动前的 Windows 基线上复现。
 
 ---
 

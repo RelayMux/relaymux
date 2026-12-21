@@ -113,7 +113,6 @@ func parseMediaMultipart(r *http.Request) (map[string]any, error) {
 			kind = detected
 		}
 		data := base64.StdEncoding.EncodeToString(raw)
-		form.Files = append(form.Files, pluginrt.MultipartFile{FieldName: name, Filename: filename, ContentType: kind, DataBase64: data})
 		switch name {
 		case "file":
 			if out["file_base64"] != nil {
@@ -126,6 +125,7 @@ func parseMediaMultipart(r *http.Request) (map[string]any, error) {
 			default:
 				return nil, domain.ErrInvalidConfig
 			}
+			kind = detected
 			uri := "data:" + detected + ";base64," + data
 			if name == "image" || name == "image[]" {
 				images = append(images, uri)
@@ -138,6 +138,7 @@ func parseMediaMultipart(r *http.Request) (map[string]any, error) {
 		default:
 			return nil, domain.ErrInvalidConfig
 		}
+		form.Files = append(form.Files, pluginrt.MultipartFile{FieldName: name, Filename: filename, ContentType: kind, DataBase64: data})
 	}
 	if len(images) > 14 {
 		return nil, domain.ErrInvalidConfig

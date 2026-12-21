@@ -1,11 +1,12 @@
 function manifest() {
   return {
     id: "openai-images",
-    version: "1.2.0",
+    version: "1.2.1",
     modality: "image",
     endpoints: ["/v1/images/generations", "/v1/images/edits"],
     async: false,
     poll_interval_ms: 2000,
+    submit_timeout_sec: 110,
     timeout_sec: 120
   };
 }

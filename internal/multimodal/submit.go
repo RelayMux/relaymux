@@ -18,7 +18,12 @@ func (s *Service) submitClaimedTask(ctx context.Context, task domain.AsyncTask, 
 		return domain.AsyncTask{}, err
 	}
 	if claimed {
-		if err := s.runSubmit(ctx, task, bundle, cand, manifest, payload, nil); err != nil {
+		if manifest.SubmitTimeoutSec > 0 {
+			err = s.runLeasedSubmit(ctx, task, bundle, cand, manifest, payload)
+		} else {
+			err = s.runSubmit(ctx, task, bundle, cand, manifest, payload, nil)
+		}
+		if err != nil {
 			return domain.AsyncTask{}, err
 		}
 	}
@@ -61,19 +66,22 @@ func (s *Service) startLongSubmit(tick, workers context.Context, task domain.Asy
 	go func() {
 		defer func() { <-s.longSubmit }()
 		defer slot()
-		ctx, cancel := context.WithDeadline(workers, task.TimeoutAt)
-		defer cancel()
-		stop := make(chan struct{})
-		done := make(chan time.Time, 1)
-		go s.renewSubmitLease(ctx, cancel, task, stop, done)
-		finish := func() time.Time {
-			close(stop)
-			return <-done
-		}
-		if err := s.runSubmit(ctx, task, bundle, cand, manifest, parseJSONObject(task.RequestJSON), finish); err != nil {
+		if err := s.runLeasedSubmit(workers, task, bundle, cand, manifest, parseJSONObject(task.RequestJSON)); err != nil {
 			s.logger.Error("long submission failed", "task", task.ID, "error", err)
 		}
 	}()
+}
+
+func (s *Service) runLeasedSubmit(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest, payload map[string]any) error {
+	ctx, cancel := context.WithDeadline(ctx, task.TimeoutAt)
+	defer cancel()
+	stop := make(chan struct{})
+	done := make(chan time.Time, 1)
+	go s.renewSubmitLease(ctx, cancel, task, stop, done)
+	return s.runSubmit(ctx, task, bundle, cand, manifest, payload, func() time.Time {
+		close(stop)
+		return <-done
+	})
 }
 
 func (s *Service) renewSubmitLease(ctx context.Context, cancel context.CancelFunc, task domain.AsyncTask, stop <-chan struct{}, done chan<- time.Time) {
