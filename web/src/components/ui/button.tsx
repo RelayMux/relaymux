@@ -1,12 +1,6 @@
-import { Button as ArcoButton } from "@arco-design/web-react";
-import type { ButtonProps as ArcoButtonProps } from "@arco-design/web-react";
-import type {
-  ButtonHTMLAttributes,
-  MouseEvent as ReactMouseEvent,
-  Ref,
-} from "react";
+import { LoaderCircle } from "lucide-react";
+import type { ButtonHTMLAttributes, ComponentProps, Ref } from "react";
 import { cn } from "@/lib/cn";
-import "./button.css";
 
 type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
 type ButtonSize = "sm" | "default" | "lg" | "icon";
@@ -22,71 +16,53 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   download?: string | boolean;
 }
 
-const VARIANT_PROPS: Record<ButtonVariant, Pick<ArcoButtonProps, "type" | "status">> = {
-  primary: { type: "primary" },
-  secondary: { type: "secondary" },
-  outline: { type: "outline" },
-  ghost: { type: "text" },
-  danger: { type: "secondary", status: "danger" },
+const variants: Record<ButtonVariant, string> = {
+  primary: "border-transparent bg-primary text-primary-fg hover:brightness-95",
+  secondary: "border-border bg-hover text-fg hover:bg-selected",
+  outline: "border-border-strong bg-transparent text-fg hover:bg-hover",
+  ghost: "border-transparent bg-transparent text-fg-2 hover:bg-hover hover:text-fg",
+  danger: "border-transparent bg-negative-bg text-negative-fg hover:border-negative",
 };
 
-const SIZE_MAP: Record<ButtonSize, NonNullable<ArcoButtonProps["size"]>> = {
-  sm: "small",
-  default: "default",
-  lg: "large",
-  icon: "default",
+const sizes: Record<ButtonSize, string> = {
+  sm: "h-7 px-2.5 text-xs",
+  default: "h-8 px-3 text-sm",
+  lg: "h-10 px-4 text-sm",
+  icon: "size-8 p-0",
 };
 
 export function Button({
-  ref,
-  className,
-  variant,
-  size,
-  type = "button",
-  loading = false,
-  disabled,
-  href,
-  target,
-  rel,
-  download,
-  children,
-  onClick,
-  ...props
+  ref, className, variant, size, type = "button", loading = false,
+  disabled, href, target, rel, download, children, onClick, ...props
 }: ButtonProps) {
-  const disabledState = disabled === true || loading;
-  const variantProps = VARIANT_PROPS[variant ?? "secondary"];
-  const arcoSize = SIZE_MAP[size ?? "default"];
-  const iconOnly = size === "icon" ? true : undefined;
-  const handleClick = onClick
-    ? (event: unknown) => onClick(event as ReactMouseEvent<HTMLButtonElement>)
-    : undefined;
-  const anchorProps =
-    href && (rel !== undefined || download !== undefined)
-      ? {
-          ...(rel !== undefined ? { rel } : {}),
-          ...(download !== undefined ? { download } : {}),
-        }
-      : undefined;
-
+  const inactive = disabled || loading;
+  const classes = cn(
+    "inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md border font-semibold transition-[color,background,border-color,scale] duration-(--duration-micro) active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50",
+    variants[variant ?? "secondary"], sizes[size ?? "default"], className,
+  );
+  const content = <>{loading ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}{children}</>;
+  if (href !== undefined) {
+    return (
+      <a
+        {...(props as ComponentProps<"a">)}
+        ref={ref as Ref<HTMLAnchorElement>}
+        href={inactive ? undefined : href}
+        target={target}
+        rel={rel}
+        download={download}
+        className={classes}
+        aria-disabled={inactive || undefined}
+        aria-busy={loading || undefined}
+        onClick={inactive ? undefined : onClick as ComponentProps<"a">["onClick"]}
+      >
+        {content}
+      </a>
+    );
+  }
   return (
-    <ArcoButton
-      {...props}
-      ref={ref as never}
-      htmlType={type}
-      type={variantProps.type}
-      status={variantProps.status}
-      size={arcoSize}
-      iconOnly={iconOnly}
-      loading={loading}
-      disabled={disabledState}
-      aria-busy={loading ? true : undefined}
-      className={cn("shared-button", className) || undefined}
-      href={href}
-      target={href ? target : undefined}
-      anchorProps={anchorProps}
-      onClick={handleClick as ArcoButtonProps["onClick"]}
-    >
-      {children}
-    </ArcoButton>
+    <button {...props} ref={ref as Ref<HTMLButtonElement>} type={type} disabled={inactive}
+      aria-busy={loading || undefined} className={classes} onClick={onClick}>
+      {content}
+    </button>
   );
 }

@@ -3,7 +3,8 @@ import { useId, useMemo, useState } from "react";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { cn } from "@/lib/cn";
-import { Radio, Tooltip } from "./arco";
+import { RadioGroup, RadioGroupItem } from "./selection-controls";
+import { Tooltip } from "./tooltip";
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { Checkbox } from "./form-controls";
@@ -214,21 +215,20 @@ export function ModelScopePicker({
         <span className="text-[14px] leading-[1.5715] text-arco-text-2">{label}</span>
       ) : null}
 
-      <Radio.Group
-        type="button"
-        size="small"
+      <RadioGroup
+        orientation="horizontal"
         disabled={disabled}
         value={effectiveMode}
-        onChange={handleModeChange}
-        className="w-fit"
+        onValueChange={handleModeChange}
+        className="w-fit flex-row flex-wrap"
       >
-        <Radio value="all" data-testid="model-scope-mode-all">
+        <RadioGroupItem value="all" data-testid="model-scope-mode-all">
           {t("modelScope.allPublic")}
-        </Radio>
-        <Radio value="specific" data-testid="model-scope-mode-specific">
+        </RadioGroupItem>
+        <RadioGroupItem value="specific" data-testid="model-scope-mode-specific">
           {t("modelScope.specific")}
-        </Radio>
-      </Radio.Group>
+        </RadioGroupItem>
+      </RadioGroup>
 
       {effectiveMode === "all" ? (
         <p className="text-[12px] text-arco-text-3">{t("modelScope.allHint")}</p>

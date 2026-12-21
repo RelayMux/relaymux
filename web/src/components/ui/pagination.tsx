@@ -1,35 +1,42 @@
-import { Pagination as ArcoPagination } from "@arco-design/web-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useI18n } from "@/i18n";
+import { Button } from "./button";
 
-export function Pagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-  summaryLabel,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  summaryLabel?: string;
+export function Pagination({ page, pageSize, total, onPageChange, summaryLabel }: {
+  page: number; pageSize: number; total: number;
+  onPageChange: (page: number) => void; summaryLabel?: string;
 }) {
-  const safePageSize = Math.max(1, pageSize);
-  const safeTotal = Math.max(0, total);
-  if (safeTotal === 0) return null;
-  const totalPages = Math.ceil(safeTotal / safePageSize);
-  const current = Math.min(Math.max(1, page), totalPages);
-  const start = (current - 1) * safePageSize + 1;
-  const end = Math.min(safeTotal, current * safePageSize);
-  const label = summaryLabel ?? `${start}-${end} / ${safeTotal}`;
-
+  const { t } = useI18n();
+  const size = Math.max(1, pageSize);
+  if (total <= 0) return null;
+  const pages = Math.ceil(total / size);
+  const current = Math.min(Math.max(1, page), pages);
+  const start = (current - 1) * size + 1;
+  const end = Math.min(total, current * size);
+  const pageNumbers = Array.from(new Set([1, current - 1, current, current + 1, pages]))
+    .filter((number) => number >= 1 && number <= pages).sort((a, b) => a - b);
   return (
-    <ArcoPagination
-      current={current}
-      pageSize={safePageSize}
-      total={safeTotal}
-      showTotal={() => <span className="tabular-mono">{label}</span>}
-      onChange={(pageNumber) => onPageChange(pageNumber)}
-      className="w-full min-w-0 flex-wrap justify-between gap-2 px-4 py-3"
-    />
+    <nav className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3">
+      <span className="text-xs text-fg-2 tabular-mono">{summaryLabel ?? `${start}-${end} / ${total}`}</span>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button size="icon" variant="ghost" aria-label={t("common.previousPage")}
+          disabled={current === 1} onClick={() => onPageChange(current - 1)}>
+          <ChevronLeft aria-hidden="true" className="size-4" />
+        </Button>
+        {pageNumbers.map((number, index) => (
+          <span key={number} className="inline-flex items-center gap-1">
+            {index && number - pageNumbers[index - 1] > 1 ? <span aria-hidden="true">…</span> : null}
+            <Button size="sm" variant={number === current ? "secondary" : "ghost"}
+              aria-current={number === current ? "page" : undefined} onClick={() => onPageChange(number)}>
+              {number}
+            </Button>
+          </span>
+        ))}
+        <Button size="icon" variant="ghost" aria-label={t("common.nextPage")}
+          disabled={current === pages} onClick={() => onPageChange(current + 1)}>
+          <ChevronRight aria-hidden="true" className="size-4" />
+        </Button>
+      </div>
+    </nav>
   );
 }

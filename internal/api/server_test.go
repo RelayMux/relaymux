@@ -96,9 +96,9 @@ func TestHostBasedWhiteLabelInjectionAndXSSProtection(t *testing.T) {
 		t.Fatalf("GET /portal status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	const namedHostStyle = `<style id="brand-tokens">html[data-theme="dark"] body{--arcoblue-6:59,130,166;}html[data-theme="light"] body{--arcoblue-6:31,90,122;}</style>`
+	const namedHostStyle = `<style id="brand-tokens">html[data-theme="dark"]{--primary:#3B82A6;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#1F5A7A;--primary-fg:#FCFCFE;}</style>`
 	if !strings.Contains(body, namedHostStyle) {
-		t.Fatalf("missing injected native Arco primary style in HTML: %s", body)
+		t.Fatalf("missing injected semantic primary style in HTML: %s", body)
 	}
 	headEnd := strings.Index(body, "</head>")
 	if headEnd < 0 || strings.Index(body, namedHostStyle) > headEnd {
@@ -165,10 +165,10 @@ func TestBrandCSSInjectionSanitization(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<style id="brand-tokens">`,
-		`html[data-theme="dark"] body{--arcoblue-6:60,126,255;}`,
-		`html[data-theme="light"] body{--arcoblue-6:22,93,255;}`,
-		`"accentDark":"#3C7EFF"`,
-		`"accentLight":"#165DFF"`,
+		`html[data-theme="dark"]{--primary:#C8FF00;--primary-fg:#03080A;}`,
+		`html[data-theme="light"]{--primary:#7624F4;--primary-fg:#FCFCFE;}`,
+		`"accentDark":"#C8FF00"`,
+		`"accentLight":"#7624F4"`,
 	} {
 		if !strings.Contains(htmlStr, want) {
 			t.Fatalf("expected sanitized fallback %q in HTML: %s", want, htmlStr)
@@ -221,8 +221,8 @@ func TestFallbackBrandNormalizationForPersistedLegacyDefault(t *testing.T) {
 	body := ssrRec.Body.String()
 	for _, want := range []string{
 		`"host":"default"`,
-		`"accentDark":"#3C7EFF"`,
-		`"accentLight":"#165DFF"`,
+		`"accentDark":"#C8FF00"`,
+		`"accentLight":"#7624F4"`,
 		`"brandName":"RelayMux"`,
 		`"subtitle":"Model-First AI Gateway"`,
 		`"defaultTheme":"dark"`,
@@ -284,9 +284,9 @@ func TestNamedHostLiteralCustomAccentPreservedInAPIAndSSR(t *testing.T) {
 		t.Fatalf("GET /docs status = %d, want 200", ssrRec.Code)
 	}
 	body := ssrRec.Body.String()
-	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"] body{--arcoblue-6:76,134,198;}html[data-theme="light"] body{--arcoblue-6:46,100,164;}</style>`
+	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"]{--primary:#4C86C6;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#2E64A4;--primary-fg:#FCFCFE;}</style>`
 	if !strings.Contains(body, wantStyle) {
-		t.Fatalf("named-host literal accents not emitted as native Arco RGB: %s", body)
+		t.Fatalf("named-host literal accents not emitted as semantic tokens: %s", body)
 	}
 	if strings.Contains(body, "--brand-accent") {
 		t.Fatalf("legacy --brand-accent style leaked into HTML: %s", body)

@@ -1,14 +1,11 @@
-import { Select as ArcoSelect } from "@arco-design/web-react";
-import type { SelectProps as ArcoSelectProps } from "@arco-design/web-react";
 import { RotateCcw } from "lucide-react";
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
 import { TableColumnsMenu, type TableColumnToggleOption } from "./table-columns-menu";
 
-type AriaSelectProps = ArcoSelectProps & { "aria-label"?: string };
-const Select = ArcoSelect as unknown as ComponentType<AriaSelectProps>;
+import { Select, SelectOption } from "./form-controls";
 
 export interface TableToolbarLabels {
   columns?: string;
@@ -82,17 +79,17 @@ export function TableToolbar({
       {showPageSize || toggleColumns.length > 0 ? (
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {showPageSize ? (
-            <div className="inline-flex items-center gap-1.5 text-[12px] text-arco-text-3">
+            <div className="inline-flex items-center gap-1.5 text-[12px] text-fg-2">
               <span>{text.rowsPerPage}</span>
               <Select
                 aria-label={text.rowsPerPage}
-                size="small"
-                value={currentSize}
-                options={options.map((option) => ({ label: String(option), value: option }))}
+                value={String(currentSize)}
                 onChange={(value) => onPageSizeChange?.(Number(value))}
                 style={{ width: 72 }}
                 data-testid="table-page-size"
-              />
+              >
+                {options.map((option) => <SelectOption key={option} value={option}>{String(option)}</SelectOption>)}
+              </Select>
             </div>
           ) : null}
           {toggleColumns.length > 0 ? (

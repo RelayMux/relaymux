@@ -2,6 +2,7 @@ import type { ISpec, ITooltipActual, TooltipHandlerParams } from "@visactor/vcha
 import {
   formatCompactNumber,
   resolvedChartToneColor,
+  resolveChartToken,
   type TrendMode,
   type TrendSeries,
 } from "./chart-tones";
@@ -82,11 +83,6 @@ export function readTooltipIndex(
     }
   }
   return null;
-}
-
-function resolveFontFamily(): string {
-  if (typeof window === "undefined" || !document.body) return "sans-serif";
-  return window.getComputedStyle(document.body).fontFamily || "sans-serif";
 }
 
 export function buildTrendSpec({
@@ -182,7 +178,7 @@ export function buildTrendSpec({
         domainLine: { visible: true },
         label: {
           visible: true,
-          style: { fontSize: 12 },
+          style: { fontSize: 12, fill: resolveChartToken("fg-2") },
           formatMethod: (value: string | string[]) => {
             const raw = Array.isArray(value) ? value[0] : value;
             const idx = Number(raw);
@@ -203,11 +199,11 @@ export function buildTrendSpec({
         domainLine: { visible: false },
         grid: {
           visible: true,
-          style: { lineDash: [3, 4], lineWidth: 1 },
+          style: { stroke: resolveChartToken("border"), lineDash: [3, 4], lineWidth: 1 },
         },
         label: {
           visible: true,
-          style: { fontSize: 12 },
+          style: { fontSize: 12, fill: resolveChartToken("fg-2") },
           formatMethod: (value: string | string[]) => {
             const raw = Array.isArray(value) ? value[0] : value;
             const numeric = typeof raw === "number" ? raw : Number(raw);
@@ -219,7 +215,7 @@ export function buildTrendSpec({
     crosshair: {
       xField: {
         visible: true,
-        line: { type: "line", visible: true, style: { lineDash: [], lineWidth: 1 } },
+        line: { type: "line", visible: true, style: { stroke: resolveChartToken("border-strong"), lineDash: [], lineWidth: 1 } },
         label: { visible: false },
       },
     },
@@ -230,7 +226,6 @@ export function buildTrendSpec({
       enterable: false,
     },
     legends: { visible: false },
-    theme: { fontFamily: resolveFontFamily() },
   };
   return spec as unknown as ISpec;
 }

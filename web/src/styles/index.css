@@ -1,112 +1,132 @@
 @layer theme, base, arco, components, utilities, relaymux-base;
 
+@import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
 @import "@arco-design/web-react/dist/css/arco.css" layer(arco);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "./tokens.css";
 @import "./motion.css";
 
 @theme inline {
-  --color-arco-fill-1: var(--color-fill-1);
-  --color-arco-fill-2: var(--color-fill-2);
-  --color-arco-fill-3: var(--color-fill-3);
-  --color-arco-fill-4: var(--color-fill-4);
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-input-bg: var(--input-bg);
+  --color-surface-2: var(--surface-2);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-primary: var(--primary);
+  --color-primary-fg: var(--primary-fg);
+  --color-positive: var(--positive);
+  --color-positive-bg: var(--positive-bg);
+  --color-positive-fg: var(--positive-fg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-fg: var(--warning-fg);
+  --color-negative: var(--negative);
+  --color-negative-bg: var(--negative-bg);
+  --color-negative-fg: var(--negative-fg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-info-fg: var(--info-fg);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-border: var(--primary-border);
 
-  --color-arco-bg-1: var(--color-bg-1);
-  --color-arco-bg-2: var(--color-bg-2);
-  --color-arco-bg-3: var(--color-bg-3);
-  --color-arco-bg-4: var(--color-bg-4);
-  --color-arco-bg-5: var(--color-bg-5);
+  --shadow-floating: var(--shadow-floating);
+  --radius-sheet: var(--radius-sheet);
+  --ease-drawer: var(--ease-drawer);
 
-  --color-arco-text-1: var(--color-text-1);
-  --color-arco-text-2: var(--color-text-2);
-  --color-arco-text-3: var(--color-text-3);
-  --color-arco-text-4: var(--color-text-4);
-
-  --color-arco-border-1: var(--color-border-1);
-  --color-arco-border-2: var(--color-border-2);
-  --color-arco-border-3: var(--color-border-3);
-  --color-arco-border-4: var(--color-border-4);
-
-  --color-arco-primary-5: rgb(var(--primary-5));
-  --color-arco-primary-6: rgb(var(--primary-6));
-  --color-arco-primary-7: rgb(var(--primary-7));
-
-  --color-arco-primary-light-1: var(--color-primary-light-1);
-  --color-arco-primary-light-2: var(--color-primary-light-2);
-  --color-arco-primary-light-3: var(--color-primary-light-3);
-  --color-arco-primary-light-4: var(--color-primary-light-4);
-
-  --color-arco-success-6: rgb(var(--success-6));
-  --color-arco-warning-6: rgb(var(--warning-6));
-  --color-arco-danger-6: rgb(var(--danger-6));
-
-  --color-arco-success-light-1: var(--color-success-light-1);
-  --color-arco-success-light-2: var(--color-success-light-2);
-  --color-arco-success-light-3: var(--color-success-light-3);
-  --color-arco-success-light-4: var(--color-success-light-4);
-  --color-arco-warning-light-1: var(--color-warning-light-1);
-  --color-arco-warning-light-2: var(--color-warning-light-2);
-  --color-arco-warning-light-3: var(--color-warning-light-3);
-  --color-arco-warning-light-4: var(--color-warning-light-4);
-  --color-arco-danger-light-1: var(--color-danger-light-1);
-  --color-arco-danger-light-2: var(--color-danger-light-2);
-  --color-arco-danger-light-3: var(--color-danger-light-3);
-  --color-arco-danger-light-4: var(--color-danger-light-4);
-
-  --color-arco-white: var(--color-white);
-
-  --radius-arco-small: var(--border-radius-small);
-  --radius-arco-medium: var(--border-radius-medium);
-  --radius-arco-large: var(--border-radius-large);
-
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Utility aliases used by surfaces awaiting migration. */
+  --color-arco-fill-1: var(--surface);
+  --color-arco-fill-2: var(--hover);
+  --color-arco-fill-3: var(--selected);
+  --color-arco-fill-4: var(--surface-2);
+  --color-arco-bg-1: var(--bg);
+  --color-arco-bg-2: var(--card);
+  --color-arco-bg-3: var(--surface);
+  --color-arco-bg-4: var(--surface-2);
+  --color-arco-bg-5: var(--card);
+  --color-arco-text-1: var(--fg);
+  --color-arco-text-2: var(--fg-2);
+  --color-arco-text-3: var(--fg-2);
+  --color-arco-text-4: var(--fg-3);
+  --color-arco-border-1: var(--border);
+  --color-arco-border-2: var(--border);
+  --color-arco-border-3: var(--border-strong);
+  --color-arco-border-4: var(--border-strong);
+  --color-arco-primary-light-1: var(--primary-soft);
+  --color-arco-primary-light-2: var(--primary-border);
+  --color-arco-primary-light-3: var(--primary-border);
+  --color-arco-primary-light-4: var(--primary-border);
+  --color-arco-success-6: var(--positive-fg);
+  --color-arco-success-light-1: var(--positive-bg);
+  --color-arco-success-light-2: var(--positive-bg);
+  --color-arco-success-light-3: var(--positive-bg);
+  --color-arco-success-light-4: var(--positive-bg);
+  --color-arco-warning-6: var(--warning-fg);
+  --color-arco-warning-light-1: var(--warning-bg);
+  --color-arco-warning-light-2: var(--warning-bg);
+  --color-arco-warning-light-3: var(--warning-bg);
+  --color-arco-warning-light-4: var(--warning-bg);
+  --color-arco-danger-6: var(--negative-fg);
+  --color-arco-danger-light-1: var(--negative-bg);
+  --color-arco-danger-light-2: var(--negative-bg);
+  --color-arco-danger-light-3: var(--negative-bg);
+  --color-arco-danger-light-4: var(--negative-bg);
+  --color-arco-primary-5: var(--primary);
+  --color-arco-primary-6: var(--primary);
+  --color-arco-primary-7: var(--primary);
+  --color-arco-white: var(--primary-fg);
+  --radius-arco-small: var(--radius-sm);
+  --radius-arco-medium: var(--radius-md);
+  --radius-arco-large: var(--radius-lg);
 }
 
 @layer base {
-  *,
-  *::before,
-  *::after {
-    border-color: var(--color-border-2);
+  *, *::before, *::after {
+    border-color: var(--border);
+  }
+
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid transparent;
+    box-shadow: var(--focus-ring);
   }
 }
 
 @layer relaymux-base {
   html {
     font-size: 16px;
-    line-height: 1.5;
+    background: var(--bg);
   }
 
-  html,
-  body,
-  #root {
+  html, body, #root {
     min-height: 100%;
   }
 
-  html,
-  body {
+  html, body {
     overflow-x: clip;
   }
 
   body {
-    background-color: var(--color-fill-1);
-    color: var(--color-text-1);
+    background: var(--bg);
+    color: var(--fg);
+    font: var(--font-weight-body) 14px/1.55 var(--font-sans);
+    font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
 
-  body[arco-theme="dark"] {
-    background-color: var(--color-bg-1);
-  }
-
-  code,
-  pre,
-  kbd,
-  .font-mono,
-  .tabular-mono {
-    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  code, pre, kbd, .font-mono, .tabular-mono {
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 }

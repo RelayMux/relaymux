@@ -18,9 +18,9 @@ func TestNormalizeHost(t *testing.T) {
 	}
 }
 
-func TestDefaultBrandUsesStockArcoAccents(t *testing.T) {
-	if DefaultAccentDark != "#3C7EFF" || DefaultAccentLight != "#165DFF" {
-		t.Fatalf("native Arco defaults = dark %q light %q", DefaultAccentDark, DefaultAccentLight)
+func TestDefaultBrandUsesDefaultAccents(t *testing.T) {
+	if DefaultAccentDark != "#C8FF00" || DefaultAccentLight != "#7624F4" {
+		t.Fatalf("palette defaults = dark %q light %q", DefaultAccentDark, DefaultAccentLight)
 	}
 	def := DefaultBrand()
 	if def.AccentDark != DefaultAccentDark || def.AccentLight != DefaultAccentLight {
@@ -50,7 +50,7 @@ func TestBrandNormalizedFallbackIgnoresPersistedLegacyAccents(t *testing.T) {
 		t.Fatalf("Normalized host = %q", got.Host)
 	}
 	if got.AccentDark != DefaultAccentDark || got.AccentLight != DefaultAccentLight {
-		t.Fatalf("fallback accents = %q/%q, want stock Arco defaults", got.AccentDark, got.AccentLight)
+		t.Fatalf("fallback accents = %q/%q, want palette defaults", got.AccentDark, got.AccentLight)
 	}
 	if got.BrandName != legacy.BrandName || got.Subtitle != legacy.Subtitle || got.Description != legacy.Description ||
 		got.FaviconURL != legacy.FaviconURL || got.DefaultTheme != ThemeLight || got.APIBaseURL != "https://api.example.test/v1" ||

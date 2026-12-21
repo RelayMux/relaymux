@@ -1,60 +1,15 @@
-import { useEffect, useState } from "react";
-import { chartToneColor, type ChartTone } from "./chart-tones";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { ThemeMode } from "@/lib/brand";
+import { readChartTheme } from "./chart-tones";
 
-const TONE_VAR: Record<ChartTone, string> = {
-  accent: "--primary-6",
-  healthy: "--cyan-6",
-  warning: "--orange-6",
-  danger: "--danger-6",
-  secondary: "--orange-5",
-};
-
-function readBodyVariable(variable: string): string {
-  if (typeof document === "undefined" || !document.body) return "";
-  return getComputedStyle(document.body).getPropertyValue(variable).trim();
+function subscribeTheme(notify: () => void): () => void {
+  const observer = new MutationObserver(notify);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
 }
 
-function normalizeCssColor(raw: string): string {
-  if (!raw) return "";
-  if (raw.includes("(") || raw.startsWith("#")) return raw;
-  return `rgb(${raw})`;
-}
-
-export function resolveArcoColor(variable: string): string {
-  return normalizeCssColor(readBodyVariable(variable));
-}
-
-export function resolveChartToneColor(
-  tone: ChartTone | undefined,
-  themeMode: string,
-): string {
-  const key = tone ?? "accent";
-  if (themeMode === "dark" || themeMode === "light") {
-    const resolved = resolveArcoColor(TONE_VAR[key]);
-    if (resolved) return resolved;
-  }
-  return chartToneColor(key);
-}
-
-function readArcoThemeMode(): string {
-  if (typeof document === "undefined" || !document.body) return "light";
-  return document.body.getAttribute("arco-theme") === "dark" ? "dark" : "light";
-}
-
-export function useArcoThemeMode(): string {
-  const [mode, setMode] = useState<string>(readArcoThemeMode);
-  useEffect(() => {
-    if (typeof document === "undefined" || !document.body) return;
-    const body = document.body;
-    const update = () => setMode(readArcoThemeMode());
-    update();
-    const ObserverCtor = window.MutationObserver;
-    if (typeof ObserverCtor !== "function") return;
-    const observer = new ObserverCtor(update);
-    observer.observe(body, { attributes: true, attributeFilter: ["arco-theme"] });
-    return () => observer.disconnect();
-  }, []);
-  return mode;
+export function useChartTheme(): ThemeMode {
+  return useSyncExternalStore(subscribeTheme, readChartTheme, () => "dark");
 }
 
 export function useReducedMotion(): boolean {

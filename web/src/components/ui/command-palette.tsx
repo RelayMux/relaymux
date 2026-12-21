@@ -1,10 +1,11 @@
-import { Input as ArcoInput, List as ArcoList, Modal as ArcoModal } from "@arco-design/web-react";
+import { Dialog } from "radix-ui";
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { useOverlayA11y } from "./overlay-a11y";
-import "./overlays.css";
+import { DialogBackdrop } from "./dialog-parts";
+import { Input } from "./input";
+import { useDialogFocus } from "./overlay-a11y";
 
 export interface CommandPaletteItem {
   id: string;
@@ -37,7 +38,8 @@ export function CommandPalette({
   const resolvedPlaceholder = placeholder ?? t("common.commandInputPlaceholder");
   const resolvedEmptyText = emptyText ?? t("common.commandEmpty");
   const resolvedTitle = title ?? t("common.commandTitle");
-  useOverlayA11y(open, () => onOpenChange(false));
+  const focus = useDialogFocus();
+  const listId = useId();
 
   useEffect(() => {
     if (open) {
@@ -68,6 +70,12 @@ export function CommandPalette({
 
   const safeActive = filtered.length === 0 ? -1 : Math.min(Math.max(0, activeIndex), filtered.length - 1);
 
+  useEffect(() => {
+    if (open && safeActive >= 0) {
+      document.getElementById(`${listId}-${safeActive}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [open, listId, safeActive]);
+
   function select(item: CommandPaletteItem | undefined) {
     if (!item) return;
     onOpenChange(false);
@@ -86,100 +94,52 @@ export function CommandPalette({
     } else if (e.key === "Enter") {
       e.preventDefault();
       select(filtered[safeActive]);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      onOpenChange(false);
     }
   }
 
+  const search = query.trim();
+  const highlight = (text: string) => {
+    const index = text.toLowerCase().indexOf(search.toLowerCase());
+    if (!search || index < 0) return text;
+    return <>{text.slice(0, index)}<mark className="rounded-sm bg-primary-soft text-primary">{text.slice(index, index + search.length)}</mark>{text.slice(index + search.length)}</>;
+  };
+
   return (
-    <ArcoModal
-      visible={open}
-      onCancel={() => onOpenChange(false)}
-      title={resolvedTitle}
-      footer={null}
-      closable={false}
-      className="rm-arco-palette"
-      wrapClassName="rm-arco-palette-wrap"
-      style={{ top: "12vh", width: "min(560px, calc(100vw - 2rem))" }}
-      alignCenter={false}
-      mask
-      maskClosable
-      escToExit={false}
-      focusLock
-      autoFocus
-      mountOnEnter
-      unmountOnExit
-    >
-      <div data-testid="command-palette" className="flex min-h-0 flex-1 flex-col gap-3">
-        <div className="flex shrink-0 items-center gap-2">
-          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-arco-text-3" />
-          <ArcoInput
-            data-testid="command-palette-input"
-            className="min-w-0 flex-1"
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              setActiveIndex(0);
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder={resolvedPlaceholder}
-            aria-label={resolvedPlaceholder}
-            autoFocus
-          />
-        </div>
-        <ArcoList
-          className="min-h-0 flex-1 overflow-y-auto"
-          size="small"
-          bordered={false}
-          split={false}
-          dataSource={entries}
-          noDataElement={
-            <div className="px-2 py-6 text-center text-[12px] text-arco-text-3">
-              {resolvedEmptyText}
-            </div>
-          }
-          render={(entry, idx) => {
-            const item = entry.item;
-            return (
-              <div key={item.id} role="listitem">
-                {entry.showGroup ? (
-                  <div className="px-2 pt-2 pb-1 text-[12px] font-medium uppercase tracking-[0.06em] text-arco-text-3">
-                    {item.group}
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <DialogBackdrop />
+        <Dialog.Content {...focus} aria-describedby={undefined}
+          className="rm-dialog fixed top-[12dvh] left-1/2 z-[1001] flex max-h-[76dvh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 flex-col rounded-xl border border-border bg-card p-4 text-fg shadow-floating">
+          <Dialog.Title className="sr-only">{resolvedTitle}</Dialog.Title>
+          <div data-testid="command-palette" className="flex min-h-0 flex-1 flex-col gap-3">
+            <Input data-testid="command-palette-input" value={query} role="combobox" aria-autocomplete="list"
+              aria-expanded="true" aria-controls={listId} aria-activedescendant={safeActive >= 0 ? `${listId}-${safeActive}` : undefined}
+              onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
+              onKeyDown={handleKeyDown} placeholder={resolvedPlaceholder} aria-label={resolvedPlaceholder}
+              leadingIcon={<Search className="size-4" />} />
+            <div id={listId} role="listbox" aria-label={resolvedTitle} className="min-h-0 flex-1 overflow-y-auto">
+              {entries.map(({ item, showGroup }, index) => (
+                <div key={item.id} role="presentation">
+                  {showGroup ? <div aria-hidden="true" className="px-2 pt-2 pb-1 text-xs font-medium text-fg-2">{item.group}</div> : null}
+                  <div id={`${listId}-${index}`} role="option" aria-selected={index === safeActive}
+                    data-testid={`command-palette-item-${item.id}`} onPointerMove={() => setActiveIndex(index)}
+                    onMouseDown={(event) => event.preventDefault()} onClick={() => select(item)}
+                    className={cn("flex cursor-pointer items-center justify-between gap-2 rounded-md border border-transparent px-2.5 py-2 text-sm",
+                      index === safeActive ? "border-primary-border bg-primary-soft text-fg" : "text-fg-2 hover:bg-hover")}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {item.icon ? <span aria-hidden="true" className="shrink-0 text-fg-2">{item.icon}</span> : null}
+                      <span className="truncate">{highlight(item.label)}</span>
+                    </span>
+                    {item.hint ? <kbd className="shrink-0 rounded-sm border border-border bg-hover px-1.5 text-xs text-fg-2">{item.hint}</kbd> : null}
                   </div>
-                ) : null}
-                <button
-                  type="button"
-                  data-testid={`command-palette-item-${item.id}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => select(item)}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-arco-medium border px-2.5 py-2 text-left text-[14px] cursor-pointer",
-                    idx === safeActive
-                      ? "border-arco-primary-6 bg-arco-fill-2 text-arco-text-1"
-                      : "border-transparent text-arco-text-2 hover:bg-arco-fill-2 hover:text-arco-text-1",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {item.icon ? (
-                      <span className="shrink-0 text-arco-text-3">{item.icon}</span>
-                    ) : null}
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.hint ? (
-                    <kbd className="shrink-0 rounded-arco-small border border-arco-border-2 bg-arco-fill-1 px-1.5 py-0.5 text-[12px] text-arco-text-3 tabular-mono">
-                      {item.hint}
-                    </kbd>
-                  ) : null}
-                </button>
-              </div>
-            );
-          }}
-        />
-        <div className="shrink-0 border-t border-arco-border-2 pt-2 text-[12px] text-arco-text-3 tabular-mono">
-          {t("common.commandFooter")}
-        </div>
-      </div>
-    </ArcoModal>
+                </div>
+              ))}
+            </div>
+            {!entries.length ? <p role="status" className="px-2 py-4 text-center text-xs text-fg-2">{resolvedEmptyText}</p> : null}
+            <div className="border-t border-border pt-2 text-xs text-fg-2 tabular-mono">{t("common.commandFooter")}</div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

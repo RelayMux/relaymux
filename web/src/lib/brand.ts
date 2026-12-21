@@ -1,3 +1,5 @@
+import { sanitizeHexColor } from "./color";
+
 export type ThemeMode = "dark" | "light";
 
 export interface BrandConfig {
@@ -20,28 +22,20 @@ declare global {
   }
 }
 
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-
 const DEFAULT_BRAND: BrandConfig = {
   host: "default",
   brandName: "RelayMux",
   subtitle: "Model-First AI Gateway",
   description:
     "Unified OpenAI, Anthropic, Gemini, and asynchronous multimodal endpoints under one API key.",
-  accentDark: "",
-  accentLight: "",
+  accentDark: "#C8FF00",
+  accentLight: "#7624F4",
   faviconUrl: "",
   defaultTheme: "dark",
   apiBaseUrl: "https://api.relaymux.com/v1",
   commercialLicense: false,
   hideAttribution: false,
 };
-
-function sanitizeAccent(value: unknown): string {
-  if (typeof value !== "string") return "";
-  const trimmed = value.trim();
-  return HEX_COLOR_RE.test(trimmed) ? trimmed : "";
-}
 
 export function getRuntimeBrand(): BrandConfig {
   const injected = typeof window !== "undefined" ? window.__BRAND__ : undefined;
@@ -57,8 +51,8 @@ export function getRuntimeBrand(): BrandConfig {
     brandName: injected?.brandName || DEFAULT_BRAND.brandName,
     subtitle: injected?.subtitle || DEFAULT_BRAND.subtitle,
     description: injected?.description || DEFAULT_BRAND.description,
-    accentDark: useStockPalette ? "" : sanitizeAccent(injected?.accentDark),
-    accentLight: useStockPalette ? "" : sanitizeAccent(injected?.accentLight),
+    accentDark: sanitizeHexColor(useStockPalette ? undefined : injected?.accentDark, DEFAULT_BRAND.accentDark),
+    accentLight: sanitizeHexColor(useStockPalette ? undefined : injected?.accentLight, DEFAULT_BRAND.accentLight),
     faviconUrl: injected?.faviconUrl || DEFAULT_BRAND.faviconUrl,
     defaultTheme: injected?.defaultTheme === "light" ? "light" : DEFAULT_BRAND.defaultTheme,
     apiBaseUrl: injected?.apiBaseUrl || originFallback,

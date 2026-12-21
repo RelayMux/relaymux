@@ -1,6 +1,14 @@
-import { DatePicker } from "@arco-design/web-react";
-import { useEffect, useRef } from "react";
+import { CalendarDays, X } from "lucide-react";
+import { Popover } from "radix-ui";
+import { useState } from "react";
+import { DayPicker, type DateRange } from "react-day-picker";
+import { zhCN } from "react-day-picker/locale";
+import "react-day-picker/style.css";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
+import { Button } from "./button";
+import { controlClass, popupClass } from "./control-styles";
+import "./date-range-picker.css";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -15,79 +23,81 @@ export interface DateRangePickerProps {
   className?: string;
 }
 
-export function DateRangePicker({
-  from,
-  to,
-  onChange,
-  startPlaceholder,
-  endPlaceholder,
-  startTestId,
-  endTestId,
-  className,
-}: DateRangePickerProps) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const latestRef = useRef({ from, to, onChange });
-  latestRef.current = { from, to, onChange };
+function formatDate(date: Date | undefined): string {
+  if (!date) return "";
+  return [
+    String(date.getFullYear()).padStart(4, "0"),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+}
 
-  useEffect(() => {
-    const root = wrapRef.current;
-    if (!root) return;
-    const inputs = root.querySelectorAll<HTMLInputElement>("input");
-    const startInput = inputs[0];
-    const endInput = inputs[1];
-    if (startInput) {
-      if (startTestId) startInput.setAttribute("data-testid", startTestId);
-      startInput.setAttribute("aria-label", startPlaceholder);
-    }
-    if (endInput) {
-      if (endTestId) endInput.setAttribute("data-testid", endTestId);
-      endInput.setAttribute("aria-label", endPlaceholder);
-    }
+function parseDate(value: string): Date | undefined {
+  if (!ISO_DATE_RE.test(value)) return undefined;
+  const date = new Date(`${value}T12:00:00`);
+  return formatDate(date) === value ? date : undefined;
+}
 
-    // Bridge direct keyboard typing / Playwright .fill() with YYYY-MM-DD strings.
-    const onStartInput = (event: Event) => {
-      const value = (event.target as HTMLInputElement).value.trim();
-      if (value === "" || ISO_DATE_RE.test(value)) {
-        latestRef.current.onChange({ from: value, to: latestRef.current.to });
-      }
-    };
-    const onEndInput = (event: Event) => {
-      const value = (event.target as HTMLInputElement).value.trim();
-      if (value === "" || ISO_DATE_RE.test(value)) {
-        latestRef.current.onChange({ from: latestRef.current.from, to: value });
-      }
-    };
-    startInput?.addEventListener("input", onStartInput);
-    endInput?.addEventListener("input", onEndInput);
-    return () => {
-      startInput?.removeEventListener("input", onStartInput);
-      endInput?.removeEventListener("input", onEndInput);
-    };
-  }, [startPlaceholder, endPlaceholder, startTestId, endTestId]);
+function DateInput({ value, placeholder, testId, onChange }: {
+  value: string; placeholder: string; testId?: string; onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [previous, setPrevious] = useState(value);
+  if (previous !== value) {
+    setPrevious(value);
+    setDraft(value);
+  }
+  return (
+    <input value={draft} aria-label={placeholder} placeholder={placeholder} data-testid={testId}
+      className={cn(controlClass, "h-8 w-28 px-2 text-xs font-mono")} inputMode="text"
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraft(next);
+        const trimmed = next.trim();
+        if (!trimmed || parseDate(trimmed)) onChange(trimmed);
+      }}
+      onBlur={() => setDraft(value)} />
+  );
+}
 
-  const pickerValue =
-    from || to ? ([from || undefined, to || undefined] as [string, string]) : undefined;
+export function DateRangePicker({ from, to, onChange, startPlaceholder, endPlaceholder,
+  startTestId, endTestId, className }: DateRangePickerProps) {
+  const { locale, t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const start = parseDate(from);
+  const end = parseDate(to);
+  const selected: DateRange | undefined = start && end && start > end
+    ? { from: end, to: start }
+    : start || end ? { from: start, to: end } : undefined;
+  const calendarLabel = locale === "zh-CN" ? "选择日期范围" : "Choose date range";
 
   return (
-    <div ref={wrapRef} className={cn("inline-flex min-w-0", className)}>
-      <DatePicker.RangePicker
-        value={pickerValue}
-        format="YYYY-MM-DD"
-        placeholder={[startPlaceholder, endPlaceholder]}
-        allowClear
-        editable
-        style={{ width: 276 }}
-        panelRender={(panel) => (
-          <div className="max-w-[calc(100vw-24px)] overflow-x-auto">{panel}</div>
-        )}
-        onChange={(dateStrings) => {
-          onChange({
-            from: dateStrings?.[0] ?? "",
-            to: dateStrings?.[1] ?? "",
-          });
-        }}
-        onClear={() => onChange({ from: "", to: "" })}
-      />
-    </div>
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Anchor asChild>
+        <div className={cn("flex min-w-0 flex-wrap items-center gap-1", className)}>
+          <DateInput value={from} placeholder={startPlaceholder} testId={startTestId}
+            onChange={(next) => onChange({ from: next, to })} />
+          <span aria-hidden="true" className="text-fg-3">–</span>
+          <DateInput value={to} placeholder={endPlaceholder} testId={endTestId}
+            onChange={(next) => onChange({ from, to: next })} />
+          <Popover.Trigger asChild>
+            <Button size="icon" variant="outline" aria-label={calendarLabel}><CalendarDays aria-hidden="true" className="size-4" /></Button>
+          </Popover.Trigger>
+          {from || to ? <Button variant="ghost" size="icon" aria-label={t("modelScope.clearAll")}
+            onClick={() => onChange({ from: "", to: "" })}><X aria-hidden="true" className="size-4" /></Button> : null}
+        </div>
+      </Popover.Anchor>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={4} collisionPadding={12} aria-label={calendarLabel}
+          className={cn(popupClass, "max-h-(--radix-popover-content-available-height) overflow-auto p-3")}>
+          <DayPicker mode="range" resetOnSelect selected={selected} defaultMonth={start ?? end}
+            locale={locale === "zh-CN" ? zhCN : undefined} className="rm-calendar"
+            onSelect={(range) => {
+              onChange({ from: formatDate(range?.from), to: formatDate(range?.to) });
+              if (range?.from && range.to) setOpen(false);
+            }} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

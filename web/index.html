@@ -3,6 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (() => {
+        if (window.__BRAND__) return;
+        const query = new URLSearchParams(location.search).get("theme");
+        let stored;
+        try { stored = localStorage.getItem("relaymux-theme"); } catch {}
+        if (query === "dark" || query === "light") document.documentElement.dataset.theme = query;
+        else if (stored === "dark" || stored === "light") document.documentElement.dataset.theme = stored;
+      })();
+    </script>
     <title>RelayMux — Model-First AI Gateway</title>
     <meta
       name="description"

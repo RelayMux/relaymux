@@ -3,12 +3,10 @@ import { useState, type PointerEvent } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import {
-  resolveArcoColor,
-  resolveChartToneColor,
-  useArcoThemeMode,
+  useChartTheme,
   useReducedMotion,
 } from "./chart-runtime";
-import { chartToneColor, formatCompactNumber, type ChartTone } from "./chart-tones";
+import { chartToneColor, formatCompactNumber, resolveChartToken, resolvedChartToneColor, type ChartTone } from "./chart-tones";
 import { VChartPlot } from "./VChartPlot";
 
 export interface DonutSlice {
@@ -62,7 +60,7 @@ export function DonutShareChart({
   className,
 }: DonutShareChartProps) {
   const { t } = useI18n();
-  const themeMode = useArcoThemeMode();
+  useChartTheme();
   const reducedMotion = useReducedMotion();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -98,9 +96,9 @@ export function DonutShareChart({
   const activePct =
     activeSlice && total > 0 ? (activeSlice.value / total) * 100 : 0;
   const sliceColors = chartSlices.map((slice) =>
-    resolveChartToneColor(slice.tone, themeMode),
+    resolvedChartToneColor(slice.tone),
   );
-  const emptyCircleFill = resolveArcoColor("--color-fill-3");
+  const emptyCircleFill = resolveChartToken("border-strong");
 
   function toggleSlice(id: string) {
     if (!chartSlices.some((slice) => slice.id === id)) return;

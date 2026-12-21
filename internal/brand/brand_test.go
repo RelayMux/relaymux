@@ -66,9 +66,9 @@ func TestResolverAndZeroFOUCSSR(t *testing.T) {
 	if strings.Contains(htmlStr, "--brand-accent") {
 		t.Fatal("legacy --brand-accent style emitted")
 	}
-	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"] body{--arcoblue-6:16,185,129;}html[data-theme="light"] body{--arcoblue-6:5,150,105;}</style>`
-	if !strings.Contains(htmlStr, wantStyle) {
-		t.Fatalf("missing named-host Arco primary style: %s", htmlStr)
+	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"]{--primary:#10B981;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#059669;--primary-fg:#03080A;}</style>`
+	if !strings.Contains(htmlStr, wantStyle) || strings.Contains(htmlStr, "--arcoblue-6") {
+		t.Fatalf("missing named-host semantic primary style: %s", htmlStr)
 	}
 	if !strings.Contains(htmlStr, `"accentDark":"#10B981"`) ||
 		!strings.Contains(htmlStr, `"accentLight":"#059669"`) ||
@@ -105,7 +105,7 @@ func TestResolverNormalizesPersistedLegacyDefaultHost(t *testing.T) {
 		t.Fatalf("fallback host = %q, want %q", cfg.Host, domain.DefaultBrandHost)
 	}
 	if cfg.AccentDark != domain.DefaultAccentDark || cfg.AccentLight != domain.DefaultAccentLight {
-		t.Fatalf("fallback accents = %q/%q, want stock Arco defaults", cfg.AccentDark, cfg.AccentLight)
+		t.Fatalf("fallback accents = %q/%q, want built-in defaults", cfg.AccentDark, cfg.AccentLight)
 	}
 	if cfg.BrandName != legacy.BrandName || cfg.Subtitle != legacy.Subtitle || cfg.Description != legacy.Description ||
 		cfg.DefaultTheme != domain.ThemeLight || cfg.APIBaseURL != legacy.APIBaseURL ||
@@ -129,8 +129,8 @@ func TestResolverNormalizesPersistedLegacyDefaultHost(t *testing.T) {
 			t.Fatalf("%s: legacy seeded accents leaked into SSR: %s", name, htmlStr)
 		}
 		for _, want := range []string{
-			`"accentDark":"#3C7EFF"`,
-			`"accentLight":"#165DFF"`,
+			`"accentDark":"#C8FF00"`,
+			`"accentLight":"#7624F4"`,
 			`"subtitle":"Legacy Persisted Default"`,
 			`"defaultTheme":"light"`,
 			`"hideAttribution":true`,
@@ -157,9 +157,9 @@ func TestRenderHTMLNamedHostCustomAccentsAndSanitization(t *testing.T) {
 		t.Fatalf("RenderHTML literal: %v", err)
 	}
 	htmlStr := string(out)
-	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"] body{--arcoblue-6:76,134,198;}html[data-theme="light"] body{--arcoblue-6:46,100,164;}</style>`
+	const wantStyle = `<style id="brand-tokens">html[data-theme="dark"]{--primary:#4C86C6;--primary-fg:#03080A;}html[data-theme="light"]{--primary:#2E64A4;--primary-fg:#FCFCFE;}</style>`
 	if !strings.Contains(htmlStr, wantStyle) {
-		t.Fatalf("named-host literal accents were not preserved as Arco RGB: %s", htmlStr)
+		t.Fatalf("named-host literal accents were not preserved as semantic tokens: %s", htmlStr)
 	}
 	if strings.Contains(htmlStr, "--brand-accent") {
 		t.Fatal("legacy --brand-accent style emitted for named host")
@@ -192,10 +192,10 @@ func TestRenderHTMLNamedHostCustomAccentsAndSanitization(t *testing.T) {
 		t.Fatal("legacy --brand-accent style emitted")
 	}
 	for _, want := range []string{
-		`html[data-theme="dark"] body{--arcoblue-6:60,126,255;}`,
-		`html[data-theme="light"] body{--arcoblue-6:22,93,255;}`,
-		`"accentDark":"#3C7EFF"`,
-		`"accentLight":"#165DFF"`,
+		`html[data-theme="dark"]{--primary:#C8FF00;--primary-fg:#03080A;}`,
+		`html[data-theme="light"]{--primary:#7624F4;--primary-fg:#FCFCFE;}`,
+		`"accentDark":"#C8FF00"`,
+		`"accentLight":"#7624F4"`,
 	} {
 		if !strings.Contains(htmlStr, want) {
 			t.Fatalf("missing validated native fallback %q in SSR", want)

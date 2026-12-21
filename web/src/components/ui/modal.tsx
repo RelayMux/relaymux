@@ -1,22 +1,10 @@
-import { Modal as ArcoModal } from "@arco-design/web-react";
-import { X } from "lucide-react";
+import { Dialog } from "radix-ui";
 import type { ReactNode } from "react";
 import { useI18n } from "@/i18n";
-import { parseMaxWidthPx, useOverlayA11y } from "./overlay-a11y";
-import "./overlays.css";
+import { DialogBackdrop, DialogHeading } from "./dialog-parts";
+import { parseMaxWidthPx, useDialogFocus } from "./overlay-a11y";
 
-const OVERLAY_CLOSE_CLASS =
-  "inline-flex h-7 w-7 items-center justify-center rounded-arco-medium text-arco-text-2 transition-colors hover:bg-arco-fill-2 hover:text-arco-text-1 focus-visible:outline-2 focus-visible:outline-arco-primary-6 cursor-pointer";
-
-export function Modal({
-  open,
-  onOpenChange,
-  title,
-  description,
-  children,
-  footer,
-  maxWidthClass = "max-w-[480px]",
-}: {
+export function Modal({ open, onOpenChange, title, description, children, footer, maxWidthClass = "max-w-[480px]" }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -26,45 +14,19 @@ export function Modal({
   maxWidthClass?: string;
 }) {
   const { t } = useI18n();
-  useOverlayA11y(open, () => onOpenChange(false));
-  const maxWidthPx = parseMaxWidthPx(maxWidthClass, 480);
-
+  const focus = useDialogFocus();
   return (
-    <ArcoModal
-      visible={open}
-      onCancel={() => onOpenChange(false)}
-      title={
-        <div className="min-w-0 pr-10 text-left">
-          <div className="truncate">{title}</div>
-          {description ? (
-            <p className="mt-0.5 truncate text-[14px] leading-5 font-normal text-arco-text-2">
-              {description}
-            </p>
-          ) : null}
-        </div>
-      }
-      footer={
-        footer ? <div className="flex items-center justify-end gap-2">{footer}</div> : null
-      }
-      closable
-      closeIcon={
-        <button type="button" aria-label={t("common.closeDialog")} className={OVERLAY_CLOSE_CLASS}>
-          <X aria-hidden="true" className="h-3.5 w-3.5" />
-        </button>
-      }
-      className="rm-arco-modal"
-      wrapClassName="rm-arco-modal-wrap"
-      style={{ width: `min(${maxWidthPx}px, calc(100vw - 2rem))` }}
-      alignCenter
-      mask
-      maskClosable
-      escToExit={false}
-      focusLock
-      autoFocus
-      mountOnEnter
-      unmountOnExit
-    >
-      {children}
-    </ArcoModal>
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <DialogBackdrop />
+        <Dialog.Content {...focus} {...(!description ? { "aria-describedby": undefined } : {})}
+          style={{ width: `min(${parseMaxWidthPx(maxWidthClass, 480)}px, calc(100vw - 2rem))` }}
+          className="rm-dialog fixed left-1/2 top-1/2 z-[1001] flex max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-card text-fg shadow-floating">
+          <DialogHeading title={title} description={description} closeLabel={t("common.closeDialog")} />
+          <div className="min-h-0 overflow-auto px-5 py-4">{children}</div>
+          {footer ? <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">{footer}</footer> : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

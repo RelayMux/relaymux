@@ -1,0 +1,78 @@
+:root {
+  color-scheme: dark;
+  --bg: #03080a;
+  --card: #080d0f;
+  --sidebar: #080d0f;
+  --surface: #111618;
+  --input-bg: rgba(252, 252, 254, 0.04);
+  --surface-2: #1b2022;
+  --hover: rgba(252, 252, 254, 0.05);
+  --selected: rgba(252, 252, 254, 0.08);
+  --border: rgba(252, 252, 254, 0.08);
+  --border-strong: rgba(252, 252, 254, 0.16);
+  --fg: #fcfcfe;
+  --fg-2: #9fa1a3;
+  --fg-3: #707375;
+  --fg-rgb: 252, 252, 254;
+  --primary: #c8ff00;
+  --primary-fg: #03080a;
+  --positive: #00bf6f;
+  --positive-bg: #00bf6f14;
+  --positive-fg: #34dfaa;
+  --warning: #e5a000;
+  --warning-bg: #e5a00014;
+  --warning-fg: #ffab00;
+  --negative: #ff2d55;
+  --negative-bg: #ff2d5514;
+  --negative-fg: #ff2d55;
+  --info: #035ade;
+  --info-bg: #035ade14;
+  --info-fg: #4d8dff;
+  --shadow-floating: 0 20px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(252, 252, 254, 0.12);
+
+  --primary-soft: color-mix(in srgb, var(--primary) 8%, transparent);
+  --primary-border: color-mix(in srgb, var(--primary) 14%, transparent);
+  --font-sans: "Plus Jakarta Sans Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-weight-body: 450;
+  --tracking-display: -0.03em;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-sheet: 24px;
+  --focus-ring: 0 0 0 1px rgba(var(--fg-rgb), 0.30), 0 0 0 4px rgba(var(--fg-rgb), 0.06);
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-drawer: 240ms;
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+}
+
+:root:where([data-theme="light"]) {
+  color-scheme: light;
+  --bg: #fcfcfe;
+  --card: #ffffff;
+  --sidebar: #ffffff;
+  --surface: #f5f6f8;
+  --input-bg: #ffffff;
+  --surface-2: #edeef2;
+  --hover: rgba(3, 8, 10, 0.03);
+  --selected: rgba(3, 8, 10, 0.06);
+  --border: rgba(3, 8, 10, 0.08);
+  --border-strong: rgba(3, 8, 10, 0.16);
+  --fg: #03080a;
+  --fg-2: #505456;
+  --fg-3: #8f9193;
+  --fg-rgb: 3, 8, 10;
+  --primary: #7624f4;
+  --primary-fg: #fcfcfe;
+  --positive-fg: #007544;
+  --warning-fg: #8a6000;
+  --negative-fg: #bf0024;
+  --info-fg: #0352c9;
+  --shadow-floating: 0 20px 48px rgba(3, 8, 10, 0.16), 0 0 0 1px rgba(3, 8, 10, 0.12);
+}
+
+html[lang="zh-CN"] {
+  --tracking-display: 0;
+}

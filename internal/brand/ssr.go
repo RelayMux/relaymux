@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,6 +28,8 @@ const fallbackIndexHTML = `<!doctype html>
 `
 
 var (
+	headTagRe        = regexp.MustCompile(`(?is)<head(?:\s[^>]*)?>`)
+	charsetTagRe     = regexp.MustCompile(`(?is)^\s*<meta\s+charset=[^>]+>`)
 	titleTagRe       = regexp.MustCompile(`(?is)<title>.*?</title>`)
 	descriptionTagRe = regexp.MustCompile(`(?is)<meta\s+name=["']description["'][^>]*>`)
 )
@@ -81,60 +84,55 @@ func RenderHTML(rawHTML []byte, rawBrand domain.BrandConfig) ([]byte, error) {
 		headExtra.WriteString(`<link rel="icon" href="` + html.EscapeString(cfg.FaviconURL) + `" />` + "\n    ")
 	}
 	// Only named hosts customize the primary palette. The fallback host keeps
-	// this style absent so Arco's stock --arcoblue-6 applies without override.
+	// this style absent so the built-in CSS palette applies.
 	if cfg.Host != domain.DefaultBrandHost {
-		headExtra.WriteString(arcoPrimaryStyle(cfg))
+		headExtra.WriteString(primaryStyle(cfg))
 		headExtra.WriteString("\n    ")
 	}
-	headExtra.WriteString(`<script id="relaymux-brand-bootstrap">window.__BRAND__=` + brandJSON + `;(function(){try{var b=window.__BRAND__;var p=new URLSearchParams(window.location.search);var q=p.get("theme");var s=window.localStorage.getItem("relaymux-theme");var path=window.location.pathname||"/";var def=(path==="/"||path.indexOf("/docs")===0)?"light":(b&&b.defaultTheme==="light"?"light":"dark");var t=(q==="light"||q==="dark")?q:((s==="light"||s==="dark")?s:def);document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>`)
+	headExtra.WriteString(`<script id="relaymux-brand-bootstrap">window.__BRAND__=` + brandJSON + `;(function(){var b=window.__BRAND__;var q=new URLSearchParams(window.location.search).get("theme");var s;try{s=window.localStorage.getItem("relaymux-theme");}catch(e){}var t=(q==="light"||q==="dark")?q:((s==="light"||s==="dark")?s:b.defaultTheme);document.documentElement.setAttribute("data-theme",t);})();</script>`)
 	headExtra.WriteString("\n  ")
 
-	if idx := strings.Index(strings.ToLower(doc), "</head>"); idx >= 0 {
-		doc = doc[:idx] + headExtra.String() + doc[idx:]
+	if head := headTagRe.FindStringIndex(doc); head != nil {
+		insertAt := head[1]
+		if charset := charsetTagRe.FindStringIndex(doc[insertAt:]); charset != nil {
+			insertAt += charset[1]
+		}
+		doc = doc[:insertAt] + headExtra.String() + doc[insertAt:]
 	} else {
 		doc = headExtra.String() + doc
 	}
 	return []byte(doc), nil
 }
 
-// arcoPrimaryStyle emits validated native Arco --arcoblue-6 RGB channel values on
-// body under html[data-theme] so named-host accents apply before first paint.
-func arcoPrimaryStyle(cfg domain.BrandConfig) string {
-	darkRGB := hexToArcoRGB(cfg.AccentDark, domain.DefaultAccentDark)
-	lightRGB := hexToArcoRGB(cfg.AccentLight, domain.DefaultAccentLight)
+// primaryStyle receives only normalized, validated hex colors from RenderHTML.
+func primaryStyle(cfg domain.BrandConfig) string {
 	return fmt.Sprintf(
-		`<style id="brand-tokens">html[data-theme="dark"] body{--arcoblue-6:%s;}html[data-theme="light"] body{--arcoblue-6:%s;}</style>`,
-		darkRGB,
-		lightRGB,
+		`<style id="brand-tokens">html[data-theme="dark"]{--primary:%s;--primary-fg:%s;}html[data-theme="light"]{--primary:%s;--primary-fg:%s;}</style>`,
+		cfg.AccentDark, contrastForeground(cfg.AccentDark),
+		cfg.AccentLight, contrastForeground(cfg.AccentLight),
 	)
 }
 
-func hexToArcoRGB(hex, fallback string) string {
-	if rgb, ok := parseHexRGB(hex); ok {
-		return rgb
+func contrastForeground(hex string) string {
+	const ink, cloud = "#03080A", "#FCFCFE"
+	luminance := relativeLuminance(hex) + 0.05
+	if luminance/(relativeLuminance(ink)+0.05) >= (relativeLuminance(cloud)+0.05)/luminance {
+		return ink
 	}
-	rgb, ok := parseHexRGB(fallback)
-	if !ok {
-		return "0,0,0"
-	}
-	return rgb
+	return cloud
 }
 
-func parseHexRGB(hex string) (string, bool) {
-	if len(hex) != 7 || hex[0] != '#' {
-		return "", false
+func relativeLuminance(hex string) float64 {
+	var luminance float64
+	for i, weight := range [...]float64{0.2126, 0.7152, 0.0722} {
+		value, _ := strconv.ParseUint(hex[1+2*i:3+2*i], 16, 8)
+		channel := float64(value) / 255
+		if channel <= 0.04045 {
+			channel /= 12.92
+		} else {
+			channel = math.Pow((channel+0.055)/1.055, 2.4)
+		}
+		luminance += weight * channel
 	}
-	r, err := strconv.ParseUint(hex[1:3], 16, 8)
-	if err != nil {
-		return "", false
-	}
-	g, err := strconv.ParseUint(hex[3:5], 16, 8)
-	if err != nil {
-		return "", false
-	}
-	b, err := strconv.ParseUint(hex[5:7], 16, 8)
-	if err != nil {
-		return "", false
-	}
-	return fmt.Sprintf("%d,%d,%d", r, g, b), true
+	return luminance
 }

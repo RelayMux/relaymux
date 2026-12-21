@@ -1,3 +1,6 @@
+import type { ThemeMode } from "@/lib/brand";
+import palettes from "./openrouter-themes.json";
+
 export type ChartTone = "accent" | "healthy" | "warning" | "danger" | "secondary";
 
 export type TrendMode = "line" | "bar" | "stacked";
@@ -9,40 +12,31 @@ export interface TrendSeries {
   values: Array<number | null>;
 }
 
-const TONE_COLOR: Record<ChartTone, string> = {
-  accent: "rgb(var(--primary-6))",
-  healthy: "rgb(var(--cyan-6))",
-  warning: "rgb(var(--orange-6))",
-  danger: "rgb(var(--danger-6))",
-  // Volcengine/Arco calibrated secondary amber keeps series visually balanced
-  // alongside primary blue without clashing neon hues.
-  secondary: "rgb(var(--orange-5))",
-};
+const TONE_TOKEN = {
+  accent: "primary",
+  healthy: "positive",
+  warning: "warning",
+  danger: "negative",
+  secondary: "info",
+} as const;
 
 export function chartToneColor(tone: ChartTone | undefined): string {
-  return TONE_COLOR[tone ?? "accent"];
+  return `var(--${TONE_TOKEN[tone ?? "accent"]})`;
 }
 
-let colorProbe: HTMLSpanElement | null = null;
+export function readChartTheme(): ThemeMode {
+  return typeof document !== "undefined" && document.documentElement.dataset.theme === "light"
+    ? "light" : "dark";
+}
 
-/** Resolve a chart tone to the browser-computed color (Canvas cannot parse var()). */
+export function resolveChartToken(token: keyof typeof palettes.dark, mode = readChartTheme()): string {
+  const color = typeof document !== "undefined" && getComputedStyle(document.documentElement)
+    .getPropertyValue(`--${token}`).trim();
+  return color || palettes[mode][token];
+}
+
 export function resolvedChartToneColor(tone: ChartTone | undefined): string {
-  const cssValue = chartToneColor(tone);
-  if (typeof document === "undefined" || !document.body) return cssValue;
-  if (!colorProbe) {
-    colorProbe = document.createElement("span");
-    colorProbe.setAttribute("aria-hidden", "true");
-    colorProbe.style.position = "absolute";
-    colorProbe.style.width = "0";
-    colorProbe.style.height = "0";
-    colorProbe.style.overflow = "hidden";
-    colorProbe.style.pointerEvents = "none";
-    colorProbe.style.visibility = "hidden";
-    document.body.appendChild(colorProbe);
-  }
-  colorProbe.style.color = cssValue;
-  const resolved = window.getComputedStyle(colorProbe).color;
-  return resolved && resolved !== "rgba(0, 0, 0, 0)" ? resolved : cssValue;
+  return resolveChartToken(TONE_TOKEN[tone ?? "accent"]);
 }
 
 export function formatCompactNumber(value: number): string {

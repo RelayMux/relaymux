@@ -1,55 +1,39 @@
-/*
- * Structural layout only for wrapped Arco overlays.
- * Visual styling (mask, surfaces, borders, radii, spacing, typography,
- * semantic tones and light/dark themes) comes from stock Arco CSS.
- */
-
-.rm-arco-modal-wrap .rm-arco-modal.arco-modal {
-  display: inline-flex;
-  flex-direction: column;
-  max-width: calc(100vw - 2rem);
-  max-height: min(85vh, calc(100vh - 2rem));
-  overflow: hidden;
-  vertical-align: middle;
+.rm-dialog-backdrop[data-state="open"],
+.rm-dialog[data-state="open"] {
+  animation: rm-overlay-fade var(--duration-quick) ease-out;
 }
 
-.rm-arco-modal-wrap .rm-arco-modal .arco-modal-header,
-.rm-arco-modal-wrap .rm-arco-modal .arco-modal-footer {
-  flex-shrink: 0;
+.rm-drawer[data-state="open"] {
+  animation: rm-drawer-enter var(--duration-drawer) var(--ease-drawer);
 }
 
-.rm-arco-modal-wrap .rm-arco-modal .arco-modal-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+.rm-dialog-backdrop[data-state="closed"],
+.rm-dialog[data-state="closed"] {
+  animation: rm-overlay-exit var(--duration-quick) ease-in;
+  pointer-events: none;
 }
 
-.rm-arco-drawer-wrap .rm-arco-drawer .arco-drawer-content {
-  flex: 1 1 auto;
-  height: auto;
-  min-height: 0;
-  overflow-y: auto;
+.rm-drawer[data-state="closed"] {
+  animation: rm-drawer-exit var(--duration-quick) ease-in;
+  pointer-events: none;
 }
 
-.rm-arco-palette-wrap .rm-arco-palette.arco-modal {
-  display: flex;
-  flex-direction: column;
-  max-height: 70vh;
-  overflow: hidden;
+.rm-drawer[data-placement="left"] { --drawer-x: -100%; }
+.rm-drawer[data-placement="right"] { --drawer-x: 100%; }
+.rm-drawer[data-placement="bottom"] { --drawer-y: 100%; }
+
+@keyframes rm-overlay-fade {
+  from { opacity: 0; }
 }
 
-.rm-arco-palette-wrap .rm-arco-palette .arco-modal-header {
-  flex-shrink: 0;
+@keyframes rm-overlay-exit {
+  to { opacity: 0; }
 }
 
-.rm-arco-palette-wrap .rm-arco-palette .arco-modal-content {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
+@keyframes rm-drawer-exit {
+  to { transform: translate(var(--drawer-x, 0px), var(--drawer-y, 0px)); }
 }
 
-.rm-toast.arco-message {
-  max-width: min(360px, calc(100vw - 2rem));
+@keyframes rm-drawer-enter {
+  from { transform: translate(var(--drawer-x, 0px), var(--drawer-y, 0px)); }
 }

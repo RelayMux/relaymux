@@ -2,7 +2,8 @@ import { useMemo, useRef } from "react";
 import { VChart } from "@visactor/react-vchart";
 import type { VChartProps } from "@visactor/react-vchart";
 import type { BaseEventParams, DimensionEventParams } from "@visactor/vchart";
-import { ensureVChartArcoTheme } from "./vchart-bootstrap";
+import { ensureVChartTheme } from "./vchart-bootstrap";
+import { useChartTheme } from "./chart-runtime";
 import type { VChartPlotEventName, VChartPlotProps } from "./VChartPlot";
 
 const EVENT_PROP: Record<VChartPlotEventName, keyof VChartProps> = {
@@ -31,7 +32,9 @@ export default function VChartPlotRenderer({
   tooltipRender,
   reserveDefaultTooltip,
 }: VChartPlotProps) {
-  ensureVChartArcoTheme();
+  const mode = useChartTheme();
+  const theme = useMemo(() => ensureVChartTheme(mode), [mode]);
+  const themedSpec = useMemo(() => ({ ...spec, theme }), [spec, theme]);
 
   const latestRef = useRef({ events, onEvent });
   latestRef.current = { events, onEvent };
@@ -59,7 +62,7 @@ export default function VChartPlotRenderer({
   return (
     <VChart
       key={animation ? "animated" : "reduced"}
-      spec={spec}
+      spec={themedSpec}
       options={{ animation }}
       onReady={onReady}
       onError={onError}

@@ -1,59 +1,34 @@
-import { Input as ArcoInput } from "@arco-design/web-react";
-import type { ChangeEvent, InputHTMLAttributes, ReactNode } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import { controlClass } from "./control-styles";
+import { Field } from "./field";
 
-export interface InputProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, "size" | "prefix"> {
+export interface InputProps extends Omit<ComponentProps<"input">, "size" | "prefix"> {
   label?: string;
   leadingIcon?: ReactNode;
   trailingSlot?: ReactNode;
   containerClassName?: string;
 }
 
-function toInputString(value: string | number | readonly string[] | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  return Array.isArray(value) ? value.join(",") : String(value);
-}
-
 export function Input({
-  label,
-  leadingIcon,
-  trailingSlot,
-  className,
-  containerClassName,
-  id,
-  value,
-  defaultValue,
-  onChange,
-  ...props
+  label, leadingIcon, trailingSlot, className, containerClassName, id, ...props
 }: InputProps) {
-  const stringValue = toInputString(value);
-  const stringDefaultValue = toInputString(defaultValue);
+  const generatedId = useId();
+  const inputId = id ?? (label ? generatedId : undefined);
+  const input = (
+    <input {...props} id={inputId} className={cn(
+      controlClass, "h-8 w-full", leadingIcon && "pl-8", trailingSlot && "pr-10", className,
+    )} />
+  );
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1.5", containerClassName)}>
-      {label ? (
-        <label
-          htmlFor={id}
-          className="text-[14px] leading-[1.5715] text-arco-text-2"
-        >
-          {label}
-        </label>
-      ) : null}
-      <ArcoInput
-        id={id}
-        className={className}
-        prefix={leadingIcon}
-        suffix={trailingSlot}
-        {...(stringValue !== undefined ? { value: stringValue } : {})}
-        {...(stringDefaultValue !== undefined ? { defaultValue: stringDefaultValue } : {})}
-        onChange={
-          onChange
-            ? (_value: string, event: unknown) =>
-                onChange(event as ChangeEvent<HTMLInputElement>)
-            : undefined
-        }
-        {...props}
-      />
-    </div>
+    <Field id={inputId} label={label} className={containerClassName}>
+      {leadingIcon || trailingSlot ? (
+        <div className="relative min-w-0">
+          {leadingIcon ? <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-fg-2">{leadingIcon}</span> : null}
+          {input}
+          {trailingSlot ? <span className="absolute inset-y-0 right-2 flex items-center text-fg-2">{trailingSlot}</span> : null}
+        </div>
+      ) : input}
+    </Field>
   );
 }

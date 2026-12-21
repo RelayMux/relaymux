@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
+import { useChartTheme } from "./chart-runtime";
 import {
   chartToneColor,
   formatCompactNumber,
@@ -46,25 +47,6 @@ export interface InteractiveTrendChartProps {
   onActiveIndexChange?: (index: number | null) => void;
   selectLabel?: string;
   selectButtonTestId?: string;
-}
-
-function useChartAppearanceRevision(): number {
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (typeof MutationObserver === "undefined") return;
-    const bump = () => setRevision((value) => value + 1);
-    const observer = new MutationObserver(bump);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    observer.observe(document.body, {
-      attributes: true,
-      attributeFilter: ["arco-theme", "style"],
-    });
-    return () => observer.disconnect();
-  }, []);
-  return revision;
 }
 
 function ReadoutContent({
@@ -142,7 +124,7 @@ export function InteractiveTrendChart({
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [modality, setModality] = useState<"keyboard" | "pointer">("keyboard");
   const modalityRef = useRef<"keyboard" | "pointer">("keyboard");
-  const appearanceRevision = useChartAppearanceRevision();
+  const theme = useChartTheme();
 
   const count = labels.length;
   const hasData = count > 0 && series.length > 0;
@@ -201,7 +183,7 @@ export function InteractiveTrendChart({
     // The serialized data signature keeps the spec reference stable during
     // pointer/keyboard activation so VChart does not update per point.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [specKey, appearanceRevision],
+    [specKey, theme],
   );
 
   useEffect(() => {

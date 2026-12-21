@@ -1,0 +1,3 @@
+export const controlClass = "min-w-0 rounded-md border border-border bg-input-bg px-3 text-sm text-fg outline-none placeholder:text-fg-3 hover:border-border-strong focus-visible:shadow-(--focus-ring) disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-negative";
+export const popupClass = "z-[1050] max-w-[calc(100vw-24px)] rounded-lg border border-border bg-card text-fg shadow-floating";
+export const popupItemClass = "flex min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-fg outline-none data-highlighted:bg-hover data-disabled:pointer-events-none data-disabled:opacity-50";

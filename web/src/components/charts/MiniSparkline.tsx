@@ -2,10 +2,10 @@ import type { IBarChartSpec } from "@visactor/vchart";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import {
-  resolveChartToneColor,
-  useArcoThemeMode,
+  useChartTheme,
   useReducedMotion,
 } from "./chart-runtime";
+import { resolvedChartToneColor } from "./chart-tones";
 import { VChartPlot } from "./VChartPlot";
 
 export interface MiniSparklineProps {
@@ -32,7 +32,7 @@ export function MiniSparkline({
   className,
 }: MiniSparklineProps) {
   const { t } = useI18n();
-  const themeMode = useArcoThemeMode();
+  useChartTheme();
   const reducedMotion = useReducedMotion();
   const input = Array.isArray(values) ? values : [];
   const count = Math.min(24, input.length);
@@ -67,7 +67,7 @@ export function MiniSparkline({
   }
 
   const points = buckets.map((value, index) => ({ index, value }));
-  const color = resolveChartToneColor(tone, themeMode);
+  const color = resolvedChartToneColor(tone);
   const spec: IBarChartSpec = {
     type: "bar",
     data: [{ id: "sparkline", values: points }],

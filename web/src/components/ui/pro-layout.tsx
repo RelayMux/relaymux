@@ -1,4 +1,3 @@
-import { Typography } from "@arco-design/web-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
@@ -24,24 +23,16 @@ export function PageHeader({
     >
       <div className="min-w-0 flex-1">
         {typeof title === "string" && title.length > 0 ? (
-          <Typography.Title
-            heading={5}
-            aria-level={1}
-            style={{ margin: 0 }}
-            className="text-[18px] leading-[1.4] font-medium text-arco-text-1"
-          >
+          <h1 className="text-xl font-bold tracking-(--tracking-display)">
             {title}
-          </Typography.Title>
+          </h1>
         ) : (
           title
         )}
         {subtitle ? (
-          <Typography.Text
-            type="secondary"
-            className="mt-1 block text-[13px] leading-[1.5]"
-          >
+          <div className="mt-1 text-sm text-fg-2">
             {subtitle}
-          </Typography.Text>
+          </div>
         ) : null}
       </div>
       {actions ? (

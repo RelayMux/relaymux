@@ -1,16 +1,12 @@
-import { Drawer as ArcoDrawer } from "@arco-design/web-react";
-import { X } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Dialog } from "radix-ui";
+import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { parseMaxWidthPx, useOverlayA11y } from "./overlay-a11y";
-import "./overlays.css";
+import { DialogBackdrop, DialogHeading } from "./dialog-parts";
+import { parseMaxWidthPx, useDialogFocus } from "./overlay-a11y";
 
 type DrawerPlacement = "left" | "right";
 type DrawerEffectivePlacement = "left" | "right" | "bottom";
-
-const OVERLAY_CLOSE_CLASS =
-  "inline-flex h-7 w-7 items-center justify-center rounded-arco-medium text-arco-text-2 transition-colors hover:bg-arco-fill-2 hover:text-arco-text-1 focus-visible:outline-2 focus-visible:outline-arco-primary-6 cursor-pointer";
 
 function readMobileViewport(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -62,75 +58,42 @@ export function Drawer({
   closeLabel,
 }: DrawerProps) {
   const { t } = useI18n();
-  const titleId = useId();
   const isMobile = useMobileViewport();
-  useOverlayA11y(open, () => onOpenChange(false));
+  const focus = useDialogFocus();
 
   const effectivePlacement: DrawerEffectivePlacement = isMobile
     ? (mobilePlacement ?? (placement === "left" ? "left" : "bottom"))
     : placement;
   const customMaxWidth = parseMaxWidthPx(className, 0);
-  const resolvedWidth =
-    width ??
-    (effectivePlacement === "bottom"
-      ? "100%"
-      : effectivePlacement === "left"
-        ? customMaxWidth > 0
-          ? `min(${customMaxWidth}px, 100vw)`
-          : "min(260px, 85vw)"
-        : `min(${customMaxWidth > 0 ? customMaxWidth : 520}px, 100vw)`);
-  const resolvedHeight =
-    effectivePlacement === "bottom" ? (height ?? "min(85vh, 640px)") : height;
+  const resolvedWidth = effectivePlacement === "bottom"
+    ? "100%"
+    : width ?? (effectivePlacement === "left" && !customMaxWidth ? "min(260px, 85vw)"
+      : `min(${customMaxWidth || 520}px, 100vw)`);
+  const resolvedHeight = effectivePlacement === "bottom" ? (height ?? "min(85dvh, 640px)") : height;
   const resolvedCloseLabel =
     closeLabel ?? t(placement === "left" ? "common.closeMenu" : "common.closeDrawer");
-  const dialogProps = {
-    role: "dialog",
-    "aria-modal": true,
-    "aria-labelledby": titleId,
+  const positions = {
+    left: "inset-y-0 left-0 rounded-r-sheet",
+    right: "inset-y-0 right-0 rounded-l-sheet",
+    bottom: "inset-x-0 bottom-0 rounded-t-sheet",
   };
-
   return (
-    <ArcoDrawer
-      {...dialogProps}
-      visible={open}
-      onCancel={() => onOpenChange(false)}
-      title={
-        <div className="min-w-0 pr-10 text-left">
-          <div id={titleId} className="truncate">
-            {title}
-          </div>
-          {subtitle ? (
-            <p className="mt-0.5 truncate text-[14px] leading-5 font-normal text-arco-text-2">
-              {subtitle}
-            </p>
-          ) : null}
-        </div>
-      }
-      footer={footer ? <div className="flex items-center justify-end gap-2">{footer}</div> : null}
-      closable
-      closeIcon={
-        <button
-          type="button"
-          aria-label={resolvedCloseLabel}
-          className={OVERLAY_CLOSE_CLASS}
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <DialogBackdrop />
+        <Dialog.Content
+          {...focus}
+          {...(!subtitle ? { "aria-describedby": undefined } : {})}
+          data-placement={effectivePlacement}
+          style={{ width: resolvedWidth, height: resolvedHeight }}
+          className={cn("rm-drawer fixed z-[1001] flex max-h-dvh max-w-full flex-col overflow-hidden border border-border bg-card text-fg shadow-floating",
+            className, positions[effectivePlacement])}
         >
-          <X aria-hidden="true" className="h-3.5 w-3.5" />
-        </button>
-      }
-      placement={effectivePlacement}
-      width={resolvedWidth}
-      height={resolvedHeight}
-      className={cn("rm-arco-drawer", className)}
-      wrapClassName="rm-arco-drawer-wrap"
-      mask
-      maskClosable
-      escToExit={false}
-      focusLock
-      autoFocus
-      mountOnEnter
-      unmountOnExit
-    >
-      {children}
-    </ArcoDrawer>
+          <DialogHeading title={title} description={subtitle} closeLabel={resolvedCloseLabel} />
+          <div className="min-h-0 flex-1 overflow-auto px-5 py-4">{children}</div>
+          {footer ? <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border px-5 py-3">{footer}</footer> : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
