@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,9 +47,9 @@ type UpdateConfig struct {
 	Version, Commit, Repo, APIBase, ProxyID string
 	UpdaterEndpoint, UpdaterSecret          string
 	AllowSelfUpdate                         bool
+	AllowLoopbackHTTP                       bool
 	execPath, dataDir                       string
 	releaseTimeout                          time.Duration
-	allowLoopbackHTTP                       bool
 	restart                                 func() error
 }
 
@@ -61,6 +61,30 @@ func UpdateConfigFromEnv(version, commit string) UpdateConfig {
 		UpdaterEndpoint: os.Getenv("RELAYMUX_UPDATER_ENDPOINT"), UpdaterSecret: os.Getenv("RELAYMUX_UPDATER_SECRET"),
 		AllowSelfUpdate: os.Getenv("RELAYMUX_ALLOW_SELF_UPDATE") == "1",
 	}
+}
+
+// AllowLoopbackUpdateBase requires an explicit loopback CIDR covering the HTTP release host.
+func AllowLoopbackUpdateBase(apiBase string, allowedCIDRs []netip.Prefix) bool {
+	base, err := url.Parse(apiBase)
+	if err != nil || base.Scheme != "http" {
+		return false
+	}
+	host := base.Hostname()
+	addr, _ := netip.ParseAddr(host)
+	addr = addr.Unmap()
+	for _, prefix := range allowedCIDRs {
+		if !prefix.Masked().Addr().IsLoopback() {
+			continue
+		}
+		if strings.EqualFold(host, "localhost") {
+			if prefix.Contains(netip.AddrFrom4([4]byte{127, 0, 0, 1})) || prefix.Contains(netip.IPv6Loopback()) {
+				return true
+			}
+		} else if addr.IsLoopback() && prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 type UpdateJob struct {
@@ -132,7 +156,7 @@ func NewUpdaterService(cfg UpdateConfig, backup *BackupService, logger *slog.Log
 	base, err := url.Parse(cfg.APIBase)
 	if err != nil || !repoPattern.MatchString(cfg.Repo) || strings.Contains(cfg.Repo, "..") ||
 		base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" ||
-		(base.Scheme != "https" && !(cfg.allowLoopbackHTTP && base.Scheme == "http" && isLoopback(base.Hostname()))) {
+		(base.Scheme != "https" && !(cfg.AllowLoopbackHTTP && base.Scheme == "http" && isLoopback(base.Hostname()))) {
 		return nil, fmt.Errorf("%w: invalid release repository or API base", domain.ErrInvalidConfig)
 	}
 	var sidecar *url.URL
@@ -203,7 +227,8 @@ func containerMarker() bool {
 }
 
 func isLoopback(host string) bool {
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+	addr, _ := netip.ParseAddr(host)
+	return strings.EqualFold(host, "localhost") || addr.Unmap().IsLoopback()
 }
 
 func (u *UpdaterService) deployMode(ctx context.Context) string {
@@ -274,7 +299,7 @@ func (u *UpdaterService) latest(ctx context.Context, refresh bool) (updateReleas
 func (u *UpdaterService) releaseURLAllowed(target *url.URL) bool {
 	host := strings.ToLower(target.Hostname())
 	if target.User != nil || (target.Scheme != "https" &&
-		!(u.cfg.allowLoopbackHTTP && target.Scheme == "http" && target.Host == u.base.Host && isLoopback(host))) {
+		!(u.cfg.AllowLoopbackHTTP && target.Scheme == "http" && target.Host == u.base.Host && isLoopback(host))) {
 		return false
 	}
 	if strings.EqualFold(target.Host, u.base.Host) {

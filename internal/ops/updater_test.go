@@ -3,8 +3,10 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,18 +19,78 @@ import (
 
 func openUpdateFixture(t *testing.T, cfg UpdateConfig) *UpdaterService {
 	t.Helper()
+	prefixes := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	cfg.AllowLoopbackHTTP = AllowLoopbackUpdateBase(cfg.APIBase, prefixes)
+	u, err := NewUpdaterService(cfg, updateFixtureBackup(t, prefixes), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func updateFixtureBackup(t *testing.T, prefixes []netip.Prefix) *BackupService {
+	t.Helper()
 	st, err := store.Open(t.Context(), store.Config{Driver: store.DriverSQLite, DSN: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	pool := egress.NewPool(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: true}})
-	cfg.allowLoopbackHTTP = true
-	u, err := NewUpdaterService(cfg, NewBackupService(st, pool, nil), nil)
-	if err != nil {
-		t.Fatal(err)
+	pool := egress.NewPool(egress.Options{SSRF: egress.SSRFPolicy{AllowedCIDRs: prefixes}})
+	return NewBackupService(st, pool, nil)
+}
+
+func TestUpdaterRequiresExplicitLoopbackCIDRForHTTP(t *testing.T) {
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/RelayMux/relaymux/releases/latest" {
+			t.Errorf("unexpected release path %q", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(updateRelease{Tag: "v1.2.3"})
+	}))
+	t.Cleanup(fixture.Close)
+
+	for _, tc := range []struct {
+		name, base, cidr string
+		want             bool
+	}{
+		{"no CIDR", fixture.URL, "", false},
+		{"private CIDR", fixture.URL, "172.18.0.0/16", false},
+		{"catch-all CIDR", fixture.URL, "127.0.0.1/0", false},
+		{"different loopback IP", fixture.URL, "127.0.0.2/32", false},
+		{"explicit loopback IP", fixture.URL, "127.0.0.1/32", true},
+		{"localhost", strings.Replace(fixture.URL, "127.0.0.1", "localhost", 1), "127.0.0.1/32", true},
+		{"public HTTP host", "http://example.com", "127.0.0.1/32", false},
+		{"private HTTP host", "http://172.18.0.2", "172.18.0.0/16", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var prefixes []netip.Prefix
+			if tc.cidr != "" {
+				prefixes = append(prefixes, netip.MustParsePrefix(tc.cidr))
+			}
+			cfg := UpdateConfig{Version: "1.2.2", APIBase: tc.base}
+			cfg.AllowLoopbackHTTP = AllowLoopbackUpdateBase(cfg.APIBase, prefixes)
+			if cfg.AllowLoopbackHTTP != tc.want {
+				t.Fatalf("loopback exception = %v, want %v", cfg.AllowLoopbackHTTP, tc.want)
+			}
+			u, err := NewUpdaterService(cfg, updateFixtureBackup(t, prefixes), nil)
+			if !tc.want {
+				if !errors.Is(err, domain.ErrInvalidConfig) {
+					t.Fatalf("HTTP release base was not rejected: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := u.latest(t.Context(), false); err != nil || r.Tag != "v1.2.3" {
+				t.Fatalf("mock release tag = %q, error = %v", r.Tag, err)
+			}
+		})
 	}
-	return u
+
+	cfg := UpdateConfig{APIBase: "http://example.com", AllowLoopbackHTTP: true}
+	if _, err := NewUpdaterService(cfg, updateFixtureBackup(t, nil), nil); !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("enabled loopback exception admitted a public HTTP host: %v", err)
+	}
 }
 
 func TestUpdateSemanticVersionOrdering(t *testing.T) {
