@@ -11,11 +11,13 @@ import (
 
 // Verdict is returned by a Pre or Post content safety hook.
 type Verdict struct {
-	Allowed  bool
-	Category string
-	Reason   string
-	Shadow   bool // Rule-level shadow action logs without blocking even in global enforce mode.
-	Source   string
+	EndpointID   string
+	EndpointName string
+	Allowed      bool
+	Category     string
+	Reason       string
+	Shadow       bool // Rule-level shadow action logs without blocking even in global enforce mode.
+	Source       string
 }
 
 // EvalContext supplies optional tier/model metadata for exemption checks.
@@ -117,7 +119,7 @@ func (e *Evaluator) NewStreamGuard(_ context.Context, cfg domain.GuardrailsSetti
 // AuditStreamOutput submits completed SSE content to the optional external auditor.
 func (e *Evaluator) AuditStreamOutput(cfg domain.GuardrailsSettings, ec EvalContext, text, toolArgs string) {
 	if cfg.Mode == "" || cfg.Mode == domain.GuardrailsOff || isExempt(cfg, ec) ||
-		strings.TrimSpace(cfg.ExternalURL) == "" ||
+		len(cfg.EffectiveExternalEndpoints()) == 0 ||
 		(cfg.ExternalStage != domain.GuardrailsPostAsync && cfg.ExternalStage != domain.GuardrailsPostSync) {
 		return
 	}

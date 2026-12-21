@@ -1,6 +1,26 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIResponse } from "@playwright/test";
 import { chooseSelectOption } from "./arco";
 import { uniqueToken } from "./m6-developer-fixtures";
+
+const pricingTest = test.extend<{
+  cleanCatalog: (headers: Record<string, string>, paths: string[]) => void;
+}>({
+  cleanCatalog: async ({ page }, use) => {
+    const cleanup: Array<() => Promise<APIResponse>> = [];
+    try {
+      await use((headers, paths) => {
+        for (const path of paths) {
+          cleanup.push(() => page.request.delete(`/api/v1/admin/${path}`, { headers }));
+        }
+      });
+    } finally {
+      for (const remove of cleanup) {
+        const response = await remove();
+        expect(response.ok() || response.status() === 404, `Cleanup ${response.url()} returned ${response.status()}`).toBeTruthy();
+      }
+    }
+  },
+});
 
 for (const theme of ["light", "dark"]) {
   test(`M10 guardrails keyword import, configuration and test · ${theme}`, async ({ page }) => {
@@ -17,11 +37,10 @@ for (const theme of ["light", "dark"]) {
     const rulesPath = "/api/v1/admin/guardrails/rules";
     const { guardrails } = await (await page.request.get(settingsPath)).json();
     const previous = {
-      external_provider: guardrails.external_provider,
+      external_endpoints: guardrails.external_endpoints ?? [],
       external_stage: guardrails.external_stage,
       check_latest_user_only: guardrails.check_latest_user_only,
       cache_ttl_sec: guardrails.cache_ttl_sec,
-      block_controversial: guardrails.block_controversial,
     };
     const keyword = uniqueToken("m10-policy");
     const createdIds: string[] = [];
@@ -58,10 +77,19 @@ for (const theme of ["light", "dark"]) {
       await expect(page.getByText("Imported 1 keyword rules.")).toBeVisible();
       await expect(page.getByRole("row").filter({ hasText: keyword })).toHaveCount(1);
 
-      const backend = page.getByRole("combobox", { name: "Moderation Backend" });
+      await page.getByTestId("create-guardrails-endpoint").click();
+      const endpointDrawer = page.getByRole("dialog");
+      const backend = endpointDrawer.getByRole("combobox", { name: "Moderation Backend" });
       await chooseSelectOption(page, backend, "Custom Classifier");
       await chooseSelectOption(page, backend, "OpenAI-Compatible Chat Guard");
-      await page.getByText("Block Controversial Verdicts", { exact: true }).click();
+      await endpointDrawer.getByText("Block Controversial Verdicts", { exact: true }).click();
+      await endpointDrawer.locator("#guardrails-endpoint-name").fill(`${keyword}-moderator`);
+      await endpointDrawer.locator("#guardrails-endpoint-url").fill("http://127.0.0.1:1/moderation");
+      await endpointDrawer.locator("#guardrails-endpoint-model").fill("fixture-chat-guard");
+      await endpointDrawer.getByText("Enable Endpoint", { exact: true }).click();
+      await endpointDrawer.getByTestId("save-guardrails-endpoint").click();
+      await expect(endpointDrawer).toBeHidden();
+      await expect(page.getByRole("row").filter({ has: page.getByText(`${keyword}-moderator`, { exact: true }) })).toContainText("OpenAI-Compatible Chat Guard");
       await chooseSelectOption(page, page.getByRole("combobox", { name: "Moderation Stage", exact: true }).first(), "Input and asynchronous output audit");
       await page.locator("#guardrails-cache-ttl").fill("0");
       await page.getByTestId("save-guardrails-btn").click();
@@ -88,7 +116,7 @@ for (const theme of ["light", "dark"]) {
 }
 
 for (const theme of ["light", "dark"]) {
-  test(`M10 model margins and structured route costs · ${theme}`, async ({ page, baseURL }) => {
+  pricingTest(`M10 model margins and structured route costs · ${theme}`, async ({ page, baseURL, cleanCatalog }) => {
     const login = await page.request.post("/api/v1/auth/login", {
       data: {
         email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
@@ -116,6 +144,7 @@ for (const theme of ["light", "dark"]) {
     const { id: providerId } = await write("providers", {
       name: id, protocol_type: "openai_chat", base_url: "http://127.0.0.1:1/v1", enabled: true,
     });
+    cleanCatalog(headers, [`models/${id}`, `models/${lossyId}`, `models/${embedId}`, `providers/${providerId}`]);
     const retail = { modality: "image", billing_mode: "per_call", fixed_micro: 5000, enabled: true };
     await write("models", { id, ...retail, access_mode: "public" });
     await write("models", { id: lossyId, ...retail, access_mode: "public" });
@@ -219,7 +248,7 @@ for (const theme of ["light", "dark"]) {
   });
 }
 
-test("M10.1 multimodal per-second tiered retail and mixed native/token routes", async ({ page, baseURL }) => {
+pricingTest("M10.1 multimodal per-second tiered retail and mixed native/token routes", async ({ page, baseURL, cleanCatalog }) => {
   const login = await page.request.post("/api/v1/auth/login", {
     data: {
       email: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
@@ -241,9 +270,10 @@ test("M10.1 multimodal per-second tiered retail and mixed native/token routes", 
   }
   const symbol = currency === "CNY" ? "¥" : "$";
   const modelId = uniqueToken("m101-vid");
-  await write("providers", {
+  const { id: providerId } = await write("providers", {
     name: `${modelId}-prov`, protocol_type: "openai_chat", base_url: "http://127.0.0.1:1/v1", enabled: true,
   });
+  cleanCatalog(headers, [`models/${modelId}`, `providers/${providerId}`]);
 
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

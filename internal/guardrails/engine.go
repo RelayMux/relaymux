@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ type Engine struct {
 	index     atomic.Pointer[compiledKeywordIndex]
 	refreshMu sync.Mutex
 	cache     verdictCache
+	pool      endpointPool
 	audit     auditQueue
 }
 
@@ -31,7 +33,7 @@ func NewEngine(st *store.Store, pool *egress.Pool, logger *slog.Logger) *Engine 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &Engine{store: st, egress: pool, logger: logger}
+	e := &Engine{store: st, egress: pool, logger: logger, pool: endpointPool{now: time.Now}}
 	e.refreshRules(context.Background(), true)
 	return e
 }
@@ -88,32 +90,48 @@ func (e *Engine) evaluate(ctx context.Context, stage string, cfg domain.Guardrai
 			return local, false, err
 		}
 	}
-	if !checkExternal || strings.TrimSpace(cfg.ExternalURL) == "" || (strings.TrimSpace(input.Text) == "" && len(input.Images) == 0) {
+	if !checkExternal || (strings.TrimSpace(input.Text) == "" && len(input.Images) == 0) {
 		return local, false, nil
 	}
-	v, hit, err := e.externalVerdict(ctx, cfg, stage, input)
+	endpoints := cfg.EffectiveExternalEndpoints()
+	if len(endpoints) == 0 {
+		return local, false, nil
+	}
+	v, hit, err := e.externalVerdict(ctx, cfg, endpoints, stage, input, false)
 	if err == nil && v.Allowed && local.Shadow {
+		local.EndpointID, local.EndpointName = v.EndpointID, v.EndpointName
 		return local, hit, nil
 	}
 	return v, hit, err
 }
 
 type ModerationTestResult struct {
-	Verdict   string  `json:"verdict"`
-	Source    string  `json:"source"`
-	Category  string  `json:"category,omitempty"`
-	Reason    string  `json:"reason,omitempty"`
-	CacheHit  bool    `json:"cache_hit"`
-	LatencyMs float64 `json:"latency_ms"`
+	EndpointID   string  `json:"endpoint_id,omitempty"`
+	EndpointName string  `json:"endpoint_name,omitempty"`
+	Verdict      string  `json:"verdict"`
+	Source       string  `json:"source"`
+	Category     string  `json:"category,omitempty"`
+	Reason       string  `json:"reason,omitempty"`
+	CacheHit     bool    `json:"cache_hit"`
+	LatencyMs    float64 `json:"latency_ms"`
 }
 
-func (e *Engine) TestModeration(ctx context.Context, cfg domain.GuardrailsSettings, stage, text string, images []string) (ModerationTestResult, error) {
+func (e *Engine) TestModeration(ctx context.Context, cfg domain.GuardrailsSettings, stage, text string, images []string, endpointID ...string) (ModerationTestResult, error) {
 	started := time.Now()
-	v, hit, err := e.evaluate(ctx, stage, cfg, moderationInput{Text: text, Images: images}, true)
+	input := moderationInput{Text: text, Images: images}
+	var v Verdict
+	var hit bool
+	var err error
+	if len(endpointID) > 0 && endpointID[0] != "" {
+		v, err = e.testEndpoint(ctx, cfg, endpointID[0], stage, input)
+	} else {
+		v, hit, err = e.evaluate(ctx, stage, cfg, input, true)
+	}
 	if err != nil {
 		return ModerationTestResult{}, err
 	}
 	out := ModerationTestResult{Verdict: "allowed", Source: v.Source, Category: v.Category, Reason: v.Reason, CacheHit: hit, LatencyMs: float64(time.Since(started)) / float64(time.Millisecond)}
+	out.EndpointID, out.EndpointName = v.EndpointID, v.EndpointName
 	if out.Source == "" {
 		out.Source = "keyword"
 	}
@@ -123,6 +141,16 @@ func (e *Engine) TestModeration(ctx context.Context, cfg domain.GuardrailsSettin
 		out.Verdict = "blocked"
 	}
 	return out, nil
+}
+
+func (e *Engine) testEndpoint(ctx context.Context, cfg domain.GuardrailsSettings, id, stage string, input moderationInput) (Verdict, error) {
+	for _, ep := range configuredEndpoints(cfg) {
+		if ep.ID == id {
+			v, _, err := e.externalVerdict(ctx, cfg, []domain.GuardrailsExternalEndpoint{ep.Normalized()}, stage, input, true)
+			return v, err
+		}
+	}
+	return Verdict{}, fmt.Errorf("%w: moderation endpoint does not exist", domain.ErrInvalidConfig)
 }
 
 func (e *Engine) loadSettings(ctx context.Context) (domain.GuardrailsSettings, error) {

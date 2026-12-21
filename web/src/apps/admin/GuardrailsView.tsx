@@ -1,221 +1,191 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Button, Input, Panel, PanelHeader } from "@/components/ui";
 import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
+import { GuardrailsEndpointsPanel } from "./GuardrailsEndpointsPanel";
 import { GuardrailsRulesPanel } from "./GuardrailsRulesPanel";
 import { GuardrailsTestPanel } from "./GuardrailsTestPanel";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
-import type { AdminSettingsPayload } from "./types";
+import type { AdminGuardrailStats, AdminGuardrailsSettings, AdminGuardrailsSettingsPatch, AdminSettingsPayload } from "./types";
 
 function splitCSV(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return raw.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
 export function GuardrailsView() {
   const ta = useAdminText();
-  const [settings, setSettings] = useState<AdminSettingsPayload | null>(null);
-  const [grMode, setGrMode] = useState("off");
-  const [grPolicy, setGrPolicy] = useState("fail_open");
-  const [extUrl, setExtUrl] = useState("");
-  const [extModel, setExtModel] = useState("");
-  const [extKey, setExtKey] = useState("");
-  const [extTimeoutMs, setExtTimeoutMs] = useState("2000");
-  const [extProvider, setExtProvider] = useState("openai_moderation");
-  const [extStage, setExtStage] = useState("pre_only");
-  const [latestOnly, setLatestOnly] = useState(true);
-  const [cacheTTL, setCacheTTL] = useState("300");
-  const [blockControversial, setBlockControversial] = useState(false);
-  const [exemptTiers, setExemptTiers] = useState("");
-  const [exemptModels, setExemptModels] = useState("");
-  const [msg, setMsg] = useState("");
-  const [errMsg, setErrMsg] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [settings, setSettings] = useState<AdminGuardrailsSettings | null>(null);
+  const [stats, setStats] = useState<{ data: AdminGuardrailStats; receivedAt: number } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
+  const statsRequest = useRef({ sequence: 0 });
 
-  const load = useCallback(async () => {
-    const sRes = await apiRequest<AdminSettingsPayload>("/api/v1/admin/settings");
-    setSettings(sRes);
-    setGrMode(sRes.guardrails?.mode || "off");
-    setGrPolicy(sRes.guardrails?.failure_policy || "fail_open");
-    setExtUrl(sRes.guardrails?.external_url || "");
-    setExtModel(sRes.guardrails?.external_model || "");
-    setExtTimeoutMs(String(sRes.guardrails?.external_timeout_ms || 2000));
-    setExtProvider(sRes.guardrails?.external_provider ?? "openai_moderation");
-    setExtStage(sRes.guardrails?.external_stage ?? "pre_only");
-    setLatestOnly(sRes.guardrails?.check_latest_user_only ?? true);
-    setCacheTTL(String(sRes.guardrails?.cache_ttl_sec ?? 300));
-    setBlockControversial(sRes.guardrails?.block_controversial ?? false);
-    setExemptTiers((sRes.guardrails?.exempt_tiers || []).join(", "));
-    setExemptModels((sRes.guardrails?.exempt_models || []).join(", "));
+  const refreshStats = useCallback(async () => {
+    const polling = statsRequest.current;
+    const request = ++polling.sequence;
+    try {
+      const data = await apiRequest<AdminGuardrailStats>("/api/v1/admin/guardrails/stats");
+      if (request === polling.sequence) setStats({ data, receivedAt: Date.now() });
+    } catch {
+      if (request === polling.sequence) setStats(null);
+    }
   }, []);
 
   useEffect(() => {
-    void load().catch((error: unknown) => setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsLoadFailed")));
-  }, [load, ta]);
+    let active = true;
+    async function load() {
+      try {
+        const response = await apiRequest<AdminSettingsPayload>("/api/v1/admin/settings");
+        if (active) setSettings(response.guardrails);
+      } catch (err) {
+        if (active) setLoadError(err instanceof ApiError ? err.message : "");
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, []);
 
-  async function handleSaveGuardrails(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setErrMsg("");
-    setMsg("");
+  useEffect(() => {
+    const polling = statsRequest.current;
+    void refreshStats();
+    const timer = window.setInterval(() => void refreshStats(), 5000);
+    return () => {
+      window.clearInterval(timer);
+      polling.sequence++;
+    };
+  }, [refreshStats]);
+
+  async function saveGuardrails(guardrails: AdminGuardrailsSettingsPatch) {
+    if (saveInProgress.current) throw new Error(ta("saving"));
+    saveInProgress.current = true;
+    setSaving(true);
     try {
-      await apiRequest("/api/v1/admin/settings", {
+      const response = await apiRequest<Pick<AdminSettingsPayload, "guardrails">>("/api/v1/admin/settings", {
         method: "PUT",
-        body: {
-          guardrails: {
-            mode: grMode,
-            failure_policy: grPolicy,
-            external_url: extUrl.trim(),
-            external_model: extModel.trim(),
-            external_timeout_ms: Number(extTimeoutMs || 2000),
-            external_provider: extProvider,
-            external_stage: extStage,
-            check_latest_user_only: latestOnly,
-            cache_ttl_sec: Number(cacheTTL),
-            block_controversial: blockControversial,
-            exempt_tiers: splitCSV(exemptTiers),
-            exempt_models: splitCSV(exemptModels),
-            ...(extKey.trim() ? { external_api_key: extKey.trim() } : {}),
-          },
-        },
+        body: { guardrails },
       });
-      setExtKey("");
-      setMsg(ta("guardrailsSaved"));
-      await load();
-    } catch (err) {
-      setErrMsg(err instanceof ApiError ? err.message : ta("guardrailsSaveFailed"));
+      setSettings(response.guardrails);
+      void refreshStats();
     } finally {
-      setBusy(false);
+      saveInProgress.current = false;
+      setSaving(false);
     }
   }
 
   return (
     <div className="w-full min-w-0 space-y-4 px-6 pt-3 pb-6">
       <AdminPageHeader section="guardrails" />
-      {msg ? (
-        <div className="rounded-arco-medium bg-arco-success-light-1 px-3 py-2 text-[14px] text-arco-success-6">
-          {msg}
-        </div>
-      ) : null}
-      {errMsg ? (
-        <div role="alert" className="rounded-arco-medium bg-arco-danger-light-1 px-3 py-2 text-[14px] text-arco-danger-6">
-          {errMsg}
-        </div>
-      ) : null}
-
-      <GuardrailsRulesPanel />
-
-      <Panel>
-        <PanelHeader title={ta("guardrailsModerationTitle")} />
-        <form onSubmit={handleSaveGuardrails} className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2 md:p-5 xl:grid-cols-4">
-          <Select id="guardrails-mode" label={ta("guardrailsModeLabel")} value={grMode} onChange={setGrMode}>
-            <SelectOption value="off">{ta("guardrailsModeOff")}</SelectOption>
-            <SelectOption value="shadow">{ta("guardrailsModeShadow")}</SelectOption>
-            <SelectOption value="enforce">{ta("guardrailsModeEnforce")}</SelectOption>
-          </Select>
-          <Select id="guardrails-policy" label={ta("guardrailsPolicyLabel")} value={grPolicy} onChange={setGrPolicy}>
-            <SelectOption value="fail_open">{ta("guardrailsPolicyFailOpen")}</SelectOption>
-            <SelectOption value="fail_closed">{ta("guardrailsPolicyFailClosed")}</SelectOption>
-          </Select>
-          <Select id="guardrails-ext-provider" label={ta("guardrailsExternalProvider")} value={extProvider} onChange={setExtProvider}>
-            {["openai_moderation", "openai_chat_guard", "custom_classifier"].map((provider) => (
-              <SelectOption key={provider} value={provider}>{adminEnumLabel(ta, provider)}</SelectOption>
-            ))}
-          </Select>
-          <Select id="guardrails-ext-stage" label={ta("guardrailsExternalStage")} value={extStage} onChange={setExtStage}>
-            {["pre_only", "pre_and_post_async", "pre_and_post_sync"].map((stage) => (
-              <SelectOption key={stage} value={stage}>{adminEnumLabel(ta, stage)}</SelectOption>
-            ))}
-          </Select>
-          <Input
-            id="guardrails-ext-url"
-            label={ta("guardrailsExtUrlLabel")}
-            value={extUrl}
-            onChange={(e) => setExtUrl(e.target.value)}
-            placeholder={extProvider === "openai_moderation" ? "https://api.openai.com/v1/moderations" :
-              extProvider === "openai_chat_guard" ? "https://guard.example.net/v1/chat/completions" : "https://guard.example.net/classify"}
-            className="tabular-mono"
-            containerClassName="md:col-span-2"
+      {loadError !== null ? <p role="alert" className="text-[14px] text-arco-danger-6">{loadError || ta("guardrailsLoadFailed")}</p> : null}
+      {settings ? (
+        <>
+          <GuardrailsPolicyForm settings={settings} saving={saving} onSave={saveGuardrails} />
+          <GuardrailsEndpointsPanel
+            settings={settings}
+            stats={stats}
+            saving={saving}
+            onSave={saveGuardrails}
           />
-          <Input
-            id="guardrails-ext-model"
-            label={ta("guardrailsExtModelLabel")}
-            value={extModel}
-            onChange={(e) => setExtModel(e.target.value)}
-            placeholder={extProvider === "openai_moderation" ? "omni-moderation-latest" : undefined}
-            className="tabular-mono"
+          <GuardrailsTestPanel
+            endpoints={settings.external_endpoints ?? []}
+            hasLegacyEndpoint={Boolean(settings.external_url)}
+            onTested={refreshStats}
           />
-          <Input
-            id="guardrails-ext-key"
-            label={
-              settings?.guardrails?.has_external_api_key
-                ? `${ta("guardrailsExtKeyLabel")} (${ta("savedWord")})`
-                : ta("guardrailsExtKeyLabel")
-            }
-            type="password"
-            value={extKey}
-            onChange={(e) => setExtKey(e.target.value)}
+          <GuardrailsRulesPanel
+            categories={settings.rule_categories ?? []}
+            settingsBusy={saving}
+            stats={stats?.data ?? null}
+            onCategoriesChange={(rule_categories) => saveGuardrails({ rule_categories })}
+            refreshStats={refreshStats}
           />
-          <Input
-            id="guardrails-ext-timeout"
-            label={ta("externalTimeout")}
-            type="number"
-            min="0"
-            max="10000"
-            value={extTimeoutMs}
-            onChange={(e) => setExtTimeoutMs(e.target.value)}
-            className="tabular-mono"
-          />
-          <Input
-            id="guardrails-cache-ttl"
-            label={ta("guardrailsCacheTTL")}
-            type="number"
-            min="0"
-            max="3600"
-            step="1"
-            required
-            value={cacheTTL}
-            onChange={(e) => setCacheTTL(e.target.value)}
-            className="tabular-mono"
-          />
-          <Input
-            id="guardrails-exempt-tiers"
-            label={ta("guardrailsExemptTiersLabel")}
-            value={exemptTiers}
-            onChange={(e) => setExemptTiers(e.target.value)}
-            placeholder="enterprise, internal"
-            className="tabular-mono"
-          />
-          <Input
-            id="guardrails-exempt-models"
-            label={ta("guardrailsExemptModelsLabel")}
-            value={exemptModels}
-            onChange={(e) => setExemptModels(e.target.value)}
-            placeholder="eval-model"
-            className="tabular-mono"
-          />
-          <div className="flex flex-wrap items-center gap-4 md:col-span-2 xl:col-span-4">
-            <Checkbox checked={latestOnly} onChange={(e) => setLatestOnly(e.target.checked)}>
-              {ta("guardrailsLatestUser")}
-            </Checkbox>
-            {extProvider === "openai_chat_guard" ? (
-              <Checkbox checked={blockControversial} onChange={(e) => setBlockControversial(e.target.checked)}>
-                {ta("guardrailsBlockControversial")}
-              </Checkbox>
-            ) : null}
-          </div>
-          <div className="flex items-end justify-end md:col-span-2 xl:col-span-4">
-            <Button type="submit" variant="primary" loading={busy} disabled={busy || !settings} data-testid="save-guardrails-btn">
-              {ta("saveGuardrailsConfig")}
-            </Button>
-          </div>
-        </form>
-      </Panel>
-      <GuardrailsTestPanel />
+        </>
+      ) : loadError === null ? <p role="status" className="text-[14px] text-arco-text-2">{ta("loadingLabel")}</p> : null}
     </div>
+  );
+}
+
+function GuardrailsPolicyForm({
+  settings, saving, onSave,
+}: {
+  settings: AdminGuardrailsSettings;
+  saving: boolean;
+  onSave: (patch: AdminGuardrailsSettingsPatch) => Promise<void>;
+}) {
+  const ta = useAdminText();
+  const [mode, setMode] = useState(settings.mode ?? "off");
+  const [policy, setPolicy] = useState(settings.failure_policy ?? "fail_open");
+  const [stage, setStage] = useState(settings.external_stage ?? "pre_only");
+  const [latestOnly, setLatestOnly] = useState(settings.check_latest_user_only ?? true);
+  const [cacheTTL, setCacheTTL] = useState(String(settings.cache_ttl_sec ?? 300));
+  const [exemptTiers, setExemptTiers] = useState((settings.exempt_tiers ?? []).join(", "));
+  const [exemptModels, setExemptModels] = useState((settings.exempt_models ?? []).join(", "));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function savePolicy(event: FormEvent) {
+    event.preventDefault();
+    if (saving || busy) return;
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      await onSave({
+        mode,
+        failure_policy: policy,
+        external_stage: stage,
+        check_latest_user_only: latestOnly,
+        cache_ttl_sec: Number(cacheTTL),
+        exempt_tiers: splitCSV(exemptTiers),
+        exempt_models: splitCSV(exemptModels),
+      });
+      setMessage(ta("guardrailsSaved"));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : ta("guardrailsSaveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelHeader title={ta("guardrailsModerationTitle")} />
+      <form onSubmit={savePolicy} className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2 md:p-5 xl:grid-cols-4">
+        <Select id="guardrails-mode" label={ta("guardrailsModeLabel")} value={mode} onChange={setMode}>
+          <SelectOption value="off">{ta("guardrailsModeOff")}</SelectOption>
+          <SelectOption value="shadow">{ta("guardrailsModeShadow")}</SelectOption>
+          <SelectOption value="enforce">{ta("guardrailsModeEnforce")}</SelectOption>
+        </Select>
+        <Select id="guardrails-policy" label={ta("guardrailsPolicyLabel")} value={policy} onChange={setPolicy}>
+          <SelectOption value="fail_open">{ta("guardrailsPolicyFailOpen")}</SelectOption>
+          <SelectOption value="fail_closed">{ta("guardrailsPolicyFailClosed")}</SelectOption>
+        </Select>
+        <Select id="guardrails-ext-stage" label={ta("guardrailsExternalStage")} value={stage} onChange={setStage}>
+          {["pre_only", "pre_and_post_async", "pre_and_post_sync"].map((value) => (
+            <SelectOption key={value} value={value}>{adminEnumLabel(ta, value)}</SelectOption>
+          ))}
+        </Select>
+        <Input id="guardrails-cache-ttl" label={ta("guardrailsCacheTTL")} type="number" min="0" max="3600" step="1"
+          required value={cacheTTL} onChange={(event) => setCacheTTL(event.target.value)} className="tabular-mono" />
+        <Input id="guardrails-exempt-tiers" label={ta("guardrailsExemptTiersLabel")}
+          value={exemptTiers} onChange={(event) => setExemptTiers(event.target.value)} />
+        <Input id="guardrails-exempt-models" label={ta("guardrailsExemptModelsLabel")}
+          value={exemptModels} onChange={(event) => setExemptModels(event.target.value)} />
+        <div className="flex items-center md:col-span-2">
+          <Checkbox checked={latestOnly} onChange={(event) => setLatestOnly(event.target.checked)}>
+            {ta("guardrailsLatestUser")}
+          </Checkbox>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-3 md:col-span-2 xl:col-span-4">
+          {message ? <p role="status" className="mr-auto text-[13px] text-arco-success-6">{message}</p> : null}
+          {error ? <p role="alert" className="mr-auto text-[13px] text-arco-danger-6">{error}</p> : null}
+          <Button type="submit" variant="primary" loading={busy} disabled={saving} data-testid="save-guardrails-btn">
+            {ta("saveGuardrailsConfig")}
+          </Button>
+        </div>
+      </form>
+    </Panel>
   );
 }

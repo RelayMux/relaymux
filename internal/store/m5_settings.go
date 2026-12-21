@@ -49,33 +49,6 @@ func mergeCommercePatch(cur domain.CommerceSettings, p *domain.CommerceSettingsP
 	return next
 }
 
-func mergeGuardrailsPatch(cur domain.GuardrailsSettings, p *domain.GuardrailsSettingsPatch) domain.GuardrailsSettings {
-	next := cur
-	copyPatch(&next.Mode, p.Mode)
-	copyPatch(&next.FailurePolicy, p.FailurePolicy)
-	copyPatch(&next.ExternalURL, p.ExternalURL)
-	copyPatch(&next.ExternalModel, p.ExternalModel)
-	copyPatch(&next.ExternalAPIKey, p.ExternalAPIKey)
-	copyPatch(&next.ExternalTimeoutMs, p.ExternalTimeoutMs)
-	copyPatch(&next.ExternalProvider, p.ExternalProvider)
-	copyPatch(&next.ExternalStage, p.ExternalStage)
-	copyPatch(&next.CheckLatestUserOnly, p.CheckLatestUserOnly)
-	copyPatch(&next.CacheTTLSec, p.CacheTTLSec)
-	copyPatch(&next.BlockControversial, p.BlockControversial)
-	copyPatch(&next.ExemptTiers, p.ExemptTiers)
-	copyPatch(&next.ExemptModels, p.ExemptModels)
-	next.ExternalURL = strings.TrimSpace(next.ExternalURL)
-	next.ExternalModel = strings.TrimSpace(next.ExternalModel)
-	if p.ExternalAPIKey == nil && !sameGuardrailsOrigin(cur.ExternalURL, next.ExternalURL) {
-		next.ExternalAPIKey = ""
-	}
-	normalizeGuardrailsExternal(&next)
-	if next.ExternalTimeoutMs <= 0 {
-		next.ExternalTimeoutMs = 2000
-	}
-	return next
-}
-
 func mergePaymuxPatch(cur domain.PaymuxSettings, p *domain.PaymuxSettingsPatch) domain.PaymuxSettings {
 	next := cur
 	copyPatch(&next.Enabled, p.Enabled)
@@ -142,6 +115,12 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		}
 	}
 
+	if patch.Guardrails != nil {
+		if err := s.lockGuardrailsSettingsTx(ctx, tx); err != nil {
+			return snap, err
+		}
+	}
+
 	oldCommerce, err := loadCommerce(ctx, tx)
 	if err != nil {
 		return snap, err
@@ -173,7 +152,10 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		nextCommerce = mergeCommercePatch(oldCommerce, patch.Commerce)
 	}
 	if patch.Guardrails != nil {
-		nextGuardrails = mergeGuardrailsPatch(oldGuardrails, patch.Guardrails)
+		nextGuardrails, err = mergeGuardrailsPatch(oldGuardrails, patch.Guardrails)
+		if err != nil {
+			return snap, err
+		}
 	}
 	if patch.Paymux != nil {
 		nextPaymux = mergePaymuxPatch(oldPaymux, patch.Paymux)
@@ -249,26 +231,7 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		}
 	}
 	if patch.Guardrails != nil {
-		encKey, payload, err := s.guardrailsSettingPayload(nextGuardrails)
-		if err != nil {
-			return snap, err
-		}
-		nextGuardrails.HasExternalAPIKey = encKey != ""
-		if err := s.writeSimpleSettingTx(ctx, tx, actor, "guardrails", payload, "settings.guardrails.update", map[string]any{
-			"mode":                   nextGuardrails.Mode,
-			"failure_policy":         nextGuardrails.FailurePolicy,
-			"external_url":           nextGuardrails.ExternalURL,
-			"external_model":         nextGuardrails.ExternalModel,
-			"has_external_key":       encKey != "",
-			"external_timeout_ms":    nextGuardrails.ExternalTimeoutMs,
-			"external_provider":      nextGuardrails.ExternalProvider,
-			"external_stage":         nextGuardrails.ExternalStage,
-			"check_latest_user_only": nextGuardrails.CheckLatestUserOnly,
-			"cache_ttl_sec":          nextGuardrails.CacheTTLSec,
-			"block_controversial":    nextGuardrails.BlockControversial,
-			"exempt_tiers":           nextGuardrails.ExemptTiers,
-			"exempt_models":          nextGuardrails.ExemptModels,
-		}); err != nil {
+		if err := s.writeGuardrailsSettingTx(ctx, tx, actor, &nextGuardrails); err != nil {
 			return snap, err
 		}
 	}
@@ -339,7 +302,7 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		BackupS3:      nextBackupS3,
 		ConsoleConfig: nextConsole,
 	}
-	snap.Guardrails.ExternalAPIKey = ""
+	snap.Guardrails = snap.Guardrails.WithoutAPIKeys()
 	snap.Paymux.Secret = ""
 	snap.MediaS3.SecretAccessKey = ""
 	snap.BackupS3.SecretAccessKey = ""
@@ -392,32 +355,6 @@ func (s *Store) writeCommerceTx(ctx context.Context, tx *sql.Tx, actor domain.Ac
 		return domain.ErrConflict
 	}
 	return s.audit(ctx, tx, actor, "settings.update", "commerce", map[string]domain.CommerceSettings{"before": old, "after": next})
-}
-
-func (s *Store) guardrailsSettingPayload(cfg domain.GuardrailsSettings) (string, string, error) {
-	encKey, err := s.encryptSecret(cfg.ExternalAPIKey)
-	if err != nil {
-		return "", "", err
-	}
-	payload, err := json.Marshal(storedGuardrailsSettings{
-		ExternalProvider:    &cfg.ExternalProvider,
-		ExternalStage:       &cfg.ExternalStage,
-		CheckLatestUserOnly: &cfg.CheckLatestUserOnly,
-		CacheTTLSec:         &cfg.CacheTTLSec,
-		BlockControversial:  &cfg.BlockControversial,
-		Mode:                cfg.Mode,
-		FailurePolicy:       cfg.FailurePolicy,
-		ExternalURL:         cfg.ExternalURL,
-		ExternalModel:       cfg.ExternalModel,
-		ExternalAPIKeyEnc:   encKey,
-		ExternalTimeoutMs:   cfg.ExternalTimeoutMs,
-		ExemptTiers:         cfg.ExemptTiers,
-		ExemptModels:        cfg.ExemptModels,
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return encKey, string(payload), nil
 }
 
 func (s *Store) paymuxSettingPayload(cfg domain.PaymuxSettings) (string, string, error) {

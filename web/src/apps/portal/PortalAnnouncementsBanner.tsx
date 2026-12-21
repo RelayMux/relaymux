@@ -1,7 +1,9 @@
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Badge, Panel } from "@/components/ui";
+import { Badge, Button, Panel } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { apiRequest } from "@/lib/api";
+import { dismissAnnouncement, isAnnouncementDismissed, useDismissedAnnouncements } from "./announcementDismiss";
 import type { PublicAnnouncement } from "./types";
 
 function levelTone(level: string): "accent" | "warning" | "danger" {
@@ -13,6 +15,7 @@ function levelTone(level: string): "accent" | "warning" | "danger" {
 export function PortalAnnouncementsBanner() {
   const { t } = useI18n();
   const [items, setItems] = useState<PublicAnnouncement[]>([]);
+  const dismissed = useDismissedAnnouncements();
 
   useEffect(() => {
     let active = true;
@@ -26,7 +29,8 @@ export function PortalAnnouncementsBanner() {
     };
   }, []);
 
-  if (items.length === 0) return null;
+  const unread = items.filter((item) => !isAnnouncementDismissed(item, dismissed));
+  if (unread.length === 0) return null;
 
   function levelLabel(level: string): string {
     if (level === "critical") return t("portal.levelCritical");
@@ -36,7 +40,7 @@ export function PortalAnnouncementsBanner() {
 
   return (
     <div data-testid="portal-announcements" className="space-y-3">
-      {items.map((item) => (
+      {unread.map((item) => (
         <Panel key={item.id} bodyPadding="default">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
@@ -51,11 +55,22 @@ export function PortalAnnouncementsBanner() {
               </div>
               <p className="mt-1.5 whitespace-pre-wrap text-[14px] text-arco-text-2">{item.body}</p>
             </div>
-            {item.created_at ? (
-              <span className="shrink-0 text-[12px] text-arco-text-3">
-                {new Date(item.created_at).toLocaleDateString()}
-              </span>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {item.created_at ? (
+                <span className="text-[12px] text-arco-text-3">
+                  {new Date(item.created_at).toLocaleDateString()}
+                </span>
+              ) : null}
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={t("portal.dismissAnnouncement")}
+                data-testid="dismiss-announcement"
+                onClick={() => dismissAnnouncement(item)}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
         </Panel>
       ))}

@@ -49,7 +49,7 @@ export const adminEnCatalog = {
   catalogRouteZonePlaceholder: "global / cn",
   catalogRuleNewTitle: "Add Guardrail Rule",
   catalogRuleEditTitle: "Edit Guardrail Rule — {name}",
-  catalogRuleCategoryPlaceholder: "policy / pii",
+  catalogRuleCategoryPlaceholder: "Enter a category name",
   catalogRuleFormSubtitle: "Configure the keyword, scope, and action.",
   catalogAnnFormSubtitle: "Banner content, severity, pinning, and optional active window.",
   catalogPluginNewTitle: "New Plugin Bundle",

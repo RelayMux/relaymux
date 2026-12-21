@@ -433,7 +433,7 @@ export const adminEnOps = {
   guardrailsPolicyFailClosed: "fail_closed",
   ruleKindKeyword: "keyword",
   ruleKindRegex: "Legacy Regex · Inactive",
-  rulePatternPlaceholder: "keyword or \\bregex\\b",
+  rulePatternPlaceholder: "e.g. FORBIDDEN_TOKEN or restricted phrase",
   ruleScopeBoth: "both",
   ruleScopePre: "pre",
   ruleScopePost: "post",

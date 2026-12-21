@@ -3,17 +3,24 @@ import { Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
+import { GuardrailsCategoryPicker } from "./GuardrailsCategoryPicker";
 import { useAdminText } from "./i18n";
 import type { AdminGuardrailRule } from "./types";
 
 export function RuleFormDrawer({
   open,
   editing,
+  categories,
+  settingsBusy,
+  onCreateCategory,
   onClose,
   onSaved,
 }: {
   open: boolean;
   editing: AdminGuardrailRule | null;
+  categories: string[];
+  settingsBusy: boolean;
+  onCreateCategory: (category: string) => Promise<void>;
   onClose: () => void;
   onSaved: (editing: boolean) => Promise<void> | void;
 }) {
@@ -22,7 +29,7 @@ export function RuleFormDrawer({
   const busyRef = useRef(false);
   const [ruleName, setRuleName] = useState("");
   const [rulePattern, setRulePattern] = useState("");
-  const [ruleCategory, setRuleCategory] = useState("policy");
+  const [ruleCategory, setRuleCategory] = useState("");
   const [ruleScope, setRuleScope] = useState<"pre" | "post" | "both">("both");
   const [ruleAction, setRuleAction] = useState<"shadow" | "enforce">("enforce");
   const [ruleEnabled, setRuleEnabled] = useState(true);
@@ -44,7 +51,7 @@ export function RuleFormDrawer({
     }
     setRuleName("");
     setRulePattern("");
-    setRuleCategory("policy");
+    setRuleCategory("");
     setRuleScope("both");
     setRuleAction("enforce");
     setRuleEnabled(true);
@@ -52,7 +59,7 @@ export function RuleFormDrawer({
 
   async function handleSaveRule(e: FormEvent) {
     e.preventDefault();
-    if (busyRef.current || (legacy && !editing.enabled)) return;
+    if (busyRef.current || settingsBusy || (legacy && !editing.enabled)) return;
     setErrMsg("");
     busyRef.current = true;
     setBusy(true);
@@ -61,7 +68,7 @@ export function RuleFormDrawer({
         name: ruleName.trim(),
         kind: "keyword",
         pattern: rulePattern.trim(),
-        category: ruleCategory.trim() || "policy",
+        category: ruleCategory,
         scope: ruleScope,
         action: ruleAction,
         enabled: ruleEnabled,
@@ -87,13 +94,13 @@ export function RuleFormDrawer({
     <Drawer
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next && !busy && !settingsBusy) onClose();
       }}
       title={editing ? tc("catalogRuleEditTitle").replace("{name}", editing.name) : tc("catalogRuleNewTitle")}
       subtitle={legacy ? undefined : tc("catalogRuleFormSubtitle")}
       footer={
         <>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy || settingsBusy}>
             {ta("cancel")}
           </Button>
           {!legacy || editing.enabled ? <Button
@@ -102,7 +109,7 @@ export function RuleFormDrawer({
             variant="primary"
             data-testid="add-guardrail-rule-btn"
             loading={busy}
-            disabled={busy}
+            disabled={busy || settingsBusy}
           >
             {legacy ? ta("guardrailsDisableLegacy") : editing ? ta("ruleUpdate") : ta("addRuleBtn")}
           </Button> : null}
@@ -137,14 +144,17 @@ export function RuleFormDrawer({
           className="tabular-mono"
           containerClassName="sm:col-span-2"
         />
-        <Input
-          id="rule-category"
-          label={ta("categoryLabel")}
-          value={ruleCategory}
-          onChange={(e) => setRuleCategory(e.target.value)}
-          placeholder={tc("catalogRuleCategoryPlaceholder")}
-          readOnly={legacy}
-        />
+        <div className="sm:col-span-2">
+          <GuardrailsCategoryPicker
+            id="rule-category"
+            value={ruleCategory}
+            categories={categories}
+            disabled={busy || settingsBusy}
+            readOnly={legacy}
+            onChange={setRuleCategory}
+            onCreate={onCreateCategory}
+          />
+        </div>
         <Select
           id="rule-scope"
           label={ta("scopeCol")}

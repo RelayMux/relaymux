@@ -435,7 +435,7 @@ export const adminZhOps: Record<AdminOpsKey, string> = {
   guardrailsPolicyFailClosed: "失败关闭",
   ruleKindKeyword: "关键词",
   ruleKindRegex: "历史正则 · 已停止执行",
-  rulePatternPlaceholder: "关键词或 \\bregex\\b",
+  rulePatternPlaceholder: "例如 FORBIDDEN_TOKEN 或内部机密词",
   ruleScopeBoth: "两者",
   ruleScopePre: "前置",
   ruleScopePost: "后置",

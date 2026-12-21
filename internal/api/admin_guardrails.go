@@ -121,15 +121,21 @@ func (s *Server) handleAdminBatchCreateGuardrailRules(w http.ResponseWriter, r *
 	writeJSON(w, http.StatusCreated, map[string]any{"data": created, "created_count": len(created)})
 }
 
-func (s *Server) handleAdminGuardrailStats(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.guardrailEngine.Stats())
+func (s *Server) handleAdminGuardrailStats(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.fullStore.GuardrailsSettingsWithSecret(r.Context(), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.guardrailEngine.StatsForConfig(cfg))
 }
 
 func (s *Server) handleAdminTestGuardrails(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Stage  string   `json:"stage"`
-		Text   string   `json:"text"`
-		Images []string `json:"images"`
+		Stage      string   `json:"stage"`
+		Text       string   `json:"text"`
+		Images     []string `json:"images"`
+		EndpointID string   `json:"endpoint_id"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil || (body.Stage != "pre" && body.Stage != "post") ||
 		(strings.TrimSpace(body.Text) == "" && len(body.Images) == 0) || len(body.Images) > 16 {
@@ -141,7 +147,7 @@ func (s *Server) handleAdminTestGuardrails(w http.ResponseWriter, r *http.Reques
 		writeDomainError(w, "", err, "")
 		return
 	}
-	result, err := s.guardrailEngine.TestModeration(r.Context(), cfg, body.Stage, body.Text, body.Images)
+	result, err := s.guardrailEngine.TestModeration(r.Context(), cfg, body.Stage, body.Text, body.Images, strings.TrimSpace(body.EndpointID))
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalidConfig) {
 			writeDomainError(w, "", err, "")

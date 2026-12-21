@@ -129,7 +129,7 @@ func (s *Server) handleAdminSettingsUpdate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if patch.Guardrails != nil {
-		s.guardrailEngine.InvalidateCache()
+		s.guardrailEngine.InvalidateSettings(snap.Guardrails)
 	}
 	writeJSON(w, http.StatusOK, adminSettingsResponse{
 		CommerceSettings: snap.Settings,

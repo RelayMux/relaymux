@@ -19,6 +19,7 @@ type publicAnnouncementView struct {
 	StartsAt  *time.Time `json:"starts_at"`
 	EndsAt    *time.Time `json:"ends_at"`
 	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 func (s *Server) versionOrDefault() string {
@@ -60,6 +61,7 @@ func (s *Server) handlePublicAnnouncements(w http.ResponseWriter, r *http.Reques
 			StartsAt:  a.StartsAt,
 			EndsAt:    a.EndsAt,
 			CreatedAt: a.CreatedAt,
+			UpdatedAt: a.UpdatedAt,
 		})
 	}
 	w.Header().Set("Cache-Control", "no-store")

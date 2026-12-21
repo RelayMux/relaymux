@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/binary"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -37,11 +38,34 @@ func verdictKey(cfg domain.GuardrailsSettings, stage string, input moderationInp
 		_, _ = h.Write(length[:])
 		_, _ = h.Write([]byte(value))
 	}
-	for _, val := range []string{cfg.ExternalProvider, cfg.ExternalURL, cfg.ExternalModel, cfg.ExternalAPIKey,
-		stage, cfg.ExternalStage, strconv.FormatBool(cfg.BlockControversial), strconv.FormatBool(cfg.CheckLatestUserOnly),
-		strconv.Itoa(cfg.CacheTTLSec), input.Text} {
-		write(val)
+	if len(cfg.ExternalEndpoints) == 0 {
+		ep := domain.GuardrailsExternalEndpoint{Provider: cfg.ExternalProvider, Model: cfg.ExternalModel}
+		if ep.Provider == "" {
+			ep.Provider = domain.GuardrailsOpenAIModeration
+		}
+		for _, val := range []string{ep.Provider, cfg.ExternalURL, moderationModel(ep), cfg.ExternalAPIKey,
+			stage, cfg.ExternalStage, strconv.FormatBool(cfg.BlockControversial), strconv.FormatBool(cfg.CheckLatestUserOnly), strconv.Itoa(cfg.CacheTTLSec)} {
+			write(val)
+		}
+	} else {
+		// Every member shares one verdict namespace for the active pool policy.
+		write("endpoint_pool")
+		write(strconv.FormatInt(cfg.Revision, 10))
+		policies := make([]string, 0, len(cfg.ExternalEndpoints))
+		for _, ep := range cfg.EffectiveExternalEndpoints() {
+			policies = append(policies, ep.Provider+":"+strconv.FormatBool(ep.BlockControversial)+":"+moderationModel(ep))
+		}
+		slices.Sort(policies)
+		policies = slices.Compact(policies)
+		write(strconv.Itoa(len(policies)))
+		for _, policy := range policies {
+			write(policy)
+		}
+		for _, val := range []string{stage, cfg.ExternalStage, strconv.FormatBool(cfg.CheckLatestUserOnly), strconv.Itoa(cfg.CacheTTLSec)} {
+			write(val)
+		}
 	}
+	write(input.Text)
 	for _, image := range input.Images {
 		write(image)
 	}

@@ -25,19 +25,13 @@ type moderationInput struct {
 	Images []string
 }
 
-func (e *Engine) externalVerdict(ctx context.Context, cfg domain.GuardrailsSettings, stage string, input moderationInput) (Verdict, bool, error) {
-	if cfg.ExternalProvider == "" {
-		cfg.ExternalProvider = domain.GuardrailsOpenAIModeration
-	}
-	if cfg.ExternalProvider == domain.GuardrailsOpenAIModeration && cfg.ExternalModel == "" {
-		cfg.ExternalModel = "omni-moderation-latest"
-	}
+func (e *Engine) externalVerdict(ctx context.Context, cfg domain.GuardrailsSettings, endpoints []domain.GuardrailsExternalEndpoint, stage string, input moderationInput, manual bool) (Verdict, bool, error) {
 	for _, image := range input.Images {
 		if !validModerationImage(image) {
 			return Verdict{}, false, fmt.Errorf("%w: moderation image must be an HTTP(S) URL or image data URI", domain.ErrInvalidConfig)
 		}
 	}
-	enabled := cfg.CacheTTLSec > 0
+	enabled := !manual && cfg.CacheTTLSec > 0
 	var key [32]byte
 	epoch := e.cache.epoch.Load()
 	if enabled {
@@ -46,11 +40,18 @@ func (e *Engine) externalVerdict(ctx context.Context, cfg domain.GuardrailsSetti
 			return result, true, nil
 		}
 	}
-	result, err := e.callExternal(ctx, cfg, stage, input)
+	result, err := e.callPool(ctx, cfg.Revision, endpoints, stage, input, manual)
 	if err == nil && enabled {
 		e.cache.put(cacheEntry{key: key, verdict: result, expires: time.Now().Add(time.Duration(cfg.CacheTTLSec) * time.Second)}, epoch)
 	}
 	return result, false, err
+}
+
+func moderationModel(ep domain.GuardrailsExternalEndpoint) string {
+	if ep.Provider == domain.GuardrailsOpenAIModeration && ep.Model == "" {
+		return "omni-moderation-latest"
+	}
+	return ep.Model
 }
 
 func validModerationImage(image string) bool {
@@ -62,76 +63,86 @@ func validModerationImage(image string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
 }
 
-func (e *Engine) callExternal(ctx context.Context, cfg domain.GuardrailsSettings, stage string, input moderationInput) (Verdict, error) {
-	payload, err := moderationPayload(cfg, stage, input)
+func (e *Engine) callExternal(ctx context.Context, ep domain.GuardrailsExternalEndpoint, stage string, input moderationInput) (Verdict, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(ep.TimeoutMs)*time.Millisecond)
+	defer cancel()
+	opts := egress.RequestOptions{Mode: ep.EgressMode, ExtraSecrets: []string{ep.APIKey}, NoRedirect: true}
+	if ep.EgressMode == domain.EgressProxyRequired {
+		if e.store == nil || ep.ProxyID == "" {
+			return Verdict{}, 0, errors.New("required moderation proxy is unavailable")
+		}
+		proxy, err := e.store.GetProxy(ctx, ep.ProxyID, true)
+		if err != nil || !proxy.Enabled {
+			return Verdict{}, 0, errors.New("required moderation proxy is unavailable")
+		}
+		opts.ProxyRecord = &proxy
+	}
+	payload, err := moderationPayload(ep, stage, input)
 	if err != nil {
-		return Verdict{}, err
+		return Verdict{}, 0, err
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return Verdict{}, err
+		return Verdict{}, 0, err
 	}
-	timeoutMs := cfg.ExternalTimeoutMs
-	if timeoutMs <= 0 {
-		timeoutMs = 2000
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(cfg.ExternalURL), bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.URL, bytes.NewReader(raw))
 	if err != nil {
-		return Verdict{}, errors.New("invalid external moderation endpoint")
+		return Verdict{}, 0, errors.New("invalid external moderation endpoint")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if key := strings.TrimSpace(cfg.ExternalAPIKey); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
+	if ep.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+ep.APIKey)
 	}
-	resp, err := e.egress.Do(req, egress.RequestOptions{
-		Mode: domain.EgressDirect, ExtraSecrets: []string{cfg.ExternalAPIKey}, NoRedirect: true,
-	})
+	resp, err := e.egress.Do(req, opts)
 	if err != nil {
 		if ctx.Err() != nil {
-			return Verdict{}, fmt.Errorf("external moderation: %w", ctx.Err())
+			return Verdict{}, 0, fmt.Errorf("external moderation: %w", ctx.Err())
 		}
-		return Verdict{}, errors.New("external moderation request failed")
+		return Verdict{}, 0, errors.New("external moderation request failed")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Verdict{}, fmt.Errorf("external moderation returned HTTP %d", resp.StatusCode)
+	status := resp.StatusCode
+	if status < 200 || status >= 300 {
+		return Verdict{}, status, fmt.Errorf("external moderation returned HTTP %d", status)
 	}
 	raw, err = io.ReadAll(io.LimitReader(resp.Body, maxModerationBodyBytes+1))
 	if err != nil || len(raw) > maxModerationBodyBytes {
-		return Verdict{}, errors.New("could not read bounded external moderation response")
+		return Verdict{}, status, errors.New("could not read bounded external moderation response")
 	}
 	var result Verdict
-	switch cfg.ExternalProvider {
+	switch ep.Provider {
 	case domain.GuardrailsOpenAIModeration:
 		result, err = decodeModeration(raw)
 	case domain.GuardrailsOpenAIChatGuard:
-		result, err = decodeChatGuard(raw, cfg.BlockControversial)
+		result, err = decodeChatGuard(raw, ep.BlockControversial)
 	case domain.GuardrailsCustomClassifier:
 		result, err = decodeClassifier(raw)
 	}
 	if err != nil {
-		return Verdict{}, err
+		return Verdict{}, status, err
 	}
-	result.Source = cfg.ExternalProvider
-	result.Category = limitedLabel(result.Category, cfg)
-	result.Reason = limitedLabel(result.Reason, cfg)
+	result.Source = ep.Provider
+	result.EndpointID, result.EndpointName = ep.ID, ep.Name
+	result.Category = limitedLabel(result.Category, ep, opts.ProxyRecord)
+	result.Reason = limitedLabel(result.Reason, ep, opts.ProxyRecord)
 	if !result.Allowed && result.Category == "" {
 		result.Category = "external_moderation"
 	}
 	if !result.Allowed && result.Reason == "" {
 		result.Reason = "flagged by external moderation"
 	}
-	return result, nil
+	return result, status, nil
 }
 
-func limitedLabel(value string, cfg domain.GuardrailsSettings) string {
-	if key := strings.TrimSpace(cfg.ExternalAPIKey); key != "" {
-		value = strings.ReplaceAll(value, key, "[redacted]")
+func limitedLabel(value string, ep domain.GuardrailsExternalEndpoint, proxy *domain.EgressProxy) string {
+	secrets := []string{ep.URL, ep.APIKey}
+	if proxy != nil {
+		secrets = append(secrets, proxy.Password)
 	}
-	if cfg.ExternalURL != "" {
-		value = strings.ReplaceAll(value, cfg.ExternalURL, "[redacted]")
+	for _, secret := range secrets {
+		if secret != "" {
+			value = strings.ReplaceAll(value, secret, "[redacted]")
+		}
 	}
 	runes := []rune(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -142,7 +153,7 @@ func limitedLabel(value string, cfg domain.GuardrailsSettings) string {
 	return string(runes[:min(len(runes), 256)])
 }
 
-func moderationPayload(cfg domain.GuardrailsSettings, stage string, input moderationInput) (map[string]any, error) {
+func moderationPayload(ep domain.GuardrailsExternalEndpoint, stage string, input moderationInput) (map[string]any, error) {
 	var content any = input.Text
 	if len(input.Images) > 0 {
 		parts := make([]map[string]any, 0, len(input.Images)+1)
@@ -154,11 +165,11 @@ func moderationPayload(cfg domain.GuardrailsSettings, stage string, input modera
 		}
 		content = parts
 	}
-	switch cfg.ExternalProvider {
+	switch ep.Provider {
 	case domain.GuardrailsOpenAIModeration:
-		return map[string]any{"model": cfg.ExternalModel, "input": content}, nil
+		return map[string]any{"model": moderationModel(ep), "input": content}, nil
 	case domain.GuardrailsOpenAIChatGuard:
-		if strings.TrimSpace(cfg.ExternalModel) == "" {
+		if strings.TrimSpace(moderationModel(ep)) == "" {
 			return nil, fmt.Errorf("%w: an external chat guard model is required", domain.ErrInvalidConfig)
 		}
 		messages := []map[string]any{{"role": "user", "content": content}}
@@ -168,13 +179,13 @@ func moderationPayload(cfg domain.GuardrailsSettings, stage string, input modera
 				{"role": "assistant", "content": content},
 			}
 		}
-		return map[string]any{"model": cfg.ExternalModel, "messages": messages, "temperature": 0, "max_tokens": 128, "stream": false}, nil
+		return map[string]any{"model": moderationModel(ep), "messages": messages, "temperature": 0, "max_tokens": 128, "stream": false}, nil
 	case domain.GuardrailsCustomClassifier:
 		images := input.Images
 		if images == nil {
 			images = []string{}
 		}
-		return map[string]any{"stage": stage, "text": input.Text, "images": images, "model": cfg.ExternalModel}, nil
+		return map[string]any{"stage": stage, "text": input.Text, "images": images, "model": moderationModel(ep)}, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown external moderation provider", domain.ErrInvalidConfig)
 	}

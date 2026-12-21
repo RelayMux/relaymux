@@ -143,6 +143,8 @@ func cloneHotRoutes(routes []domain.RouteWithProvider) []domain.RouteWithProvide
 }
 
 func cloneHotGuardrails(cfg domain.GuardrailsSettings) domain.GuardrailsSettings {
+	cfg.RuleCategories = slices.Clone(cfg.RuleCategories)
+	cfg.ExternalEndpoints = slices.Clone(cfg.ExternalEndpoints)
 	cfg.ExemptModels = slices.Clone(cfg.ExemptModels)
 	cfg.ExemptTiers = slices.Clone(cfg.ExemptTiers)
 	return cfg

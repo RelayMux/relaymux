@@ -25,20 +25,24 @@ const (
 )
 
 type GuardrailsSettings struct {
-	Mode                string   `json:"mode"`
-	FailurePolicy       string   `json:"failure_policy"`
-	ExternalURL         string   `json:"external_url,omitempty"`
-	ExternalModel       string   `json:"external_model,omitempty"`
-	ExternalAPIKey      string   `json:"-"`
-	HasExternalAPIKey   bool     `json:"has_external_api_key,omitempty"`
-	ExternalTimeoutMs   int      `json:"external_timeout_ms,omitempty"`
-	ExternalProvider    string   `json:"external_provider"`
-	ExternalStage       string   `json:"external_stage"`
-	CheckLatestUserOnly bool     `json:"check_latest_user_only"`
-	CacheTTLSec         int      `json:"cache_ttl_sec"`
-	BlockControversial  bool     `json:"block_controversial"`
-	ExemptTiers         []string `json:"exempt_tiers,omitempty"`
-	ExemptModels        []string `json:"exempt_models,omitempty"`
+	Revision               int64                        `json:"-"`
+	RuleCategories         []string                     `json:"rule_categories,omitempty"`
+	ExternalEndpoints      []GuardrailsExternalEndpoint `json:"external_endpoints,omitempty"`
+	externalKeyFingerprint [32]byte
+	Mode                   string   `json:"mode"`
+	FailurePolicy          string   `json:"failure_policy"`
+	ExternalURL            string   `json:"external_url,omitempty"`
+	ExternalModel          string   `json:"external_model,omitempty"`
+	ExternalAPIKey         string   `json:"-"`
+	HasExternalAPIKey      bool     `json:"has_external_api_key,omitempty"`
+	ExternalTimeoutMs      int      `json:"external_timeout_ms,omitempty"`
+	ExternalProvider       string   `json:"external_provider"`
+	ExternalStage          string   `json:"external_stage"`
+	CheckLatestUserOnly    bool     `json:"check_latest_user_only"`
+	CacheTTLSec            int      `json:"cache_ttl_sec"`
+	BlockControversial     bool     `json:"block_controversial"`
+	ExemptTiers            []string `json:"exempt_tiers,omitempty"`
+	ExemptModels           []string `json:"exempt_models,omitempty"`
 }
 
 func DefaultGuardrailsSettings() GuardrailsSettings {
@@ -86,7 +90,10 @@ func (g GuardrailsSettings) Validate() error {
 	if g.CacheTTLSec < 0 || g.CacheTTLSec > 3600 {
 		return fmt.Errorf("%w: cache_ttl_sec must be between 0 and 3600", ErrInvalidConfig)
 	}
-	return nil
+	if _, err := NormalizeGuardrailCategories(g.RuleCategories); err != nil {
+		return err
+	}
+	return validateGuardrailsEndpoints(g.ExternalEndpoints)
 }
 
 type PaymuxSettings struct {

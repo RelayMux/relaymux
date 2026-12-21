@@ -79,6 +79,7 @@ export default defineConfig({
     env: {
       ...process.env,
       RELAYMUX_BRAND_SEED_JSON: brandSeed,
+      RELAYMUX_EGRESS_ALLOW_CIDRS: process.env.RELAYMUX_EGRESS_ALLOW_CIDRS || "127.0.0.1/32",
       RELAYMUX_ADMIN_EMAIL: process.env.RELAYMUX_ADMIN_EMAIL || "admin@relaymux.test",
       RELAYMUX_ADMIN_PASSWORD: process.env.RELAYMUX_ADMIN_PASSWORD || "AdminPass123!@#",
     },

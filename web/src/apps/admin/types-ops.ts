@@ -247,6 +247,50 @@ export interface AdminConsoleConfig {
   portal_modules?: Record<string, boolean>;
 }
 
+export interface AdminGuardrailEndpoint {
+  id: string;
+  name: string;
+  provider: string;
+  url: string;
+  model?: string;
+  has_api_key?: boolean;
+  timeout_ms?: number;
+  egress_mode?: "direct" | "proxy_required";
+  proxy_id?: string;
+  priority: number;
+  weight: number;
+  block_controversial?: boolean;
+  enabled: boolean;
+}
+
+export type AdminGuardrailEndpointInput = Omit<AdminGuardrailEndpoint, "has_api_key"> & {
+  api_key?: string;
+  clear_api_key?: boolean;
+};
+
+export interface AdminGuardrailsSettings {
+  mode: string;
+  failure_policy: string;
+  rule_categories?: string[];
+  external_endpoints?: AdminGuardrailEndpoint[];
+  external_url?: string;
+  external_model?: string;
+  has_external_api_key?: boolean;
+  external_timeout_ms?: number;
+  external_provider?: string;
+  external_stage?: string;
+  check_latest_user_only?: boolean;
+  cache_ttl_sec?: number;
+  block_controversial?: boolean;
+  exempt_tiers?: string[];
+  exempt_models?: string[];
+}
+
+export type AdminGuardrailsSettingsPatch = Partial<Omit<AdminGuardrailsSettings, "external_endpoints" | "has_external_api_key">> & {
+  external_endpoints?: AdminGuardrailEndpointInput[];
+  external_api_key?: string;
+};
+
 export interface AdminSettingsPayload {
   settings: {
     revision: number;
@@ -254,21 +298,7 @@ export interface AdminSettingsPayload {
     margin_floor_bps: number;
     sync_fx: boolean;
   };
-  guardrails: {
-    mode: string;
-    failure_policy: string;
-    external_url?: string;
-    external_model?: string;
-    has_external_api_key?: boolean;
-    external_timeout_ms?: number;
-    external_provider?: string;
-    external_stage?: string;
-    check_latest_user_only?: boolean;
-    cache_ttl_sec?: number;
-    block_controversial?: boolean;
-    exempt_tiers?: string[];
-    exempt_models?: string[];
-  };
+  guardrails: AdminGuardrailsSettings;
   paymux: { enabled: boolean; endpoint: string; has_secret: boolean };
   media_s3?: AdminS3Config;
   backup_s3?: AdminS3Config;
@@ -352,7 +382,17 @@ export interface AdminGuardrailRule {
   created_at: string;
 }
 
+export interface AdminGuardrailEndpointHealth {
+  id: string;
+  name: string;
+  status: "healthy" | "circuit_open";
+  consecutive_failures: number;
+  retry_after_sec: number;
+  last_error?: string;
+}
+
 export interface AdminGuardrailStats {
+  endpoints?: AdminGuardrailEndpointHealth[];
   keyword_count: number;
   rules_ready: boolean;
   cache_entries: number;
@@ -367,6 +407,8 @@ export interface AdminGuardrailStats {
 }
 
 export interface AdminModerationTestResult {
+  endpoint_id?: string;
+  endpoint_name?: string;
   verdict: "allowed" | "blocked" | "shadow";
   source: string;
   category?: string;

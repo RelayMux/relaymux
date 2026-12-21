@@ -51,7 +51,7 @@ export const adminZhCatalog: Record<AdminCatalogKey, string> = {
   catalogRouteZonePlaceholder: "global / cn",
   catalogRuleNewTitle: "新增护栏规则",
   catalogRuleEditTitle: "编辑护栏规则 — {name}",
-  catalogRuleCategoryPlaceholder: "policy / pii",
+  catalogRuleCategoryPlaceholder: "输入分类名称",
   catalogRuleFormSubtitle: "配置关键词、作用域和命中动作。",
   catalogAnnFormSubtitle: "公告内容、级别、置顶与可选生效时间窗。",
   catalogPluginNewTitle: "新建插件包",

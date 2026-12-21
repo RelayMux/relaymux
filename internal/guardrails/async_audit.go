@@ -2,7 +2,6 @@ package guardrails
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -37,7 +36,7 @@ type auditQueue struct {
 }
 
 func (e *Engine) enqueueAudit(cfg domain.GuardrailsSettings, ec EvalContext, input moderationInput) {
-	if strings.TrimSpace(cfg.ExternalURL) == "" || (input.Text == "" && len(input.Images) == 0) {
+	if len(cfg.EffectiveExternalEndpoints()) == 0 || (input.Text == "" && len(input.Images) == 0) {
 		return
 	}
 	q := &e.audit
@@ -82,7 +81,7 @@ func (e *Engine) auditWorker(ctx context.Context) {
 				q.dropped.Add(1)
 				continue
 			}
-			v, _, err := e.externalVerdict(ctx, job.cfg, "post", job.input)
+			v, _, err := e.externalVerdict(ctx, job.cfg, job.cfg.EffectiveExternalEndpoints(), "post", job.input, false)
 			if ctx.Err() != nil {
 				q.dropped.Add(1)
 				return
@@ -119,17 +118,18 @@ func (e *Engine) Close() {
 }
 
 type Stats struct {
-	KeywordCount    int    `json:"keyword_count"`
-	RulesReady      bool   `json:"rules_ready"`
-	CacheEntries    int    `json:"cache_entries"`
-	CacheHits       uint64 `json:"cache_hits"`
-	CacheMisses     uint64 `json:"cache_misses"`
-	AuditQueueDepth int    `json:"audit_queue_depth"`
-	AuditQueued     uint64 `json:"audit_queued"`
-	AuditCompleted  uint64 `json:"audit_completed"`
-	AuditViolations uint64 `json:"audit_violations"`
-	AuditFailures   uint64 `json:"audit_failures"`
-	AuditDropped    uint64 `json:"audit_dropped"`
+	Endpoints       []EndpointStats `json:"endpoints"`
+	KeywordCount    int             `json:"keyword_count"`
+	RulesReady      bool            `json:"rules_ready"`
+	CacheEntries    int             `json:"cache_entries"`
+	CacheHits       uint64          `json:"cache_hits"`
+	CacheMisses     uint64          `json:"cache_misses"`
+	AuditQueueDepth int             `json:"audit_queue_depth"`
+	AuditQueued     uint64          `json:"audit_queued"`
+	AuditCompleted  uint64          `json:"audit_completed"`
+	AuditViolations uint64          `json:"audit_violations"`
+	AuditFailures   uint64          `json:"audit_failures"`
+	AuditDropped    uint64          `json:"audit_dropped"`
 }
 
 func (e *Engine) Stats() Stats {

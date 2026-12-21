@@ -322,7 +322,7 @@ export const adminEnCore = {
   sectionSubtitleBilling: "Subscription plans, orders, and redemption code batches.",
   sectionSubtitlePlugins: "Goja multimodal plugin bundles and async task monitoring.",
   sectionSubtitleCompute: "GPU platform connections, trusted artifacts, lifecycle deploys, and explicit catalog publication.",
-  sectionSubtitleGuardrails: "RE2 content rules, moderation policy, and exemptions.",
+  sectionSubtitleGuardrails: "Keyword rules, moderation endpoints, and exemptions.",
   sectionSubtitleOps: "S3/R2 media custody, verified backups, and audit logs.",
   sectionSubtitleSettings: "White-label branding, announcements, commerce, and security.",
   tableSortScopeHint: "Sort applies to current page",

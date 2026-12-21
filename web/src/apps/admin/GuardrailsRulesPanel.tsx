@@ -1,4 +1,4 @@
-import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
+import { Eye, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
@@ -12,23 +12,32 @@ import {
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
+import { GuardrailsCategoryInput } from "./GuardrailsCategoryPicker";
 import { useAdminText } from "./i18n";
 import { RuleFormDrawer } from "./RuleFormDrawer";
 import { RuleBatchModal } from "./RuleBatchModal";
 import type { AdminGuardrailRule } from "./types";
 import type { AdminGuardrailStats } from "./types-ops";
 
-export function GuardrailsRulesPanel() {
+export function GuardrailsRulesPanel({
+  categories, settingsBusy, stats, onCategoriesChange, refreshStats,
+}: {
+  categories: string[];
+  settingsBusy: boolean;
+  stats: AdminGuardrailStats | null;
+  onCategoriesChange: (categories: string[]) => Promise<void>;
+  refreshStats: () => Promise<void>;
+}) {
   const ta = useAdminText();
   const [rules, setRules] = useState<AdminGuardrailRule[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AdminGuardrailRule | null>(null);
   const [kindFilter, setKindFilter] = useState("all");
   const [scopeFilter, setScopeFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
-  const [stats, setStats] = useState<AdminGuardrailStats | null>(null);
 
   const loadRules = useCallback(async () => {
     const res = await apiRequest<{ data: AdminGuardrailRule[] }>("/api/v1/admin/guardrails/rules");
@@ -38,20 +47,6 @@ export function GuardrailsRulesPanel() {
   useEffect(() => {
     void loadRules().catch((error: unknown) => setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsLoadFailed")));
   }, [loadRules, ta]);
-
-  const loadStats = useCallback(async () => {
-    try {
-      setStats(await apiRequest<AdminGuardrailStats>("/api/v1/admin/guardrails/stats"));
-    } catch {
-      setStats(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStats();
-    const timer = window.setInterval(() => void loadStats(), 5000);
-    return () => window.clearInterval(timer);
-  }, [loadStats]);
 
   function openCreate() {
     setEditingRule(null);
@@ -75,6 +70,7 @@ export function GuardrailsRulesPanel() {
   function resetFilters() {
     setKindFilter("all");
     setScopeFilter("all");
+    setCategoryFilter("all");
   }
 
   async function handleSaved(editing: boolean) {
@@ -85,9 +81,26 @@ export function GuardrailsRulesPanel() {
 
   async function refreshRules() {
     try {
-      await Promise.all([loadRules(), loadStats()]);
+      await Promise.all([loadRules(), refreshStats()]);
     } catch (error) {
       setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsLoadFailed"));
+    }
+  }
+
+  async function addCategory(category: string) {
+    if (!categories.includes(category)) {
+      await onCategoriesChange([...categories, category]);
+    }
+  }
+
+  async function removeCategory(category: string) {
+    setErrMsg("");
+    setMsg("");
+    try {
+      await onCategoriesChange(categories.filter((item) => item !== category));
+      setMsg(ta("guardrailsCategoryRemoved"));
+    } catch (error) {
+      setErrMsg(error instanceof ApiError ? error.message : ta("guardrailsSaveFailed"));
     }
   }
 
@@ -108,12 +121,14 @@ export function GuardrailsRulesPanel() {
 
   const kindOptions = Array.from(new Set(rules.map((r) => r.kind))).filter(Boolean);
   const scopeOptions = Array.from(new Set(rules.map((r) => r.scope))).filter(Boolean);
+  const categoryOptions = [...new Set([...categories, ...rules.map((r) => r.category).filter(Boolean)])];
+  const activeCategory = categoryOptions.find((category) => `category:${category}` === categoryFilter);
   const filteredRules = rules.filter((r) => {
     const kindMatch = kindFilter === "all" || r.kind === kindFilter;
     const scopeMatch = scopeFilter === "all" || r.scope === scopeFilter;
-    return kindMatch && scopeMatch;
+    return kindMatch && scopeMatch && (activeCategory === undefined || r.category === activeCategory);
   });
-  const hasActiveFilters = kindFilter !== "all" || scopeFilter !== "all";
+  const hasActiveFilters = kindFilter !== "all" || scopeFilter !== "all" || activeCategory !== undefined;
 
   const ruleCols: ColumnDef<AdminGuardrailRule>[] = [
     {
@@ -131,6 +146,13 @@ export function GuardrailsRulesPanel() {
       cell: (r) => <Badge tone={r.kind === "regex" ? "warning" : "neutral"}>{adminEnumLabel(ta, r.kind)}</Badge>,
     },
     { key: "pattern", header: ta("patternCol"), mono: true, cell: (r) => r.pattern },
+    {
+      key: "category",
+      header: ta("categoryLabel"),
+      sortable: true,
+      sortValue: (r) => r.category,
+      cell: (r) => r.category ? <Badge>{r.category}</Badge> : "—",
+    },
     {
       key: "scope",
       header: ta("scopeCol"),
@@ -188,14 +210,14 @@ export function GuardrailsRulesPanel() {
           title={ta("guardrailsRulesTitle")}
           action={
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="secondary" onClick={() => {
+              <Button size="sm" variant="secondary" disabled={settingsBusy} onClick={() => {
                 setErrMsg("");
                 setMsg("");
                 setBatchOpen(true);
               }}>
                 {ta("guardrailsBatchTitle")}
               </Button>
-              <Button size="sm" variant="primary" data-testid="create-rule" onClick={openCreate}>
+              <Button size="sm" variant="primary" disabled={settingsBusy} data-testid="create-rule" onClick={openCreate}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>{ta("addRuleBtn")}</span>
               </Button>
@@ -227,7 +249,32 @@ export function GuardrailsRulesPanel() {
               {errMsg}
             </div>
           ) : null}
-          <div className="grid grid-cols-1 gap-3 border-b border-arco-border-2 pb-4 sm:grid-cols-2 lg:max-w-xl">
+          <section aria-label={ta("guardrailsCategoriesTitle")} className="space-y-3 border-b border-arco-border-2 pb-4">
+            <h3 className="text-[14px] font-medium text-arco-text-1">{ta("guardrailsCategoriesTitle")}</h3>
+            {categories.length ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {categories.map((category) => (
+                  <Badge key={category}>
+                    <span className="inline-flex max-w-full items-center gap-1">
+                      <span className="break-all">{category}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={settingsBusy}
+                        aria-label={ta("ariaDeleteName").replace("{name}", category)}
+                        onClick={() => void removeCategory(category)}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </span>
+                  </Badge>
+                ))}
+              </div>
+            ) : <p className="text-[13px] text-arco-text-2">{ta("guardrailsCategoriesEmpty")}</p>}
+            <GuardrailsCategoryInput id="guardrails-category-name" disabled={settingsBusy} onCreate={addCategory} />
+          </section>
+          <div className="grid grid-cols-1 gap-3 border-b border-arco-border-2 pb-4 sm:grid-cols-3">
             <Select
               id="rule-filter-kind"
               label={ta("kindLabel")}
@@ -254,6 +301,17 @@ export function GuardrailsRulesPanel() {
                 </SelectOption>
               ))}
             </Select>
+            <Select
+              id="rule-filter-category"
+              label={ta("categoryLabel")}
+              value={activeCategory === undefined ? "all" : categoryFilter}
+              onChange={setCategoryFilter}
+            >
+              <SelectOption value="all">{ta("logsAll")}</SelectOption>
+              {categoryOptions.map((category) => (
+                <SelectOption key={category} value={`category:${category}`}>{category}</SelectOption>
+              ))}
+            </Select>
           </div>
           <DataTable
             columns={ruleCols}
@@ -267,6 +325,9 @@ export function GuardrailsRulesPanel() {
         </div>
       </Panel>
       {batchOpen ? <RuleBatchModal
+        categories={categories}
+        settingsBusy={settingsBusy}
+        onCreateCategory={addCategory}
         onClose={() => setBatchOpen(false)}
         onSaved={async (count) => {
           setBatchOpen(false);
@@ -277,6 +338,9 @@ export function GuardrailsRulesPanel() {
       <RuleFormDrawer
         open={drawerOpen}
         editing={editingRule}
+        categories={categories}
+        settingsBusy={settingsBusy}
+        onCreateCategory={addCategory}
         onClose={closeDrawer}
         onSaved={handleSaved}
       />

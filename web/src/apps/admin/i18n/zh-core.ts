@@ -324,7 +324,7 @@ export const adminZhCore: Record<AdminCoreKey, string> = {
   sectionSubtitleBilling: "订阅套餐、订单与兑换码批次。",
   sectionSubtitlePlugins: "Goja 多模态插件包与异步任务监控。",
   sectionSubtitleCompute: "GPU 平台连接、受信任版本制品、部署生命周期与显式目录发布。",
-  sectionSubtitleGuardrails: "RE2 内容规则、审核策略与豁免配置。",
+  sectionSubtitleGuardrails: "管理关键词规则、审核端点和豁免范围。",
   sectionSubtitleOps: "S3/R2 媒体托管、校验备份与审计日志。",
   sectionSubtitleSettings: "白标品牌、公告、商业配置与安全设置。",
   tableSortScopeHint: "排序仅作用于当前页",

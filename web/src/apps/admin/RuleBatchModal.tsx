@@ -1,10 +1,19 @@
 import { type FormEvent, useState } from "react";
-import { Button, Input, Modal } from "@/components/ui";
+import { Button, Modal } from "@/components/ui";
 import { Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
+import { GuardrailsCategoryPicker } from "./GuardrailsCategoryPicker";
 import { useAdminText } from "./i18n";
 
-export function RuleBatchModal({ onClose, onSaved }: { onClose: () => void; onSaved: (count: number) => Promise<void> }) {
+export function RuleBatchModal({
+  categories, settingsBusy, onCreateCategory, onClose, onSaved,
+}: {
+  categories: string[];
+  settingsBusy: boolean;
+  onCreateCategory: (category: string) => Promise<void>;
+  onClose: () => void;
+  onSaved: (count: number) => Promise<void>;
+}) {
   const ta = useAdminText();
   const [keywords, setKeywords] = useState("");
   const [category, setCategory] = useState("");
@@ -15,7 +24,7 @@ export function RuleBatchModal({ onClose, onSaved }: { onClose: () => void; onSa
 
   async function importRules(event: FormEvent) {
     event.preventDefault();
-    if (busy || !keywords.trim()) return;
+    if (busy || settingsBusy || !keywords.trim()) return;
     setBusy(true);
     setError("");
     try {
@@ -34,11 +43,11 @@ export function RuleBatchModal({ onClose, onSaved }: { onClose: () => void; onSa
   return (
     <Modal
       open
-      onOpenChange={(open) => { if (!open && !busy) onClose(); }}
+      onOpenChange={(open) => { if (!open && !busy && !settingsBusy) onClose(); }}
       title={ta("guardrailsBatchTitle")}
       footer={<>
-        <Button variant="ghost" disabled={busy} onClick={onClose}>{ta("cancel")}</Button>
-        <Button type="submit" form="guardrails-keyword-import" variant="primary" loading={busy} disabled={busy || !keywords.trim()}>
+        <Button variant="ghost" disabled={busy || settingsBusy} onClick={onClose}>{ta("cancel")}</Button>
+        <Button type="submit" form="guardrails-keyword-import" variant="primary" loading={busy} disabled={settingsBusy || !keywords.trim()}>
           {ta("guardrailsBatchSubmit")}
         </Button>
       </>}
@@ -47,7 +56,16 @@ export function RuleBatchModal({ onClose, onSaved }: { onClose: () => void; onSa
         <div className="sm:col-span-2">
           <TextArea id="guardrails-batch-keywords" label={ta("guardrailsBatchLines")} rows={5} value={keywords} onChange={(e) => setKeywords(e.target.value)} required />
         </div>
-        <Input id="guardrails-batch-category" label={ta("categoryLabel")} value={category} onChange={(e) => setCategory(e.target.value)} containerClassName="sm:col-span-2" />
+        <div className="sm:col-span-2">
+          <GuardrailsCategoryPicker
+            id="guardrails-batch-category"
+            value={category}
+            categories={categories}
+            disabled={busy || settingsBusy}
+            onChange={setCategory}
+            onCreate={onCreateCategory}
+          />
+        </div>
         <Select id="guardrails-batch-scope" label={ta("scopeCol")} value={scope} onChange={setScope}>
           <SelectOption value="both">{ta("ruleScopeBoth")}</SelectOption>
           <SelectOption value="pre">{ta("ruleScopePre")}</SelectOption>
