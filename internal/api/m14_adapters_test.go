@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -440,12 +442,22 @@ data: {"usageMetadata":{"promptTokenCount":17,"candidatesTokenCount":11,"cachedC
 
 func TestM14ArkSeedAudioDurationAndTracks(t *testing.T) {
 	const model = "m14-seed-audio-1-5"
+	const wavHeader = "RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x04\x00\x00\x00"
+	wavTracks := map[string]string{
+		"dialogue.wav": wavHeader + "\x00\x00\x01\x00",
+		"music.wav":    wavHeader + "\x01\x00\x02\x00",
+	}
+	fixture, err := os.ReadFile("../../tests/golden/multimodal/ark-seed-audio.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv, st, key, owner, base := newArkTestServer(t, func(base string, w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/cdn/") {
-			if r.Method != "GET" || r.Header.Get("Authorization") != "" {
-				t.Error("audio artifact fetch did not use anonymous GET")
+			if r.Method != "GET" || r.Header.Get("Authorization") != "" || r.URL.Query().Get("X-Tos-Signature") != "fixture" {
+				t.Error("audio artifact fetch did not preserve its anonymous signed URL")
 			}
-			_, _ = io.WriteString(w, strings.TrimPrefix(r.URL.Path, "/cdn/"))
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = io.WriteString(w, wavTracks[strings.TrimPrefix(r.URL.Path, "/cdn/")])
 			return
 		}
 		var body struct {
@@ -460,24 +472,25 @@ func TestM14ArkSeedAudioDurationAndTracks(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		usage := map[string]int{"duration_ms": 2000}
+		w.Header().Set("Content-Type", "application/json")
 		if body.Content[0].Text == "final" {
-			usage["final_duration_ms"] = 1500
+			_, _ = w.Write(bytes.ReplaceAll(fixture, []byte("https://media.example.test"), []byte(base)))
+			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"model": "private-" + model, "output_format": "wav", "usage": usage,
+			"model": "private-" + model, "output_format": "wav", "usage": map[string]int{"duration_ms": 2000},
 			"content": map[string]any{"audios": []map[string]string{
-				{"url": base + "/cdn/dialogue.wav", "type": "speaker"},
-				{"url": base + "/cdn/music.wav", "type": "bgm"},
+				{"url": base + "/cdn/dialogue.wav?X-Tos-Signature=fixture", "type": "speaker"},
+				{"url": base + "/cdn/music.wav?X-Tos-Signature=fixture", "type": "bgm"},
 			}},
 		})
 	})
-	arkTestModel(t, st, base, model, domain.ModalityAudio, "volcengine-audio",
+	arkTestModel(t, st, base+"/api/v3", model, domain.ModalityAudio, "volcengine-audio",
 		`{"v":1,"items":[{"meter":"audio_ms","basis":1,"tiers":[{"price_micro":3}]}]}`)
 	for _, tc := range []struct {
 		prompt string
 		ms     int64
-	}{{"final", 1500}, {"duration-only", 2000}} {
+	}{{"final", 1572}, {"duration-only", 2000}} {
 		body := fmt.Sprintf(`{"model":%q,"content":[{"type":"text","text":%q}],"output_format":"wav"}`, model, tc.prompt)
 		created := arkCall(t, srv, key, "POST", "/v1/audio/generations", body, nil, 202)
 		id := arkJSON(t, created)["id"].(string)
@@ -506,11 +519,14 @@ func TestM14ArkSeedAudioDurationAndTracks(t *testing.T) {
 		for i, kind := range []string{"speaker", "bgm"} {
 			track := tracks[i].(map[string]any)
 			path := track["url"].(string)
-			if track["type"] != kind || !strings.HasPrefix(path, "/v1/media/") {
-				t.Fatalf("track metadata or custody changed: %+v", track)
+			signed, err := url.Parse(path)
+			if err != nil || track["type"] != kind || signed.Host != "" || !strings.HasPrefix(signed.Path, "/v1/media/") ||
+				signed.Query().Get("sig") == "" || signed.Query().Get("exp") == "" || signed.Query().Has("X-Tos-Signature") {
+				t.Fatal("track is missing its white-label custody URL or metadata")
 			}
-			raw := arkCall(t, srv, key, "GET", path, "", nil, 200)
-			if raw.Header().Get("Content-Type") != "audio/wav" || raw.Body.String() != []string{"dialogue.wav", "music.wav"}[i] {
+			raw := arkCall(t, srv, "", "GET", path, "", nil, 200)
+			name := []string{"dialogue.wav", "music.wav"}[i]
+			if raw.Header().Get("Content-Type") != "audio/wav" || raw.Body.String() != wavTracks[name] {
 				t.Fatal("downloaded track has incorrect bytes or MIME")
 			}
 		}

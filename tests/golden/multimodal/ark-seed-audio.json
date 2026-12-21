@@ -1,0 +1,11 @@
+{
+  "model": "private-m14-seed-audio-1-5",
+  "output_format": "wav",
+  "content": {
+    "audios": [
+      {"url": "https://media.example.test/cdn/dialogue.wav?X-Tos-Signature=fixture", "type": "speaker"},
+      {"url": "https://media.example.test/cdn/music.wav?X-Tos-Signature=fixture", "type": "bgm"}
+    ]
+  },
+  "usage": {"duration_ms": 1600, "final_duration_ms": 1572}
+}
