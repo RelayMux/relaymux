@@ -295,9 +295,13 @@ Each run record reports `id`, `trigger` (`manual` or `scheduled`), `storage_key`
 
 ### 5.2 Native Linux Installation and Upgrade (systemd)
 
-On a Linux amd64 or arm64 host with systemd, run `install.sh` from the verified deployment bundle (`relaymux-deploy-linux.tar.gz`) or directly from `deploy/install.sh` in the repository. It downloads the matching release, verifies SHA-256 against `checksums.txt`, and starts the gateway as the dedicated `relaymux` user. The host needs Bash, curl, coreutils, util-linux, and the standard system account-management utilities.
+On a Linux amd64 or arm64 host with systemd, run `install.sh` from the verified deployment bundle (`relaymux-deploy-linux.tar.gz`) or directly from a pinned release tag in the repository. It downloads the matching release, verifies SHA-256 against `checksums.txt`, and starts the gateway as the dedicated `relaymux` user. The host needs Bash, curl, coreutils, util-linux, and the standard system account-management utilities.
 
 ```bash
+# Quick install from a pinned release tag
+curl -fsSL https://raw.githubusercontent.com/RelayMux/relaymux/v0.1.1/deploy/install.sh | sudo bash -s -- --version v0.1.1
+
+# Or run install.sh from the verified relaymux-deploy-linux.tar.gz bundle (Section 1)
 bash install.sh --help
 sudo bash install.sh --version v0.1.1
 sudo systemctl status relaymux
@@ -308,6 +312,8 @@ Omit `--version` to install the latest stable release. For native Modal Compute,
 
 ```bash
 sudo bash install.sh --version v0.1.1 --with-modal-runner
+# Or via the pinned one-liner:
+curl -fsSL https://raw.githubusercontent.com/RelayMux/relaymux/v0.1.1/deploy/install.sh | sudo bash -s -- --version v0.1.1 --with-modal-runner
 ```
 
 The installer creates the root-owned `/opt/relaymux/venv` with `modal==1.7.1` and `python-dotenv==1.2.4` and enables Compute in `/etc/relaymux/relaymux.env`. Because the Modal Runner script is embedded in the `relaymux` binary, no separate Runner download or post-upgrade Runner sync is needed. Configure deployment credentials in Admin → Compute.

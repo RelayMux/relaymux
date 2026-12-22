@@ -4,7 +4,7 @@ First-wave Goja adapter plugins embedded into the single static RelayMux binary:
 
 | Plugin ID | Modality | Mode | Endpoints |
 | :--- | :---: | :---: | :--- |
-| `openai-images` v1.2.0 | `image` | Sync | `/v1/images/generations`, `/v1/images/edits` |
+| `openai-images` v1.2.1 | `image` | Sync | `/v1/images/generations`, `/v1/images/edits` |
 | `openai-videos` v1.0.0 | `video` | Async (6-state) | `/v1/videos`, status, content and cancellation |
 | `fal-video` | `video` | Async (6-state) | `/v1/videos` |
 | `kling-video` | `video` | Async (6-state + HS256 JWT) | `/v1/videos` |
@@ -28,7 +28,7 @@ First-wave Goja adapter plugins embedded into the single static RelayMux binary:
 
 For `/v1/rerank`, register a `rerank` catalog model with a `documents` item or another explicitly reported meter. Select `rerank_format: "cohere"` with the provider's v1 or v2 prefix, or `rerank_format: "dashscope"` with `/api/v1`. Jina and SiliconFlow use the flat request with the v1 prefix.
 
-On an existing database, open **Adapters & Tasks** in Admin and publish `openai-images` v1.2.0 using the adapter update operation. Use the same operation for stored `openai-audio`, `fal-video`, and `kling-video` bundles. Startup seeds missing bundles, including `openai-videos` v1.0.0, and preserves stored versions. Use `per_token` for token-priced image models or the `images` meter for per-image retail pricing.
+On an existing database, open **Adapters & Tasks** in Admin and publish `openai-images` v1.2.1 using the adapter update operation. Use the same operation for stored `openai-audio`, `fal-video`, and `kling-video` bundles. Startup seeds missing bundles, including `openai-videos` v1.0.0, and preserves stored versions. Use `per_token` for token-priced image models or the `images` meter for per-image retail pricing.
 
 For OpenAI-compatible video, bind `openai-videos` to a video model route with the provider's base URL and API key. Set `path_profile` to `openai_videos` (default), `videos_generations`, or `video_generations` to select the submit path. Status, cancellation, and content use the `/videos/{id}` resource. Completed videos are staged from a direct link or from the provider's authenticated `/content` endpoint.
 
