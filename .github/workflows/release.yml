@@ -63,15 +63,14 @@ jobs:
           for GOARCH in amd64 arm64; do
             echo "==> building linux/${GOARCH}"
             CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -ldflags "${LDFLAGS}" -o "dist/relaymux-linux-${GOARCH}" ./cmd/server
-            CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -ldflags "-s -w" -o "dist/adapter-cli-linux-${GOARCH}" ./cmd/adapter-cli
           done
 
-          echo "==> smoke test linux/amd64 binaries"
+          echo "==> smoke test linux/amd64 binary and embedded plugins"
           VERSION_OUTPUT="$(dist/relaymux-linux-amd64 version)"
           echo "$VERSION_OUTPUT"
           grep -Fq "$VERSION" <<<"$VERSION_OUTPUT"
           grep -Fq "$COMMIT" <<<"$VERSION_OUTPUT"
-          dist/adapter-cli-linux-amd64 verify ./plugins/
+          go run ./cmd/adapter-cli verify ./plugins/
 
           {
             printf 'version=%s\n' "$VERSION"
@@ -79,7 +78,7 @@ jobs:
             printf 'build_time=%s\n' "$BUILD_TIME"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Package Linux deployment assets and checksums
+      - name: Package Linux deployment bundle and checksums
         shell: bash
         run: |
           set -euo pipefail
@@ -87,25 +86,17 @@ jobs:
           trap 'rm -rf -- "$staging"' EXIT
           deployment_files=(install.sh nginx.conf.example Caddyfile.example docker-compose.prod.yml)
           for name in "${deployment_files[@]}"; do
-            sed 's/\r$//' "deploy/$name" > "dist/$name"
+            sed 's/\r$//' "deploy/$name" > "$staging/$name"
           done
-          chmod 0755 dist/install.sh
-          bash -n dist/install.sh
-          sed 's/\r$//' scripts/compute/relaymux-modal-runner.py > dist/relaymux-modal-runner.py
+          chmod 0755 "$staging/install.sh"
+          bash -n "$staging/install.sh"
           sed 's/\r$//' .env.example > "$staging/.env.example"
-          for name in "${deployment_files[@]}"; do
-            cp -p "dist/$name" "$staging/$name"
-          done
           tar -C "$staging" -czf dist/relaymux-deploy-linux.tar.gz "${deployment_files[@]}" .env.example
           (
             cd dist
             sha256sum \
               relaymux-linux-amd64 \
               relaymux-linux-arm64 \
-              adapter-cli-linux-amd64 \
-              adapter-cli-linux-arm64 \
-              relaymux-modal-runner.py \
-              "${deployment_files[@]}" \
               relaymux-deploy-linux.tar.gz \
               > checksums.txt
           )

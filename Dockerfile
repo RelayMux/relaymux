@@ -90,11 +90,7 @@ RUN apt-get update \
     && /opt/relaymux/venv/bin/pip install --no-cache-dir modal==1.7.1 python-dotenv==1.2.4 \
     && chmod -R go-w /opt/relaymux/venv \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-COPY --chown=0:0 --chmod=0444 scripts/compute/relaymux-modal-runner.py /opt/relaymux/scripts/relaymux-modal-runner.py
-# Match the release checksum even when the source comes from a Windows checkout.
-RUN sed -i 's/\r$//' /opt/relaymux/scripts/relaymux-modal-runner.py
-ENV RELAYMUX_COMPUTE_MODAL_RUNNER=/opt/relaymux/scripts/relaymux-modal-runner.py \
-    RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
+ENV RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
     RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
 USER 65532:65532
 

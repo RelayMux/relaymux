@@ -11,7 +11,7 @@ For architecture and merge governance see [ARCHITECTURE.md](ARCHITECTURE.md), [R
 Use Docker Engine with Compose v2. On a host without a checkout, download the deployment bundle and checksum manifest from the same [GitHub Release](https://github.com/RelayMux/relaymux/releases). Replace the example tag with the release you want.
 
 ```bash
-tag=v0.1.0
+tag=v0.1.1
 release="https://github.com/RelayMux/relaymux/releases/download/$tag"
 curl --fail --location --proto '=https' --proto-redir '=https' --remote-name "$release/checksums.txt"
 curl --fail --location --proto '=https' --proto-redir '=https' --remote-name "$release/relaymux-deploy-linux.tar.gz"
@@ -22,7 +22,7 @@ export COMPOSE_FILE=docker-compose.prod.yml
 
 Run Compose from the extracted directory so it reads the accompanying `.env`. Use the exported `COMPOSE_FILE` throughout this runbook, or pass `-f docker-compose.prod.yml` to each command. The standalone file pulls images from GHCR and includes the `postgres` and `updater` profiles. With a checkout, use the repository's `docker-compose.yml` for source builds and leave `COMPOSE_FILE` unset.
 
-The release also publishes the installer and each template as individually checksummed assets. If GitHub CLI is available, verify the bundle's build provenance with `gh attestation verify relaymux-deploy-linux.tar.gz --repo RelayMux/relaymux`.
+If GitHub CLI is available, verify the bundle's build provenance with `gh attestation verify relaymux-deploy-linux.tar.gz --repo RelayMux/relaymux`.
 
 ### 1.1 Prepare `.env`
 
@@ -31,7 +31,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-For a reproducible deployment, set `RELAYMUX_IMAGE` in `.env` to the matching GHCR tag without the leading `v`, such as `ghcr.io/relaymux/relaymux:0.1.0`, or pin its manifest digest.
+For a reproducible deployment, set `RELAYMUX_IMAGE` in `.env` to the matching GHCR tag without the leading `v`, such as `ghcr.io/relaymux/relaymux:0.1.1`, or pin its manifest digest.
 
 For a fresh production database, leave `RELAYMUX_SECRET_KEY` empty to generate a random 64-character hex key. RelayMux persists it atomically with mode `0600` and reuses it on restart.
 
@@ -80,27 +80,18 @@ Then mount `./data:/data` in your Compose override. Logs stream with `docker com
 
 ### 1.4 Optional Modal Compute
 
-The default gateway image keeps Compute disabled. The optional `runtime-compute` image is published as `<version>-compute` on GHCR. It includes Python 3, Modal `1.7.1`, `python-dotenv` `1.2.4`, and a root-owned read-only Runner. The gateway still runs as UID/GID `65532` with the read-only root filesystem.
+The default gateway image keeps Compute disabled. The optional `runtime-compute` image is published as `<version>-compute` on GHCR. It includes Python 3, Modal `1.7.1`, and `python-dotenv` `1.2.4`; the Modal Runner script is embedded directly inside the `relaymux` binary. The gateway still runs as UID/GID `65532` with the read-only root filesystem.
 
-Download `relaymux-modal-runner.py` and `checksums.txt` from the same GitHub Release as the checkout or native binary. Run these commands from the download directory to verify the Runner and read its digest.
-
-```bash
-grep -E '^[[:xdigit:]]{64} [ *]relaymux-modal-runner\.py$' checksums.txt | sha256sum --check --strict
-awk '$2 == "relaymux-modal-runner.py" || $2 == "*relaymux-modal-runner.py" {print $1}' checksums.txt
-```
-
-Set the following values in the protected production Compose `.env`. Use the image tag and verified Runner digest from the same release.
+Set the following values in the protected production Compose `.env`:
 
 ```dotenv
-RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.1.0-compute
+RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.1.1-compute
 RELAYMUX_COMPUTE_ENABLED=true
-RELAYMUX_COMPUTE_MODAL_RUNNER=/opt/relaymux/scripts/relaymux-modal-runner.py
 RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3
 RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
-RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256=<verified-runner-sha256>
 ```
 
-The three path settings can be empty to use the defaults shown above. The gateway checks the pinned digest before running the script. Apply both the image tag and matching pin on every Compute upgrade with `docker compose pull relaymux && docker compose up -d --no-build relaymux`. Keep the `updater` profile and `RELAYMUX_UPDATER_SECRET` disabled for Compute deployments so in-app upgrades cannot replace the Compute image with the base gateway.
+Leave `RELAYMUX_COMPUTE_MODAL_RUNNER` and `RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256` empty to use the embedded Runner (or set both only when overriding with a custom external script). Apply image updates via `docker compose pull relaymux && docker compose up -d --no-build relaymux`. Keep the `updater` profile and `RELAYMUX_UPDATER_SECRET` disabled for Compute deployments so in-app upgrades cannot replace the Compute image with the base gateway.
 
 For a source build, set `RELAYMUX_DOCKER_TARGET=runtime-compute` and a local `RELAYMUX_IMAGE` tag in the checkout's `.env`, then run `docker compose build relaymux` and `docker compose up -d --no-build --pull never relaymux`. Configure Modal deployment credentials in Admin → Compute.
 
@@ -304,11 +295,11 @@ Each run record reports `id`, `trigger` (`manual` or `scheduled`), `storage_key`
 
 ### 5.2 Native Linux Installation and Upgrade (systemd)
 
-On a Linux amd64 or arm64 host with systemd, run `install.sh` from the verified deployment bundle (or `deploy/install.sh` from a checkout). It downloads the matching release, verifies SHA-256, and starts the gateway as the dedicated `relaymux` user. The host needs Bash, curl, coreutils, util-linux, and the standard system account-management utilities.
+On a Linux amd64 or arm64 host with systemd, run `install.sh` from the verified deployment bundle (`relaymux-deploy-linux.tar.gz`) or directly from `deploy/install.sh` in the repository. It downloads the matching release, verifies SHA-256 against `checksums.txt`, and starts the gateway as the dedicated `relaymux` user. The host needs Bash, curl, coreutils, util-linux, and the standard system account-management utilities.
 
 ```bash
 bash install.sh --help
-sudo bash install.sh --version v0.1.0
+sudo bash install.sh --version v0.1.1
 sudo systemctl status relaymux
 sudo journalctl -u relaymux -f
 ```
@@ -316,16 +307,14 @@ sudo journalctl -u relaymux -f
 Omit `--version` to install the latest stable release. For native Modal Compute, install Python 3 with venv support and add `--with-modal-runner`:
 
 ```bash
-sudo bash install.sh --version v0.1.0 --with-modal-runner
+sudo bash install.sh --version v0.1.1 --with-modal-runner
 ```
 
-The installer creates the root-owned `/opt/relaymux/venv` with `modal==1.7.1` and `python-dotenv==1.2.4`, verifies the Runner from the selected release, installs it with mode `0444`, and records the Runner paths and SHA-256 pin in the service environment. Configure deployment credentials in Admin → Compute.
+The installer creates the root-owned `/opt/relaymux/venv` with `modal==1.7.1` and `python-dotenv==1.2.4` and enables Compute in `/etc/relaymux/relaymux.env`. Because the Modal Runner script is embedded in the `relaymux` binary, no separate Runner download or post-upgrade Runner sync is needed. Configure deployment credentials in Admin → Compute.
 
 The binary is `/opt/relaymux/bin/relaymux`. SQLite, its generated key, and upgrade backups live in `/var/lib/relaymux`. On a fresh install the service binds to `127.0.0.1:8080`. The installer generates a 32-byte random setup token and saves it as 64 hexadecimal characters in `/etc/relaymux/relaymux.env` with mode `0600`. Open `http://127.0.0.1:8080/setup`, read the `RELAYMUX_SETUP_TOKEN` value locally with `sudo grep '^RELAYMUX_SETUP_TOKEN=' /etc/relaymux/relaymux.env`, and enter it in the setup wizard. For setup from another machine, use `ssh -L 8080:127.0.0.1:8080 <user>@<host>` and the same local URL. After initialization, remove the setup token from the environment file and restart the service.
 
-In **Ops & Audit → System Upgrade**, review the release notes, keep the backup option selected, and choose **Upgrade now**. When TOTP is enabled, enter a current six-digit code. The server creates a local SQLite snapshot under `/var/lib/relaymux/backups` and also runs the configured S3 backup when enabled. It verifies the download and runs a version preflight before replacing the executable. The service drains and restarts. If the new process fails its 30-second health check during a pending upgrade, the guard verifies and restores the retained binary. Use **Roll back to the previous version** when the console reports that a verified previous binary is available.
-
-After an upgrade or rollback, run the installer with `--with-modal-runner --version <installed-tag>` to refresh the Runner and pin when Compute is enabled. On an existing installation this command verifies the selected tag against the running installation's binary, preserves the gateway executable and unrelated environment values, and restarts the service.
+In **Ops & Audit → System Upgrade**, review the release notes, keep the backup option selected, and choose **Upgrade now**. When TOTP is enabled, enter a current six-digit code. The server creates a local SQLite snapshot under `/var/lib/relaymux/backups` and also runs the configured S3 backup when enabled. It verifies the download and runs a version preflight before replacing the executable. The service drains and restarts. If the new process fails its 30-second health check during a pending upgrade, the guard verifies and restores the retained binary. Use **Roll back to the previous version** when the console reports that a verified previous binary is available. The embedded Modal Runner upgrades and rolls back atomically with the gateway binary.
 
 Run `sudo bash install.sh --uninstall` to stop and disable the service and remove its unit and executables. The data and environment file are retained for reinstalls. Pass `--with-modal-runner` when reinstalling a gateway that uses Compute. After taking any required backup, use `sudo bash install.sh --uninstall --purge` to also delete `/var/lib/relaymux` and `/etc/relaymux/relaymux.env`.
 
@@ -336,7 +325,7 @@ Run `sudo bash install.sh --uninstall` to stop and disable the service and remov
 For a manual change to a specific release, pin the image in `.env`, then update the gateway service.
 
 ```dotenv
-RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.1.0
+RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.1.1
 # Or pin to ghcr.io/relaymux/relaymux@sha256:<manifest-digest>.
 ```
 
@@ -348,7 +337,7 @@ docker compose exec relaymux /usr/local/bin/relaymux version
 docker compose exec relaymux /usr/local/bin/relaymux healthcheck
 ```
 
-To enable **Docker Updater** for the base gateway image, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. The standalone Compose file pulls the helper from GHCR. Set `RELAYMUX_UPDATER_IMAGE=ghcr.io/relaymux/relaymux:0.1.0-updater` to pin the helper to the matching release. If you use a custom project name, keep `COMPOSE_PROJECT_NAME` consistent so the helper can identify its gateway.
+To enable **Docker Updater** for the base gateway image, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. The standalone Compose file pulls the helper from GHCR. Set `RELAYMUX_UPDATER_IMAGE=ghcr.io/relaymux/relaymux:0.1.1-updater` to pin the helper to the matching release. If you use a custom project name, keep `COMPOSE_PROJECT_NAME` consistent so the helper can identify its gateway.
 
 ```bash
 docker compose --profile updater pull relaymux updater

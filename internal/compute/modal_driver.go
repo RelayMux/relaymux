@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,14 @@ import (
 // Allow for a one-hour weight merge plus image preparation and deployment.
 // Leave additional time on the deployment lease for saving the final outcome.
 const modalDeployTimeout = 95 * time.Minute
+
+//go:embed adapters/relaymux_modal_runner.py
+var embeddedModalRunnerRaw []byte
+
+var embeddedModalRunner = bytes.ReplaceAll(embeddedModalRunnerRaw, []byte("\r\n"), []byte("\n"))
+
+// EmbeddedModalRunnerSHA256 returns the LF-normalized SHA-256 of the built-in Modal runner.
+func EmbeddedModalRunnerSHA256() string { return sourceHash(embeddedModalRunner) }
 
 // ModalDriverConfig configures the optional versioned Modal CLI Runner subprocess boundary.
 type ModalDriverConfig struct {
@@ -88,11 +97,49 @@ func (m *ModalDriver) Capabilities() domain.ComputeCapabilities {
 }
 
 func (m *ModalDriver) runnerAvailable() bool {
-	if strings.TrimSpace(m.cfg.RunnerPath) == "" {
+	if path := strings.TrimSpace(m.cfg.RunnerPath); path != "" {
+		info, err := os.Stat(path)
+		return err == nil && !info.IsDir()
+	}
+	if len(embeddedModalRunner) == 0 {
 		return false
 	}
-	info, err := os.Stat(m.cfg.RunnerPath)
-	return err == nil && !info.IsDir()
+	_, err := exec.LookPath(m.cfg.PythonBin)
+	return err == nil
+}
+
+func (m *ModalDriver) prepareRunner() (string, func(), error) {
+	expected := strings.ToLower(strings.TrimSpace(m.cfg.ExpectedRunnerSHA256))
+	if path := strings.TrimSpace(m.cfg.RunnerPath); path != "" {
+		if expected != "" {
+			rawScript, err := os.ReadFile(path)
+			if err != nil {
+				return "", nil, fmt.Errorf("read modal runner: %w", err)
+			}
+			sum := sha256.Sum256(rawScript)
+			if hex.EncodeToString(sum[:]) != expected {
+				return "", nil, fmt.Errorf("%w: modal runner sha256 verification failed", domain.ErrInvalidConfig)
+			}
+		}
+		runnerAbs, err := filepath.Abs(path)
+		if err != nil {
+			return "", nil, err
+		}
+		return runnerAbs, func() {}, nil
+	}
+	if expected != "" && EmbeddedModalRunnerSHA256() != expected {
+		return "", nil, fmt.Errorf("%w: modal runner sha256 verification failed", domain.ErrInvalidConfig)
+	}
+	dir, err := os.MkdirTemp("", "relaymux-modal-runner-*")
+	if err != nil {
+		return "", nil, err
+	}
+	scriptPath := filepath.Join(dir, "relaymux-modal-runner.py")
+	if err := os.WriteFile(scriptPath, embeddedModalRunner, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return scriptPath, func() { _ = os.RemoveAll(dir) }, nil
 }
 
 func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) (VerifyResult, error) {
@@ -252,16 +299,11 @@ func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, 
 	if !m.runnerAvailable() {
 		return runnerResponse{}, fmt.Errorf("%w: modal runner script not configured or missing", domain.ErrInvalidConfig)
 	}
-	if expected := strings.ToLower(strings.TrimSpace(m.cfg.ExpectedRunnerSHA256)); expected != "" {
-		rawScript, err := os.ReadFile(m.cfg.RunnerPath)
-		if err != nil {
-			return runnerResponse{}, fmt.Errorf("read modal runner: %w", err)
-		}
-		sum := sha256.Sum256(rawScript)
-		if hex.EncodeToString(sum[:]) != expected {
-			return runnerResponse{}, fmt.Errorf("%w: modal runner sha256 verification failed", domain.ErrInvalidConfig)
-		}
+	runnerAbs, cleanupRunner, err := m.prepareRunner()
+	if err != nil {
+		return runnerResponse{}, err
 	}
+	defer cleanupRunner()
 
 	reqBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -277,10 +319,6 @@ func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	runnerAbs, err := filepath.Abs(m.cfg.RunnerPath)
-	if err != nil {
-		return runnerResponse{}, err
-	}
 	cmd := exec.CommandContext(runCtx, m.cfg.PythonBin, runnerAbs)
 	cmd.Stdin = bytes.NewReader(reqBytes)
 	var stdout, stderr bytes.Buffer

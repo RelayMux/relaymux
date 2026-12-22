@@ -9,13 +9,13 @@ Usage: install.sh [--version vX.Y.Z] [--with-modal-runner]
        install.sh --help
 
 Install RelayMux on Linux amd64 or arm64 with systemd (default: latest release).
---with-modal-runner  Install the pinned Python runtime and matching Release Runner.
-                     Also works on an installed gateway of the selected version.
+--with-modal-runner  Install the pinned Python/Modal runtime and enable Compute
+                     (the Modal Runner script is embedded in the binary).
 --uninstall          Remove the systemd service, binaries and optional runtime.
 --purge              Also remove /var/lib/relaymux and the installer environment file.
 
 Upgrade an installed gateway through Admin → Ops & Audit → System Upgrade.
-After upgrading, refresh the optional Runner with --version and --with-modal-runner.
+The embedded Modal Runner upgrades automatically with the gateway binary.
 HELP
 }
 
@@ -113,7 +113,6 @@ tmp=$(mktemp -d)
 staged_conf=
 trap 'rm -rf -- "$tmp"; if [[ -n "$staged_conf" ]]; then rm -f -- "$staged_conf"; fi' EXIT
 asset=relaymux-linux-$arch
-runner=relaymux-modal-runner.py
 releases=https://github.com/RelayMux/relaymux/releases
 curl_release() {
   curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
@@ -125,38 +124,33 @@ if [[ -e "$bin/relaymux" || -L "$bin/relaymux" ]]; then
   $with_modal || die "RelayMux is installed. Use Admin system upgrades for the existing installation."
   installed=true
   [[ -f "$conf" && ! -L "$conf" ]] || die "The installer environment file is missing or is a symlink."
+  if $version_set && [[ "$version" != latest ]]; then
+    [[ $(id -u relaymux) != 0 ]] || die "RelayMux needs a non-root service account."
+    command -v runuser >/dev/null || die "Missing required tool runuser"
+    current=$(runuser -u relaymux -- "$bin/relaymux" version | awk 'NR == 1 {print $2}')
+    [[ "${current#v}" == "${version#v}" ]] ||
+      die "The installed gateway is $current, not $version. Upgrade through Admin first."
+  fi
 fi
-
-if [[ "$version" == latest ]]; then
-  latest_url=$(curl_release --output /dev/null --write-out '%{url_effective}' "$releases/latest")
-  version=${latest_url#"$releases/tag/"}
-  [[ "$version" =~ $stable_tag ]] || die "Could not resolve the latest stable RelayMux release."
-fi
-release=$releases/download/$version
-if $installed; then
-  [[ $(id -u relaymux) != 0 ]] || die "RelayMux needs a non-root service account."
-  command -v runuser >/dev/null || die "Missing required tool runuser"
-  current=$(runuser -u relaymux -- "$bin/relaymux" version | awk 'NR == 1 {print $2}')
-  [[ "${current#v}" == "${version#v}" ]] ||
-    die "The installed gateway does not match $version. Select its version or upgrade through Admin."
-fi
-
-curl_release --output "$tmp/checksums.txt" "$release/checksums.txt"
-download_verified() {
-  local name=$1 digest
-  digest=$(awk -v asset="$name" '$2 == asset || $2 == "*" asset {print $1}' "$tmp/checksums.txt")
-  [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]] || die "No unique checksum for $name"
-  curl_release --output "$tmp/$name" "$release/$name" || return 1
-  (cd "$tmp" && printf '%s  %s\n' "$digest" "$name" | sha256sum --check --status) ||
-    die "SHA-256 check failed for $name"
-  printf '%s\n' "$digest"
-}
 
 if ! $installed; then
+  if [[ "$version" == latest ]]; then
+    latest_url=$(curl_release --output /dev/null --write-out '%{url_effective}' "$releases/latest")
+    version=${latest_url#"$releases/tag/"}
+    [[ "$version" =~ $stable_tag ]] || die "Could not resolve the latest stable RelayMux release."
+  fi
+  release=$releases/download/$version
+  curl_release --output "$tmp/checksums.txt" "$release/checksums.txt"
+  download_verified() {
+    local name=$1 digest
+    digest=$(awk -v asset="$name" '$2 == asset || $2 == "*" asset {print $1}' "$tmp/checksums.txt")
+    [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]] || die "No unique checksum for $name"
+    curl_release --output "$tmp/$name" "$release/$name" || return 1
+    (cd "$tmp" && printf '%s  %s\n' "$digest" "$name" | sha256sum --check --status) ||
+      die "SHA-256 check failed for $name"
+    printf '%s\n' "$digest"
+  }
   download_verified "$asset" >/dev/null
-fi
-if $with_modal; then
-  runner_digest=$(download_verified "$runner") || die "Could not verify the Release Runner."
 fi
 
 [[ ! -L "$conf" ]] || die "Refusing to replace a symlinked environment file."
@@ -186,14 +180,10 @@ if $with_modal; then
     fi
     "$venv/bin/python3" -I -m pip install --disable-pip-version-check modal==1.7.1 python-dotenv==1.2.4
   )
-  install -d -o root -g root -m 0755 "$prefix/scripts"
-  install -o root -g root -m 0444 "$tmp/$runner" "$prefix/scripts/$runner"
   sed -E '/^[[:space:]]*RELAYMUX_COMPUTE_(ENABLED|MODAL_RUNNER|MODAL_RUNNER_SHA256|PYTHON_BIN|MODAL_BIN)=/d' \
     "$tmp/relaymux.env" > "$tmp/modal.env"
   cat >> "$tmp/modal.env" <<ENV
 RELAYMUX_COMPUTE_ENABLED=true
-RELAYMUX_COMPUTE_MODAL_RUNNER=$prefix/scripts/$runner
-RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256=$runner_digest
 RELAYMUX_COMPUTE_PYTHON_BIN=$venv/bin/python3
 RELAYMUX_COMPUTE_MODAL_BIN=$venv/bin/modal
 ENV
@@ -204,7 +194,7 @@ install -o root -g root -m 0600 "$tmp/relaymux.env" "$staged_conf"
 mv -Tf -- "$staged_conf" "$conf"
 if $installed; then
   systemctl restart relaymux.service
-  printf 'Installed the checksum-pinned Modal Runner for %s and restarted RelayMux.\n' "$version"
+  printf 'Enabled the Modal Python runtime for RelayMux (using the embedded Runner) and restarted the service.\n'
   exit 0
 fi
 

@@ -418,3 +418,62 @@ else:
 		t.Fatalf("Stop failed: res=%+v err=%v", sRes, err)
 	}
 }
+
+func TestEmbeddedModalRunnerMatchesRepoScript(t *testing.T) {
+	raw, err := os.ReadFile(repoRunnerPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	if !bytes.Equal(normalized, embeddedModalRunner) {
+		t.Fatal("embedded modal runner drifted from scripts/compute/relaymux-modal-runner.py")
+	}
+}
+
+func TestModalDriverEmbeddedRunnerDefault(t *testing.T) {
+	py := findPythonForTest(t)
+	tmpDir := t.TempDir()
+	mockPy := filepath.Join(tmpDir, "mock_modal.py")
+	if err := os.WriteFile(mockPy, []byte("import json, sys\nprint(json.dumps([{\"description\":\"rm-embed\",\"app_id\":\"ap-embed\",\"state\":\"deployed\"}]))\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mockBin string
+	if runtime.GOOS == "windows" {
+		mockBin = filepath.Join(tmpDir, "modal.cmd")
+		if err := os.WriteFile(mockBin, []byte("@echo off\r\n\""+py+"\" \""+mockPy+"\" %*\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		mockBin = filepath.Join(tmpDir, "modal")
+		if err := os.WriteFile(mockBin, []byte("#!/bin/sh\nexec \""+py+"\" \""+mockPy+"\" \"$@\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	drv := NewModalDriver(ModalDriverConfig{PythonBin: py, ModalBin: mockBin, CommandTimeout: 15 * time.Second})
+	if !drv.Capabilities().RunnerAvailable {
+		t.Fatal("expected embedded modal runner to be available when python exists")
+	}
+	dctx := DriverContext{
+		Connection: domain.ComputeConnection{
+			ID:             "ccn_embed",
+			Driver:         domain.ComputeDriverModal,
+			CredentialJSON: `{"token_id":"ak-embed","token_secret":"as-embed"}`,
+			EgressMode:     domain.EgressDirect,
+			Enabled:        true,
+		},
+	}
+	res, err := drv.VerifyConnection(context.Background(), dctx)
+	if err != nil || !strings.Contains(res.Summary, "1 apps") {
+		t.Fatalf("embedded runner VerifyConnection failed: res=%+v err=%v", res, err)
+	}
+
+	pinnedBad := NewModalDriver(ModalDriverConfig{
+		PythonBin:            py,
+		ModalBin:             mockBin,
+		ExpectedRunnerSHA256: strings.Repeat("0", 64),
+	})
+	if _, err := pinnedBad.VerifyConnection(context.Background(), dctx); !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("expected sha256 mismatch error, got %v", err)
+	}
+}
