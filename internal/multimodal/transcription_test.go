@@ -34,7 +34,20 @@ type txTestEnv struct {
 	model   domain.Model
 	s3Mu    *sync.Mutex
 	s3Objs  map[string][]byte
-	now     *time.Time
+	nowMu   sync.Mutex
+	now     time.Time
+}
+
+func (e *txTestEnv) nowTime() time.Time {
+	e.nowMu.Lock()
+	defer e.nowMu.Unlock()
+	return e.now
+}
+
+func (e *txTestEnv) advance(d time.Duration) {
+	e.nowMu.Lock()
+	e.now = e.now.Add(d)
+	e.nowMu.Unlock()
 }
 
 func setupTranscriptionEnv(t *testing.T, workerHandler http.HandlerFunc) *txTestEnv {
@@ -149,13 +162,11 @@ func setupTranscriptionEnv(t *testing.T, workerHandler http.HandlerFunc) *txTest
 		t.Fatal(err)
 	}
 
-	now := time.Now().UTC()
 	medSvc := media.NewService(st, pool)
 	svc := NewService(st, pool, catalog.NewService(st, pool), router.New(st),
 		ledger.NewService(st, ledger.DefaultHoldConfig()), medSvc, pluginrt.NewRuntime(pool), nil)
-	svc.nowFn = func() time.Time { return now }
 
-	return &txTestEnv{
+	env := &txTestEnv{
 		st:    st,
 		svc:   svc,
 		media: medSvc,
@@ -167,8 +178,10 @@ func setupTranscriptionEnv(t *testing.T, workerHandler http.HandlerFunc) *txTest
 		model:  model,
 		s3Mu:   &s3Mu,
 		s3Objs: s3Objs,
-		now:    &now,
+		now:    time.Now().UTC(),
 	}
+	svc.nowFn = env.nowTime
+	return env
 }
 
 func driveUntilTerminal(t *testing.T, env *txTestEnv, taskID string) domain.AsyncTask {
@@ -186,7 +199,7 @@ func driveUntilTerminal(t *testing.T, env *txTestEnv, taskID string) domain.Asyn
 		if got.Status.IsTerminal() {
 			return got
 		}
-		*env.now = env.now.Add(3 * time.Second)
+		env.advance(3 * time.Second)
 		time.Sleep(15 * time.Millisecond)
 	}
 	got, _ := env.st.GetAsyncTask(ctx, taskID, false)
@@ -327,8 +340,11 @@ func TestTranscriptionFullSuccessPartialFailureRefundAndCleanup(t *testing.T) {
 	if doneFull.Status != domain.TaskCompleted {
 		t.Fatalf("expected completed, got %s (%s: %s)", doneFull.Status, doneFull.ErrorCode, doneFull.ErrorMessage)
 	}
-	if !bytes.Equal(gotMultipart, audioBytes) || gotModel != "sheetsage2" || gotAuth != "Bearer sk-worker-secret" || !strings.Contains(gotFormats, `"events"`) {
-		t.Fatalf("unexpected multipart dispatch: bytes=%d model=%q auth=%q formats=%q", len(gotMultipart), gotModel, gotAuth, gotFormats)
+	mu.Lock()
+	gm, gmdl, gauth, gfmts := gotMultipart, gotModel, gotAuth, gotFormats
+	mu.Unlock()
+	if !bytes.Equal(gm, audioBytes) || gmdl != "sheetsage2" || gauth != "Bearer sk-worker-secret" || !strings.Contains(gfmts, `"events"`) {
+		t.Fatalf("unexpected multipart dispatch: bytes=%d model=%q auth=%q formats=%q", len(gm), gmdl, gauth, gfmts)
 	}
 	var resMap map[string]any
 	_ = json.Unmarshal([]byte(doneFull.ResultJSON), &resMap)
@@ -522,7 +538,7 @@ func TestTranscriptionFullSuccessPartialFailureRefundAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	*env.now = env.now.Add(15 * time.Minute)
+	env.advance(15 * time.Minute)
 	if err := env.svc.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +570,7 @@ func TestTranscriptionFullSuccessPartialFailureRefundAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	*env.now = env.now.Add(3 * time.Hour)
+	env.advance(3 * time.Hour)
 	if n := env.svc.SweepStaleTranscriptionInputs(ctx); n != 1 {
 		t.Fatalf("SweepStaleTranscriptionInputs = %d, want 1", n)
 	}

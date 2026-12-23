@@ -160,16 +160,12 @@ func TestServerLifecycleAndBrandSeed(t *testing.T) {
 	if htmlResp.StatusCode != http.StatusOK || !strings.Contains(string(htmlBytes), "Tenant Gateway") {
 		t.Fatalf("expected seeded tenant brand in HTML, status=%d body=%s", htmlResp.StatusCode, string(htmlBytes))
 	}
+	_ = resp.Body.Close()
+	_ = htmlResp.Body.Close()
+	http.DefaultClient.CloseIdleConnections()
 
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("graceful shutdown returned error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for graceful shutdown")
-	}
+	waitForServerExit(t, errCh)
 }
 
 func TestVersionSubcommand(t *testing.T) {

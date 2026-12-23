@@ -58,16 +58,25 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
     await assertNoHorizontalOverflow(page);
 
     const search = page.getByPlaceholder("Search by model, GPU or modality");
-    await expect(page.getByText("Built-in Deployment Scripts (13)")).toBeVisible();
+    await expect(page.getByText("Built-in Deployment Scripts (14)")).toBeVisible();
     await search.fill("h3");
     await expect(page.getByText(/^MiniMax-H3 (Highspeed|Lite|Pro)$/)).toHaveCount(3);
-    await search.fill("SheetSage");
-    await expect(page.getByText("YuE2-3B + SheetSage2", { exact: true })).toBeVisible();
+    await search.fill("Lokarts");
+    await expect(page.getByText("Lokarts 4-in-1 ONNX CV", { exact: true })).toBeVisible();
     await expect(page.getByText("Whitelist only", { exact: true })).toBeVisible();
+    await search.fill("YuE2");
+    await expect(page.getByText("YuE2-3B + SheetSage2", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Create from script" }).click();
     const create = page.getByRole("dialog");
     await expect(create.locator("#compute-dep-slug")).toHaveValue("yue2");
     await expect(create.locator("#compute-dep-app")).toHaveValue("rm-yue2");
+    await create.getByRole("button", { name: "Cancel" }).click();
+    await expect(create).toBeHidden();
+    await search.fill("SheetSage2 Music");
+    await expect(page.getByText("SheetSage2 Music Transcription", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Create from script" }).click();
+    await expect(create.locator("#compute-dep-slug")).toHaveValue("sheetsage2");
+    await expect(create.locator("#compute-dep-app")).toHaveValue("rm-sheetsage2");
     await create.getByRole("button", { name: "Cancel" }).click();
     await expect(create).toBeHidden();
     await search.fill("");
