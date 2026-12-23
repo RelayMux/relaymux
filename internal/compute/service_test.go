@@ -455,10 +455,13 @@ module.exports = { manifest: manifest, submit: submit, poll: poll, cancel: cance
 		drainStarted = make(chan struct{})
 		drainDone    = make(chan error, 1)
 		stopCalledAt atomic.Int64
-		taskDoneAt   atomic.Int64
+		statusAtStop atomic.Value
 		once         sync.Once
 	)
 	fake.OnStop = func(_ domain.ComputeDeployment) {
+		if task, err := st.GetAsyncTask(ctx, inFlightResp.Task.ID, false); err == nil {
+			statusAtStop.Store(task.Status)
+		}
 		stopCalledAt.Store(time.Now().UnixNano())
 	}
 
@@ -504,7 +507,6 @@ module.exports = { manifest: manifest, submit: submit, poll: poll, cancel: cance
 	if err := mmBase.ProcessOnce(ctx); err != nil {
 		t.Fatalf("poller failed during drain: %v", err)
 	}
-	taskDoneAt.Store(time.Now().UnixNano())
 
 	finishedTask, err := st.GetAsyncTask(ctx, inFlightResp.Task.ID, false)
 	if err != nil || finishedTask.Status != domain.TaskCompleted {
@@ -515,8 +517,11 @@ module.exports = { manifest: manifest, submit: submit, poll: poll, cancel: cance
 	if err := <-drainDone; err != nil {
 		t.Fatalf("DrainAndStop failed: %v", err)
 	}
-	if stopCalledAt.Load() == 0 || stopCalledAt.Load() < taskDoneAt.Load() {
-		t.Fatalf("expected driver.Stop after old task completion (stop=%d, taskDone=%d)", stopCalledAt.Load(), taskDoneAt.Load())
+	if stopCalledAt.Load() == 0 {
+		t.Fatal("expected driver.Stop to be called after old task completion")
+	}
+	if gotStatus := statusAtStop.Load(); gotStatus != domain.TaskCompleted {
+		t.Fatalf("expected old task status to be completed when driver.Stop ran, got %v", gotStatus)
 	}
 
 	// Verify exact int64 billing settlement occurred on the completed task (1_000_000 charged, 0 held).
