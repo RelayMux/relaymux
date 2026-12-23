@@ -10,6 +10,17 @@ const DEFAULT_COST_SPEC =
   '{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":50000}]}]}';
 const DEFAULT_AUDIO_SEC_COST_SPEC =
   '{"v":1,"currency":"USD","items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":500}]}]}';
+const DEFAULT_MUSIC_TRANSCRIPTION_CAPABILITIES_JSON = JSON.stringify({
+  music_transcription: {
+    input_types: ["upload", "asset"],
+    audio_formats: ["wav", "flac", "mp3"],
+    max_upload_bytes: 134217728,
+    min_duration_ms: 2000,
+    max_duration_ms: 300000,
+    output_formats: ["beats", "melody", "chords", "key", "structure", "abc", "midi", "events"],
+    default_output_formats: ["beats", "melody", "chords", "key", "structure", "abc", "midi", "events"],
+  },
+});
 
 export function ComputeCreateDeploymentDrawer({
   open,
@@ -202,7 +213,8 @@ export function ComputePublishDrawer({
   const restricted = profile.access_mode === "whitelist_only";
   const evaluation = profile.commercial_use_allowed === false;
   const isAudio = artifact?.modality === "audio";
-  const defaultAudioPerSec = !evaluation && isAudio && profile.model_id === "yue2";
+  const isMusicTranscription = profile.endpoint_protocol === "/v1/audio/music/transcriptions";
+  const defaultAudioPerSec = !evaluation && isAudio && (profile.model_id === "yue2" || isMusicTranscription);
   const [replace, setReplace] = useState("");
   const [acceptCost, setAcceptCost] = useState(false);
   const [modelId, setModelId] = useState("");
@@ -256,6 +268,7 @@ export function ComputePublishDrawer({
           access_mode: effectiveAccess,
           billing_mode: effectiveBilling,
           retail_spec_json: retailSpecJson,
+          capabilities_json: isMusicTranscription ? DEFAULT_MUSIC_TRANSCRIPTION_CAPABILITIES_JSON : undefined,
           allow_lossy_failover: evaluation && acceptCost,
           fixed_micro: evaluation || effectiveBilling === "items" ? 0 : Number(fixedMicro),
           min_hold_micro: !evaluation && effectiveBilling === "items" && minHoldMicro.trim() !== "" ? Number(minHoldMicro) : 0,
@@ -396,6 +409,12 @@ export function ComputePublishDrawer({
           rows={4}
           className="tabular-mono"
         />
+
+        {isMusicTranscription && (
+          <p className="rounded-md bg-bg-subtle px-3 py-2 text-[12px] text-fg-2">
+            {ta("computePublishTranscriptionCapabilitiesHint")}
+          </p>
+        )}
 
         {restricted && <p className="text-[13px] text-fg-2">{ta(evaluation ? "computeEvaluation" : "computeWhitelist")}</p>}
         {evaluation && (

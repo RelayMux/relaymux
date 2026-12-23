@@ -199,6 +199,7 @@ type Model struct {
 	MinHoldMicro         int64           `json:"min_hold_micro"`
 	RetailRevision       int64           `json:"retail_revision"`
 	RetailSpecJSON       string          `json:"retail_spec_json"`
+	CapabilitiesJSON     string          `json:"capabilities_json"`
 	VisibleInStorefront  bool            `json:"visible_in_storefront"`
 	Enabled              bool            `json:"enabled"`
 	SortOrder            int             `json:"sort_order"`

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
+
+	"github.com/RelayMux/relaymux/internal/domain"
 )
 
 // Independent release pins taken from ca5fdb4. The runtime hash covers the
@@ -23,6 +26,9 @@ func TestM9PreserveM8Release(t *testing.T) {
 		t.Fatal("incomplete baseline")
 	}
 	for _, a := range BuiltinArtifacts() {
+		if a.ID == "art-modal-sheetsage2-v1" {
+			continue
+		}
 		p, ok := pins[a.ID]
 		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(a.RuntimeSpecJSON)))
 		if !ok || p.SHA256 != a.ArtifactSHA256 || sum != p.Runtime || a.Version != p.Version || string(a.Modality) != p.Modality || a.ProtocolPluginID != p.Plugin || !a.Enabled {
@@ -32,5 +38,48 @@ func TestM9PreserveM8Release(t *testing.T) {
 	}
 	if len(pins) != 0 {
 		t.Fatal("missing M8 artifacts", pins)
+	}
+}
+
+func TestM15SheetSage2ModalArtifact(t *testing.T) {
+	var found *modalBundle
+	for i := range modalBundles {
+		if modalBundles[i].artifact.ID == "art-modal-sheetsage2-v1" {
+			found = &modalBundles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing art-modal-sheetsage2-v1 in modalBundles")
+	}
+	art, spec := found.artifact, found.spec
+	if art.Modality != domain.ModalityAudio || art.ProtocolPluginID != "managed-transcription" || !art.Enabled {
+		t.Fatalf("unexpected sheetsage2 artifact metadata: %+v", art)
+	}
+	if spec.ModelID != "sheetsage2" || spec.Endpoint != "/v1/audio/music/transcriptions" ||
+		spec.GPU != "L4" || !spec.Snapshot || spec.Scaledown != 15 || spec.TimeoutSec != 360 ||
+		spec.AccessMode != domain.AccessPublic || spec.CommercialUseAllowed == nil || !*spec.CommercialUseAllowed {
+		t.Fatalf("unexpected sheetsage2 runtime spec: %+v", spec)
+	}
+	if spec.DeployEnv["RELAYMUX_WORKER_CPU"] != "4.0" || spec.DeployEnv["RELAYMUX_WORKER_MEMORY_MIB"] != "16384" {
+		t.Fatalf("unexpected sheetsage2 worker sizing: %+v", spec.DeployEnv)
+	}
+	src := string(found.source)
+	for _, required := range []string{
+		`enable_memory_snapshot=ENABLE_GPU_SNAPSHOT`,
+		`experimental_options={"enable_gpu_snapshot": ENABLE_GPU_SNAPSHOT}`,
+		`@modal.enter(snap=ENABLE_GPU_SNAPSHOT)`,
+		`"HF_HUB_OFFLINE": "1"`,
+		`"TRANSFORMERS_OFFLINE": "1"`,
+		`INFERENCE_HARD_TIMEOUT_SEC = min(240,`,
+		`WEIGHTS_DIR = "/models/sheetsage2"`,
+		`def download_weights()`,
+		`def parse_beats_and_downbeats(`,
+		`def parse_melody_full(`,
+		`def build_transcription_outputs(`,
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("sheetsage2 assembled source missing %q", required)
+		}
 	}
 }

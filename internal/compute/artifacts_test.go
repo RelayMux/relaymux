@@ -18,7 +18,7 @@ func TestModalCatalogContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := strings.Fields("ace-step-1-5 lokarts-cv-onnx yue2 minimax-music-3 flashvsr-video minimax-h3-lite minimax-h3-highspeed minimax-h3 seedvr2-upscale ming-image-design-layer qwen-image-layered comfyui-workflow-starter vllm-serverless-llm")
+	expected := strings.Fields("ace-step-1-5 lokarts-cv-onnx yue2 sheetsage2 minimax-music-3 flashvsr-video minimax-h3-lite minimax-h3-highspeed minimax-h3 seedvr2-upscale ming-image-design-layer qwen-image-layered comfyui-workflow-starter vllm-serverless-llm")
 	arts := BuiltinArtifacts()
 	if len(arts) != len(expected) {
 		t.Fatalf("got %d artifacts", len(arts))
@@ -110,6 +110,12 @@ func TestModalCatalogPublish(t *testing.T) {
 			}
 			if a.Modality == domain.ModalityImage && !strings.Contains(pub.Route.PluginConfigJSON, spec.Endpoint) {
 				t.Error("image endpoint not bound")
+			}
+			if spec.Endpoint == "/v1/audio/music/transcriptions" {
+				caps, err := domain.ParseMusicTranscriptionCapabilities(pub.Model.CapabilitiesJSON)
+				if err != nil || caps == nil || caps.MaxUploadBytes != domain.DefaultTranscriptionMaxUploadBytes || len(caps.OutputFormats) != 8 {
+					t.Fatalf("sheetsage2 publish missing default music_transcription capabilities: %q err=%v", pub.Model.CapabilitiesJSON, err)
+				}
 			}
 		})
 	}

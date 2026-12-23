@@ -163,6 +163,25 @@ func (s *Server) projectTaskViewWithFreshMedia(ctx context.Context, r *http.Requ
 		if len(signed) > 0 {
 			baseURL := effectiveAPIBaseURL(s.resolveBrandForRequest(r), r)
 			outputs := buildAbsoluteMediaOutputs(baseURL, signed)
+			if t.Endpoint == multimodal.MusicTranscriptionEndpoint && base.Result != nil {
+				if rawOuts, ok := base.Result["outputs"].([]any); ok && len(rawOuts) > 0 {
+					typeByID := map[string]string{}
+					for _, rawItem := range rawOuts {
+						if m, ok := rawItem.(map[string]any); ok {
+							if aid, _ := m["asset_id"].(string); aid != "" {
+								if kind, _ := m["type"].(string); kind != "" {
+									typeByID[aid] = kind
+								}
+							}
+						}
+					}
+					for _, o := range outputs {
+						if aid, _ := o["asset_id"].(string); typeByID[aid] != "" {
+							o["type"] = typeByID[aid]
+						}
+					}
+				}
+			}
 			out["url"] = outputs[0]["url"]
 			out["url_expires_at"] = signed[0].ExpiresUnix
 			out["outputs"] = outputs

@@ -67,7 +67,14 @@ func (s *Service) stagePendingMedia(
 			return nil, err
 		}
 
-		staged, err := s.media.StageFromURL(ioCtx, req)
+		var staged media.StagedAsset
+		var err error
+		outKind, _ := item.Metadata["type"].(string)
+		if task.Endpoint == MusicTranscriptionEndpoint && strings.EqualFold(strings.TrimSpace(outKind), "analysis") {
+			staged, err = s.stageTranscriptionAnalysis(ioCtx, task, req)
+		} else {
+			staged, err = s.media.StageFromURL(ioCtx, req)
+		}
 		if err != nil {
 			return nil, err
 		}

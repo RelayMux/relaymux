@@ -1,0 +1,51 @@
+{
+  "provider_base_url": "https://worker.test",
+  "upstream_model": "sheetsage2",
+  "endpoint": "/v1/audio/music/transcriptions",
+  "request": {
+    "input_type": "upload",
+    "output_formats": [
+      "beats",
+      "melody",
+      "chords",
+      "key",
+      "structure",
+      "abc",
+      "midi",
+      "events"
+    ]
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/music/transcriptions",
+      "status": 202,
+      "body": "{\"id\":\"tx_job_123\",\"status\":\"queued\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/music/transcriptions/tx_job_123",
+      "status": 200,
+      "body": "{\"id\":\"tx_job_123\",\"status\":\"in_progress\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/music/transcriptions/tx_job_123",
+      "status": 200,
+      "body": "{\"id\":\"tx_job_123\",\"status\":\"completed\",\"duration_ms\":15240,\"metadata\":{\"duration_ms\":15240,\"model_revision\":\"sheetsage2-v1\",\"format_status\":{\"beats\":\"ready\",\"melody\":\"ready\",\"chords\":\"ready\",\"key\":\"ready\",\"structure\":\"ready\",\"abc\":\"ready\",\"midi\":\"ready\",\"events\":\"ready\"},\"partial\":false},\"outputs\":[{\"type\":\"analysis\"},{\"type\":\"abc\"},{\"type\":\"midi\"},{\"type\":\"events\"}]}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/music/transcriptions/tx_job_123/cancel",
+      "status": 200,
+      "body": "{\"status\":\"cancelled\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage": {
+    "calls": 1,
+    "audio_ms": 15240
+  },
+  "expected_media_auth": "provider_bearer",
+  "test_cancel": true
+}

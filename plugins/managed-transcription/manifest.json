@@ -1,0 +1,13 @@
+{
+  "id": "managed-transcription",
+  "version": "1.0.0",
+  "modality": "audio",
+  "endpoints": [
+    "/v1/audio/music/transcriptions"
+  ],
+  "async": true,
+  "long_submit": true,
+  "submit_timeout_sec": 120,
+  "poll_interval_ms": 2000,
+  "timeout_sec": 480
+}

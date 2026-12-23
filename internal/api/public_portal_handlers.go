@@ -22,6 +22,7 @@ type publicModelView struct {
 	CacheWriteMicroPer1M int64              `json:"cache_write_micro_per_1m"`
 	FixedMicro           int64              `json:"fixed_micro"`
 	RetailSpecJSON       string             `json:"retail_spec_json"`
+	Capabilities         map[string]any     `json:"capabilities,omitempty"`
 }
 
 type portalUsageView struct {
@@ -78,6 +79,7 @@ func (s *Server) handlePublicModels(w http.ResponseWriter, r *http.Request) {
 			CacheWriteMicroPer1M: m.CacheWriteMicroPer1M,
 			FixedMicro:           m.FixedMicro,
 			RetailSpecJSON:       m.RetailSpecJSON,
+			Capabilities:         domain.ParseModelCapabilities(m.CapabilitiesJSON),
 		})
 	}
 	w.Header().Set("Cache-Control", "no-store")

@@ -41,13 +41,17 @@ func (s *Server) handleDataModels(w http.ResponseWriter, r *http.Request) {
 		if !auth.CheckModelAccess(m, ac.Limits.AllowedModels, ac.Key.AllowedModels) {
 			continue
 		}
-		data = append(data, map[string]any{
+		entry := map[string]any{
 			"id":       m.ID,
 			"object":   "model",
 			"created":  m.CreatedAt.Unix(),
 			"owned_by": "relaymux",
 			"modality": m.Modality,
-		})
+		}
+		if caps := domain.ParseModelCapabilities(m.CapabilitiesJSON); len(caps) > 0 {
+			entry["capabilities"] = caps
+		}
+		data = append(data, entry)
 	}
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 	writeJSON(w, http.StatusOK, map[string]any{

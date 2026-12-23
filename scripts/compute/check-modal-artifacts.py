@@ -118,7 +118,130 @@ def verify_music_reference(worker, client):
     assert check["status"] == "failed" and check["error"]["code"] == "reference_processing_failed"
 
 
-def probe(entry, worker):
+def verify_music_transcription(worker, client, scratch):
+    route = "/v1/audio/music/transcriptions"
+    inputs_dir = scratch / "ss2-inputs"
+    outputs_dir = scratch / "ss2-outputs"
+    worker.INPUTS_DIR = str(inputs_dir)
+    worker.OUTPUTS_DIR = str(outputs_dir)
+    worker.weights_vol = Mock()
+    assert worker.DEFAULT_ACCESS_MODE == "public" and worker.COMMERCIAL_USE_ALLOWED is True
+    assert worker.ENABLE_GPU_SNAPSHOT is True and worker.INFERENCE_HARD_TIMEOUT_SEC == 240
+    assert worker.WORKER_TIMEOUT == 360 and worker.SCALEDOWN_WINDOW == 15
+    assert worker._GPU_ENV["HF_HUB_OFFLINE"] == "1" and worker._GPU_ENV["TRANSFORMERS_OFFLINE"] == "1"
+
+    models_resp = client.get("/v1/models")
+    assert models_resp.status_code == 200
+    assert models_resp.json()["data"][0]["capabilities"]["music_transcription"]["max_upload_bytes"] == 134217728
+
+    # Reject non-audio bytes (415) and unsupported output_formats (400).
+    bad_fmt = client.post(route, data={"output_formats": '["beats","unknown"]'}, files={"file": ("a.wav", b"RIFF\x24\x00\x00\x00WAVEfmt ", "audio/wav")})
+    assert bad_fmt.status_code == 400, bad_fmt.text
+    bad_magic = client.post(route, files={"file": ("fake.wav", b"\x89PNG\r\n\x1a\nnot-audio-payload", "audio/wav")})
+    assert bad_magic.status_code == 415, bad_magic.text
+
+    # Valid WAV upload spawns GPU worker and supports cancel + cleanup.
+    submit = worker.SheetSage2Worker.return_value.transcribe_job.spawn
+    ok_resp = client.post(route, data={"model": "sheetsage2", "output_formats": '["beats","melody","abc","midi","events"]'},
+                          files={"file": ("song.wav", b"RIFF\x24\x00\x00\x00WAVEfmt-probe", "audio/wav")})
+    assert ok_resp.status_code == 202, ok_resp.text
+    job_id = ok_resp.json()["id"]
+    submit.assert_called_once()
+    assert client.get(f"{route}/{job_id}").json()["status"] == "queued"
+    assert client.post(f"{route}/{job_id}/cancel").json()["status"] == "cancelled"
+    assert not any(inputs_dir.iterdir()), "queued cancel must remove staged input"
+
+    # Verify decoded PCM duration_ms probe ignores wrong container headers.
+    with tempfile.NamedTemporaryFile(suffix=".mp3") as f:
+        f.write(b"fake")
+        f.flush()
+        ffprobe_out = SimpleNamespace(returncode=0, stdout=json.dumps({"streams": [{"sample_rate": "48000", "channels": 2}]}), stderr="")
+        fake_proc = Mock()
+        fake_proc.stdout.read = Mock(side_effect=[b"\x00" * 192000, b""])  # 48000 stereo s16le frames = 1000ms
+        fake_proc.stderr.read = Mock(return_value=b"")
+        fake_proc.wait = Mock(return_value=0)
+        with patch.object(worker.subprocess, "run", return_value=ffprobe_out), \
+             patch.object(worker.subprocess, "Popen", return_value=fake_proc):
+            assert worker.probe_decoded_duration_ms(Path(f.name)) == 1000
+
+    # Verify 8-format parser mapping: leading silence, pickup beat, meter change, overlapping tracks,
+    # empty melody, isolated ABC failure -> partial=True, and all-failed error.
+    sc = scratch / "parse-case"
+    sc.mkdir(parents=True, exist_ok=True)
+    # Leading 2.5s silence, pickup beat at 2.5s before first downbeat at 3.0s, meter change 4/4 -> 3/4 at 5.0s.
+    (sc / "beat.lab").write_text("2.500\n3.000\n3.500\n4.000\n4.500\n5.000\n5.500\n6.000\n99.000\n", encoding="utf-8")
+    (sc / "downbeat.lab").write_text("3.000 4/4\n5.000 3/4\n", encoding="utf-8")
+    (sc / "melody_full.lab").write_text("2.500 3.200 60 0\n2.500 3.500 64 1\n4.000 4.500 67 9\n", encoding="utf-8")
+    (sc / "chord.lab").write_text("3.000 5.000 C:maj\n5.000 7.000 G:maj\n", encoding="utf-8")
+    (sc / "key.lab").write_text("0.000 10.000 C major\n", encoding="utf-8")
+    (sc / "structure.lab").write_text("0.000 3.000 intro\n3.000 10.000 verse\n", encoding="utf-8")
+    (sc / "score.abc").write_text(SCORE + "\n", encoding="utf-8")
+    (sc / "transcription.mid").write_bytes(b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x00\x60")
+    (sc / "events.json").write_text(json.dumps({"events": [{"type": "beat", "time_ms": 3000}]}), encoding="utf-8")
+
+    full_out = scratch / "out-full"
+    built = worker.build_transcription_outputs(
+        task_id="tsk_1", model_id="sheetsage2", duration_ms=10000,
+        output_formats=list(worker.KNOWN_OUTPUT_FORMATS),
+        scratch_dir=sc, transcribe_result={}, out_dir=full_out,
+    )
+    assert built["metadata"]["partial"] is False
+    assert [o["type"] for o in built["outputs"]] == ["analysis", "abc", "midi", "events"]
+    analysis = json.loads((full_out / "analysis.json").read_text(encoding="utf-8"))
+    assert analysis["schema_version"] == "1.0" and analysis["duration_ms"] == 10000
+    beats = analysis["beats"]
+    assert beats[0]["time_ms"] == 2500 and beats[0]["beat_in_bar"] is None  # leading silence + pickup beat
+    assert beats[1]["time_ms"] == 3000 and beats[1]["beat_in_bar"] == 1 and beats[1]["meter"] == [4, 4]
+    assert beats[5]["time_ms"] == 5000 and beats[5]["beat_in_bar"] == 1 and beats[5]["meter"] == [3, 4]
+    assert [b["time_ms"] for b in beats if b["beat_in_bar"] == 1] == analysis["downbeats_ms"] == [3000, 5000]
+    assert all(0 <= b["time_ms"] < 10000 for b in beats)
+    assert [n["track"] for n in analysis["melody"]] == ["vocal", "instrumental", "unknown"]
+
+    # Also verify native 4-column SheetSage2 beat.lab format: time_sec, beat_in_bar, meter_num, meter_den.
+    sc4 = scratch / "parse-native4"
+    sc4.mkdir(parents=True, exist_ok=True)
+    (sc4 / "beat.lab").write_text("2.500\t4\t4\t4\n3.000\t1\t4\t4\n3.500\t2\t4\t4\n5.000\t1\t3\t4\n", encoding="utf-8")
+    (sc4 / "downbeat.lab").write_text("3.000\n5.000\n", encoding="utf-8")
+    b4, db4 = worker.parse_beats_and_downbeats(sc4 / "beat.lab", sc4 / "downbeat.lab", 10000)
+    assert b4[0] == {"time_ms": 2500, "beat_in_bar": 4, "meter": [4, 4]}
+    assert b4[1] == {"time_ms": 3000, "beat_in_bar": 1, "meter": [4, 4]}
+    assert b4[3] == {"time_ms": 5000, "beat_in_bar": 1, "meter": [3, 4]}
+    assert db4 == [3000, 5000]
+
+    # Empty melody -> format_status["melody"] == "empty" & melody == [] & partial == False.
+    (sc / "melody_full.lab").write_text("", encoding="utf-8")
+    empty_mel = worker.build_transcription_outputs(
+        task_id="tsk_2", model_id="sheetsage2", duration_ms=10000,
+        output_formats=["melody"], scratch_dir=sc, transcribe_result={}, out_dir=scratch / "out-empty-mel",
+    )
+    assert empty_mel["metadata"]["format_status"]["melody"] == "empty" and empty_mel["metadata"]["partial"] is False
+    assert json.loads((scratch / "out-empty-mel/analysis.json").read_text(encoding="utf-8"))["melody"] == []
+
+    # Isolated ABC export failure -> partial=True, other outputs survive.
+    partial_out = worker.build_transcription_outputs(
+        task_id="tsk_3", model_id="sheetsage2", duration_ms=10000,
+        output_formats=["beats", "abc", "midi"], scratch_dir=sc,
+        transcribe_result={"abc_error": "quantization failed"}, out_dir=scratch / "out-partial",
+    )
+    assert partial_out["metadata"]["partial"] is True
+    assert partial_out["metadata"]["format_status"] == {"beats": "ready", "abc": "failed", "midi": "ready"}
+    assert partial_out["metadata"]["format_errors"]["abc"]["code"] == "abc_export_failed"
+    assert [o["type"] for o in partial_out["outputs"]] == ["analysis", "midi"]
+
+    # All-failed single-format request raises RuntimeError with abc_export_failed.
+    try:
+        worker.build_transcription_outputs(
+            task_id="tsk_4", model_id="sheetsage2", duration_ms=10000,
+            output_formats=["abc"], scratch_dir=sc,
+            transcribe_result={"abc_error": "quantization failed"}, out_dir=scratch / "out-allfail",
+        )
+    except RuntimeError as exc:
+        assert "abc_export_failed" in str(exc)
+    else:
+        raise AssertionError("expected RuntimeError when all formats fail")
+
+
+def probe(entry, worker, scratch):
     runtime = entry["runtime"]
     endpoint = runtime["endpoint_protocol"]
     worker.jobs_dict = {}
@@ -138,6 +261,9 @@ def probe(entry, worker):
         body = {"prompt": "piano"}
         if slug == "yue2":
             verify_music_reference(worker, client)
+            return
+        if slug == "sheetsage2":
+            verify_music_transcription(worker, client, scratch)
             return
         if entry["modality"] == "image":
             for name in vars(worker):
@@ -190,7 +316,7 @@ def main():
             env = {"RELAYMUX_APP_NAME": "rm-" + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "rm-test",
                    "RELAYMUX_PROXY_AUTH": "true", **entry["runtime"].get("deploy_env", {})}
             with patch.dict(os.environ, env):
-                probe(entry, load_app(entry, Path(tmp)))
+                probe(entry, load_app(entry, Path(tmp)), Path(tmp))
                 print("ok", entry["slug"])
 
 

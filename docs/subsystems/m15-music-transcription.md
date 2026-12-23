@@ -1,6 +1,6 @@
 # M15 · 通用音乐转录独立 API 与独立 SheetSage2 Modal 算力规格
 
-**状态：Planned（规格待确认后启动实现）**
+**状态：Batches A–E 已全部完成并通过离线门禁 + Modal L4 真机闭环验收（零残留清理已核验，实测总消耗 $0.06 / $3.00 预算）**
 
 本规格书将「通用音乐转录（Music Transcription）」落地为 RelayMux 的一等独立能力接口，首版对接独立部署的 **`sheetsage2`** Modal 算力节点，支持**外部录音直传（≤ 128 MiB）**与**平台已有音频资产引用（`audio_asset_id`）**双输入、8 项按需导出格式（合并 `analysis.json` + 独立 `abc`/`midi`/`events` 文件）、以及统一模型能力发现（`GET /v1/models` 中的 `capabilities.music_transcription`）。
 
@@ -217,3 +217,157 @@
 - 音源分离、鼓组分类、歌词识别或音游谱面生成规则；
 - 远程 URL、本地路径或 Base64 内联作为转录输入；
 - 任何与 `yue2` / `ace-step-1-5` / `seedvr2` / `lokarts-cv-onnx` 混装的 GPU 容器合并。
+
+---
+
+## 5. Batch E 真机闭环验收记录（Modal L4 + GPU Snapshot）
+
+- **测试时间**：2026-12-23（测试入口：`go test -tags modal_live -v -count=1 -run TestM15SheetSage2ModalLiveBatchE ./internal/api/...`，测试代码：[internal/api/m15_modal_live_test.go](../../internal/api/m15_modal_live_test.go)）。
+- **算力规格**：`art-modal-sheetsage2-v1`（独立 Modal App `rm-sheetsage2`，Tier-1 CPU `web_app` + Tier-2 `L4` 24GB / 4c / 16G + `enable_memory_snapshot=True` + `enable_gpu_snapshot=True` + `scaledown_window=15s` + `HF_HUB_OFFLINE=1` + `SIGALRM=240s`）。
+- **权重复用与部署**：复用 `relaymux-shared-models` 已有 `/sheetsage2/SheetSage2` 与 `/sheetsage2/MERT-v2-FullSong`（`0 B` 重复下载），CPU 核验 + `modal deploy` 总耗时 **83.3s**；CPU-only `HealthCheck` 耗时 **4.54s**（`gpu_awakened: false`）；显式发布 `sheetsage2`（`access_mode: public`、`billing_mode: items`、`audio_ms` 零售 `10,000 micro/s`、成本 `2,000 micro/s`），`GET /v1/models` 正确返回 `capabilities.music_transcription`。
+
+### 5.1 真机 5 组音频实测矩阵（全链路走 RelayMux 网关、S3 托管、CORS 与账本）
+
+| 用例 | 输入方式与格式 | 体积 / 时长 | 端到端总耗时 | Worker 推理 / 容器耗时 | 峰值 VRAM / Host RSS | 状态与产出 | 扣费（micro） |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Case 1**（冷启动 + GPU Snapshot 构建） | `upload` · WAV（2.0s 前置静音 + 弱起 + 旋律/和弦） | 1.59 MB / 18.0s | 40.09s（提交 65ms） | 首启模型加载 14.25s + 推理 | ~2.1 GiB | `completed`, `partial=false`, `[analysis, abc, midi, events]` | `180,000` |
+| **Case 2**（等待 28s 缩容后 GPU Snapshot 恢复） | `upload` · FLAC（纯器乐） | 150 KB / 12.0s | **12.01s**（提交 5ms） | **Snapshot 恢复 ~2s**，`infer_s=1.65s`, `wall_s=3.27s` | `2090 / 2142 MiB` | `completed`, **`partial=true`**（`abc_export_failed`），`[analysis, midi, events]` 均完整 | `120,000` |
+| **Case 3**（资产引用 + 热容器） | `audio_asset_id` · MP3（双声部） | 282 KB / 14.0s | 12.01s（提交 1ms） | `infer_s=3.75s`, `wall_s=5.54s` | `2080 / 2142 MiB` | `completed`, `partial=false`, `[analysis, abc, midi, events]`，原资产零误删 | `140,000` |
+| **Case 4**（> 32 MiB 流式上传 + 300s 满长曲目） | `upload` · WAV（5 分钟） | **52.92 MB** / **300.0s** | **58.26s**（网关接收 231ms，上游流式传输 22.0s） | `infer_s=23.21s`, `wall_s=24.96s`（远低于 240s 熔断） | **`2080 / 2164 MiB`** / **`5.61 GiB`** | `completed`, **`partial=true`**（`abc_export_failed`），`[analysis, midi, events]`（601 beats / 601 notes / 151 chords） | `3,000,000` |
+| **Case 5**（4s 近静音极简音频） | `upload` · WAV | 353 KB / 4.0s | 8.01s（提交 4ms） | `infer_s=1.00s`, `wall_s=2.88s` | `2090 / 2140 MiB` | `completed`, `partial=false`, `melody: "empty"` (`melody: []`) | `40,000` |
+
+### 5.2 时间轴误差抽查、账本对账与真机发现的 3 项即时加固
+- **时间轴与乐理抽查（Case 1）**：合成基准含严格 `2000ms` 前置静音 + `G4 (67)` 弱起 + `C-Am-F-G` 進行与 `C5-D5-E5-C5 / A4-B4-C5-A4 / F4-G4-A4-F4 / G4-A4-B4-G4` 旋律。真机产出：`chords` 在 `10–2000ms` 标为 `"N"`，首音符精准落在 **`start_ms: 2000`, `midi_pitch: 67`（零偏移）**，`key: C:major`，全部主旋律音高、和弦进行与 `Q:1/4=120` 节拍网格完全吻合。
+- **账本与 S3 对账**：测试客户初始余额 `50,000,000 micro`，5 笔精确扣费合计 `3,480,000 micro`（含两笔 `partial=true` 单次按实际 `audio_ms` 结算），终态 `balance_micro = 46,520,000`、`held_micro = 0`、`debt_micro = 0`；暂存上传 `tmp/transcriptions/*` 终态清零，`audio_asset_id` 客户资产完整保留；`/v1/audio/music/transcriptions*` 与 `/v1/media/{id}` CORS 跨域校验全通。
+- **真机发现并已离线闭环修复的 3 项问题**：
+  1. `scripts/compute/relaymux-modal-runner.py`（及内嵌副本）：`egress_mode == "direct"` 时显式注入 `NO_PROXY=*` / `no_proxy=*`，避免 Windows/macOS 系统代理劫持 Modal CLI gRPC 连接。
+  2. `internal/multimodal/media_stage.go` + `internal/multimodal/transcription.go`：托管 `analysis.json` 时将上游内部 `task_id` / `model` 强制改写为 RelayMux 公网 `task.ID` / `task.ModelID`，消除产物 JSON 内上游 job ID 白标泄露（已补单测回归）。
+  3. `internal/compute/artifacts/modal/sheetsage2/03_worker_and_web.py`：FastAPI `async def` 路由内的 `jobs_dict` / `weights_vol` / `spawn` 切换为 Modal `.aio()` 异步接口，消除 `AsyncUsageWarning`；同步修复 `m15_modal_live_test.go` 中 `st.Close()` 与 `DrainAndStop` 的 `t.Cleanup` LIFO 顺序。
+
+### 5.3 零残留清理与实测账单核验
+- **清理动作**：停止 `rm-sheetsage2`（所有历史 app 均为 `stopped`, `tasks: 0`）、删除临时 Secret `rm-auth-rm-sheetsage2`、临时 Dict `rm-sheetsage2-jobs`、临时 Proxy Token `rm-sheetsage2-edge` 及 `relaymux-shared-models` 下的临时测试目录 `sheetsage2-inputs` / `sheetsage2-outputs`；**完整保留共享 Volume `relaymux-shared-models` 与 `/sheetsage2` 权重**。
+- **独立核验**：`modal app list --json` 零运行实例，`secret list` / `dict list` / `workspace proxy-tokens list` 均为空数组 `[]`，`modal volume ls relaymux-shared-models` 无 `sheetsage2-inputs` / `sheetsage2-outputs`。
+- **实测费用**：Modal `billing summary --json` 基线 `metered_cost: $5.196101` → 终态 `$5.256120`，**净消耗 `$0.0600` USD**（`deployed_apps: +$0.0614`, `ephemeral_apps: +$0.0024`, `volumes: +$0.0000`, `billed_cost: $0.00`），仅为 `$3.00` 授权预算的 **2.0%**。
+
+### 5.4 脱敏联调样例（均来自 Batch E 真机响应）
+
+#### 样例 1：完整成功（`partial=false`，4 类产物）
+```json
+{
+  "id": "tsk_a8e647c747c61ab5b235ce7d",
+  "object": "audio.music.transcription",
+  "model": "sheetsage2",
+  "status": "completed",
+  "created_at": 1798023403,
+  "completed_at": 1798023441,
+  "metadata": {
+    "duration_ms": 18000,
+    "input_type": "upload",
+    "model_revision": "sheetsage2-mertv2-v1",
+    "partial": false,
+    "format_status": {
+      "beats": "ready",
+      "melody": "ready",
+      "chords": "ready",
+      "key": "ready",
+      "structure": "ready",
+      "abc": "ready",
+      "midi": "ready",
+      "events": "ready"
+    }
+  },
+  "outputs": [
+    {
+      "type": "analysis",
+      "asset_id": "med_cccb42d02ff22f505c8e39a8",
+      "content_type": "application/json",
+      "size_bytes": 5583,
+      "sha256": "8de1117086695daf43f138fe6b89fb682ca9f8407dc5b1132f1f004f5271d35e",
+      "expires_at": 1798024343,
+      "url": "https://api.example.com/v1/media/med_cccb42d02ff22f505c8e39a8?exp=1798024343&sig=[redacted]"
+    },
+    {
+      "type": "abc",
+      "asset_id": "med_8dbed70c9da61c6bc7014667",
+      "content_type": "text/plain; charset=utf-8",
+      "size_bytes": 375,
+      "sha256": "95bd20e014bd751dc645c4d1de544ba0e4bcce6c96117f81e14be8f645e14016",
+      "expires_at": 1798024343,
+      "url": "https://api.example.com/v1/media/med_8dbed70c9da61c6bc7014667?exp=1798024343&sig=[redacted]"
+    },
+    {
+      "type": "midi",
+      "asset_id": "med_da2f2b2f1f400345e872b444",
+      "content_type": "audio/midi",
+      "size_bytes": 614,
+      "sha256": "5b2843d74dbdd922b576386c95ef7d95ccc10161fa07708667bcb277a6ba72fb",
+      "expires_at": 1798024343,
+      "url": "https://api.example.com/v1/media/med_da2f2b2f1f400345e872b444?exp=1798024343&sig=[redacted]"
+    },
+    {
+      "type": "events",
+      "asset_id": "med_bd272686c6cd93e564f0067e",
+      "content_type": "application/json",
+      "size_bytes": 24446,
+      "sha256": "65d0a09b9fefae265c00b0229211cf772fdc91091c5720e746a3144b45afe12f",
+      "expires_at": 1798024343,
+      "url": "https://api.example.com/v1/media/med_bd272686c6cd93e564f0067e?exp=1798024343&sig=[redacted]"
+    }
+  ]
+}
+```
+
+#### 样例 2：部分导出失败（`partial=true`，ABC 量化失败但其余 3 类产物完整存活且按实测 `audio_ms` 结算）
+```json
+{
+  "id": "tsk_2aecf51a94d8528f524e5d95",
+  "object": "audio.music.transcription",
+  "model": "sheetsage2",
+  "status": "completed",
+  "metadata": {
+    "duration_ms": 12000,
+    "input_type": "upload",
+    "model_revision": "sheetsage2-mertv2-v1",
+    "partial": true,
+    "format_status": {
+      "beats": "ready",
+      "melody": "ready",
+      "chords": "ready",
+      "key": "ready",
+      "structure": "ready",
+      "abc": "failed",
+      "midi": "ready",
+      "events": "ready"
+    },
+    "format_errors": {
+      "abc": {
+        "code": "abc_export_failed",
+        "message": "Ins: MIDI note pitch=67 at 11.990104-12.000000 cannot be represented on the decoded subbeat grid"
+      }
+    }
+  },
+  "outputs": [
+    {
+      "type": "analysis",
+      "asset_id": "med_[redacted_analysis]",
+      "content_type": "application/json",
+      "size_bytes": 4016,
+      "url": "https://api.example.com/v1/media/med_[redacted_analysis]?exp=1798024383&sig=[redacted]"
+    },
+    {
+      "type": "midi",
+      "asset_id": "med_[redacted_midi]",
+      "content_type": "audio/midi",
+      "size_bytes": 439,
+      "url": "https://api.example.com/v1/media/med_[redacted_midi]?exp=1798024383&sig=[redacted]"
+    },
+    {
+      "type": "events",
+      "asset_id": "med_[redacted_events]",
+      "content_type": "application/json",
+      "size_bytes": 17431,
+      "url": "https://api.example.com/v1/media/med_[redacted_events]?exp=1798024383&sig=[redacted]"
+    }
+  ]
+}
+```

@@ -163,7 +163,11 @@ func (s *Service) runSubmit(ctx context.Context, task domain.AsyncTask, bundle d
 		if code == "" {
 			code = "upstream_failed"
 		}
-		return s.finalizeFailed(dbCtx, task, code, "multimodal task submission failed", http.StatusBadGateway)
+		msg := result.ErrorMessage
+		if msg == "" {
+			msg = "multimodal task submission failed"
+		}
+		return s.finalizeFailed(dbCtx, task, code, msg, http.StatusBadGateway)
 	}
 }
 
@@ -191,8 +195,13 @@ func (s *Service) invokeSubmit(ctx context.Context, task domain.AsyncTask, bundl
 		}
 		view = pluginrt.ProviderConfig{BaseURL: azurePluginBase}
 	}
+	pluginPayload := payload
+	if task.Endpoint == MusicTranscriptionEndpoint {
+		pluginPayload = sanitizeTranscriptionPluginPayload(payload)
+		exec.HTTPExec = s.transcriptionSubmitHTTPExec(task, cand, payload, opts)
+	}
 	result, err := s.plugins.Submit(ctx, bundle.ID, bundle.SourceJS, pluginrt.SubmitInput{
-		RequestID: task.RequestID, Request: payload, Model: task.ModelID, UpstreamModel: cand.Route.UpstreamModel, Endpoint: task.Endpoint,
+		RequestID: task.RequestID, Request: pluginPayload, Model: task.ModelID, UpstreamModel: cand.Route.UpstreamModel, Endpoint: task.Endpoint,
 		Provider:    view,
 		RouteConfig: parseJSONObject(cand.Route.PluginConfigJSON),
 	}, exec)

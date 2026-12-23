@@ -81,6 +81,35 @@
     }
   },
   {
+    "slug": "sheetsage2",
+    "name": "SheetSage2 Music Transcription",
+    "version": "1.0.0",
+    "modality": "audio",
+    "plugin": "managed-transcription",
+    "runtime": {
+      "artifact_file": "sheetsage2.py",
+      "model_id": "sheetsage2",
+      "gpu": "L4",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 360,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/audio/music/transcriptions",
+      "cpu": 4,
+      "memory_mib": 16384,
+      "weights_repo": "m-a-p/SheetSage2",
+      "access_mode": "public",
+      "commercial_use_allowed": true,
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "sheetsage2",
+        "SHEETSAGE2_GPU": "L4",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "16384",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
     "slug": "minimax-music-3",
     "name": "MiniMax-Music3",
     "version": "1.0.0",

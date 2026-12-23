@@ -111,6 +111,8 @@ export const adminZhCompute: Record<AdminComputeKey, string> = {
   computePublishCostSpec: "保守采购成本 cost_spec_json",
   computePublishModelId: "目标模型 ID",
   computePublishDisplayName: "显示名称（仅新建模型生效）",
+  computePublishTranscriptionCapabilitiesHint:
+    "新建模型将自动写入默认 capabilities.music_transcription（支持文件直传与资产引用、WAV/FLAC/MP3、128 MiB、2–300 秒、8 项输出格式）。",
   computePublishSubmit: "校验并发布",
   computeJobDrawerTitle: "部署审计与脱敏日志",
   computeRevisionsTitle: "不可变版本快照",

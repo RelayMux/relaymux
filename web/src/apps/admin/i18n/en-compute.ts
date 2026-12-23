@@ -109,6 +109,8 @@ export const adminEnCompute = {
   computePublishCostSpec: "Conservative Procurement cost_spec_json",
   computePublishModelId: "Target Model ID",
   computePublishDisplayName: "Display Name (new model only)",
+  computePublishTranscriptionCapabilitiesHint:
+    "Default capabilities.music_transcription (upload + asset, WAV/FLAC/MP3, 128 MiB, 2–300s, 8 output formats) will be attached automatically for new models.",
   computePublishSubmit: "Validate & Publish",
   computeJobDrawerTitle: "Deployment Audit & Sanitized Logs",
   computeRevisionsTitle: "Immutable Revisions",

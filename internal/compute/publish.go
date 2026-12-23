@@ -22,6 +22,7 @@ type PublishRequest struct {
 	FixedMicro          int64              `json:"fixed_micro"`
 	MinHoldMicro        int64              `json:"min_hold_micro"`
 	RetailSpecJSON      string             `json:"retail_spec_json"`
+	CapabilitiesJSON    string             `json:"capabilities_json"`
 	VisibleInStorefront bool               `json:"visible_in_storefront"`
 	UpstreamModel       string             `json:"upstream_model"`
 	CostSpecJSON        string             `json:"cost_spec_json"`
@@ -122,6 +123,14 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		if retailSpec == "" {
 			retailSpec = "{}"
 		}
+		capsJSON := strings.TrimSpace(req.CapabilitiesJSON)
+		if capsJSON == "" && profile.Endpoint == "/v1/audio/music/transcriptions" {
+			capsJSON = domain.DefaultSheetSage2CapabilitiesJSON()
+		}
+		capsJSON, err = domain.NormalizeCapabilitiesJSON(capsJSON)
+		if err != nil {
+			return PublishResult{}, err
+		}
 		targetModel = domain.Model{
 			ID:                  modelID,
 			DisplayName:         displayName,
@@ -132,6 +141,7 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 			FixedMicro:          req.FixedMicro,
 			MinHoldMicro:        req.MinHoldMicro,
 			RetailSpecJSON:      retailSpec,
+			CapabilitiesJSON:    capsJSON,
 			VisibleInStorefront: req.VisibleInStorefront,
 			Enabled:             true,
 		}

@@ -40,6 +40,7 @@ func (s *Server) storefrontModels(ctx context.Context) ([]publicModelView, domai
 			CacheWriteMicroPer1M: m.CacheWriteMicroPer1M,
 			FixedMicro:           m.FixedMicro,
 			RetailSpecJSON:       m.RetailSpecJSON,
+			Capabilities:         domain.ParseModelCapabilities(m.CapabilitiesJSON),
 		})
 	}
 	return out, cur
@@ -397,6 +398,9 @@ var discoveryOperations = []struct {
 	{"post", "/v1/audio/music", "Submit an asynchronous music generation task"},
 	{"get", "/v1/audio/music/{id}", "Get music generation status and freshly signed media URL"},
 	{"delete", "/v1/audio/music/{id}", "Cancel active music generation"},
+	{"post", "/v1/audio/music/transcriptions", "Submit an asynchronous music transcription task (multipart upload or audio_asset_id)"},
+	{"get", "/v1/audio/music/transcriptions/{id}", "Get music transcription status, metadata, and freshly signed output URLs"},
+	{"delete", "/v1/audio/music/transcriptions/{id}", "Cancel active music transcription task"},
 	{"get", "/v1/videos/{id}", "Get video generation status"},
 	{"delete", "/v1/videos/{id}", "Cancel active video generation"},
 	{"get", "/v1/videos/{id}/content", "Stream hosted video bytes"},

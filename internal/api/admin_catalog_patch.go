@@ -21,6 +21,7 @@ type modelUpsertRequest struct {
 	MinHoldMicro         *int64                 `json:"min_hold_micro"`
 	RetailRevision       int64                  `json:"retail_revision"`
 	RetailSpecJSON       *string                `json:"retail_spec_json"`
+	CapabilitiesJSON     *string                `json:"capabilities_json"`
 	VisibleInStorefront  *bool                  `json:"visible_in_storefront"`
 	Enabled              *bool                  `json:"enabled"`
 	SortOrder            *int                   `json:"sort_order"`
@@ -60,6 +61,11 @@ func (req modelUpsertRequest) toDomain(existing *domain.Model) domain.Model {
 		m.RetailSpecJSON = *req.RetailSpecJSON
 	} else if existing != nil {
 		m.RetailSpecJSON = existing.RetailSpecJSON
+	}
+	if req.CapabilitiesJSON != nil {
+		m.CapabilitiesJSON = *req.CapabilitiesJSON
+	} else if existing != nil {
+		m.CapabilitiesJSON = existing.CapabilitiesJSON
 	}
 	if req.VisibleInStorefront != nil {
 		m.VisibleInStorefront = *req.VisibleInStorefront

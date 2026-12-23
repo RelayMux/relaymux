@@ -187,6 +187,9 @@ def build_env(modal_bin: Path, token_id: str, token_secret: str, home_dir: Path,
         env["HTTP_PROXY"] = url
         env["ALL_PROXY"] = url
         env["NO_PROXY"] = ""
+    else:
+        env["NO_PROXY"] = "*"
+        env["no_proxy"] = "*"
     if isinstance(extra, dict):
         for k, v in extra.items():
             key = str(k or "").strip()

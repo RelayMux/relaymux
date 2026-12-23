@@ -475,7 +475,7 @@ func estimateMultimodalHold(m domain.Model, book pricing.Book, endpoint string, 
 	q := pricing.Quantities{pricing.Calls: 1}
 	n := readPositiveInt64(payload["n"], 1)
 	defaultDur := int64(5)
-	if endpoint == "/v1/audio/music" {
+	if endpoint == "/v1/audio/music" || endpoint == MusicTranscriptionEndpoint {
 		defaultDur = 60
 	}
 	dur := readPositiveInt64(payload["duration"],
@@ -489,6 +489,11 @@ func estimateMultimodalHold(m domain.Model, book pricing.Book, endpoint string, 
 	q[pricing.Characters] = chars
 	q[pricing.OutputMS] = dur * 1000
 	q[pricing.AudioMS] = dur * 1000
+	if endpoint == MusicTranscriptionEndpoint {
+		if durMS := readPositiveInt64(payload["duration_ms"], 0); durMS > 0 {
+			q[pricing.AudioMS] = durMS
+		}
+	}
 
 	var estimated int64
 	if quote, err := book.RetailQuote(q); err == nil && quote.Total > 0 {

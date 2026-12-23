@@ -18,6 +18,7 @@ var expectedMigrationVersions = []string{
 	"0010_m925_execution.sql",
 	"0011_provider_outbound_profiles.sql",
 	"0012_auth_security_hardening.sql",
+	"0013_model_capabilities.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -87,6 +88,12 @@ func TestDialectMigrationParity(t *testing.T) {
 				!strings.Contains(sqlite, "ALTER TABLE api_keys ADD COLUMN allowed_ips_json TEXT NOT NULL DEFAULT '[]'") ||
 				strings.Replace(sqlite, "step INTEGER", "step BIGINT", 1) != postgres {
 				t.Fatal("auth security migrations lack compatible columns or defaults")
+			}
+		}
+		if want == "0013_model_capabilities.sql" {
+			if sqliteFiles[i].SQL != postgresFiles[i].SQL ||
+				!strings.Contains(sqliteFiles[i].SQL, "capabilities_json TEXT NOT NULL DEFAULT '{}'") {
+				t.Fatal("model capabilities migration differs across dialects or lacks compatible defaults")
 			}
 		}
 		if want == "0008_m8_compute.sql" {

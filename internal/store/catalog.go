@@ -313,6 +313,11 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 	if m.RetailSpecJSON == "" {
 		m.RetailSpecJSON = "{}"
 	}
+	capsJSON, err := domain.NormalizeCapabilitiesJSON(m.CapabilitiesJSON)
+	if err != nil {
+		return domain.Model{}, err
+	}
+	m.CapabilitiesJSON = capsJSON
 	if m.MinHoldMicro < 0 || m.InputMicroPer1M < 0 || m.OutputMicroPer1M < 0 || m.CacheReadMicroPer1M < 0 || m.CacheWriteMicroPer1M < 0 || m.FixedMicro < 0 {
 		return domain.Model{}, fmt.Errorf("%w: pricing micro values cannot be negative", domain.ErrInvalidConfig)
 	}
@@ -321,14 +326,15 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 		INSERT INTO models (
 			id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 			billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-			fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			display_name = excluded.display_name, modality = excluded.modality, access_mode = excluded.access_mode,
 			routing_strategy = excluded.routing_strategy, sticky_enabled = excluded.sticky_enabled, sticky_ttl_sec = excluded.sticky_ttl_sec,
 			billing_mode = excluded.billing_mode, input_micro_per_1m = excluded.input_micro_per_1m, output_micro_per_1m = excluded.output_micro_per_1m,
 			cache_read_micro_per_1m = excluded.cache_read_micro_per_1m, cache_write_micro_per_1m = excluded.cache_write_micro_per_1m,
 			fixed_micro = excluded.fixed_micro, min_hold_micro = excluded.min_hold_micro, retail_spec_json = excluded.retail_spec_json,
+			capabilities_json = excluded.capabilities_json,
 			retail_revision = models.retail_revision + 1, visible_in_storefront = excluded.visible_in_storefront,
 			enabled = excluded.enabled, sort_order = excluded.sort_order, updated_at = excluded.updated_at
 		WHERE models.retail_revision = ?
@@ -337,7 +343,7 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 		m.ID, m.DisplayName, string(m.Modality), string(m.AccessMode), string(m.RoutingStrategy),
 		m.StickyEnabled, m.StickyTTLSec, string(m.BillingMode), m.InputMicroPer1M, m.OutputMicroPer1M,
 		m.CacheReadMicroPer1M, m.CacheWriteMicroPer1M, m.FixedMicro, m.MinHoldMicro, m.RetailSpecJSON,
-		m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
+		m.CapabilitiesJSON, m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
 	)
 	if err != nil {
 		return domain.Model{}, classifyDBErr(err)
@@ -364,7 +370,7 @@ func (s *Store) getModel(ctx context.Context, id string) (domain.Model, error) {
 	q := s.rebind(`
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-		       fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
+		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models WHERE id = ?
 	`)
 	return scanModel(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
@@ -374,7 +380,7 @@ func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Mode
 	q := `
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-		       fixed_micro, min_hold_micro, retail_spec_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
+		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models
 	`
 	if enabledOnly {
@@ -423,7 +429,7 @@ func scanModel(sc rowScanner) (domain.Model, error) {
 	err := sc.Scan(
 		&m.ID, &m.DisplayName, &modality, &accessMode, &strategy, &m.StickyEnabled, &m.StickyTTLSec,
 		&billMode, &m.InputMicroPer1M, &m.OutputMicroPer1M, &m.CacheReadMicroPer1M, &m.CacheWriteMicroPer1M,
-		&m.FixedMicro, &m.MinHoldMicro, &m.RetailSpecJSON, &m.VisibleInStorefront, &m.Enabled, &m.SortOrder, &ca, &ua, &m.RetailRevision,
+		&m.FixedMicro, &m.MinHoldMicro, &m.RetailSpecJSON, &m.CapabilitiesJSON, &m.VisibleInStorefront, &m.Enabled, &m.SortOrder, &ca, &ua, &m.RetailRevision,
 	)
 	if err == sql.ErrNoRows {
 		return domain.Model{}, domain.ErrNotFound

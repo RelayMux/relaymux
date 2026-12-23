@@ -18,6 +18,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -72,10 +73,12 @@ type OpenedAsset struct {
 
 // Service manages S3/R2 white-label media custody and short-lived HMAC-signed URLs.
 type Service struct {
-	store   *store.Store
-	egress  *egress.Pool
-	signKey []byte
-	nowFn   func() time.Time
+	store           *store.Store
+	egress          *egress.Pool
+	signKey         []byte
+	nowFn           func() time.Time
+	transientMu     sync.Mutex
+	transientInputs map[string]time.Time
 }
 
 // NewService constructs a white-label media custody service.
@@ -84,10 +87,11 @@ func NewService(st *store.Store, pool *egress.Pool) *Service {
 		pool = egress.NewPool(egress.Options{})
 	}
 	return &Service{
-		store:   st,
-		egress:  pool,
-		signKey: st.DeriveSubkey("media-url-v1"),
-		nowFn:   func() time.Time { return time.Now().UTC() },
+		store:           st,
+		egress:          pool,
+		signKey:         st.DeriveSubkey("media-url-v1"),
+		nowFn:           func() time.Time { return time.Now().UTC() },
+		transientInputs: map[string]time.Time{},
 	}
 }
 
@@ -340,15 +344,16 @@ func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix
 
 // CleanupExpired deletes expired media objects from S3/R2 and marks them deleted in DB.
 func (s *Service) CleanupExpired(ctx context.Context) (int, error) {
+	transientCleaned := s.CleanupExpiredTransientInputs(ctx)
 	assets, err := s.store.ListExpiredMediaAssets(ctx, s.nowFn(), 100)
 	if err != nil {
-		return 0, err
+		return transientCleaned, err
 	}
 	if len(assets) == 0 {
-		return 0, nil
+		return transientCleaned, nil
 	}
 	_, client, s3Err := s.s3Client(ctx)
-	cleaned := 0
+	cleaned := transientCleaned
 	for _, asset := range assets {
 		if s3Err == nil && client != nil {
 			if delErr := client.DeleteObject(ctx, asset.StorageKey); delErr != nil {
@@ -455,9 +460,13 @@ func sanitizeContentType(preferred, fallback, filenameHint string) string {
 		if cand == "" {
 			continue
 		}
-		mediaType, _, err := mime.ParseMediaType(cand)
+		mediaType, params, err := mime.ParseMediaType(cand)
 		if err == nil && mediaType != "" {
-			return strings.ToLower(mediaType)
+			mt := strings.ToLower(mediaType)
+			if mt == "text/plain" && strings.EqualFold(strings.TrimSpace(params["charset"]), "utf-8") {
+				return "text/plain; charset=utf-8"
+			}
+			return mt
 		}
 	}
 	if ext := strings.ToLower(path.Ext(strings.TrimSpace(filenameHint))); ext != "" {
@@ -471,7 +480,11 @@ func sanitizeContentType(preferred, fallback, filenameHint string) string {
 }
 
 func extensionForContentType(ct string) string {
-	switch strings.ToLower(ct) {
+	base := strings.ToLower(strings.TrimSpace(ct))
+	if semi := strings.IndexByte(base, ';'); semi >= 0 {
+		base = strings.TrimSpace(base[:semi])
+	}
+	switch base {
 	case "image/png":
 		return ".png"
 	case "image/jpeg":
@@ -492,6 +505,12 @@ func extensionForContentType(ct string) string {
 		return ".ogg"
 	case "audio/flac":
 		return ".flac"
+	case "audio/midi", "audio/x-midi", "audio/mid":
+		return ".mid"
+	case "application/json":
+		return ".json"
+	case "text/plain":
+		return ".txt"
 	default:
 		return ".bin"
 	}
