@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/scrypt"
 )
 
 const (
@@ -17,13 +20,15 @@ const (
 	pbkdf2SaltBytes  = 16
 	pbkdf2KeyBytes   = 32
 	pbkdf2Scheme     = "pbkdf2_sha256"
+
+	scryptScheme   = "scrypt"
+	scryptN        = 16384
+	scryptR        = 8
+	scryptP        = 1
+	scryptKeyBytes = 64
 )
 
-// HashPassword produces a salted PBKDF2-HMAC-SHA256 hash using Go stdlib.
-func HashPassword(password string) (string, error) {
-	if len(password) < 6 {
-		return "", fmt.Errorf("password must be at least 6 characters")
-	}
+func hashPasswordRaw(password string) (string, error) {
 	salt := make([]byte, pbkdf2SaltBytes)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -40,8 +45,38 @@ func HashPassword(password string) (string, error) {
 	), nil
 }
 
-// VerifyPassword compares plaintext against an encoded PBKDF2 hash in constant time.
+// HashPassword produces a salted PBKDF2-HMAC-SHA256 hash using Go stdlib.
+func HashPassword(password string) (string, error) {
+	if len(password) < 6 {
+		return "", fmt.Errorf("password must be at least 6 characters")
+	}
+	return hashPasswordRaw(password)
+}
+
+// NeedsPasswordRehash reports whether a verified password hash uses a legacy
+// scheme that should be silently upgraded to pbkdf2_sha256.
+func NeedsPasswordRehash(encoded string) bool {
+	return !strings.HasPrefix(encoded, pbkdf2Scheme+"$")
+}
+
+// VerifyPassword compares plaintext against a PBKDF2-SHA256, legacy bcrypt ($2a$/$2b$/$2y$),
+// or legacy scrypt$ hash in constant time.
 func VerifyPassword(password, encoded string) bool {
+	switch {
+	case strings.HasPrefix(encoded, pbkdf2Scheme+"$"):
+		return verifyPBKDF2Password(password, encoded)
+	case strings.HasPrefix(encoded, "$2a$"),
+		strings.HasPrefix(encoded, "$2b$"),
+		strings.HasPrefix(encoded, "$2y$"):
+		return verifyBcryptPassword(password, encoded)
+	case strings.HasPrefix(encoded, scryptScheme+"$"):
+		return verifyScryptPassword(password, encoded)
+	default:
+		return false
+	}
+}
+
+func verifyPBKDF2Password(password, encoded string) bool {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 4 || parts[0] != pbkdf2Scheme {
 		return false
@@ -59,6 +94,27 @@ func VerifyPassword(password, encoded string) bool {
 		return false
 	}
 	actual, err := pbkdf2.Key(sha256.New, password, salt, iters, len(expected))
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func verifyBcryptPassword(password, encoded string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(encoded), []byte(password)) == nil
+}
+
+func verifyScryptPassword(password, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 3 || parts[0] != scryptScheme || parts[1] == "" {
+		return false
+	}
+	expected, err := hex.DecodeString(parts[2])
+	if err != nil || len(expected) != scryptKeyBytes {
+		return false
+	}
+	// Legacy scrypt hashes pass the salt string directly as UTF-8 bytes.
+	actual, err := scrypt.Key([]byte(password), []byte(parts[1]), scryptN, scryptR, scryptP, scryptKeyBytes)
 	if err != nil {
 		return false
 	}

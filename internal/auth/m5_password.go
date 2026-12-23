@@ -45,3 +45,16 @@ func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, n
 	}
 	return s.store.UpdateUserPasswordAndPurgeSiblings(ctx, u.ID, hash, currentTokenHash)
 }
+
+// AdminResetUserPassword enforces the >=8 char password policy, hashes with PBKDF2,
+// and atomically updates the user's password hash, revokes sessions, and writes an audit log.
+func (s *Service) AdminResetUserPassword(ctx context.Context, actor domain.Actor, userID, newPassword, keepTokenHash string) (domain.User, int64, error) {
+	if len(newPassword) < 8 {
+		return domain.User{}, 0, fmt.Errorf("%w: password must be at least 8 characters", domain.ErrInvalidConfig)
+	}
+	hash, err := HashPassword(newPassword)
+	if err != nil {
+		return domain.User{}, 0, fmt.Errorf("%w: %v", domain.ErrInvalidConfig, err)
+	}
+	return s.store.AdminResetUserPassword(ctx, actor, userID, hash, keepTokenHash)
+}

@@ -136,6 +136,13 @@ func (s *Service) LoginWithTOTP(ctx context.Context, email, password, totpCode, 
 			return domain.User{}, "", domain.Session{}, domain.ErrInvalidTOTP
 		}
 	}
+	if NeedsPasswordRehash(u.PasswordHash) {
+		if upgraded, err := hashPasswordRaw(password); err == nil {
+			if updated, err := s.store.UpgradeUserPasswordHash(ctx, u.ID, u.PasswordHash, upgraded); err == nil && updated {
+				u.PasswordHash = upgraded
+			}
+		}
+	}
 	rawTok, tokHash, err := GenerateSessionSecret()
 	if err != nil {
 		return domain.User{}, "", domain.Session{}, err

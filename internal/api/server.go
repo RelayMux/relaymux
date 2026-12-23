@@ -414,6 +414,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /api/v1/admin/usage/{request_id}", s.requireAdmin(s.handleAdminUsageDetail))
 		s.mux.HandleFunc("GET /api/v1/admin/users/{id}", s.requireAdmin(s.handleAdminUserDetail))
 		s.mux.HandleFunc("PUT /api/v1/admin/users/{id}/status", s.requireAdmin(s.handleAdminSetUserStatus))
+		s.mux.HandleFunc("POST /api/v1/admin/users/{id}/reset-password", s.requireAdmin(s.handleAdminResetUserPassword))
 		s.mux.HandleFunc("POST /api/v1/admin/proxies/{id}/test", s.requireAdmin(s.handleAdminTestProxy))
 		s.mux.HandleFunc("PUT /api/v1/admin/auth/password", s.requireAdmin(s.handleAdminChangePassword))
 		s.mux.HandleFunc("GET /api/v1/admin/subscriptions", s.requireAdmin(s.handleAdminListSubscriptions))

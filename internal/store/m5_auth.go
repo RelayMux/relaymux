@@ -153,3 +153,80 @@ func (s *Store) UpdateUserPasswordAndPurgeSiblings(ctx context.Context, userID, 
 	}
 	return revoked, nil
 }
+
+// UpgradeUserPasswordHash atomically replaces a user's password hash only when it still matches expectedHash.
+func (s *Store) UpgradeUserPasswordHash(ctx context.Context, userID, expectedHash, newPasswordHash string) (bool, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" || expectedHash == "" || strings.TrimSpace(newPasswordHash) == "" {
+		return false, fmt.Errorf("%w: user_id, expected hash, and new password hash are required", domain.ErrInvalidConfig)
+	}
+	res, err := s.db.ExecContext(ctx,
+		s.rebind(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`),
+		newPasswordHash, s.nowParam(time.Now().UTC()), userID, expectedHash,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// AdminResetUserPassword replaces a user's password hash, revokes sessions, and records an audit entry atomically.
+func (s *Store) AdminResetUserPassword(ctx context.Context, actor domain.Actor, userID, newPasswordHash, keepTokenHash string) (domain.User, int64, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return domain.User{}, 0, domain.ErrNotFound
+	}
+	if strings.TrimSpace(newPasswordHash) == "" {
+		return domain.User{}, 0, fmt.Errorf("%w: password hash is required", domain.ErrInvalidConfig)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.User{}, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	lock := s.rebind(`SELECT id, email, password_hash, role, status, balance_micro, held_micro, version, totp_enabled, created_at, updated_at FROM users WHERE id = ?`)
+	if s.driver == DriverPostgres {
+		lock += ` FOR UPDATE`
+	}
+	u, err := scanUser(tx.QueryRowContext(ctx, lock, userID))
+	if err != nil {
+		return domain.User{}, 0, err
+	}
+	now := time.Now().UTC()
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`),
+		newPasswordHash, s.nowParam(now), userID)
+	if err != nil {
+		return domain.User{}, 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return domain.User{}, 0, err
+	} else if n == 0 {
+		return domain.User{}, 0, domain.ErrNotFound
+	}
+
+	var revoked int64
+	if strings.TrimSpace(keepTokenHash) != "" {
+		revoked, err = s.deleteUserSessionsExceptTx(ctx, tx, userID, keepTokenHash)
+	} else {
+		revoked, err = s.deleteUserSessionsTx(ctx, tx, userID)
+	}
+	if err != nil {
+		return domain.User{}, 0, err
+	}
+	if err := s.audit(ctx, tx, actor, "user.password.reset", userID, map[string]any{
+		"revoked_sessions": revoked,
+	}); err != nil {
+		return domain.User{}, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.User{}, 0, err
+	}
+	u.PasswordHash = newPasswordHash
+	u.UpdatedAt = now
+	return u, revoked, nil
+}

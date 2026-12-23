@@ -366,6 +366,44 @@ func (s *Server) handleAdminSetUserStatus(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"user": user, "revoked_sessions": revoked})
 }
 
+func (s *Server) handleAdminResetUserPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NewPassword string `json:"new_password"`
+		Password    string `json:"password"`
+	}
+	if err := decodeStrictJSONBody(w, r, &body, 8192); err != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid password reset payload", "")
+		return
+	}
+	if body.NewPassword != "" && body.Password != "" && body.NewPassword != body.Password {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "provide either new_password or password", "")
+		return
+	}
+	newPassword := body.NewPassword
+	if newPassword == "" {
+		newPassword = body.Password
+	}
+	actor := adminActor(r)
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	var keepTokenHash string
+	if targetID == actor.UserID {
+		if cookie, err := r.Cookie(auth.SessionCookieName); err == nil && strings.TrimSpace(cookie.Value) != "" {
+			keepTokenHash = auth.HashSecret(cookie.Value)
+		}
+	}
+	user, revoked, err := s.auth.AdminResetUserPassword(r.Context(), actor, targetID, newPassword, keepTokenHash)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"user":             user,
+		"revoked_sessions": revoked,
+	})
+}
+
 func (s *Server) handleAdminTestProxy(w http.ResponseWriter, r *http.Request) {
 	var body struct{}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
