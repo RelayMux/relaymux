@@ -103,6 +103,14 @@ func mergeConsolePatch(cur domain.ConsoleConfig, p *domain.ConsoleConfigPatch) d
 	if p.RedeemPurchaseURL != nil {
 		next.RedeemPurchaseURL = normalizeConsoleLink(*p.RedeemPurchaseURL)
 	}
+	if p.CORSAllowedOrigins != nil {
+		if normalized, err := domain.NormalizeCORSOrigins(*p.CORSAllowedOrigins); err == nil {
+			next.CORSAllowedOrigins = &normalized
+		} else {
+			cp := append([]string(nil), (*p.CORSAllowedOrigins)...)
+			next.CORSAllowedOrigins = &cp
+		}
+	}
 	return next
 }
 
@@ -300,6 +308,7 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 			"has_footer_links":            nextConsole.FooterLinks != nil,
 			"redeem_purchase_url_changed": nextConsole.RedeemPurchaseURL != oldConsole.RedeemPurchaseURL,
 			"has_redeem_purchase_url":     nextConsole.RedeemPurchaseURL != "",
+			"cors_allowed_origins_count":  len(nextConsole.CORSAllowedOriginsList()),
 		}); err != nil {
 			return snap, err
 		}

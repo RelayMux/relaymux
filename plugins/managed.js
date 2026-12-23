@@ -60,9 +60,9 @@ function poll(ctx) {
   return completed(ctx, data, path);
 }
 
-function protectedContent(ctx, path, result, kind, mime, ext) {
+function protectedContent(ctx, path, result, kind, mime, ext, usage) {
   return {
-    status: "completed", result: result, usage: { calls: 1 },
+    status: "completed", result: result, usage: usage || { calls: 1 },
     pending_media: [{
       result_key: kind,
       url: String(ctx.provider.base_url).replace(/\/+$/, "") + path + "/content",
@@ -78,8 +78,14 @@ function cancel(ctx) {
   return { cancelled: ok, message: ok ? "cancelled" : "cancellation unavailable" };
 }
 
-function normalizeUsage() {
+function defaultNormalizeUsage() {
   return { calls: 1 };
 }
 
-module.exports = { manifest: manifest, submit: submit, poll: poll, cancel: cancel, normalizeUsage: normalizeUsage };
+module.exports = {
+  manifest: manifest,
+  submit: submit,
+  poll: poll,
+  cancel: cancel,
+  normalizeUsage: typeof normalizeUsage === "function" ? normalizeUsage : defaultNormalizeUsage
+};

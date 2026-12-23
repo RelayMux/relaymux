@@ -61,8 +61,43 @@ def verify_music_reference(worker, client):
     for extra in ({"abc": SCORE}, {"cot": "off"}, {"reference_audio": "bad!"}, {"reference_audio_url": "https://invalid.test"}):
         resp = client.post(route, json={**plain, "reference_audio": REF, **extra})
         assert resp.status_code == 400, resp.text
+    oversized = base64.b64encode(b"\x00" * (10 * 1024 * 1024 + 1)).decode()
+    resp_big = client.post(route, json={**plain, "reference_audio": oversized})
+    assert resp_big.status_code == 400, resp_big.text
     dispatch.assert_not_called()
     submit.assert_not_called()
+    assert worker.DEFAULT_ACCESS_MODE == "public" and worker.COMMERCIAL_USE_ALLOWED is True
+    assert worker.MAX_AUDIO_BYTES == 10 * 1024 * 1024
+    # Verify all 5 score_status states & custom abc backfill / overlong truncation.
+    assert worker.classify_abc_score(SCORE, cot="full", include_abc_score=True) == ("ready", SCORE)
+    assert worker.classify_abc_score(SCORE, cot="off", include_abc_score=True) == ("disabled", None)
+    assert worker.classify_abc_score(SCORE, cot="full", include_abc_score=False) == ("disabled", None)
+    assert worker.classify_abc_score(None, cot="full", include_abc_score=True) == ("missing", None)
+    assert worker.classify_abc_score("not a score", cot="full", include_abc_score=True) == ("invalid", None)
+    st_trunc, txt_trunc = worker.classify_abc_score(SCORE, cot="full", include_abc_score=True, plan_truncated=True)
+    assert st_trunc == "truncated" and txt_trunc == SCORE
+    long_abc = "X:1\nM:4/4\nK:C\n" + ("CDEF|" * 8000)
+    st_long, txt_long = worker.classify_abc_score(long_abc, cot="full", include_abc_score=True)
+    assert st_long == "truncated" and txt_long and len(txt_long.encode("utf-8")) <= 32000
+    # Verify custom abc backfill (when plan.abc is None) and decoded-frame duration_ms (ignores inaccurate container header).
+    assert worker.classify_abc_score(None or SCORE, cot="full", include_abc_score=True) == ("ready", SCORE)
+    with tempfile.NamedTemporaryFile(suffix=".mp3") as f:
+        f.write(b"fake")
+        f.flush()
+        ffprobe_out = SimpleNamespace(returncode=0, stdout=json.dumps({
+            "streams": [{"codec_name": "mp3", "sample_rate": "48000", "channels": 2}],
+            "format": {"duration": "99.999", "bit_rate": "320000", "size": "4"},
+        }), stderr="")
+        ebur_out = SimpleNamespace(returncode=0, stdout="", stderr="I: -14.0 LUFS\nPeak: -1.0 dBFS\n")
+        pcm_chunks = [b"\x00" * 65536, b"\x00" * 65536, b"\x00" * 65536, b"\x00" * 43392, b""]  # 240000 bytes = 60000 stereo s16le frames = 1250ms
+        fake_proc = Mock()
+        fake_proc.stdout.read = Mock(side_effect=pcm_chunks)
+        fake_proc.stderr.read = Mock(return_value=b"")
+        fake_proc.wait = Mock(return_value=0)
+        with patch.object(worker.subprocess, "run", side_effect=[ffprobe_out, ebur_out]), \
+             patch.object(worker.subprocess, "Popen", return_value=fake_proc):
+            metrics = worker.probe_audio_metrics(Path(f.name))
+        assert metrics["duration_ms"] == 1250 and metrics["duration_seconds"] == 1.25 and metrics["decoded_frames"] == 60000, metrics
     for mode in ("melody", "full"):
         resp = client.post(route, json={**plain, "reference_audio": REF, "cot": mode})
         assert resp.status_code == 202, resp.text

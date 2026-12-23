@@ -94,7 +94,7 @@ The operator catalog now includes the 13 registered Wanflux blueprints from revi
 | Operator selection | Gateway operation | Notes |
 |---|---|---|
 | ACE-Step 1.5, MiniMax-Music3 | POST /v1/audio/music | The tested ACE-Step source digest is unchanged. |
-| YuE2-3B with SheetSage2 | POST /v1/audio/music | Hidden whitelist, internal evaluation with explicit zero retail pricing. The operator supplies procurement cost and accepts the cost of testing. |
+| YuE2-3B with SheetSage2 | POST /v1/audio/music | Public commercial catalog blueprint (also supports optional manual `whitelist_only` override) with per-second (`audio_ms`) or per-call (`per_call`) retail and procurement billing. |
 | H3 Lite, Highspeed, Pro | POST /v1/videos | One worker with three profiles. For the high-resolution second stage deploy FlashVSR+ in the same workspace under the default name `rm-flashvsr-video`. |
 | FlashVSR+ | POST /v1/videos | Pass an inline video data URI or a validated public video URL in `video_url`. |
 | Lokarts ONNX | POST /v1/cv/infer | Hidden whitelist. Use `task` with ben2, depth, sam2 or ocr. |

@@ -166,44 +166,77 @@ print(json.dumps(dict(ok=True, volume_verified=True)))
 
 func TestYuE2PublicationAndDisclosure(t *testing.T) {
 	policy := portableBlueprint("yue2", nil).Policy
-	if policy.AccessMode != domain.AccessWhitelistOnly || policy.CommercialUseAllowed == nil || *policy.CommercialUseAllowed {
-		t.Fatal("YuE2 policy allows public or commercial release")
+	if policy.AccessMode != domain.AccessPublic || policy.CommercialUseAllowed == nil || !*policy.CommercialUseAllowed {
+		t.Fatalf("YuE2 policy must allow public commercial release, got %+v", policy)
 	}
 	for _, model := range []domain.Model{
-		{AccessMode: domain.AccessPublic},
-		{AccessMode: domain.AccessWhitelistOnly, VisibleInStorefront: true},
-		{AccessMode: domain.AccessWhitelistOnly, BillingMode: domain.BillingPerCall, FixedMicro: 1},
-		{AccessMode: domain.AccessWhitelistOnly, BillingMode: domain.BillingItems, RetailSpecJSON: "{}"},
+		{AccessMode: domain.AccessPublic, VisibleInStorefront: true, BillingMode: domain.BillingPerCall, FixedMicro: 200_000},
+		{AccessMode: domain.AccessPublic, VisibleInStorefront: true, BillingMode: domain.BillingItems,
+			RetailSpecJSON: `{"v":1,"items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":5000}]}]}`},
+		{AccessMode: domain.AccessWhitelistOnly, VisibleInStorefront: false, BillingMode: domain.BillingItems,
+			RetailSpecJSON: `{"v":1,"items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":5000}]}]}`},
 	} {
-		if err := validateArtifactAccess(policy, model); err == nil {
-			t.Fatal("YuE2 admitted publication without an explicit hidden zero price")
+		if err := validateArtifactAccess(policy, model); err != nil {
+			t.Fatalf("YuE2 rejected valid commercial/whitelist publication %+v: %v", model, err)
 		}
 	}
-	zero := domain.Model{AccessMode: domain.AccessWhitelistOnly, BillingMode: domain.BillingItems,
-		RetailSpecJSON: `{"v":1,"items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":0}]}]}`}
-	if err := validateArtifactAccess(policy, zero); err != nil {
-		t.Fatal("YuE2 rejected an explicit zero retail item", err)
+	lokartsPolicy := portableBlueprint("lokarts-cv-onnx", nil).Policy
+	if lokartsPolicy.AccessMode != domain.AccessWhitelistOnly {
+		t.Fatal("lokarts-cv-onnx must remain whitelist_only")
 	}
-	zero.RetailSpecJSON = strings.Replace(zero.RetailSpecJSON, `"price_micro":0`, `"price_micro":1`, 1)
-	if err := validateArtifactAccess(policy, zero); err == nil {
-		t.Fatal("YuE2 admitted a nonzero item price")
+	if err := validateArtifactAccess(lokartsPolicy, domain.Model{AccessMode: domain.AccessPublic}); err == nil {
+		t.Fatal("lokarts-cv-onnx admitted public release")
+	}
+	if err := validateArtifactAccess(lokartsPolicy, domain.Model{AccessMode: domain.AccessWhitelistOnly, VisibleInStorefront: true}); err == nil {
+		t.Fatal("lokarts-cv-onnx admitted storefront visibility")
 	}
 	for _, addr := range []string{"http://cpu.example.test", "https://user@cpu.example.test", "https://cpu.example.test?callback=elsewhere", "https://cpu.example.test/a/../b"} {
 		if validPipelineURL(addr) {
 			t.Fatal("unscoped CPU dispatch address passed validation", addr)
 		}
 	}
-	no := false
+	yes := true
+	seed := int64(42)
 	disclosure := &domain.PortableMediaDisclosure{Name: "YuE2-3B", Repository: "m-a-p/YuE2-3B", VAE: "m-a-p/YuE2-Vae", Generated: true,
-		Access: domain.AccessWhitelistOnly, CommercialUse: &no,
-		License:    "CC BY-NC 4.0 (Non-Commercial Only — commercial SaaS billing requires explicit written license from M-A-P)",
-		Disclosure: "AI-generated audio created with YuE2-3B (m-a-p/YuE2-3B, CC BY-NC 4.0 non-commercial weights)"}
-	result := domain.PortableMedia{Format: "wav", Duration: 30, Size: 100, SHA256: strings.Repeat("a", 64), Metadata: disclosure, ABCScore: "K:C\nC D E F|"}
+		Access: domain.AccessPublic, CommercialUse: &yes,
+		License:    "YuE2-3B Commercial / Authorized Deployment",
+		Disclosure: "AI-generated audio created with YuE2-3B"}
+	result := domain.PortableMedia{
+		Format: "wav", Duration: 30.125, DurationMS: 30125, Size: 100, SHA256: strings.Repeat("a", 64),
+		Metadata: disclosure, ABCScore: "X:1\nM:4/4\nK:C\nC D E F|", ScoreStatus: "ready",
+		COT: "full", SampleRate: 48000, Channels: 2, SeedUsed: &seed,
+	}
 	if mime, err := result.ContentType("managed-music"); err != nil || mime != "audio/wav" || !result.MatchesMusicModel("yue2") || result.MatchesMusicModel("minimax-music-3") {
-		t.Fatal("validated YuE2 attribution lost")
+		t.Fatalf("validated YuE2 attribution/metadata lost: mime=%s err=%v", mime, err)
+	}
+	for _, status := range []string{"disabled", "missing", "invalid"} {
+		noScore := result
+		noScore.ScoreStatus = status
+		noScore.ABCScore = ""
+		if _, err := noScore.ContentType("managed-music"); err != nil {
+			t.Fatalf("score_status=%s rejected: %v", status, err)
+		}
+		noScore.ABCScore = "K:C\nC|"
+		if _, err := noScore.ContentType("managed-music"); err == nil {
+			t.Fatalf("score_status=%s accepted unexpected abc_score", status)
+		}
+	}
+	trunc := result
+	trunc.ScoreStatus = "truncated"
+	if _, err := trunc.ContentType("managed-music"); err != nil {
+		t.Fatalf("score_status=truncated rejected: %v", err)
+	}
+	trunc.ABCScore = ""
+	if _, err := trunc.ContentType("managed-music"); err == nil {
+		t.Fatal("score_status=truncated accepted empty abc_score")
+	}
+	badStatus := result
+	badStatus.ScoreStatus = "bogus"
+	if _, err := badStatus.ContentType("managed-music"); err == nil {
+		t.Fatal("invalid score_status accepted")
 	}
 	disclosure.CommercialUse = nil
 	if _, err := result.ContentType("managed-music"); err == nil {
-		t.Fatal("missing YuE2 commercial restriction accepted")
+		t.Fatal("missing YuE2 commercial policy accepted")
 	}
 }

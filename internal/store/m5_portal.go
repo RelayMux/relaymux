@@ -143,6 +143,17 @@ func (s *Store) ListMediaAssetsByTask(ctx context.Context, userID, taskID string
 	return out, rows.Err()
 }
 
+// TaskHasAnyMediaAsset reports whether any media_assets row (ready, staging, expired, or deleted)
+// exists for the given owner and task, allowing callers to distinguish retention-expired media from text-only tasks.
+func (s *Store) TaskHasAnyMediaAsset(ctx context.Context, userID, taskID string) (bool, error) {
+	var exists bool
+	q := s.rebind(`SELECT EXISTS(SELECT 1 FROM media_assets WHERE user_id = ? AND task_id = ?)`)
+	if err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(userID), strings.TrimSpace(taskID)).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 // ListUserSubscriptions returns a user's subscriptions pinned to their plan revisions,
 // with active rows carrying live anchored 5h/7d window usage.
 func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now time.Time) ([]domain.PortalSubscriptionView, error) {

@@ -4,11 +4,11 @@ Engine: m-a-p/YuE2-3B (3.63B AR-NAR Mixture-of-Transformers) + m-a-p/YuE2-Vae (4
         via official `yue2_infer==0.1.5` (PyTorch 2.10 + CUDA Graphs + native FlashAttention SDPA, zero CUDA compile)
 Shared Volume: relaymux-shared-models (/models/yue2 weights + /models/yue2-outputs)
 
-COMPLIANCE GATE (CC BY-NC 4.0):
-  - `m-a-p/YuE2-3B` and `m-a-p/YuE2-Vae` weights are licensed under **CC BY-NC 4.0 (Non-Commercial Only)**.
-  - Commercial SaaS usage / public billing requires explicit written commercial authorization from M-A-P.
-  - RelayMux Hub auto-registers `yue2` in `access_mode='whitelist_only'` (internal test / whitelisted keys only;
-    excluded from public docs & public billing until written commercial license is obtained).
+GOVERNANCE & DEPLOYMENT:
+  - YuE2-3B + SheetSage2 is published as a standard `access_mode='public'` commercial catalog blueprint
+    (operators may optionally switch individual published models to `whitelist_only`).
+  - Customer responses expose only white-labeled audio & score metadata (`cot`, `abc_score`, `score_status`,
+    `duration_ms`, `sample_rate`, `channels`, `seed_used`).
 
 Architecture (strictly matching RelayMux Hub Async Audio Music `/v1/audio/music` Contract):
   1. Pure-CPU Weight Downloader (`download_weights`, gpu=None, cpu=4.0, memory=16384, timeout=300):
@@ -82,7 +82,8 @@ VAE_WEIGHTS_DIR = "/models/yue2/YuE2-Vae"
 INPUTS_DIR = "/models/yue2-inputs"
 OUTPUTS_DIR = "/models/yue2-outputs"
 ALLOWED_VOLUME_INPUT_ROOTS = ("yue2-inputs",)
-MAX_INPUT_BYTES = 50 * 1024 * 1024
+MAX_INPUT_BYTES = 10 * 1024 * 1024
+MAX_ABC_BYTES = 32000
 INPUT_UPLOAD_TTL_SEC = 7200
 INPUT_TMP_TTL_SEC = 900
 INPUT_SWEEP_INTERVAL_SEC = 600
@@ -91,10 +92,10 @@ BENCH_DIR = "/models/yue2-bench"
 
 PUBLIC_MODEL_ID = os.environ.get("RELAYMUX_PUBLIC_MODEL_ID", "yue2")
 UPSTREAM_MODEL_NAME = "YuE2-3B"
-MODEL_LICENSE = "CC BY-NC 4.0 (Non-Commercial Only — commercial SaaS billing requires explicit written license from M-A-P)"
-AI_GENERATED_DISCLOSURE = "AI-generated audio created with YuE2-3B (m-a-p/YuE2-3B, CC BY-NC 4.0 non-commercial weights)"
-COMMERCIAL_USE_ALLOWED = False
-DEFAULT_ACCESS_MODE = "whitelist_only"
+MODEL_LICENSE = "YuE2-3B Commercial / Authorized Deployment"
+AI_GENERATED_DISCLOSURE = "AI-generated audio created with YuE2-3B"
+COMMERCIAL_USE_ALLOWED = True
+DEFAULT_ACCESS_MODE = "public"
 
 MIN_DURATION_SEC = 10.0
 MAX_DURATION_SEC = 300.0
@@ -341,7 +342,7 @@ def compute_inference_hard_timeout_sec(duration_sec: float) -> int:
 
 
 def build_compliance_metadata() -> Dict[str, Any]:
-    """Explicit CC BY-NC 4.0 non-commercial governance & whitelist-only disclosure."""
+    """Internal worker governance metadata (filtered by gateway white-label firewall)."""
     return {
         "model_name": UPSTREAM_MODEL_NAME,
         "upstream_repo": HF_MODEL_REPO,

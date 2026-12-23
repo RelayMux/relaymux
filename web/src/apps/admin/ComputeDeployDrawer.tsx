@@ -8,6 +8,8 @@ import type { ComputeArtifact, ComputeConnection, ComputeDeployment, WorkloadInv
 
 const DEFAULT_COST_SPEC =
   '{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":50000}]}]}';
+const DEFAULT_AUDIO_SEC_COST_SPEC =
+  '{"v":1,"currency":"USD","items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":500}]}]}';
 
 export function ComputeCreateDeploymentDrawer({
   open,
@@ -199,11 +201,17 @@ export function ComputePublishDrawer({
   const profile = artifactSpec(artifact);
   const restricted = profile.access_mode === "whitelist_only";
   const evaluation = profile.commercial_use_allowed === false;
+  const isAudio = artifact?.modality === "audio";
+  const defaultAudioPerSec = !evaluation && isAudio && profile.model_id === "yue2";
   const [replace, setReplace] = useState("");
   const [acceptCost, setAcceptCost] = useState(false);
   const [modelId, setModelId] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [accessMode, setAccessMode] = useState<"public" | "whitelist_only">("public");
+  const [billingMode, setBillingMode] = useState<"per_call" | "items">("per_call");
   const [fixedMicro, setFixedMicro] = useState("");
+  const [audioSecMicro, setAudioSecMicro] = useState("");
+  const [minHoldMicro, setMinHoldMicro] = useState("");
   const [costSpec, setCostSpec] = useState("");
   const [visible, setVisible] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -214,18 +222,29 @@ export function ComputePublishDrawer({
     setErrMsg("");
     setModelId(deployment.published_model_id || profile.model_id || deployment.slug);
     setDisplayName(artifact?.name ?? deployment.slug);
+    setAccessMode(restricted ? "whitelist_only" : "public");
+    setBillingMode(evaluation || defaultAudioPerSec ? "items" : "per_call");
     setFixedMicro(evaluation ? "0" : "");
+    setAudioSecMicro("");
+    setMinHoldMicro("");
     setCostSpec("");
     setVisible(!restricted);
     setAcceptCost(false);
     setReplace("");
-  }, [deployment, artifact, profile.model_id, restricted, evaluation]);
+  }, [deployment, artifact, profile.model_id, restricted, evaluation, defaultAudioPerSec]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!deployment || busy) return;
     setBusy(true);
     setErrMsg("");
+    const effectiveAccess = restricted ? "whitelist_only" : accessMode;
+    const effectiveBilling = evaluation ? "items" : billingMode;
+    const retailSpecJson = evaluation
+      ? JSON.stringify({ v: 1, items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: 0 }] }] })
+      : effectiveBilling === "items"
+        ? JSON.stringify({ v: 1, items: [{ meter: "audio_ms", basis: 1000, tiers: [{ price_micro: Number(audioSecMicro) }] }] })
+        : undefined;
     try {
       await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(deployment.id)}/publish`, {
         method: "POST",
@@ -234,15 +253,14 @@ export function ComputePublishDrawer({
           model_id: modelId.trim(),
           display_name: displayName.trim(),
           upstream_model: profile.model_id,
-          access_mode: restricted ? "whitelist_only" : "public",
-          billing_mode: evaluation ? "items" : "per_call",
-          retail_spec_json: evaluation
-            ? JSON.stringify({ v: 1, items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: 0 }] }] })
-            : undefined,
+          access_mode: effectiveAccess,
+          billing_mode: effectiveBilling,
+          retail_spec_json: retailSpecJson,
           allow_lossy_failover: evaluation && acceptCost,
-          fixed_micro: Number(fixedMicro),
+          fixed_micro: evaluation || effectiveBilling === "items" ? 0 : Number(fixedMicro),
+          min_hold_micro: !evaluation && effectiveBilling === "items" && minHoldMicro.trim() !== "" ? Number(minHoldMicro) : 0,
           cost_spec_json: costSpec.trim(),
-          visible_in_storefront: visible,
+          visible_in_storefront: effectiveAccess === "whitelist_only" ? false : visible,
         },
       });
       await onPublished(modelId.trim());
@@ -303,24 +321,77 @@ export function ComputePublishDrawer({
           onChange={(e) => setDisplayName(e.target.value)}
         />
 
-        <Input
-          id="compute-pub-fixed"
-          label={ta("computePublishRetailMicro")}
-          type="number"
-          value={fixedMicro}
-          min={evaluation ? 0 : 1}
-          disabled={evaluation}
-          onChange={(e) => setFixedMicro(e.target.value)}
-          className="tabular-mono"
-          required
-        />
+        {!restricted && (
+          <Select
+            id="compute-pub-access"
+            label={ta("computePublishAccessMode")}
+            value={accessMode}
+            onChange={(val) => {
+              const next = val === "whitelist_only" ? "whitelist_only" : "public";
+              setAccessMode(next);
+              if (next === "whitelist_only") setVisible(false);
+            }}
+          >
+            <SelectOption value="public">{ta("computeAccessPublic")}</SelectOption>
+            <SelectOption value="whitelist_only">{ta("computeWhitelist")}</SelectOption>
+          </Select>
+        )}
+
+        {!evaluation && isAudio && (
+          <Select
+            id="compute-pub-billing"
+            label={ta("computePublishBillingMode")}
+            value={billingMode}
+            onChange={(val) => setBillingMode(val === "items" ? "items" : "per_call")}
+          >
+            <SelectOption value="items">{ta("computePublishBillingAudioSec")}</SelectOption>
+            <SelectOption value="per_call">{ta("computePublishBillingPerCall")}</SelectOption>
+          </Select>
+        )}
+
+        {!evaluation && billingMode === "items" ? (
+          <>
+            <Input
+              id="compute-pub-audio-sec"
+              label={ta("computePublishAudioSecMicro")}
+              type="number"
+              value={audioSecMicro}
+              min={1}
+              onChange={(e) => setAudioSecMicro(e.target.value)}
+              className="tabular-mono"
+              required
+            />
+            <Input
+              id="compute-pub-min-hold"
+              label={ta("computePublishMinHoldMicro")}
+              type="number"
+              value={minHoldMicro}
+              min={0}
+              placeholder="0"
+              onChange={(e) => setMinHoldMicro(e.target.value)}
+              className="tabular-mono"
+            />
+          </>
+        ) : (
+          <Input
+            id="compute-pub-fixed"
+            label={ta("computePublishRetailMicro")}
+            type="number"
+            value={fixedMicro}
+            min={evaluation ? 0 : 1}
+            disabled={evaluation}
+            onChange={(e) => setFixedMicro(e.target.value)}
+            className="tabular-mono"
+            required
+          />
+        )}
 
         <TextArea
           id="compute-pub-cost"
           label={ta("computePublishCostSpec")}
           value={costSpec}
           required
-          placeholder={DEFAULT_COST_SPEC}
+          placeholder={!evaluation && billingMode === "items" ? DEFAULT_AUDIO_SEC_COST_SPEC : DEFAULT_COST_SPEC}
           onChange={(e) => setCostSpec(e.target.value)}
           rows={4}
           className="tabular-mono"
@@ -332,7 +403,11 @@ export function ComputePublishDrawer({
             {ta("computeAcceptCost")}
           </Checkbox>
         )}
-        <Checkbox disabled={restricted} checked={visible} onChange={(e) => setVisible(e.target.checked)}>
+        <Checkbox
+          disabled={restricted || accessMode === "whitelist_only"}
+          checked={accessMode === "whitelist_only" ? false : visible}
+          onChange={(e) => setVisible(e.target.checked)}
+        >
           {ta("visibleInStorefront")}
         </Checkbox>
       </form>

@@ -28,6 +28,7 @@ type portableModel struct {
 	SnapshotDisabled                        bool `json:"snapshot_disabled"`
 	FileCount                               int  `json:"file_count"`
 	Access                                  domain.AccessMode
+	CommercialUseAllowed                    *bool `json:"commercial_use_allowed,omitempty"`
 	Pins                                    map[string]string
 	Required                                []string
 }
@@ -135,7 +136,10 @@ func portableBlueprint(engine string, weights map[string]string) domain.Workload
 	for _, name := range strings.Fields(m.Inputs) {
 		inputs[name] = "json"
 	}
-	commercial := false
+	commercial := m.Access != domain.AccessWhitelistOnly
+	if m.CommercialUseAllowed != nil {
+		commercial = *m.CommercialUseAllowed
+	}
 	return domain.WorkloadBlueprint{Name: engine, Version: m.Version, EntryPoint: engine,
 		Modality: m.Modality, PluginID: m.Plugin, Inputs: inputs, Weights: weights,
 		Outputs: map[string]string{m.Result: "application/json"}, MinVRAMMiB: m.VRAM,

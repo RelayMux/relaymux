@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -191,11 +192,35 @@ func binaryCustomerFields(r domain.PortableMedia, plugin, model string) (string,
 		return "video", fields
 	}
 	fields["audio_format"] = r.Format
-	if r.Metadata != nil {
-		fields["metadata"] = r.Metadata
+	durationMS := r.DurationMS
+	if durationMS <= 0 && r.Duration > 0 {
+		durationMS = int64(math.Round(r.Duration * 1000))
 	}
-	if r.ABCScore != "" {
-		fields["abc_score"] = r.ABCScore
+	// Strict white-label metadata whitelist: never forward upstream_repo, vae_repo, access_mode, or license governance fields.
+	meta := map[string]any{}
+	if r.COT != "" {
+		meta["cot"] = r.COT
+	}
+	if r.ScoreStatus != "" {
+		meta["score_status"] = r.ScoreStatus
+	}
+	if r.ABCScore != "" && (r.ScoreStatus == "" || r.ScoreStatus == "ready" || r.ScoreStatus == "truncated") {
+		meta["abc_score"] = r.ABCScore
+	}
+	if durationMS > 0 {
+		meta["duration_ms"] = durationMS
+	}
+	if r.SampleRate > 0 {
+		meta["sample_rate"] = r.SampleRate
+	}
+	if r.Channels > 0 {
+		meta["channels"] = r.Channels
+	}
+	if r.SeedUsed != nil {
+		meta["seed_used"] = *r.SeedUsed
+	}
+	if len(meta) > 0 {
+		fields["metadata"] = meta
 	}
 	return "audio", fields
 }
@@ -273,7 +298,17 @@ func (s *Service) completeBinaryExecution(ctx context.Context, task domain.Async
 	if !s.nowFn().Before(task.TimeoutAt) {
 		return s.finalizeFailed(ctx, task, "task_timeout", "execution deadline exceeded", 504)
 	}
-	return s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), fields, map[string]any{"calls": 1})
+	usage := map[string]any{"calls": 1}
+	if task.Modality == domain.ModalityAudio {
+		audioMS := out.Result.DurationMS
+		if audioMS <= 0 && out.Result.Duration > 0 {
+			audioMS = int64(math.Round(out.Result.Duration * 1000))
+		}
+		if audioMS > 0 {
+			usage["audio_ms"] = audioMS
+		}
+	}
+	return s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), fields, usage)
 }
 
 type durableImage struct {

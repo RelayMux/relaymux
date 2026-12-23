@@ -90,6 +90,41 @@ def audio_duration(destination, deadline):
     return round(duration, 3)
 
 
+def probe_decoded_audio(destination, deadline):
+    probe = subprocess.run([str(MEDIA_BIN / "ffprobe"), "-v", "error", "-protocol_whitelist", "file,pipe",
+                            "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels",
+                            "-of", "json", str(destination)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=seconds_left(deadline, 20))
+    streams = json.loads(probe.stdout).get("streams") or []
+    stream = streams[0] if streams else {}
+    sample_rate = int(stream.get("sample_rate") or 48000)
+    channels = int(stream.get("channels") or 2)
+    if not 8000 <= sample_rate <= 192000 or not 1 <= channels <= 8:
+        raise ValueError("invalid audio stream metadata")
+    proc = subprocess.Popen([str(MEDIA_BIN / "ffmpeg"), "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                             "-i", str(destination), "-vn", "-map", "0:a:0", "-ar", str(sample_rate),
+                             "-ac", str(channels), "-f", "s16le", "pipe:1"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    total_bytes = 0
+    try:
+        while chunk := proc.stdout.read(65536):
+            total_bytes += len(chunk)
+    finally:
+        proc.stdout.close()
+    if proc.wait(timeout=seconds_left(deadline, 30)) != 0 or total_bytes <= 0:
+        raise ValueError("failed to decode final audio stream")
+    frames = total_bytes // (channels * 2)
+    duration_ms = int(round((frames * 1000.0) / float(sample_rate)))
+    if not 0 < duration_ms <= 500_000:
+        raise ValueError("invalid decoded audio duration")
+    return {
+        "duration_ms": duration_ms,
+        "duration_seconds": round(duration_ms / 1000.0, 3),
+        "sample_rate": sample_rate,
+        "channels": channels,
+    }
+
+
 def encode_audio(source, destination, fmt, rate, deadline, tags=None):
     metadata = [arg for k, v in (tags or {}).items() for arg in ("-metadata", f"{k}={v}")]
     command = [str(MEDIA_BIN / "ffmpeg"), "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "wav", "-i", str(source),
@@ -100,9 +135,9 @@ def encode_audio(source, destination, fmt, rate, deadline, tags=None):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=seconds_left(deadline, 50))
 
 
-def prepare_reference(value, destination, deadline):
+def prepare_reference(value, destination, deadline, *, max_inline=2 << 20):
     source = destination.with_name("reference.input")
-    fetch_media(value, source, deadline=deadline, maximum=50 << 20, allowed_inline=REFERENCE_TYPES)
+    fetch_media(value, source, deadline=deadline, maximum=50 << 20, allowed_inline=REFERENCE_TYPES, max_inline=max_inline)
     with source.open("rb") as stream:
         header = stream.read(16)
     formats = ((header[:4] == b"RIFF" and header[8:12] == b"WAVE", "wav"),

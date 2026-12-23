@@ -344,7 +344,7 @@ def transcribe_then_generate(job_id: str, spec: Dict[str, Any], audio: bytes):
     jobs_dict[job_id] = record
     try:
         score = SheetSage2Worker().transcribe_reference.remote(audio, spec["cot"] == "melody")
-        if not isinstance(score, str) or not score.strip() or len(score) > 32768:
+        if not isinstance(score, str) or not score.strip() or len(score.encode("utf-8")) > MAX_ABC_BYTES:
             raise ValueError("Invalid transcribed score")
         spec["abc"] = score
         YuE2MusicWorker().generate_music_job.spawn(job_id, spec)

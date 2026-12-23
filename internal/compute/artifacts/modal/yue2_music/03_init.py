@@ -207,10 +207,16 @@
         rate_usd = compute_true_container_rate_usd_per_sec()
         true_cost_usd = round(wall_s * rate_usd, 6)
 
-        abc_text = plan.abc if (spec["include_abc_score"] and plan.abc) else None
+        raw_abc = plan.abc or spec["abc"]
+        score_status, abc_text = classify_abc_score(
+            raw_abc,
+            cot=spec["cot"],
+            include_abc_score=bool(spec["include_abc_score"]),
+            plan_truncated=bool(getattr(plan, "truncated", False)),
+        )
 
         print(
-            f"[yue2][done] job={job_label} cot={spec['cot']} dur={audio_metrics['duration_seconds']}s "
+            f"[yue2][done] job={job_label} cot={spec['cot']} score={score_status} dur={audio_metrics['duration_seconds']}s({audio_metrics['duration_ms']}ms) "
             f"abc_tok={abc_out_toks}({abc_s:.1f}s) sem_tok={sem_out_toks}/{spec['semantic_max_tokens']}({sem_s:.1f}s) "
             f"lm_tps={lm_tok_per_sec:.1f} nar={nar_s:.1f}s vae={vae_s:.1f}s wall={wall_s:.2f}s proj60s={projected_60s_s:.1f}s "
             f"vram_peak={peak_vram_alloc_mib:.0f}/{peak_vram_res_mib:.0f}MiB rss_peak={peak_rss_gib:.2f}GiB "
@@ -227,7 +233,8 @@
             **build_compliance_metadata(),
             "cot": spec["cot"],
             "abc_score": abc_text,
-            "abc_score_chars": len(plan.abc or ""),
+            "score_status": score_status,
+            "abc_score_chars": len(abc_text or ""),
             "gpu_name": self.gpu_name,
             "gpu_spec": GPU_SPEC,
             "container_cpu": WORKER_CPU,
@@ -242,6 +249,7 @@
             "peak_vram_reserved_mib": peak_vram_res_mib,
             "peak_host_rss_gib": round(peak_rss_gib, 3),
             "duration_seconds": audio_metrics["duration_seconds"],
+            "duration_ms": audio_metrics["duration_ms"],
             "requested_duration_seconds": spec["duration"],
             "abc_tokens": abc_out_toks,
             "semantic_tokens": sem_out_toks,
@@ -342,6 +350,8 @@ class YuE2MusicWorker:
             meta: Dict[str, Any] = {
                 **build_compliance_metadata(),
                 "cot": stats["cot"],
+                "score_status": stats["score_status"],
+                "duration_ms": stats["duration_ms"],
                 "sample_rate": stats["ffprobe"]["sample_rate"],
                 "channels": stats["ffprobe"]["channels"],
                 "seed_used": stats["seed_used"],
@@ -358,6 +368,7 @@ class YuE2MusicWorker:
                     "audio_format": audio_fmt,
                     "mime_type": stats["mime_type"],
                     "duration_seconds": stats["duration_seconds"],
+                    "duration_ms": stats["duration_ms"],
                     "audio_url": (uploaded or {}).get("url") or f"/v1/audio/music/{job_id}/content",
                     "storage_key": (uploaded or {}).get("storage_key") or None,
                     "storage_backend": (uploaded or {}).get("storage_backend") or None,
@@ -430,6 +441,42 @@ class YuE2MusicWorker:
 # ---------------------------------------------------------------------------
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text
+    return raw[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+
+
+def classify_abc_score(
+    raw_abc: Optional[str],
+    *,
+    cot: str,
+    include_abc_score: bool,
+    plan_truncated: bool = False,
+    max_bytes: int = MAX_ABC_BYTES,
+) -> Tuple[str, Optional[str]]:
+    if cot == "off" or not include_abc_score:
+        return "disabled", None
+    txt = raw_abc.strip() if isinstance(raw_abc, str) else ""
+    if not txt:
+        return "missing", None
+    if "\x00" in txt:
+        return "invalid", None
+    lines = [ln.rstrip() for ln in txt.splitlines()]
+    if any(ln.lstrip().startswith("%%") for ln in lines):
+        return "invalid", None
+    if not any(re.match(r"^K:\s*\S", ln.strip()) for ln in lines):
+        return "invalid", None
+    if plan_truncated or len(txt.encode("utf-8")) > max_bytes:
+        clipped = _truncate_utf8(txt, max_bytes)
+        return ("truncated", clipped) if clipped else ("invalid", None)
+    body_lines = [ln.strip() for ln in lines if ln.strip() and not re.match(r"^[A-Za-z]:|%", ln.strip())]
+    if not any("|" in ln and re.search(r"[A-Ga-gz]", ln) for ln in body_lines):
+        return "invalid", None
+    return "ready", txt
+
+
 def _format_job_response(rec: Dict[str, Any]) -> Dict[str, Any]:
     job_id = str(rec["id"])
     status = str(rec.get("status") or "queued")
@@ -444,6 +491,7 @@ def _format_job_response(rec: Dict[str, Any]) -> Dict[str, Any]:
         "audio_format": audio_fmt,
         "mime_type": str(rec.get("mime_type") or AUDIO_FORMAT_MIME.get(audio_fmt, "audio/mpeg")),
         "duration_seconds": rec.get("duration_seconds"),
+        "duration_ms": rec.get("duration_ms"),
         "audio_url": (rec.get("audio_url") or f"/v1/audio/music/{job_id}/content") if status == "completed" else None,
         "metadata": rec.get("metadata") or build_compliance_metadata(),
         "usage": rec.get("usage"),

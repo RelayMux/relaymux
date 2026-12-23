@@ -91,16 +91,17 @@ def require_media_tools():
         raise ValueError("reviewed media binaries missing from runtime image")
 
 
-def fetch_media(value, target, *, deadline, maximum, allowed_inline):
+def fetch_media(value, target, *, deadline, maximum, allowed_inline, max_inline=2 << 20):
     if isinstance(value, str) and value.startswith("data:"):
         label, separator, encoded = value.partition(",")
-        if not separator or label not in allowed_inline or len(encoded) > 4 * ((2 << 20) // 3 + 1):
+        cap = min(maximum, max_inline)
+        if not separator or label not in allowed_inline or len(encoded) > 4 * (cap // 3 + 2):
             raise ValueError("invalid inline media")
         try:
             data = base64.b64decode(encoded, validate=True)
         except binascii.Error:
             raise ValueError("invalid inline media") from None
-        if not 0 < len(data) <= min(maximum, 2 << 20):
+        if not 0 < len(data) <= cap:
             raise ValueError("invalid inline media length")
         with target.open("xb") as dest:
             dest.write(data)

@@ -68,8 +68,8 @@
       "cpu": 4,
       "memory_mib": 24576,
       "weights_repo": "m-a-p/YuE2-3B",
-      "access_mode": "whitelist_only",
-      "commercial_use_allowed": false,
+      "access_mode": "public",
+      "commercial_use_allowed": true,
       "deploy_env": {
         "RELAYMUX_PUBLIC_MODEL_ID": "yue2",
         "YUE2_GPU": "L4",

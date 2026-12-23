@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from .ace_step import prepare_reference
 from .base import Runner, require_offline
 from .flashvsr import require_media_tools
-from .pipeline import HASH, MAX_ENVELOPE, reference_audio, valid_score
+from .pipeline import HASH, MAX_ENVELOPE, MAX_REFERENCE, reference_audio, valid_score
 
 
 SCORE_SPEC = {
@@ -56,7 +56,7 @@ class SheetSage2(Runner):
         with tempfile.TemporaryDirectory(prefix="portable-score-") as private:
             root = Path(private)
             cutoff = time.monotonic() + max(0, deadline - time.time())
-            wav = prepare_reference(f"data:audio/{fmt};base64,{encoded}", root / "reference.wav", cutoff)
+            wav = prepare_reference(f"data:audio/{fmt};base64,{encoded}", root / "reference.wav", cutoff, max_inline=MAX_REFERENCE)
             with torch.inference_mode():
                 result = self.model.transcribe(str(wav), output_dir=root, melody_only=inputs["melody_only"],
                                                dtype="fp32", preset="default", max_seconds=300)

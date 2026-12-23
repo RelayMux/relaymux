@@ -123,19 +123,18 @@ func (s *Server) buildPortalTaskView(ctx context.Context, userID string, t domai
 			base.Result = nil
 		}
 	}
-	assets, err := s.fullStore.ListMediaAssetsByTask(ctx, userID, t.ID, time.Now().UTC())
+	signed, err := s.signTaskMediaAssets(ctx, userID, t.ID, signedTTL)
 	if err != nil {
 		return portalTaskView{}, err
 	}
-	media := make([]portalMediaItem, 0, len(assets))
-	for _, a := range assets {
-		signedURL, expUnix := s.media.SignPath(a.ID, signedTTL)
+	media := make([]portalMediaItem, 0, len(signed))
+	for _, a := range signed {
 		media = append(media, portalMediaItem{
 			ID:          a.ID,
 			ContentType: a.ContentType,
 			SizeBytes:   a.SizeBytes,
-			URL:         signedURL,
-			ExpiresAt:   time.Unix(expUnix, 0).UTC(),
+			URL:         a.SignedPath,
+			ExpiresAt:   time.Unix(a.ExpiresUnix, 0).UTC(),
 		})
 	}
 	return portalTaskView{

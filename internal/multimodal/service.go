@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -242,7 +243,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, domain.ErrNoRoutes
 	}
 
-	holdMicro := estimateMultimodalHold(req.Model, selectedBook, req.Payload, s.ledger.HoldConfig())
+	holdMicro := estimateMultimodalHold(req.Model, selectedBook, req.Endpoint, req.Payload, s.ledger.HoldConfig())
 	retailSnap, err := json.Marshal(selectedBook)
 	if err != nil {
 		return SubmitResponse{}, err
@@ -470,10 +471,16 @@ func (s *Service) recordSupplierAttempt(ctx context.Context, reqID string, r dom
 	return s.store.StartAttempt(ctx, a)
 }
 
-func estimateMultimodalHold(m domain.Model, book pricing.Book, payload map[string]any, cfg ledger.HoldConfig) int64 {
+func estimateMultimodalHold(m domain.Model, book pricing.Book, endpoint string, payload map[string]any, cfg ledger.HoldConfig) int64 {
 	q := pricing.Quantities{pricing.Calls: 1}
 	n := readPositiveInt64(payload["n"], 1)
-	dur := readPositiveInt64(payload["duration"], readPositiveInt64(payload["seconds"], 5))
+	defaultDur := int64(5)
+	if endpoint == "/v1/audio/music" {
+		defaultDur = 60
+	}
+	dur := readPositiveInt64(payload["duration"],
+		readPositiveInt64(payload["seconds"],
+			readPositiveInt64(payload["duration_seconds"], defaultDur)))
 	chars := int64(len(fmt.Sprintf("%v", payload["input"])))
 	if payload["input"] == nil {
 		chars = 100
@@ -494,12 +501,32 @@ func estimateMultimodalHold(m domain.Model, book pricing.Book, payload map[strin
 		estimated = m.MinHoldMicro
 	}
 	if estimated <= 0 {
+		if m.MinHoldMicro == 0 && isExplicitZeroRetail(book) {
+			return 0
+		}
 		estimated = cfg.GlobalMinMicro
 	}
 	if cfg.GlobalMaxMicro > 0 && estimated > cfg.GlobalMaxMicro {
 		estimated = cfg.GlobalMaxMicro
 	}
 	return estimated
+}
+
+func isExplicitZeroRetail(book pricing.Book) bool {
+	if len(book.Items) == 0 {
+		return false
+	}
+	for _, item := range book.Items {
+		if len(item.Tiers) == 0 {
+			return false
+		}
+		for _, tier := range item.Tiers {
+			if tier.Price == nil || *tier.Price != 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func readPositiveInt64(v any, fallback int64) int64 {
@@ -515,6 +542,14 @@ func readPositiveInt64(v any, fallback int64) int64 {
 	case int64:
 		if x > 0 {
 			return x
+		}
+	case json.Number:
+		if f, err := x.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 {
+			return int64(math.Ceil(f))
+		}
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 {
+			return int64(math.Ceil(f))
 		}
 	}
 	return fallback

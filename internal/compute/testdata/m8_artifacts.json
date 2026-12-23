@@ -86,8 +86,8 @@
   "art-modal-yue2-v1": {
     "modality": "audio",
     "plugin": "managed-music",
-    "runtime": "7809444d5d111a701653bf6d81cd00511942bea182faf4dd62a22591ed1a738e",
-    "sha256": "bc46f2119316a6bac639c8a285074e3d7a45e71117a253011774c484d4a193c1",
+    "runtime": "819f6c13a6beabb92d9f0eec6cfed2cead39dc26267b111ac51ee98b3ba0c4a0",
+    "sha256": "73c24c5c1bfbb82113f86927afba506b9b36b01551f58edf38e1452d20fc4792",
     "version": "1.0.0"
   }
 }

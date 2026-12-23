@@ -2,6 +2,8 @@ package multimodal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +22,9 @@ import (
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/media"
+	"github.com/RelayMux/relaymux/internal/ops"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
 	"github.com/RelayMux/relaymux/plugins"
@@ -75,7 +79,7 @@ func TestPortableBinaryMetadataAndReference(t *testing.T) {
 	if payload["model"] != "ace-step-1.5" || payload["reference_mode"] != "cover" || payload["cover_strength"] != 0.25 || payload["output_upload_urls"] != nil {
 		t.Fatal("ACE-Step reference dispatch lost the contract or accepted an upload destination")
 	}
-	info := domain.PortableMedia{Format: "flac", Duration: 60, SHA256: strings.Repeat("a", 64), Size: 4 << 20,
+	info := domain.PortableMedia{Format: "flac", Duration: 60, DurationMS: 60120, SampleRate: 48000, Channels: 2, SHA256: strings.Repeat("a", 64), Size: 4 << 20,
 		Metadata: &domain.PortableMediaDisclosure{Name: "MiniMax-Music3", Repository: "MiniMaxAI/MiniMax-Music3", Generated: true,
 			License:    "MiniMax-Music3 Community License (free commercial use <= $20M annual revenue)",
 			Disclosure: "AI-generated audio created with MiniMax-Music3 (MiniMaxAI/MiniMax-Music3)"}}
@@ -83,8 +87,39 @@ func TestPortableBinaryMetadataAndReference(t *testing.T) {
 		t.Fatal("valid audio disclosure rejected", err)
 	}
 	kind, result := binaryCustomerFields(info, "managed-music", "music-model")
-	if kind != "audio" || result["metadata"] != info.Metadata || result["audio_format"] != info.Format {
-		t.Fatal("MiniMax disclosure did not survive result conversion")
+	meta, _ := result["metadata"].(map[string]any)
+	rawRes, _ := json.Marshal(result)
+	if kind != "audio" || result["audio_format"] != info.Format || meta["duration_ms"] != int64(60120) || meta["sample_rate"] != 48000 || meta["channels"] != 2 {
+		t.Fatalf("sanitized audio metadata missing: %s", string(rawRes))
+	}
+	for _, forbidden := range []string{"upstream_repo", "vae_repo", "access_mode", "commercial_use_allowed", "MiniMaxAI/MiniMax-Music3"} {
+		if strings.Contains(string(rawRes), forbidden) {
+			t.Fatalf("binaryCustomerFields leaked internal metadata %q: %s", forbidden, string(rawRes))
+		}
+	}
+	yes := true
+	seed := int64(77)
+	yue := domain.PortableMedia{
+		Format: "wav", Duration: 42.35, DurationMS: 42350, SampleRate: 48000, Channels: 2,
+		COT: "full", ScoreStatus: "ready", ABCScore: "X:1\nM:4/4\nK:C\nCDEF|", SeedUsed: &seed,
+		SHA256: strings.Repeat("b", 64), Size: 1 << 20,
+		Metadata: &domain.PortableMediaDisclosure{Name: "YuE2-3B", Repository: "m-a-p/YuE2-3B", VAE: "m-a-p/YuE2-Vae",
+			Access: domain.AccessPublic, CommercialUse: &yes, Generated: true,
+			License: "YuE2-3B Commercial / Authorized Deployment", Disclosure: "AI-generated audio created with YuE2-3B"},
+	}
+	if _, err := yue.ContentType("managed-music"); err != nil {
+		t.Fatalf("valid YuE2 media rejected: %v", err)
+	}
+	_, yueRes := binaryCustomerFields(yue, "managed-music", "yue2")
+	yueRaw, _ := json.Marshal(yueRes)
+	for _, forbidden := range []string{"upstream_repo", "vae_repo", "m-a-p/YuE2-3B", "m-a-p/YuE2-Vae", "access_mode", "commercial_use_allowed"} {
+		if strings.Contains(string(yueRaw), forbidden) {
+			t.Fatalf("YuE2 binaryCustomerFields leaked internal field %q: %s", forbidden, string(yueRaw))
+		}
+	}
+	yueMeta := yueRes["metadata"].(map[string]any)
+	if yueMeta["cot"] != "full" || yueMeta["score_status"] != "ready" || yueMeta["duration_ms"] != int64(42350) || yueMeta["abc_score"] != yue.ABCScore || yueMeta["seed_used"] != int64(77) {
+		t.Fatalf("YuE2 safe metadata mismatch: %+v", yueMeta)
 	}
 	info.Metadata.Generated = false
 	if _, err := info.ContentType("managed-music"); err == nil {
@@ -556,5 +591,199 @@ func TestMultimodalMarginGuardBlocksLossyRoute(t *testing.T) {
 		if strings.Contains(strings.ToLower(string(viewJSON)), forbidden) {
 			t.Fatalf("SanitizeTask leaked forbidden token %q: %s", forbidden, string(viewJSON))
 		}
+	}
+}
+
+func TestEstimateMultimodalHoldAudioMusicAndZeroRetail(t *testing.T) {
+	audioModel := domain.Model{
+		ID:             "yue2",
+		Modality:       domain.ModalityAudio,
+		BillingMode:    domain.BillingItems,
+		RetailSpecJSON: `{"v":1,"items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":10000}]}]}`,
+	}
+	book, err := pricing.Retail(audioModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ledger.DefaultHoldConfig()
+
+	// Default duration for /v1/audio/music is 60s -> 60 * 10,000 = 600,000 micro.
+	if got := estimateMultimodalHold(audioModel, book, "/v1/audio/music", map[string]any{"prompt": "piano"}, cfg); got != 600_000 {
+		t.Fatalf("default /v1/audio/music hold = %d, want 600000", got)
+	}
+	// duration_seconds alias is honored.
+	if got := estimateMultimodalHold(audioModel, book, "/v1/audio/music", map[string]any{"prompt": "piano", "duration_seconds": 35}, cfg); got != 350_000 {
+		t.Fatalf("duration_seconds alias hold = %d, want 350000", got)
+	}
+	// Explicit all-zero retail with MinHoldMicro == 0 permits 0 hold.
+	zeroModel := domain.Model{
+		ID:             "free-audio",
+		Modality:       domain.ModalityAudio,
+		BillingMode:    domain.BillingItems,
+		MinHoldMicro:   0,
+		RetailSpecJSON: `{"v":1,"items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":0}]}]}`,
+	}
+	zeroBook, err := pricing.Retail(zeroModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := estimateMultimodalHold(zeroModel, zeroBook, "/v1/audio/music", map[string]any{"prompt": "free"}, cfg); got != 0 {
+		t.Fatalf("explicit zero retail hold = %d, want 0", got)
+	}
+	zeroModel.MinHoldMicro = 25_000
+	if got := estimateMultimodalHold(zeroModel, zeroBook, "/v1/audio/music", map[string]any{"prompt": "free"}, cfg); got != 25_000 {
+		t.Fatalf("explicit zero retail with MinHoldMicro hold = %d, want 25000", got)
+	}
+}
+
+func TestPortableYuE2BinaryCompletionAudioMSBillingAndZeroLeak(t *testing.T) {
+	audioBytes := []byte("RIFF\x24\x00\x00\x00WAVE-portable-yue2-48khz-audio")
+	var s3Mu sync.Mutex
+	s3Objs := map[string][]byte{}
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/mm-bucket/")
+		s3Mu.Lock()
+		defer s3Mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			b, _ := io.ReadAll(r.Body)
+			s3Objs[key] = b
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			b, ok := s3Objs[key]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(b)
+		}
+	}))
+	defer s3Srv.Close()
+
+	env := setupEnv(t, "https://unused.example.test", s3Srv.URL, true, 5)
+	ctx := context.Background()
+
+	yueModel, err := env.st.UpsertModel(ctx, domain.Model{
+		ID:             "yue2-portable",
+		DisplayName:    "YuE2 Portable",
+		Modality:       domain.ModalityAudio,
+		AccessMode:     domain.AccessPublic,
+		BillingMode:    domain.BillingItems,
+		RetailSpecJSON: `{"v":1,"items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":10000}]}]}`,
+		Enabled:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := env.st.CreateRoute(ctx, domain.ModelRoute{
+		ModelID:          yueModel.ID,
+		ProviderID:       env.prov.ID,
+		UpstreamModel:    "yue2",
+		PluginID:         "managed-music",
+		PluginConfigJSON: `{}`,
+		CostSpecJSON:     `{"v":1,"currency":"USD","items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":4000}]}]}`,
+		Enabled:          true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sub, err := env.svc.Submit(ctx, SubmitRequest{
+		RequestID:   "req_port_yue2_1",
+		Auth:        env.authCtx,
+		Model:       yueModel,
+		Endpoint:    "/v1/audio/music",
+		Payload:     map[string]any{"model": yueModel.ID, "prompt": "synthwave", "audio_format": "wav"},
+		PreferAsync: true,
+	})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	taskRow, err := env.st.GetAsyncTask(ctx, sub.Task.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.st.SQLDB().ExecContext(ctx, `UPDATE async_tasks SET status = 'in_progress' WHERE id = ?`, taskRow.ID); err != nil {
+		t.Fatal(err)
+	}
+	taskRow.Status = domain.TaskInProgress
+
+	s3Cfg, err := env.st.MediaS3Settings(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := ops.NewS3Client(s3Cfg, env.svc.egress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execRec := store.Execution{
+		Request:    taskRow.RequestID,
+		Owner:      taskRow.ID,
+		Route:      route.ID,
+		Artifact:   "build-yue2-portable",
+		Deployment: "dep-yue2",
+		Revision:   1,
+		Deadline:   taskRow.TimeoutAt.Unix(),
+	}
+	// Seed private execution media object into mock S3.
+	s3Mu.Lock()
+	s3Objs[storage.BuildKey("compute/executions/"+execRec.Key()+"/media")] = audioBytes
+	s3Mu.Unlock()
+
+	sum := sha256.Sum256(audioBytes)
+	yes := true
+	seed := int64(99)
+	rawResult, err := json.Marshal(map[string]any{
+		"status":     "completed",
+		"request_id": execRec.Request,
+		"result": domain.PortableMedia{
+			Format:      "wav",
+			Duration:    42.35,
+			DurationMS:  42350,
+			Size:        int64(len(audioBytes)),
+			SHA256:      hex.EncodeToString(sum[:]),
+			ABCScore:    "X:1\nM:4/4\nK:C\nCDEF|",
+			ScoreStatus: "ready",
+			COT:         "full",
+			SampleRate:  48000,
+			Channels:    2,
+			SeedUsed:    &seed,
+			Metadata: &domain.PortableMediaDisclosure{
+				Name:          "YuE2-3B",
+				Repository:    "m-a-p/YuE2-3B",
+				VAE:           "m-a-p/YuE2-Vae",
+				License:       "YuE2-3B Commercial / Authorized Deployment",
+				Access:        domain.AccessPublic,
+				CommercialUse: &yes,
+				Generated:     true,
+				Disclosure:    "AI-generated audio created with YuE2-3B",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := env.svc.completeBinaryExecution(ctx, taskRow, storage, execRec, rawResult); err != nil {
+		t.Fatalf("completeBinaryExecution: %v", err)
+	}
+	doneTask, err := env.st.GetAsyncTask(ctx, taskRow.ID, false)
+	if err != nil || doneTask.Status != domain.TaskCompleted {
+		t.Fatalf("expected completed task, got %+v err=%v", doneTask, err)
+	}
+	for _, forbidden := range []string{"upstream_repo", "vae_repo", "m-a-p/YuE2-3B", "m-a-p/YuE2-Vae", "access_mode", "commercial_use_allowed"} {
+		if strings.Contains(doneTask.ResultJSON, forbidden) {
+			t.Fatalf("Portable result leaked %q: %s", forbidden, doneTask.ResultJSON)
+		}
+	}
+	// Exact audio_ms settlement: 42350ms * 10,000 / 1000 = 423,500 micro deducted from 50,000,000 balance.
+	uAfter, _ := env.st.GetUserByID(ctx, env.user.ID)
+	if uAfter.BalanceMicro != 50_000_000-423_500 || uAfter.HeldMicro != 0 {
+		t.Fatalf("unexpected Portable audio_ms balance=%d held=%d (want %d / 0)", uAfter.BalanceMicro, uAfter.HeldMicro, 50_000_000-423_500)
+	}
+	rec, attempts, err := env.st.GetUsageByRequestID(ctx, taskRow.RequestID)
+	if err != nil || rec.ChargeMicro != 423_500 || len(attempts) != 1 || attempts[0].CostMicro != 169_400 {
+		t.Fatalf("unexpected Portable revenue/procurement settlement: rec=%+v attempts=%+v err=%v", rec, attempts, err)
 	}
 }

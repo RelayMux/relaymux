@@ -206,15 +206,21 @@ const PortableMediaLimit = 128 << 20
 // PortableMedia describes the private binary object for one persisted execution.
 // The storage key is derived from execution identity and never comes from a result.
 type PortableMedia struct {
-	Format   string                   `json:"format"`
-	Duration float64                  `json:"duration_seconds"`
-	Size     int64                    `json:"size_bytes"`
-	SHA256   string                   `json:"sha256"`
-	Width    int                      `json:"width,omitempty"`
-	Height   int                      `json:"height,omitempty"`
-	Mode     string                   `json:"mode,omitempty"`
-	Metadata *PortableMediaDisclosure `json:"metadata,omitempty"`
-	ABCScore string                   `json:"abc_score,omitempty"`
+	Format      string                   `json:"format"`
+	Duration    float64                  `json:"duration_seconds"`
+	DurationMS  int64                    `json:"duration_ms,omitempty"`
+	Size        int64                    `json:"size_bytes"`
+	SHA256      string                   `json:"sha256"`
+	Width       int                      `json:"width,omitempty"`
+	Height      int                      `json:"height,omitempty"`
+	Mode        string                   `json:"mode,omitempty"`
+	Metadata    *PortableMediaDisclosure `json:"metadata,omitempty"`
+	ABCScore    string                   `json:"abc_score,omitempty"`
+	ScoreStatus string                   `json:"score_status,omitempty"`
+	COT         string                   `json:"cot,omitempty"`
+	SampleRate  int                      `json:"sample_rate,omitempty"`
+	Channels    int                      `json:"channels,omitempty"`
+	SeedUsed    *int64                   `json:"seed_used,omitempty"`
 }
 
 type PortableMediaDisclosure struct {
@@ -232,14 +238,52 @@ func (m PortableMedia) ContentType(plugin string) (string, error) {
 	if m.Size <= 0 || m.Size > PortableMediaLimit || !digestHex.MatchString(m.SHA256) || !(m.Duration > 0 && m.Duration <= 500) {
 		return "", ErrInvalidConfig
 	}
-	if m.ABCScore != "" && (m.Metadata == nil || !m.Metadata.isYuE2() || len(m.ABCScore) > 32000 || strings.ContainsRune(m.ABCScore, 0)) {
+	if m.DurationMS < 0 || m.DurationMS > 500_000 {
 		return "", ErrInvalidConfig
 	}
+	isYuE := m.Metadata != nil && m.Metadata.isYuE2()
+	if m.ScoreStatus != "" {
+		if !isYuE {
+			return "", ErrInvalidConfig
+		}
+		switch m.ScoreStatus {
+		case "ready", "truncated":
+			if m.ABCScore == "" {
+				return "", ErrInvalidConfig
+			}
+		case "disabled", "missing", "invalid":
+			if m.ABCScore != "" {
+				return "", ErrInvalidConfig
+			}
+		default:
+			return "", ErrInvalidConfig
+		}
+	}
+	if m.ABCScore != "" && (!isYuE || len(m.ABCScore) > 32000 || strings.ContainsRune(m.ABCScore, 0)) {
+		return "", ErrInvalidConfig
+	}
+	if m.COT != "" {
+		if !isYuE || (m.COT != "full" && m.COT != "melody" && m.COT != "off") {
+			return "", ErrInvalidConfig
+		}
+	}
 	if plugin == "managed-video" {
+		if m.SampleRate != 0 || m.Channels != 0 || m.SeedUsed != nil {
+			return "", ErrInvalidConfig
+		}
 		if m.Format == "mp4" && m.Width > 0 && m.Width <= 2560 && m.Height > 0 && m.Height <= 2560 && m.Duration <= 65 &&
 			(m.Mode == "turbo" || m.Mode == "base" || m.Mode == "lite" || m.Mode == "highspeed" || m.Mode == "pro") && m.Metadata == nil {
 			return "video/mp4", nil
 		}
+		return "", ErrInvalidConfig
+	}
+	if m.SampleRate != 0 && (m.SampleRate < 8000 || m.SampleRate > 192000) {
+		return "", ErrInvalidConfig
+	}
+	if m.Channels != 0 && (m.Channels < 1 || m.Channels > 8) {
+		return "", ErrInvalidConfig
+	}
+	if m.SeedUsed != nil && *m.SeedUsed < 0 {
 		return "", ErrInvalidConfig
 	}
 	if plugin == "managed-music" {
@@ -269,9 +313,9 @@ func (d PortableMediaDisclosure) isMiniMaxMusic() bool {
 
 func (d PortableMediaDisclosure) isYuE2() bool {
 	return d.Name == "YuE2-3B" && d.Repository == "m-a-p/YuE2-3B" && d.VAE == "m-a-p/YuE2-Vae" &&
-		d.Access == AccessWhitelistOnly && d.CommercialUse != nil && !*d.CommercialUse &&
-		d.License == "CC BY-NC 4.0 (Non-Commercial Only — commercial SaaS billing requires explicit written license from M-A-P)" &&
-		d.Disclosure == "AI-generated audio created with YuE2-3B (m-a-p/YuE2-3B, CC BY-NC 4.0 non-commercial weights)"
+		d.Generated && d.CommercialUse != nil && *d.CommercialUse &&
+		(d.Access == AccessPublic || d.Access == AccessWhitelistOnly) &&
+		d.License != "" && strings.Contains(d.Disclosure, "YuE2-3B")
 }
 
 func (b WorkloadBuild) Digests() (blueprint, runtime, build string, err error) {

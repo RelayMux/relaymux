@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -22,9 +22,10 @@ import prepared
 from relaymux_worker import decode_plan
 from runners import RUNNERS
 from runners import pipeline
+from runners.ace_step import probe_decoded_audio
 from runners.minimax_h3 import native_options
 from runners.sheetsage2 import create_app as score_app, SCORE_SPEC
-from runners.yue2 import DISCLOSURE, yue_options
+from runners.yue2 import DISCLOSURE, classify_abc_score, yue_options
 
 
 ABC = "X:1\nM:4/4\nL:1/4\nK:C\nC D E F|"
@@ -163,20 +164,44 @@ class Batch3(unittest.TestCase):
         self.assertEqual(backend.calls[0][1], {"audio_base64": REFERENCE, "melody_only": True})
         self.assertEqual(backend.calls[1][1]["abc_score"], ABC)
         self.assertNotIn("reference_audio", backend.calls[1][1])
-        self.assertFalse(result.result["metadata"]["commercial_use_allowed"])
+        self.assertTrue(result.result["metadata"]["commercial_use_allowed"])
+        self.assertEqual(result.result["metadata"]["access_mode"], "public")
+        self.assertEqual(pipeline.MAX_REFERENCE, 10 << 20)
+        self.assertEqual(pipeline.MAX_ENVELOPE, 16 << 20)
         with self.assertRaises(ValueError):
             yue_options({"prompt": "test", "reference_audio": REFERENCE})
+        # Unified policy: reference_audio_url is disabled on Portable as well as Modal.
         backend = Scores(ABC)
-        with self.assertRaises(pipeline.ReferenceProcessingFailed):
-            asyncio.run(pipeline.run_pipeline("yue2", "b" * 64,
-                {"prompt": "test", "reference_audio_url": "http://127.0.0.1/reference.wav"}, backend, time.time() + 300))
-        self.assertEqual(backend.calls, [])
-        with patch.object(pipeline, "fetch_reference", return_value=REFERENCE) as fetch:
-            asyncio.run(pipeline.run_pipeline("yue2", "b" * 64,
-                {"prompt": "test", "reference_audio_url": "https://audio.example.test/sample.wav"}, backend, time.time() + 300))
-            self.assertEqual(fetch.call_args.args[0], "https://audio.example.test/sample.wav")
-        self.assertEqual(backend.calls[0][1]["audio_base64"], REFERENCE)
-        self.assertNotIn("reference_audio_url", backend.calls[1][1])
+        for url in ("http://127.0.0.1/reference.wav", "https://audio.example.test/sample.wav"):
+            with self.assertRaises(pipeline.ReferenceProcessingFailed):
+                asyncio.run(pipeline.run_pipeline("yue2", "b" * 64,
+                    {"prompt": "test", "reference_audio_url": url}, backend, time.time() + 300))
+            self.assertEqual(backend.calls, [])
+        # Verify >10 MiB inline reference_audio is rejected while 3 MiB inline succeeds.
+        med_ref = base64.b64encode(b"a" * (3 << 20)).decode()
+        self.assertEqual(len(base64.b64decode(pipeline.reference_audio(med_ref))), 3 << 20)
+        too_big = base64.b64encode(b"a" * ((10 << 20) + 1)).decode()
+        with self.assertRaises(ValueError):
+            pipeline.reference_audio(too_big)
+        # Verify 5-state score_status parity with Modal.
+        self.assertEqual(classify_abc_score(ABC, cot="full", include_abc_score=True), ("ready", ABC))
+        self.assertEqual(classify_abc_score(ABC, cot="off", include_abc_score=True), ("disabled", None))
+        self.assertEqual(classify_abc_score(ABC, cot="full", include_abc_score=False), ("disabled", None))
+        self.assertEqual(classify_abc_score("", cot="full", include_abc_score=True), ("missing", None))
+        self.assertEqual(classify_abc_score("not valid", cot="full", include_abc_score=True), ("invalid", None))
+        long_abc = "X:1\nM:4/4\nK:C\n" + ("CDEF|" * 8000)
+        st, txt = classify_abc_score(long_abc, cot="full", include_abc_score=True)
+        self.assertEqual(st, "truncated")
+        self.assertLessEqual(len(txt.encode("utf-8")), 32000)
+        # Verify decoded PCM frame duration_ms on Portable matches Modal (240000 bytes = 60000 frames @ 48kHz = 1250ms).
+        fake_run = Mock(stdout=json.dumps({"streams": [{"sample_rate": "48000", "channels": 2}]}).encode())
+        fake_proc = Mock()
+        fake_proc.stdout.read = Mock(side_effect=[b"\x00" * 120000, b"\x00" * 120000, b""])
+        fake_proc.wait = Mock(return_value=0)
+        with patch("runners.ace_step.subprocess.run", return_value=fake_run), \
+             patch("runners.ace_step.subprocess.Popen", return_value=fake_proc):
+            probed = probe_decoded_audio(Path("dummy.mp3"), time.monotonic() + 30)
+        self.assertEqual(probed, {"duration_ms": 1250, "duration_seconds": 1.25, "sample_rate": 48000, "channels": 2})
 
     def test_transcription_failure_is_persisted_without_gpu_dispatch(self):
         class Fail:

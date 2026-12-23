@@ -407,13 +407,41 @@ def probe_audio_metrics(audio_path: Path) -> Dict[str, Any]:
     if m_lufs:
         integrated_lufs = float(m_lufs[-1])
 
+    sample_rate = int(stream.get("sample_rate") or SAMPLE_RATE)
+    channels = int(stream.get("channels") or 2)
+    decoded_frames = 0
+    dec_cmd = [
+        "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
+        "-i", str(audio_path), "-vn", "-map", "0:a:0",
+        "-ar", str(sample_rate), "-ac", str(channels), "-f", "s16le", "pipe:1",
+    ]
+    dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert dec.stdout is not None
+    total_pcm_bytes = 0
+    try:
+        while True:
+            chunk = dec.stdout.read(65536)
+            if not chunk:
+                break
+            total_pcm_bytes += len(chunk)
+    finally:
+        dec.stdout.close()
+    dec_err = dec.stderr.read() if dec.stderr else b""
+    if dec.wait(timeout=30) != 0 or total_pcm_bytes <= 0:
+        raise RuntimeError(f"ffmpeg PCM decode failed: {dec_err.decode('utf-8', 'replace')[:300]}")
+    decoded_frames = total_pcm_bytes // (channels * 2)
+    duration_ms = int(round((decoded_frames * 1000.0) / float(sample_rate)))
+    duration_seconds = round(duration_ms / 1000.0, 3)
+
     bit_rate_raw = fmt_info.get("bit_rate")
     bitrate_kbps = round(float(bit_rate_raw) / 1000.0, 1) if bit_rate_raw else None
     return {
         "codec": str(stream.get("codec_name") or ""),
-        "sample_rate": int(stream.get("sample_rate") or 0),
-        "channels": int(stream.get("channels") or 0),
-        "duration_seconds": round(float(fmt_info.get("duration") or 0.0), 3),
+        "sample_rate": sample_rate,
+        "channels": channels,
+        "decoded_frames": decoded_frames,
+        "duration_ms": duration_ms,
+        "duration_seconds": duration_seconds,
         "bitrate_kbps": bitrate_kbps,
         "size_bytes": int(fmt_info.get("size") or audio_path.stat().st_size),
         "true_peak_dbtp": true_peak_dbtp,

@@ -84,8 +84,8 @@
     "yue2": {
       "model": "yue2", "endpoint": "/v1/audio/music", "vram": 24576,
       "version": "1.0.0", "modality": "audio", "plugin": "managed-music", "memory_mib": 24576,
-      "access": "whitelist_only", "timeout": 780, "library": "yue2-infer-0.1.5", "pipeline": true,
-      "inputs": "prompt lyrics style tags instrumental duration seconds duration_seconds audio_format response_format bpm key_scale vocal_language seed cot abc abc_score include_abc_score cfg_scale abc_max_tokens ode_steps reference_audio reference_audio_url", "result": "audio",
+      "access": "public", "timeout": 780, "library": "yue2-infer-0.1.5", "pipeline": true,
+      "inputs": "prompt lyrics style tags instrumental duration seconds duration_seconds audio_format response_format bpm key_scale vocal_language seed cot abc abc_score include_abc_score cfg_scale abc_max_tokens ode_steps reference_audio", "result": "audio",
       "required": ["YuE2-3B/config.json", "YuE2-3B/model.safetensors", "YuE2-3B/qwen.tiktoken", "YuE2-3B/weights_manifest.json", "YuE2-Vae/config.json", "YuE2-Vae/model.safetensors", "YuE2-Vae/weights_manifest.json"]
     }
   }

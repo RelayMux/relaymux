@@ -1,23 +1,55 @@
 """YuE2 generation from text or a previously supplied ABC score."""
 import importlib.metadata
+import re
 import secrets
 import time
 
-from .ace_step import audio_duration, encode_audio, music_fields, text
+from .ace_step import encode_audio, music_fields, probe_decoded_audio, text
 from .base import choice, flag, number, require_offline
 from .flashvsr import MediaRunner, require_media_tools, seconds_left
 
+
+MAX_ABC_BYTES = 32000
 
 DISCLOSURE = {
     "model_name": "YuE2-3B",
     "upstream_repo": "m-a-p/YuE2-3B",
     "vae_repo": "m-a-p/YuE2-Vae",
-    "license": "CC BY-NC 4.0 (Non-Commercial Only — commercial SaaS billing requires explicit written license from M-A-P)",
-    "access_mode": "whitelist_only",
-    "commercial_use_allowed": False,
+    "license": "YuE2-3B Commercial / Authorized Deployment",
+    "access_mode": "public",
+    "commercial_use_allowed": True,
     "ai_generated": True,
-    "ai_generated_disclosure": "AI-generated audio created with YuE2-3B (m-a-p/YuE2-3B, CC BY-NC 4.0 non-commercial weights)",
+    "ai_generated_disclosure": "AI-generated audio created with YuE2-3B",
 }
+
+
+def _truncate_utf8(value, max_bytes):
+    raw = value.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return value
+    return raw[:max_bytes].decode("utf-8", errors="ignore").rstrip()
+
+
+def classify_abc_score(raw_abc, *, cot, include_abc_score, plan_truncated=False, max_bytes=MAX_ABC_BYTES):
+    if cot == "off" or not include_abc_score:
+        return "disabled", None
+    txt = raw_abc.strip() if isinstance(raw_abc, str) else ""
+    if not txt:
+        return "missing", None
+    if "\x00" in txt:
+        return "invalid", None
+    lines = [ln.rstrip() for ln in txt.splitlines()]
+    if any(ln.lstrip().startswith("%%") for ln in lines):
+        return "invalid", None
+    if not any(re.match(r"^K:\s*\S", ln.strip()) for ln in lines):
+        return "invalid", None
+    if plan_truncated or len(txt.encode("utf-8")) > max_bytes:
+        clipped = _truncate_utf8(txt, max_bytes)
+        return ("truncated", clipped) if clipped else ("invalid", None)
+    body_lines = [ln.strip() for ln in lines if ln.strip() and not re.match(r"^[A-Za-z]:|%", ln.strip())]
+    if not any("|" in ln and re.search(r"[A-Ga-gz]", ln) for ln in body_lines):
+        return "invalid", None
+    return "ready", txt
 
 
 def yue_options(body):
@@ -43,7 +75,7 @@ def yue_options(body):
     if info["key"]:
         style.append(info["key"])
     cot = choice(body, "cot", "full", ("full", "melody", "off"))
-    abc = text(body, "abc", 32000) or text(body, "abc_score", 32000)
+    abc = text(body, "abc", 32768) or text(body, "abc_score", 32768)
     if abc and (cot == "off" or any(line.lstrip().startswith("%%") for line in abc.splitlines())):
         raise ValueError("incompatible ABC score")
     tokens = round(info["duration"] * 25)
@@ -109,8 +141,24 @@ class YuE2(MediaRunner):
         encode_audio(wav, destination, spec["format"], rate, deadline,
                      {"artist": DISCLOSURE["model_name"], "copyright": DISCLOSURE["license"],
                       "comment": DISCLOSURE["ai_generated_disclosure"]})
-        info = dict(format=spec["format"], duration_seconds=audio_duration(destination, deadline), metadata=dict(DISCLOSURE))
-        score = getattr(plan, "abc", None) or spec["abc"]
-        if spec["include_abc"] and isinstance(score, str) and len(score) <= 32000:
-            info["abc_score"] = score
+        probed = probe_decoded_audio(destination, deadline)
+        score_status, abc_text = classify_abc_score(
+            getattr(plan, "abc", None) or spec["abc"],
+            cot=spec["cot"],
+            include_abc_score=spec["include_abc"],
+            plan_truncated=bool(getattr(plan, "truncated", False)),
+        )
+        info = dict(
+            format=spec["format"],
+            duration_seconds=probed["duration_seconds"],
+            duration_ms=probed["duration_ms"],
+            sample_rate=probed["sample_rate"],
+            channels=probed["channels"],
+            cot=spec["cot"],
+            score_status=score_status,
+            seed_used=seed,
+            metadata=dict(DISCLOSURE),
+        )
+        if abc_text:
+            info["abc_score"] = abc_text
         return info

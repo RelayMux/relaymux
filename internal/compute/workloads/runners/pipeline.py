@@ -27,9 +27,9 @@ SERVICES = PIPELINES | {"flashvsr-video", "sheetsage2"}
 ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 HASH = re.compile(r"[a-f0-9]{64}")
 MAX_MEDIA = 128 << 20
-MAX_REFERENCE = 2 << 20
+MAX_REFERENCE = 10 << 20
 MAX_SCORE = 32000
-MAX_ENVELOPE = 4 << 20
+MAX_ENVELOPE = 16 << 20
 
 
 class PipelineFailed(ValueError):
@@ -260,15 +260,13 @@ async def run_pipeline(engine, job_key, inputs, services, deadline):
 
     body = dict(inputs)
     if engine == "yue2":
-        if "reference_audio" in body or "reference_audio_url" in body:
+        if "reference_audio_url" in body:
+            raise ReferenceProcessingFailed("reference_audio_url is disabled; send inline reference_audio")
+        if "reference_audio" in body:
             try:
-                has_inline, has_url = "reference_audio" in body, "reference_audio_url" in body
-                if has_inline == has_url or body.get("abc") or body.get("abc_score") or body.get("cot") == "off":
+                if body.get("abc") or body.get("abc_score") or body.get("cot") == "off":
                     raise ValueError("incompatible music reference")
-                if has_inline:
-                    source = reference_audio(body.pop("reference_audio"))
-                else:
-                    source = await asyncio.to_thread(fetch_reference, body.pop("reference_audio_url"), deadline - 60)
+                source = reference_audio(body.pop("reference_audio"))
                 score = await services.run("sheetsage2", stage_id(0, "sheetsage2"),
                                            {"audio_base64": source, "melody_only": body.get("cot") == "melody"}, deadline - 30)
                 body["abc_score"] = valid_score(score.result.get("abc_score"))
@@ -345,7 +343,8 @@ async def execute_pipeline(plan, services, envelope, body, media_url):
                 with tempfile.TemporaryDirectory(prefix="portable-pipeline-") as private:
                     path = Path(private) / "media"
                     await services.copy_result(result, path, deadline)
-                    info = {k: result.result[k] for k in ("format", "duration_seconds", "width", "height", "mode", "metadata", "abc_score")
+                    info = {k: result.result[k] for k in ("format", "duration_seconds", "duration_ms", "width", "height", "mode",
+                                                          "metadata", "abc_score", "score_status", "cot", "sample_rate", "channels", "seed_used")
                             if k in result.result}
                     await jobs.finish(await upload_media(media_url, path, info))
             except ReferenceProcessingFailed:

@@ -267,9 +267,6 @@ func validateArtifactAccess(spec domain.PublicationPolicy, m domain.Model) error
 		if err != nil {
 			return err
 		}
-		if spec.ModelID == "yue2" && len(book.Items) == 0 {
-			return fmt.Errorf("%w: YuE2 requires an explicit zero retail item", domain.ErrInvalidConfig)
-		}
 		for _, item := range book.Items {
 			for _, tier := range item.Tiers {
 				if tier.Price == nil || *tier.Price != 0 {

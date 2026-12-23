@@ -395,6 +395,8 @@ var discoveryOperations = []struct {
 	{"post", "/v1/audio/translations", "Translate audio uploaded as multipart form data"},
 	{"post", "/v1/audio/generations", "Submit an asynchronous audio generation task"},
 	{"post", "/v1/audio/music", "Submit an asynchronous music generation task"},
+	{"get", "/v1/audio/music/{id}", "Get music generation status and freshly signed media URL"},
+	{"delete", "/v1/audio/music/{id}", "Cancel active music generation"},
 	{"get", "/v1/videos/{id}", "Get video generation status"},
 	{"delete", "/v1/videos/{id}", "Cancel active video generation"},
 	{"get", "/v1/videos/{id}/content", "Stream hosted video bytes"},

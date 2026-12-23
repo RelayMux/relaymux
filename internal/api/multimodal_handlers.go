@@ -163,6 +163,15 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 			writeJSON(w, http.StatusAccepted, projectVideo(res.Task, payload))
 			return
 		}
+		if endpoint == "/v1/audio/music" {
+			projected, pErr := s.projectAudioMusicTask(r.Context(), r, ac.User.ID, res.Task)
+			if pErr != nil {
+				writeDomainError(w, domain.ProtocolOpenAIChat, pErr, reqID)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, projected)
+			return
+		}
 		writeJSON(w, http.StatusAccepted, res.Task)
 		return
 	}
@@ -204,9 +213,14 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
-	views := make([]multimodal.CustomerTaskView, 0, len(tasks))
+	views := make([]map[string]any, 0, len(tasks))
 	for _, t := range tasks {
-		views = append(views, multimodal.SanitizeTask(t))
+		view, vErr := s.projectTaskViewWithFreshMedia(r.Context(), r, ac.User.ID, t)
+		if vErr != nil {
+			writeDomainError(w, domain.ProtocolOpenAIChat, vErr, reqID)
+			return
+		}
+		views = append(views, view)
 	}
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": views})
@@ -224,8 +238,13 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, domain.ProtocolOpenAIChat, domain.ErrNotFound, reqID)
 		return
 	}
+	view, err := s.projectTaskViewWithFreshMedia(r.Context(), r, ac.User.ID, task)
+	if err != nil {
+		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
+		return
+	}
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
-	writeJSON(w, http.StatusOK, multimodal.SanitizeTask(task))
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {

@@ -44,6 +44,22 @@ func TestTrustedProxyConfigAtStartup(t *testing.T) {
 	}
 }
 
+func TestCORSAllowedOriginsConfigAtStartup(t *testing.T) {
+	t.Setenv("RELAYMUX_CORS_ALLOWED_ORIGINS", "")
+	if cfg, err := parseArgs(nil); err != nil || len(cfg.CORSAllowedOrigins) != 0 {
+		t.Fatalf("default CORS origins: %v, %v", cfg.CORSAllowedOrigins, err)
+	}
+	t.Setenv("RELAYMUX_CORS_ALLOWED_ORIGINS", "https://Studio.Example.Test/, http://localhost:5173")
+	if cfg, err := parseArgs(nil); err != nil || len(cfg.CORSAllowedOrigins) != 2 ||
+		cfg.CORSAllowedOrigins[0] != "https://studio.example.test" || cfg.CORSAllowedOrigins[1] != "http://localhost:5173" {
+		t.Fatalf("configured CORS origins: %v, %v", cfg.CORSAllowedOrigins, err)
+	}
+	t.Setenv("RELAYMUX_CORS_ALLOWED_ORIGINS", "https://example.test/with-path")
+	if _, err := parseArgs(nil); err == nil || !strings.Contains(err.Error(), "RELAYMUX_CORS_ALLOWED_ORIGINS") {
+		t.Fatalf("invalid CORS origin should fail startup parsing: %v", err)
+	}
+}
+
 func startTestServer(t *testing.T, ctx context.Context, args []string, logger *slog.Logger) (string, <-chan error) {
 	t.Helper()
 	addrCh := make(chan string, 1)

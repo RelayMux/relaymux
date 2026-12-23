@@ -24,7 +24,7 @@
       "method": "GET",
       "url_contains": "/v1/audio/music/job_123",
       "status": 200,
-      "body": "{\"audio_format\":\"mp3\",\"duration_seconds\":30,\"metadata\":{\"abc_score\":\"X:1\\nK:C\\nCDEF|\"},\"status\":\"completed\"}"
+      "body": "{\"audio_format\":\"wav\",\"duration_seconds\":30.25,\"duration_ms\":30250,\"metadata\":{\"cot\":\"melody\",\"abc_score\":\"X:1\\nM:4/4\\nK:C\\nCDEF|\",\"score_status\":\"ready\",\"duration_ms\":30250,\"sample_rate\":48000,\"channels\":2,\"seed_used\":42,\"upstream_repo\":\"m-a-p/YuE2-3B\",\"vae_repo\":\"m-a-p/YuE2-Vae\",\"access_mode\":\"public\"},\"status\":\"completed\"}"
     },
     {
       "method": "POST",

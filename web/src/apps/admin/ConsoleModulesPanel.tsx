@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Panel, PanelHeader } from "@/components/ui";
-import { Checkbox } from "@/components/ui/form-controls";
+import { Checkbox, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { ConsoleResourcesPanel } from "./ConsoleResourcesPanel";
 import { useAdminText } from "./i18n";
@@ -21,6 +21,7 @@ export function ConsoleModulesPanel() {
   const ta = useAdminText();
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
   const [modules, setModules] = useState<Record<string, boolean>>({});
+  const [corsOriginsText, setCorsOriginsText] = useState("");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -33,6 +34,7 @@ export function ConsoleModulesPanel() {
     const next: Record<string, boolean> = {};
     for (const mod of PORTAL_MODULES) next[mod.key] = cfg?.portal_modules?.[mod.key] ?? true;
     setModules(next);
+    setCorsOriginsText((cfg?.cors_allowed_origins ?? []).join("\n"));
     setLoaded(true);
   }, []);
 
@@ -49,12 +51,17 @@ export function ConsoleModulesPanel() {
     try {
       const portalModules: Record<string, boolean> = {};
       for (const mod of PORTAL_MODULES) portalModules[mod.key] = Boolean(modules[mod.key]);
+      const corsAllowedOrigins = corsOriginsText
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       await apiRequest("/api/v1/admin/settings", {
         method: "PUT",
         body: {
           console_config: {
             registration_enabled: registrationEnabled,
             portal_modules: portalModules,
+            cors_allowed_origins: corsAllowedOrigins,
           },
         },
       });
@@ -128,6 +135,21 @@ export function ConsoleModulesPanel() {
                 {ta("modulePlansHint")}
               </p>
             </div>
+          </div>
+          <div className="border-t border-border pt-4">
+            <TextArea
+              id="console-cors-origins"
+              label={ta("corsAllowedOriginsLabel")}
+              value={corsOriginsText}
+              disabled={!loaded || saving}
+              placeholder={ta("corsAllowedOriginsPlaceholder")}
+              onChange={(e) => setCorsOriginsText(e.target.value)}
+              rows={3}
+              className="tabular-mono"
+            />
+            <p className="mt-1.5 text-[12px] text-fg-2">
+              {ta("corsAllowedOriginsHint")}
+            </p>
           </div>
         </div>
       </Panel>

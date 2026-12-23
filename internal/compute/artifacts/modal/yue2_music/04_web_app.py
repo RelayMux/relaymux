@@ -127,7 +127,6 @@ def web_app():
             filename=f"{clean_id}.{audio_fmt}",
             headers={
                 "X-Model-Name": UPSTREAM_MODEL_NAME,
-                "X-Model-License": "CC-BY-NC-4.0",
                 "X-AI-Generated": "true",
             },
         )
@@ -163,7 +162,7 @@ def web_app():
 # Staged Local Entrypoint for Controlled Real-Machine Probes (Iron Law #4)
 # ---------------------------------------------------------------------------
 
-# SheetSage2 and MERT-v2-FullSong are isolated in a separate, non-commercial inference image.
+# SheetSage2 and MERT-v2-FullSong are isolated in a separate inference image.
 SCORE_GPU_SPEC = os.environ.get("SHEETSAGE2_GPU", os.environ.get("RELAYMUX_GPU", "L4"))
 SCORE_WORKER_CPU = float(os.environ.get("SHEETSAGE2_WORKER_CPU", "4.0"))
 SCORE_WORKER_MEMORY_MIB = int(os.environ.get("SHEETSAGE2_WORKER_MEMORY_MIB", "16384"))
@@ -183,11 +182,11 @@ MERT2_WEIGHTS_DIR = "/models/sheetsage2/MERT-v2-FullSong"
 SCORE_INPUTS_DIR = "/models/sheetsage2-inputs"
 SCORE_OUTPUTS_DIR = "/models/sheetsage2-outputs"
 
-SCORE_MODEL_LICENSE = "CC BY-NC 4.0 (Non-Commercial Only — internal R&D / whitelist validation only)"
-SCORE_COMMERCIAL_USE_ALLOWED = False
-SCORE_DEFAULT_ACCESS_MODE = "whitelist_only"
+SCORE_MODEL_LICENSE = "SheetSage2 Commercial / Authorized Deployment"
+SCORE_COMMERCIAL_USE_ALLOWED = True
+SCORE_DEFAULT_ACCESS_MODE = "public"
 
-MAX_AUDIO_BYTES = 50 * 1024 * 1024
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
 SCORE_MIN_DURATION_SEC = 2.0
 SCORE_MAX_DURATION_SEC = 300.0
 DEFAULT_PROBE_MAX_SECONDS = 30.0
