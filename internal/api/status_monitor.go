@@ -13,13 +13,15 @@ import (
 )
 
 const (
-	statusMinSamples = 10
-	statusMaxAge     = 150 * time.Second
+	statusMinSamples      = 10
+	statusBaselineSamples = 30
+	statusLatencyFactor   = 2
+	statusMaxAge          = 150 * time.Second
 )
 
 func (s *Server) recordEarlyStatusFailure(ctx context.Context, model domain.Model, requestID string, err error) {
 	if !model.VisibleInStorefront || !errors.Is(err, domain.ErrNoRoutes) && !errors.Is(err, domain.ErrUpstreamUnavailable) &&
-		!errors.Is(err, domain.ErrMarginInversion) {
+		!errors.Is(err, domain.ErrMarginInversion) && !errors.Is(err, domain.ErrRouteDraining) && !errors.Is(err, domain.ErrReferenceIncrease) {
 		return
 	}
 	probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -66,7 +68,11 @@ func (s *Server) gatherStatus(ctx context.Context, at time.Time) error {
 		if err != nil {
 			return err
 		}
-		saved, err := s.fullStore.SaveStatusMinute(ctx, site.Host, at, statusComponents(platform, storefront, samples))
+		baseline, err := s.fullStore.StatusBaseline(ctx, site.Host, at)
+		if err != nil {
+			return err
+		}
+		saved, err := s.fullStore.SaveStatusMinute(ctx, site.Host, at, statusComponents(platform, storefront, samples, baseline))
 		if err != nil {
 			return err
 		}
@@ -100,9 +106,15 @@ func (s *Server) platformStatus(ctx context.Context) []domain.StatusComponent {
 	return []domain.StatusComponent{statusProbe("gateway", apiErr), statusProbe("console", consoleErr), statusProbe("billing", billingErr)}
 }
 
-func statusComponents(platform []domain.StatusComponent, models []domain.PublicModelStatus, samples []store.StatusSample) []domain.StatusComponent {
+func statusComponents(platform []domain.StatusComponent, models []domain.PublicModelStatus, samples, baseline []store.StatusSample) []domain.StatusComponent {
 	out := slices.Clone(platform)
 	index := map[string][]store.StatusSample{}
+	history := map[string][]int64{}
+	for _, sample := range baseline {
+		model, group := "model:"+sample.ModelID, "group:"+string(sample.Modality)
+		history[model] = append(history[model], sample.TTFT)
+		history[group] = append(history[group], sample.TTFT)
+	}
 	for _, sample := range samples {
 		model := "model:" + sample.ModelID
 		group := "group:" + string(sample.Modality)
@@ -113,19 +125,38 @@ func statusComponents(platform []domain.StatusComponent, models []domain.PublicM
 	for _, m := range models {
 		groups[m.Modality] = true
 		id := "model:" + m.ID
-		out = append(out, inferenceStatus(id, m.DisplayName, string(m.Modality), index[id]))
+		out = append(out, inferenceStatus(id, m.DisplayName, string(m.Modality), index[id], history[id]))
 	}
 	order := []domain.Modality{domain.ModalityLLM, domain.ModalityImage, domain.ModalityVideo, domain.ModalityAudio, domain.ModalityEmbedding, domain.ModalityRerank}
 	for _, group := range order {
 		if groups[group] {
 			id := "group:" + string(group)
-			out = append(out, inferenceStatus(id, "", "modality", index[id]))
+			aggregate := inferenceStatus(id, "", "modality", index[id], history[id])
+			var total, outages, affected int
+			for _, c := range out {
+				if c.Group != string(group) {
+					continue
+				}
+				total++
+				if c.State == domain.StatusOutage {
+					outages++
+				}
+				if c.State == domain.StatusDegraded || c.State == domain.StatusOutage {
+					affected++
+				}
+			}
+			if total > 0 && outages == total {
+				aggregate.State = domain.StatusOutage
+			} else if affected > 0 || aggregate.State == domain.StatusOutage {
+				aggregate.State = domain.StatusDegraded
+			}
+			out = append(out, aggregate)
 		}
 	}
 	return out
 }
 
-func inferenceStatus(id, name, group string, samples []store.StatusSample) domain.StatusComponent {
+func inferenceStatus(id, name, group string, samples []store.StatusSample, baseline []int64) domain.StatusComponent {
 	c := domain.StatusComponent{ID: id, Name: name, Group: group, State: domain.StatusUnknown}
 	if len(samples) < statusMinSamples {
 		return c
@@ -140,8 +171,8 @@ func inferenceStatus(id, name, group string, samples []store.StatusSample) domai
 		}
 		if sample.Modality == domain.ModalityLLM && sample.Streaming && sample.TTFT > 0 {
 			firstToken = append(firstToken, sample.TTFT)
-			if sample.Duration > sample.TTFT && sample.Output > 0 {
-				speeds = append(speeds, float64(sample.Output)*1000/float64(sample.Duration-sample.TTFT))
+			if sample.GenerationMS > 0 && sample.Output > 0 {
+				speeds = append(speeds, float64(sample.Output)*1000/float64(sample.GenerationMS))
 			}
 		} else if sample.Modality != domain.ModalityLLM && sample.Duration > 0 {
 			duration = append(duration, sample.Duration)
@@ -155,6 +186,12 @@ func inferenceStatus(id, name, group string, samples []store.StatusSample) domai
 		c.State = domain.StatusDegraded
 	}
 	c.Metrics = domain.StatusMetrics{FirstTokenMS: medianStatusMillis(firstToken), CompletionMS: medianStatusMillis(duration)}
+	if len(firstToken) >= statusMinSamples && len(baseline) >= statusBaselineSamples && c.State == domain.StatusNormal {
+		previous := medianStatusMillis(baseline)
+		if previous != nil && *previous > 0 && *c.Metrics.FirstTokenMS / *previous >= statusLatencyFactor {
+			c.State = domain.StatusDegraded
+		}
+	}
 	if len(speeds) > 0 {
 		slices.Sort(speeds)
 		mid := len(speeds) / 2
@@ -214,6 +251,9 @@ func (s *Server) handleScheduleStatusMaintenance(w http.ResponseWriter, r *http.
 func (s *Server) publicStatusSnapshot(r *http.Request) domain.StatusSnapshot {
 	site := s.resolveBrandForRequest(r).Host
 	snap, err := s.fullStore.StatusSnapshot(r.Context(), site)
+	if errors.Is(err, domain.ErrNotFound) {
+		return readStatusCache("", site)
+	}
 	if err != nil {
 		return readStatusCache(s.statusCache, site)
 	}

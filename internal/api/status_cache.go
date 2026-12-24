@@ -58,6 +58,22 @@ func readStatusCache(dir, site string) domain.StatusSnapshot {
 	return snap
 }
 
+func (s *Server) invalidatePublicStatusCache(r *http.Request) {
+	if s.statusCache == "" {
+		return
+	}
+	brands, err := s.fullStore.ListBrands(r.Context())
+	if err != nil {
+		s.logger.Warn("status cache invalidation failed", "error", err)
+		return
+	}
+	for _, site := range brands {
+		if err := os.Remove(statusCachePath(s.statusCache, site.Host)); err != nil && !os.IsNotExist(err) {
+			s.logger.Warn("status cache invalidation failed", "error", err)
+		}
+	}
+}
+
 func WithStatusCache(dir string) Option {
 	return func(opt *serverOptions) { opt.statusCache = dir }
 }

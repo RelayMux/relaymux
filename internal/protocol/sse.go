@@ -74,6 +74,8 @@ func ReadSSEFrames(r io.Reader, onFrame func(SSEFrame) error) error {
 type StreamMetrics struct {
 	Usage            Usage
 	TTFTMs           int
+	GenerationMS     int
+	Finished         bool
 	ToolCalls        map[int]*ToolCallState
 	EmittedText      strings.Builder
 	EmittedThinking  strings.Builder
@@ -132,7 +134,14 @@ func RelaySessionStream(
 		writer = newCrossStreamWriter(w, flusher, clientProto, canonicalModel)
 	}
 
+	var firstDelta time.Time
 	markTTFT := func() {
+		now := time.Now()
+		if firstDelta.IsZero() {
+			firstDelta = now
+		} else {
+			metrics.GenerationMS = int(now.Sub(firstDelta).Milliseconds())
+		}
 		if metrics.TTFTMs == 0 {
 			ms := int(time.Since(startedAt).Milliseconds())
 			if ms <= 0 {
@@ -208,6 +217,8 @@ func RelaySessionStream(
 						deltaText.WriteString(ev.ToolArgs)
 					}
 				}
+			case EventFinish:
+				metrics.Finished = true
 			case EventUsage:
 				metrics.Usage.Merge(ev.Usage)
 			}

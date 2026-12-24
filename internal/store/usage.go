@@ -13,6 +13,11 @@ import (
 
 func (s *Store) insertUsage(ctx context.Context, tx *sql.Tx, p pendingUsage, fundingSource string, wallet, debt, allowance int64) error {
 	rec := p.Record
+	if rec.GenerationMS > 0 {
+		if _, err := tx.ExecContext(ctx, s.rebind("UPDATE public_status_requests SET generation_ms=? WHERE request_id=?"), rec.GenerationMS, rec.RequestID); err != nil {
+			return err
+		}
+	}
 	if err := s.resolveAttempts(ctx, tx, rec, p.Cost); err != nil {
 		return err
 	}

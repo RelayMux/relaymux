@@ -11,6 +11,7 @@ import (
 )
 
 type pendingUsage struct {
+	GenerationMS int `json:"generation_ms,omitempty"`
 	// UsageRecord deliberately omits these fields from public JSON.
 	SessionSource string               `json:"session_source,omitempty"`
 	ReplayUsage   json.RawMessage      `json:"replay_usage,omitempty"`
@@ -32,7 +33,7 @@ func (s *Store) FinalizePurchase(ctx context.Context, rec domain.UsageRecord, re
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = time.Now().UTC()
 	}
-	pending := pendingUsage{Record: rec, SessionSource: rec.SessionSource, ReplayUsage: rec.ReplayUsage, Release: release, Cost: cost}
+	pending := pendingUsage{GenerationMS: rec.GenerationMS, Record: rec, SessionSource: rec.SessionSource, ReplayUsage: rec.ReplayUsage, Release: release, Cost: cost}
 	raw, err := json.Marshal(pending)
 	if err != nil {
 		return err
@@ -71,6 +72,7 @@ func (s *Store) FinalizePurchase(ctx context.Context, rec domain.UsageRecord, re
 }
 
 func (s *Store) applyPending(ctx context.Context, p pendingUsage) error {
+	p.Record.GenerationMS = p.GenerationMS
 	rec := p.Record
 	if p.Release {
 		_, err := s.release(ctx, rec.RequestID, rec.ErrorCode, &p)

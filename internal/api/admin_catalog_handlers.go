@@ -280,6 +280,9 @@ func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	if !saved.VisibleInStorefront || !saved.Enabled {
+		s.invalidatePublicStatusCache(r)
+	}
 	writeJSON(w, http.StatusOK, saved)
 }
 
@@ -288,6 +291,7 @@ func (s *Server) handleAdminDeleteModel(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	s.invalidatePublicStatusCache(r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

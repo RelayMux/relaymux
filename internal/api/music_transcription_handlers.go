@@ -123,6 +123,7 @@ func (s *Server) handleCreateMusicTranscription(w http.ResponseWriter, r *http.R
 		}
 	}
 	if err != nil {
+		s.recordEarlyStatusFailure(r.Context(), prep.Model, reqID, err)
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}

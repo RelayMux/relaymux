@@ -62,6 +62,7 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 	session := router.ExtractSessionHash(r.Header, "", "", ac.Key.ID)
 	candidates, err := s.router.SelectCandidates(ctx, router.SelectRequest{Model: model, Zone: strings.TrimSpace(r.Header.Get("X-RelayMux-Zone")), SessionHash: session, Evaluate: s.evaluator(ctx, prices)})
 	if err != nil {
+		s.recordEarlyStatusFailure(ctx, model, id, err)
 		fail(err)
 		return
 	}

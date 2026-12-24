@@ -42,7 +42,7 @@ export function DocsStatusSection({ status, announcements, baseUrl, endpoints }:
         </div>
         {models.length > 0 ? (
           <div className="mt-4">
-            <h3 className="text-sm font-medium text-fg-2">{t("docs.modelAvailability")}</h3>
+            <h3 className="text-sm font-medium text-fg-2">{ts("sfStatusConfiguredRoutes")}</h3>
             <ul className="mt-2 flex flex-wrap gap-1.5">
               {models.map((model) => (
                 <li key={model.id} className="max-w-full min-w-0">

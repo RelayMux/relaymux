@@ -458,7 +458,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 				s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", responseErr)
 				continue
 			}
-			if !s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, false, startedAt, usage, 0, http.StatusOK, "") {
+			if !s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, false, startedAt, usage, 0, 0, http.StatusOK, "") {
 				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "embedding settlement failed", reqID)
 				return
 			}

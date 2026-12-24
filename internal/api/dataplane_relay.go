@@ -34,10 +34,11 @@ func (s *Server) relayAndSettle(
 	session protocol.OutboundSession,
 ) {
 	var (
-		finalUsage protocol.Usage
-		ttftMs     int
-		statusCode = resp.StatusCode
-		errCode    string
+		finalUsage   protocol.Usage
+		ttftMs       int
+		generationMs int
+		statusCode   = resp.StatusCode
+		errCode      string
 	)
 
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
@@ -77,6 +78,10 @@ func (s *Server) relayAndSettle(
 			cloudGuard,
 		)
 		ttftMs = metrics.TTFTMs
+		generationMs = metrics.GenerationMS
+		if streamErr == nil && !metrics.DoneSeen && !metrics.Finished && !metrics.ClientAborted && !metrics.GuardrailBlocked {
+			streamErr = io.ErrUnexpectedEOF
+		}
 		if metrics.GuardrailBlocked {
 			statusCode = http.StatusBadRequest
 			errCode = "content_blocked"
@@ -149,13 +154,13 @@ func (s *Server) relayAndSettle(
 		_, _ = w.Write(outBytes)
 	}
 
-	s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, isStream, startedAt, finalUsage, ttftMs, statusCode, errCode)
+	s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, isStream, startedAt, finalUsage, ttftMs, generationMs, statusCode, errCode)
 }
 
 func (s *Server) settleInference(
 	r *http.Request, reqID string, ac auth.AuthContext, model domain.Model,
 	dispatch dispatchPrice, cand router.Candidate, clientProto domain.ProtocolType,
-	isStream bool, startedAt time.Time, finalUsage protocol.Usage, ttftMs, statusCode int, errCode string,
+	isStream bool, startedAt time.Time, finalUsage protocol.Usage, ttftMs, generationMs, statusCode int, errCode string,
 ) bool {
 	// Settle with an independent background timeout so client disconnect never aborts billing!
 	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -202,6 +207,7 @@ func (s *Server) settleInference(
 		ReasoningTokens:   finalUsage.ReasoningTokens,
 		ChargeMicro:       quote.Total,
 		TTFTMs:            ttftMs,
+		GenerationMS:      generationMs,
 		DurationMs:        int(time.Since(startedAt).Milliseconds()),
 		StatusCode:        statusCode,
 		ErrorCode:         errCode,

@@ -285,6 +285,7 @@ type UserDebt struct {
 type UsageRecord struct {
 	LedgerGeneration   int64           `json:"-"`
 	AccountingCurrency Currency        `json:"currency,omitempty"`
+	GenerationMS       int             `json:"-"`
 	ChargeExact        string          `json:"charge_micro_exact,omitempty"`
 	SessionSource      string          `json:"-"`
 	ReplayUsage        json.RawMessage `json:"-"`

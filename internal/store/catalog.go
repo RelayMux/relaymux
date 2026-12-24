@@ -386,6 +386,11 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 	if n != 1 {
 		return domain.Model{}, domain.ErrConflict
 	}
+	if !m.VisibleInStorefront || !m.Enabled {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM public_status_snapshots"); err != nil {
+			return domain.Model{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return domain.Model{}, err
 	}
@@ -451,7 +456,8 @@ func (s *Store) DeleteModel(ctx context.Context, id string) error {
 		return err
 	}
 	s.invalidateHot(hotModel, hotRoutes)
-	return nil
+	_, err := s.db.ExecContext(ctx, "DELETE FROM public_status_snapshots")
+	return err
 }
 
 func scanModel(sc rowScanner) (domain.Model, error) {

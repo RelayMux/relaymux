@@ -8,6 +8,7 @@ const (
 	StatusMaintained = "maintenance"
 	StatusBucketSecs = 3 * 60 * 60
 	StatusBucketSize = 56
+	StatusPolicy     = "m18-v1"
 )
 
 type StatusMetrics struct {
@@ -50,6 +51,7 @@ type StatusMaintenance struct {
 }
 
 type StatusSnapshot struct {
+	Policy      string              `json:"policy,omitempty"`
 	Version     int                 `json:"v"`
 	CheckedAt   int64               `json:"checked_at"`
 	GeneratedAt int64               `json:"generated_at"`

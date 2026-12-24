@@ -91,11 +91,15 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot := s.publicStatusSnapshot(r)
+	checkedAt := time.Now().UTC()
+	if snapshot.CheckedAt > 0 {
+		checkedAt = time.Unix(snapshot.CheckedAt, 0).UTC()
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          status,
 		"version":         s.versionOrDefault(),
-		"checked_at":      time.Now().UTC(),
+		"checked_at":      checkedAt,
 		"models":          models,
 		"observed_status": snapshot.Summary,
 	})

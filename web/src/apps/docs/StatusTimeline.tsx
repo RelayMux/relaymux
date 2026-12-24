@@ -33,6 +33,12 @@ const componentNames: Partial<Record<string, StorefrontKey>> = {
   "group:embedding": "sfStatusEmbedding", "group:rerank": "sfStatusRerank",
 };
 
+function eventDuration(event: Incident, checkedAt: number) {
+  const minutes = Math.max(0, Math.floor(((event.ends_at ?? checkedAt) - event.starts_at) / 60));
+  const hours = Math.floor(minutes / 60);
+  return (hours ? hours + " h " : "") + minutes % 60 + " min";
+}
+
 function componentLabel(c: Component, t: Translate) {
   const key = componentNames[c.id];
   return c.name || (key ? t(key) : c.id.replace(/^model:/, ""));
@@ -75,6 +81,7 @@ export function StatusTimeline() {
   const date = (unix: number) => format.format(unix * 1000) + " UTC";
   const components = snap?.components ?? [];
   const groups = components.filter((c) => c.group === "modality");
+  const affected = (c: Component) => c.state === "degraded" || c.state === "outage";
   const events = [...(snap?.incidents ?? [])].sort((a, b) => Number(!!a.ends_at) - Number(!!b.ends_at) || b.starts_at - a.starts_at);
   function showIncident(id: string) {
     const incident = document.getElementById(id);
@@ -105,7 +112,7 @@ export function StatusTimeline() {
         const c = components.find((row) => row.id === event.component);
         return c ? <details key={event.id} id={event.id} tabIndex={-1} className="mt-2 rounded border border-border p-2 text-sm">
           <summary className="cursor-pointer">{componentLabel(c, t)} · {t(stateLabels[event.state])} · {t("sfStatusActive")}</summary>
-          <p className="mt-1 text-fg-2">{date(event.starts_at)}</p>
+          <p className="mt-1 text-fg-2">{date(event.starts_at)} · {eventDuration(event, snap?.checked_at ?? 0)}</p>
         </details> : null;
       })}
       <div className="my-3 flex flex-wrap gap-x-3 gap-y-1 text-xs">
@@ -119,9 +126,9 @@ export function StatusTimeline() {
         {groups.length ? <h3 className="mt-5 text-sm font-semibold">{t("sfStatusModels")}</h3> : null}
         {groups.map((group) => <div key={group.id}>
           <StatusRow c={group} t={t} date={date} showIncident={showIncident} />
-          <details className="ml-3 border-l border-border pl-3">
+          <details className="ml-3 border-l border-border pl-3" open={affected(group)}>
             <summary className="cursor-pointer py-1 text-sm text-accent-fg">{componentLabel(group, t)}</summary>
-            {components.filter((c) => c.group === group.id.slice(6)).map((c) =>
+            {components.filter((c) => c.group === group.id.slice(6)).sort((a, b) => Number(affected(b)) - Number(affected(a))).map((c) =>
               <StatusRow key={c.id} c={c} t={t} date={date} showIncident={showIncident} />)}
           </details>
         </div>)}
@@ -132,7 +139,7 @@ export function StatusTimeline() {
           const c = components.find((row) => row.id === event.component);
           return c ? <details key={event.id} id={event.id} tabIndex={-1} className="rounded border border-border p-2 text-sm">
             <summary className="cursor-pointer">{componentLabel(c, t)} · {t(stateLabels[event.state])} · {t(event.ends_at ? "sfStatusResolved" : "sfStatusActive")}</summary>
-            <p className="mt-1 text-fg-2">{date(event.starts_at)}{event.ends_at ? ` – ${date(event.ends_at)}` : ""}</p>
+            <p className="mt-1 text-fg-2">{date(event.starts_at)}{event.ends_at ? ` – ${date(event.ends_at)}` : ""} · {eventDuration(event, snap?.checked_at ?? 0)}</p>
           </details> : null;
         })}
         {snap?.checked_at && !events.length ? <p className="text-sm text-fg-2">{t("sfStatusHistoryEmpty")}</p> : null}
@@ -154,10 +161,10 @@ function StatusRow({ c, t, date, showIncident }: { c: Component; t: Translate; d
     <div className="overflow-x-auto">
       <div className="flex min-w-[28rem] gap-[2px]" role="group" aria-label={componentLabel(c, t)}>
         {c.buckets.map((b, index) => {
-          const label = `${date(b.starts_at)} – ${date(b.starts_at + 10_800)} · ${t(stateLabels[b.state])}`;
+          const label = `${date(b.starts_at)} – ${date(b.starts_at + 10_800)} · ${t(stateLabels[b.state])} · ${t("sfStatusImpact")} ${b.impact_minutes}`;
           return <button key={b.starts_at} type="button" aria-label={label} title={label} aria-pressed={index === selected}
             tabIndex={index === focused ? 0 : -1} ref={(el) => { ticks.current[index] = el; }}
-            onFocus={() => setFocused(index)} onClick={() => setSelected(index)}
+            onFocus={() => { setFocused(index); setSelected(index); }} onMouseEnter={() => setSelected(index)} onClick={() => setSelected(index)}
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               event.preventDefault();

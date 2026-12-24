@@ -21,8 +21,10 @@ func (s *Store) StatusSnapshot(ctx context.Context, site string) (domain.StatusS
 	if err != nil {
 		return snap, err
 	}
-	err = json.Unmarshal([]byte(raw), &snap)
-	return snap, err
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return snap, err
+	}
+	return snap, nil
 }
 
 // SaveStatusMinute claims a minute and its aggregate in one transaction.
@@ -43,7 +45,12 @@ func (s *Store) SaveStatusMinute(ctx context.Context, site string, at time.Time,
 	if count, err := res.RowsAffected(); count == 0 || err != nil {
 		return false, err
 	}
+	seen := map[string]bool{}
 	for i := range components {
+		if components[i].ID == "" || seen[components[i].ID] {
+			return false, domain.ErrInvalidConfig
+		}
+		seen[components[i].ID] = true
 		if err := s.applyStatusMinute(ctx, tx, site, minute, &components[i]); err != nil {
 			return false, err
 		}
@@ -127,7 +134,7 @@ func (s *Store) applyStatusMinute(ctx context.Context, tx *sql.Tx, site string, 
 		rank = CASE WHEN excluded.rank > public_status_buckets.rank THEN excluded.rank ELSE public_status_buckets.rank END,
 		state = CASE WHEN excluded.rank > public_status_buckets.rank THEN excluded.state ELSE public_status_buckets.state END,
 		covered = public_status_buckets.covered + 1, impact = public_status_buckets.impact + excluded.impact`)
-	_, err = tx.ExecContext(ctx, q, site, c.ID, minute/domain.StatusBucketSecs*domain.StatusBucketSecs, domain.StatusRank(state), state, impact)
+	_, err = tx.ExecContext(ctx, q, site, c.ID, minute/domain.StatusBucketSecs*domain.StatusBucketSecs, domain.StatusRank(observed), observed, impact)
 	return err
 }
 
@@ -151,7 +158,7 @@ func (s *Store) statusIncidents(ctx context.Context, tx *sql.Tx, site string, mi
 }
 
 func (s *Store) assembleStatusSnapshot(ctx context.Context, tx *sql.Tx, site string, minute int64, components []domain.StatusComponent, events []domain.StatusIncident) (domain.StatusSnapshot, error) {
-	snap := domain.StatusSnapshot{Version: 1, CheckedAt: minute, GeneratedAt: time.Now().Unix(), Components: components,
+	snap := domain.StatusSnapshot{Policy: domain.StatusPolicy, Version: 1, CheckedAt: minute, GeneratedAt: time.Now().Unix(), Components: components,
 		Incidents: []domain.StatusIncident{}, Summary: domain.StatusUnknown}
 	componentsByID := make(map[string]*domain.StatusComponent, len(components))
 	oldest := domain.StatusEmptyBuckets(minute)[0].StartsAt
@@ -224,6 +231,14 @@ func (s *Store) assembleStatusSnapshot(ctx context.Context, tx *sql.Tx, site str
 			b := &c.Buckets[i]
 			if ev.StartsAt < b.StartsAt+domain.StatusBucketSecs && (ev.EndsAt == 0 || ev.EndsAt > b.StartsAt) {
 				b.EventIDs = append(b.EventIDs, ev.ID)
+			}
+		}
+	}
+	if snap.Summary == domain.StatusNormal {
+		for _, c := range components {
+			if c.State == domain.StatusUnknown {
+				snap.Summary = domain.StatusUnknown
+				break
 			}
 		}
 	}
