@@ -380,9 +380,10 @@ func (s *Store) DashboardStats(ctx context.Context, since24h, since7d time.Time)
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE status = 'active'`).Scan(&stats.ActiveUsersCount); err != nil {
 		return domain.DashboardStats{}, err
 	}
+	now := s.nowParam(time.Now().UTC())
 	if err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COUNT(*) FROM user_subscriptions WHERE status = 'active' AND expires_at > ?
-	`), s.nowParam(time.Now().UTC())).Scan(&stats.ActiveSubscriptionsCount); err != nil {
+		SELECT COUNT(*) FROM user_subscriptions WHERE status IN ('active','scheduled') AND starts_at <= ? AND expires_at > ?
+	`), now, now).Scan(&stats.ActiveSubscriptionsCount); err != nil {
 		return domain.DashboardStats{}, err
 	}
 	return stats, nil

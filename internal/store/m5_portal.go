@@ -162,7 +162,6 @@ func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now ti
 	}
 	now = now.UTC()
 	uid := strings.TrimSpace(userID)
-	_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?`), uid, s.nowParam(now))
 
 	rows, err := s.db.QueryContext(ctx, s.rebind(`
 		SELECT us.id, us.plan_id, us.plan_revision, COALESCE(p.name, ''), COALESCE(p.price_micro, 0),
@@ -200,6 +199,14 @@ func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now ti
 		v.ModelScope = unmarshalStrictStringSlice(scope)
 		v.StartsAt = parseSQLTime(sa)
 		v.ExpiresAt = parseSQLTime(ea)
+		if v.Status == "active" || v.Status == "scheduled" {
+			switch {
+			case !v.ExpiresAt.After(now):
+				v.Status = "expired"
+			case !v.StartsAt.After(now):
+				v.Status = "active"
+			}
+		}
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {

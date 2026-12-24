@@ -101,8 +101,8 @@ func (s *Store) tryHoldSubscriptionTx(ctx context.Context, tx *sql.Tx, req HoldR
 		       p.quota_5h_micro, p.quota_7d_micro, p.model_scope_json
 		FROM user_subscriptions us
 		JOIN subscription_plans p ON p.id = us.plan_id AND p.revision = us.plan_revision
-		WHERE us.user_id = ? AND us.status = 'active' AND us.starts_at <= ? AND us.expires_at > ?
-		LIMIT 1
+		WHERE us.user_id = ? AND us.status IN ('active','scheduled') AND us.starts_at <= ? AND us.expires_at > ?
+		ORDER BY us.starts_at DESC, us.id LIMIT 1
 	`)
 	var (
 		subID       string

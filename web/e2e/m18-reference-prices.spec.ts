@@ -32,8 +32,7 @@ test("M18 live source review and independent retail binding", async ({ page, bas
   }
   await expect(published).toBeVisible();
   const choices = drawer.getByRole("combobox", { name: "Choose exact billing model" });
-  await choices.click();
-  await page.getByRole("option", { name: /openai · gpt-6\.3-astra · global · standard · text · USD/ }).click();
+  await choices.selectOption({ label: "openai · gpt-6.3-astra · global · standard · text · USD" });
   const form = drawer.getByRole("form", { name: "Publish reference binding" });
   await form.getByRole("textbox", { name: "Review reason" }).fill("Non-production publication");
   const catalog = form.getByRole("combobox", { name: "Choose catalog entry" });

@@ -12,6 +12,10 @@ import (
 // Fulfil the exact revision reserved by an order, code or admin grant. Callers
 // validate availability at issuance and commit the source event in the same tx.
 func (s *Store) grantPlanTx(ctx context.Context, tx *sql.Tx, userID, planID string, revision int64, source, ref string, now time.Time) (string, error) {
+	return s.fulfilPlanTx(ctx, tx, userID, planID, revision, source, ref, now, false)
+}
+
+func (s *Store) fulfilPlanTx(ctx context.Context, tx *sql.Tx, userID, planID string, revision int64, source, ref string, now time.Time, queue bool) (string, error) {
 	if userID == "" || planID == "" || revision <= 0 || ref == "" || now.IsZero() || (source != "admin" && source != "redeem" && source != "payment") {
 		return "", domain.ErrInvalidConfig
 	}
@@ -38,17 +42,33 @@ func (s *Store) grantPlanTx(ctx context.Context, tx *sql.Tx, userID, planID stri
 	if days < 1 || days > 365*10000 {
 		return "", fmt.Errorf("%w: invalid duration", domain.ErrInvalidConfig)
 	}
-	end := now.AddDate(0, 0, int(days))
-	if end.Year() > 9999 {
-		return "", fmt.Errorf("%w: invalid subscription expiry", domain.ErrInvalidConfig)
-	}
 	if _, err = tx.ExecContext(ctx, s.rebind("UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?"), userID, s.nowParam(now)); err != nil {
 		return "", err
+	}
+	start, status := now, "active"
+	var prior any
+	q := s.rebind(`SELECT expires_at FROM user_subscriptions WHERE user_id = ?
+		AND status IN ('active','scheduled') AND expires_at > ? ORDER BY expires_at DESC LIMIT 1`)
+	err = tx.QueryRowContext(ctx, q, userID, s.nowParam(now)).Scan(&prior)
+	if err == nil {
+		if !queue {
+			return "", domain.ErrConflict
+		}
+		start, status = parseSQLTime(prior), "scheduled"
+		if !start.After(now) {
+			return "", domain.ErrInvalidConfig
+		}
+	} else if err != sql.ErrNoRows {
+		return "", err
+	}
+	end := start.AddDate(0, 0, int(days))
+	if end.Year() > 9999 {
+		return "", fmt.Errorf("%w: invalid subscription expiry", domain.ErrInvalidConfig)
 	}
 	id := newID("sub")
 	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO user_subscriptions
   (id,user_id,plan_id,plan_revision,status,starts_at,expires_at,source,source_ref)
-  VALUES(?,?,?,?,'active',?,?,?,?)`), id, userID, planID, revision, s.nowParam(now), s.nowParam(end), source, ref)
+  VALUES(?,?,?,?,?,?,?,?,?)`), id, userID, planID, revision, status, s.nowParam(start), s.nowParam(end), source, ref)
 	if err != nil {
 		return "", classifyDBErr(err)
 	}

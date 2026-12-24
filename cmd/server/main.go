@@ -202,6 +202,8 @@ func runWithIO(ctx context.Context, args []string, stdout io.Writer, logger *slo
 		return runStatusFallback(ctx, args[1:], onListening)
 	case "ledger-preflight":
 		return runLedgerPreflight(ctx, args[1:], stdout)
+	case "ledger-retail-preview":
+		return runLedgerRetailPreview(args[1:], os.Stdin, stdout)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}

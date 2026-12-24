@@ -28,6 +28,7 @@ func exercisePaymentReport(t *testing.T, st *Store) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
+	started := []string{}
 	for _, input := range []struct {
 		event    string
 		currency domain.Currency
@@ -43,9 +44,23 @@ func exercisePaymentReport(t *testing.T, st *Store) {
 		}
 		event := domain.PaymentWebhookPayload{EventID: input.event, OrderID: order.ID, Status: "paid",
 			Currency: input.currency, AmountMicro: input.amount}
-		if _, err := st.ApplyReceivedPaymentWebhook(ctx, event, event.EventID, now); err != nil {
+		result, err := st.ApplyReceivedPaymentWebhook(ctx, event, event.EventID, now)
+		if err != nil {
 			t.Fatal(err)
 		}
+		started = append(started, result.SubscriptionID)
+	}
+	active, err := st.GetActiveSubscription(ctx, "m1", now)
+	if err != nil || active == nil || active.Subscription.ID != started[0] {
+		t.Fatalf("first purchased plan should be active: %+v %v", active, err)
+	}
+	queued, err := st.GetSubscriptionByID(ctx, started[1])
+	if err != nil || queued.Status != "scheduled" || !queued.StartsAt.Equal(active.Subscription.ExpiresAt) {
+		t.Fatalf("second paid entitlement did not queue: %+v %v", queued, err)
+	}
+	next, err := st.GetActiveSubscription(ctx, "m1", queued.StartsAt)
+	if err != nil || next == nil || next.Subscription.ID != queued.ID {
+		t.Fatalf("queued entitlement did not become effective: %+v %v", next, err)
 	}
 	totals, err := st.PaymentCurrencyTotals(ctx, now.Add(-time.Hour))
 	if err != nil || totals.Receipts[domain.CNY] != "72000000" || totals.Receipts[domain.USD] != "10000000" ||

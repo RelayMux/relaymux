@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -16,6 +17,11 @@ func (s *Server) handleReferenceContractDraft(w http.ResponseWriter, r *http.Req
 	provider := r.PathValue("id")
 	if r.Method == http.MethodGet {
 		draft, err := s.fullStore.ReferenceContractDraft(ctx, provider, 0)
+		if errors.Is(err, domain.ErrNotFound) {
+			if _, err = s.fullStore.GetProvider(ctx, provider, false); err == nil {
+				draft.Contract = json.RawMessage(`{"mode":"usd","currency":"USD","multiplier":"1"}`)
+			}
+		}
 		if err != nil {
 			writeDomainError(w, "", err, "")
 			return

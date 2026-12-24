@@ -392,7 +392,7 @@ func (s *Store) applyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 				return WebhookResult{}, err
 			}
 		} else {
-			subID, err := s.grantPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "payment", orderID, paidAt)
+			subID, err := s.fulfilPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "payment", orderID, paidAt, !received.IsZero())
 			if err != nil {
 				return WebhookResult{}, err
 			}

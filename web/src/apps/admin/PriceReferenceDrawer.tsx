@@ -32,7 +32,8 @@ type Entry = {
   before?: Price;
   after?: Price;
 };
-type Preview = { version: Version; entries: Entry[]; total: number; offset: number; selectors?: ReferenceSelector[]; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
+type Risk = { route_id: string; model_id: string; change: string; assessment: string };
+type Preview = { version: Version; entries: Entry[]; total: number; offset: number; selectors?: ReferenceSelector[]; risk?: Risk[]; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
 
 const path = "/api/v1/admin/price-reference";
 const statusKeys: Record<Status, AdminMessageKey> = {
@@ -45,6 +46,12 @@ const priceKeys: Record<Exclude<Price["state"], "priced">, AdminMessageKey> = {
 const meterKeys: Record<string, AdminMessageKey> = {
   input_tokens: "priceReferenceInput", output_tokens: "priceReferenceOutput", cache_read_tokens: "priceReferenceCacheRead",
   cache_write_tokens: "priceReferenceCacheWrite", model: "priceReferenceModel",
+};
+const riskKeys: Partial<Record<string, AdminMessageKey>> = {
+  locked_reference: "referenceRiskLocked", fixed_contract: "referenceRiskFixed",
+  below_margin_floor: "referenceRiskBelowFloor", above_margin_floor: "referenceRiskAboveFloor",
+  unmeasurable: "referenceRiskIncompatible", incompatible_meters: "referenceRiskIncompatible",
+  cost_unavailable: "referenceRiskUnavailable",
 };
 
 export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta: Translate }) {
@@ -172,6 +179,16 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
               <Badge key={status} tone={status === "raised" || status === "removed" ? "warning" : "neutral"}>{ta(statusKeys[status])} {selected.summary[status]}</Badge>
             ) : null)}
           </div>
+          {selected.risk?.length ? <details className="rounded-md border border-border p-2 text-sm">
+            <summary className="cursor-pointer">{ta("referenceRiskTitle")} · {selected.risk.length}</summary>
+            <ul className="mt-2 space-y-2">
+              {selected.risk.map((row) => <li key={row.route_id} className="break-words">
+                {row.model_id} · {row.route_id} · {ta(row.change === "increase" ? "priceReferenceRaised" :
+                  row.change === "decrease" ? "priceReferenceLowered" : "priceReferenceChanged")} ·
+                {" "}{ta(riskKeys[row.assessment] ?? "referenceRiskReview")}
+              </li>)}
+            </ul>
+          </details> : null}
           <ReferenceEntries selected={selected} official={!!source?.official} ta={ta} />
           {selected.total > 50 ? <div className="flex items-center gap-3 text-sm">
             <Button variant="secondary" disabled={selected.offset === 0} onClick={() => setOffset(Math.max(0, selected.offset - 50))}>{ta("priceReferencePrevious")}</Button>

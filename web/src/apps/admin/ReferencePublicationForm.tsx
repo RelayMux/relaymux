@@ -99,9 +99,11 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
           {targets.map((row) => <option key={row.id} value={row.id}>{row.label === row.id ? row.id : `${row.label} · ${row.id}`}</option>)}
         </select>
       </div>
-      <Select aria-label={ta("priceReferenceIdentity")} placeholder={ta("priceReferenceIdentity")} value={identity} onChange={setIdentity}>
-        {selectors.map((row) => <SelectOption key={selectorLabel(row)} value={selectorLabel(row)}>{selectorLabel(row)}</SelectOption>)}
-      </Select>
+      <select className="min-h-9 w-full min-w-0 rounded-md border border-border bg-input-bg px-2 text-sm text-fg"
+        aria-label={ta("priceReferenceIdentity")} value={identity} onChange={(event) => setIdentity(event.target.value)}>
+        <option value="" disabled>{ta("priceReferenceIdentity")}</option>
+        {selectors.map((row) => <option key={selectorLabel(row)} value={selectorLabel(row)}>{selectorLabel(row)}</option>)}
+      </select>
       {target?.active ? <p className="break-words text-sm text-fg-2">
         {ta("priceReferenceActive")} {selectorLabel(target.active.selector)} · {target.active.version_id}
       </p> : null}
