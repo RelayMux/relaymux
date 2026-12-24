@@ -32,19 +32,30 @@
 ## 工程门槛
 
 - [ ] v1 报价、本位币锁定、原支付入账、无币种历史读取回归。
-- [ ] Go 格式与架构、LOC 检查，Windows/Linux vet，全量测试，Linux race。除 Linux race 外，`a811dbb` 的这些检查均已通过。
+- [x] Go 格式与架构、LOC 检查，Windows/Linux vet，全量测试，Linux race。全量竞态使用固定源码快照，后续变更按受影响包补测。
 - [ ] SQLite 和真实 PostgreSQL 回归及故障演练。双库回归及冻结备份恢复已通过，原子切换与首笔 USD 写入之后的恢复演练待完成。
 - [x] 前端类型、lint、ESLint 规则、LOC、构建、白标、国际化。ESLint 规则 43 项，前端最大文件 565/600 行。
-- [ ] Playwright 桌面及移动端真实流程与恢复检查。
+- [x] Chromium 桌面及移动端工程回归。附录第 8 节各阶段的完整业务流程验收见阶段表。
 
 ## 非生产验证记录
 
-- `go test -count=1 -timeout 5m ./...`、Windows/Linux amd64 `CGO_ENABLED=0 go vet ./...`、规范换行源码的 `gofmt -l .` 在 `a811dbb` 通过。
-- SQLite 与本地 PostgreSQL 16 运行 `go test -count=1 -timeout 5m ./internal/store/... ./internal/ops/... ./internal/media/... ./internal/multimodal/...` 通过。两笔原币实收分别为 ¥72 和 $10，套餐收入合计 $20，后缴费的套餐按上一份权益的到期时间排队。
+- `go test -count=1 -timeout 5m ./...`、Windows/Linux amd64 `CGO_ENABLED=0 go vet ./...`、规范换行源码的 `gofmt -l .` 在 `0779dc7` 通过。
+- Linux 非 root 容器 `CGO_ENABLED=1 go test -p 3 -race -count=1 -timeout 20m ./...` 在 `a811dbb` 通过。对 `0779dc7` 的 `./cmd/server ./internal/store ./internal/payment` 追加 Linux 竞态复验通过。
+- SQLite 与本地 PostgreSQL 16 在 `0779dc7` 运行 `go test -count=1 -timeout 5m ./internal/store/... ./internal/ops/... ./internal/media/... ./internal/multimodal/...` 通过。两笔原币实收分别为 ¥72 和 $10，套餐收入合计 $20，后缴费的套餐按上一份权益的到期时间排队。
 - 独立收件测试覆盖验签、超时拒绝、收件存储故障、重启、同事件内容冲突、同订单不同事件号、15 分钟延迟、账库提交后重放、错币、过期。锁定到账 $10，先抵 $2 欠款，余额净增 $8。
 - SQLite 备份通过实际 `VACUUM INTO` 创建并另行打开复验。PostgreSQL 16 使用实际 `pg_dump -Fc` 和 `pg_restore --single-transaction --exit-on-error` 恢复到独立测试数据库，保留冻结状态、代次 1、72,000,000 CNY 微单位余额和原账，直接写入仍被拒绝。
 - 离线保价试算固定 7.20 汇率，¥0.096 的两行消费折成 $0.013334。USD 报价保持精确比例，只有逐行结算时才取整。
 - `go test -count=1 -timeout 45s -v ./cmd/server -run '^TestM18'` 验证状态快照在网关停止后可由独立 HTTP 监听器返回且标记过期。独立支付收件监听器在账库未启动时接受已验签通知，重启后可识别同一事件。
+- `RELAYMUX_TEST_LIVE_PRICE_REFERENCES=1 pnpm exec playwright test` 在 `0779dc7` 完成 107 项通过、1 项跳过、0 失败。跳过项为既有的 M16 移动端测试。M17 隔离回归、M18 实抓审核及零售绑定、状态页键盘和触摸交互均通过桌面和移动端检查。
+
+## Git 记录
+
+- `f4a9fd0` 保留 Phase 0 核对的 21 个原有文件及清单。
+- `d45739d` 精确基准价绑定、独立发布和报价快照试算。
+- `047fc96` 合同草稿、独立收件、币种报表、财务维护、只读工具及状态历史。
+- `a811dbb` 排队权益、保价回放及冻结备份复验。
+- `d13afde` 独立收件及状态降级的真实 HTTP 监听测试。
+- `0779dc7` 锁价代次及等值金额检查，浏览器验收数据隔离。
 
 ## 生产审批
 
