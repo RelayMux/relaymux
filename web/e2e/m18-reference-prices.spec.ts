@@ -23,7 +23,7 @@ test("M18 live source review and independent retail binding", async ({ page, bas
   );
   await drawer.getByRole("button", { name: "Refresh now" }).click();
   const refreshResponse = await refreshed;
-  expect(refreshResponse.status(), await refreshResponse.text()).toBe(204);
+  expect(refreshResponse.status()).toBe(204);
   await expect.poll(async () => {
     const { data: sources } = await (await page.request.get(`${path}/sources`, { headers })).json();
     return sources.find((item: { official: boolean }) => item.official)?.state.latest_id;
