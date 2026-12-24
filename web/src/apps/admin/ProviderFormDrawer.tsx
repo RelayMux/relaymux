@@ -6,6 +6,7 @@ import { useAdminCatalogText } from "./catalogText";
 import { connectionOptionLabel, isManagedComputeHost } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import { ProviderProfileFields } from "./ProviderProfileFields";
+import { ReferenceContractDraft } from "./ReferenceContractDraft";
 import { PROVIDER_PRESETS, readJsonObject } from "./providerProfiles";
 import type { AdminProvider, AdminProxy, ProviderOutboundProfile } from "./types";
 import type { ComputeConnection } from "./types-compute";
@@ -361,6 +362,7 @@ export function ProviderFormDrawer({
           </Checkbox>
         </div>
       </form>
+      {open && editing ? <ReferenceContractDraft key={editing.id} providerID={editing.id} /> : null}
     </Drawer>
   );
 }

@@ -11,8 +11,11 @@ import (
 func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/simulate", s.requireAdmin(s.handlePricePreview))
 	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/reference-simulation", s.requireAdmin(s.handleReferenceSimulation))
+	s.mux.HandleFunc("GET /api/v1/admin/providers/{id}/reference-contract", s.requireAdmin(s.handleReferenceContractDraft))
+	s.mux.HandleFunc("PUT /api/v1/admin/providers/{id}/reference-contract", s.requireAdmin(s.handleReferenceContractDraft))
 	s.mux.HandleFunc("GET /api/v1/admin/models/{id}/margin", s.requireAdmin(s.handlePricePreview))
 	s.mux.HandleFunc("GET /api/v1/admin/analytics/margin", s.requireAdmin(s.handleAdminMarginAnalytics))
+	s.mux.HandleFunc("GET /api/v1/admin/analytics/payments", s.requireAdmin(s.handlePaymentCurrencyReport))
 	s.mux.HandleFunc("GET /api/v1/admin/analytics/models", s.requireAdmin(s.handleAdminModelTelemetry))
 	s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/pricing-sync/preview", s.requireAdmin(s.handleAdminPricingSyncPreview))
 	s.mux.HandleFunc("POST /api/v1/admin/providers/{id}/pricing-sync/apply", s.requireAdmin(s.handleAdminPricingSyncApply))
@@ -26,6 +29,7 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("GET /api/v1/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	s.mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.requireAdmin(s.handleAuditLogs))
+	s.mux.HandleFunc("POST /api/v1/admin/status/maintenance", s.requireAdmin(s.handleScheduleStatusMaintenance))
 	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
 	s.registerPriceReferenceRoutes()
 	s.mux.HandleFunc("GET /api/v1/admin/brands", s.requireAdmin(s.handleAdminListBrands))
@@ -38,6 +42,7 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("GET /api/v1/public/models", s.handlePublicModels)
 	s.mux.HandleFunc("GET /api/v1/public/models/metrics", s.handlePublicModelMetrics)
 	s.mux.HandleFunc("GET /api/v1/public/plans", s.handlePublicPlans)
+	s.mux.HandleFunc("GET /api/v1/public/display-currency", s.handleDisplayCurrency)
 
 	// Portal customer workspace endpoints (user session + CSRF + module flags).
 	s.mux.HandleFunc("GET /api/v1/portal/overview", s.requirePortalModule("overview", s.handlePortalOverview))
@@ -67,6 +72,8 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 	go func() { defer close(fxDone); s.fx.Run(ctx) }()
 	referenceDone := make(chan struct{})
 	go func() { defer close(referenceDone); s.pricingsync.RunReferences(ctx, s.logger) }()
+	statusDone := make(chan struct{})
+	go func() { defer close(statusDone); s.runStatusMonitor(ctx) }()
 	mmDone := make(chan struct{})
 	go func() {
 		defer close(mmDone)
@@ -84,6 +91,7 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 	defer func() {
 		<-fxDone
 		<-referenceDone
+		<-statusDone
 		<-mmDone
 		<-bkpDone
 		<-grDone
@@ -95,7 +103,25 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			s.activateDueReferenceBatches(ctx, time.Now().UTC())
+			mode, modeErr := s.fullStore.LedgerMaintenance(ctx)
+			if modeErr != nil {
+				s.logger.Warn("ledger maintenance state unavailable", "error", modeErr)
+			}
+			if mode.Mode == "normal" {
+				s.activateDueReferenceBatches(ctx, time.Now().UTC())
+			}
+			if mode.Mode == "normal" && s.paymentInbox != nil {
+				drain, stop := context.WithTimeout(ctx, 10*time.Second)
+				_, err := s.paymentInbox.Drain(drain, s.fullStore)
+				stop()
+				if err != nil && ctx.Err() == nil {
+					s.logger.Error("payment inbox settlement retry needed")
+				}
+			}
+			if mode.Mode != "normal" && mode.Mode != "draining" {
+				timer.Reset(time.Minute)
+				continue
+			}
 			retry, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err := s.fullStore.RecoverUsage(retry)
 			cancel()

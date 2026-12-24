@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/RelayMux/relaymux/internal/domain"
 )
 
 // AnalyticsUsageRow captures settled usage facts for margin & settlement aggregation.
@@ -28,6 +30,7 @@ type AnalyticsAttemptRow struct {
 // AnalyticsPlanOrderRow captures paid subscription plan order revenue.
 type AnalyticsPlanOrderRow struct {
 	AmountMicro int64
+	Currency    domain.Currency
 	PaidAt      time.Time
 }
 
@@ -89,10 +92,10 @@ func (s *Store) ListAnalyticsAttempts(ctx context.Context, since time.Time) ([]A
 // ListPaidPlanOrders returns paid subscription plan orders since the cutoff timestamp.
 func (s *Store) ListPaidPlanOrders(ctx context.Context, since time.Time) ([]AnalyticsPlanOrderRow, error) {
 	q := s.rebind(`
-		SELECT amount_micro, COALESCE(paid_at, created_at)
-		FROM payment_orders
-		WHERE kind = 'plan' AND status = 'paid' AND COALESCE(paid_at, created_at) >= ?
-		ORDER BY COALESCE(paid_at, created_at) ASC
+		SELECT COALESCE(f.amount_micro, o.amount_micro), COALESCE(f.currency, o.currency), COALESCE(o.paid_at, o.created_at)
+		FROM payment_orders o LEFT JOIN payment_settlement_facts f ON f.order_id = o.id
+		WHERE o.kind = 'plan' AND o.status = 'paid' AND COALESCE(o.paid_at, o.created_at) >= ?
+		ORDER BY COALESCE(o.paid_at, o.created_at) ASC
 	`)
 	rows, err := s.db.QueryContext(ctx, q, s.nowParam(since.UTC()))
 	if err != nil {
@@ -103,7 +106,7 @@ func (s *Store) ListPaidPlanOrders(ctx context.Context, since time.Time) ([]Anal
 	for rows.Next() {
 		var r AnalyticsPlanOrderRow
 		var pa any
-		if err := rows.Scan(&r.AmountMicro, &pa); err != nil {
+		if err := rows.Scan(&r.AmountMicro, &r.Currency, &pa); err != nil {
 			return nil, err
 		}
 		r.PaidAt = parseSQLTime(pa)

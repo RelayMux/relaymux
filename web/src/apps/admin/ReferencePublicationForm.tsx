@@ -77,7 +77,7 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
   }
 
   return (
-    <form className="space-y-3 border-t border-border pt-4" aria-busy={busy} onSubmit={(event) => {
+    <form aria-label={ta("priceReferencePublish")} className="space-y-3 border-t border-border pt-4" aria-busy={busy} onSubmit={(event) => {
       event.preventDefault();
       void publish();
     }}>
@@ -89,13 +89,15 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
           <SelectOption value="retail">{ta("priceReferenceRetail")}</SelectOption>
           <SelectOption value="procurement">{ta("priceReferenceProcurement")}</SelectOption>
         </Select>
-        <Select aria-label={ta("priceReferenceTarget")} placeholder={ta("priceReferenceTarget")} value={targetID} onChange={(value) => {
+        <select className="min-h-9 min-w-0 rounded-md border border-border bg-input-bg px-2 text-sm text-fg" aria-label={ta("priceReferenceTarget")} value={targetID} onChange={(event) => {
+          const value = event.target.value;
           setTargetID(value);
           setUnlock(false);
           setLocked(!!targets.find((row) => row.id === value)?.active?.locked);
         }}>
-          {targets.map((row) => <SelectOption key={row.id} value={row.id}>{row.label} · {row.id}</SelectOption>)}
-        </Select>
+          <option value="" disabled>{ta("priceReferenceTarget")}</option>
+          {targets.map((row) => <option key={row.id} value={row.id}>{row.label === row.id ? row.id : `${row.label} · ${row.id}`}</option>)}
+        </select>
       </div>
       <Select aria-label={ta("priceReferenceIdentity")} placeholder={ta("priceReferenceIdentity")} value={identity} onChange={setIdentity}>
         {selectors.map((row) => <SelectOption key={selectorLabel(row)} value={selectorLabel(row)}>{selectorLabel(row)}</SelectOption>)}

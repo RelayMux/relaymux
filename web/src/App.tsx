@@ -4,6 +4,7 @@ import { I18nProvider } from "@/i18n";
 import { BRAND_UPDATED_EVENT, getRuntimeBrand, type BrandConfig } from "@/lib/brand";
 import { navigateToAnchor, resolveSurface } from "@/lib/router";
 import { ThemeProvider } from "@/lib/theme";
+import { DisplayCurrencyProvider } from "@/lib/display-currency";
 
 const DocsApp = lazy(() => import("@/apps/docs/DocsApp"));
 const PortalApp = lazy(() => import("@/apps/portal/PortalApp"));
@@ -78,6 +79,7 @@ export function App() {
   return (
     <ThemeProvider>
       <I18nProvider>
+        <DisplayCurrencyProvider surface={surface}>
         <ToastProvider>
           <Suspense fallback={<SurfaceLoader />}>
             {surface === "admin" ? (
@@ -91,6 +93,7 @@ export function App() {
             )}
           </Suspense>
         </ToastProvider>
+        </DisplayCurrencyProvider>
       </I18nProvider>
     </ThemeProvider>
   );

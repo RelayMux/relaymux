@@ -222,6 +222,8 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusForbidden, "model_not_allowed", "access to requested resource or model is forbidden", reqID)
 	case errors.Is(err, domain.ErrNotFound):
 		writeProtocolError(w, proto, http.StatusNotFound, "not_found", err.Error(), reqID)
+	case errors.Is(err, domain.ErrLedgerMaintenance):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "ledger_maintenance", "billing is temporarily unavailable", reqID)
 	case errors.Is(err, domain.ErrConflict):
 		writeProtocolError(w, proto, http.StatusConflict, "conflict", err.Error(), reqID)
 	case errors.Is(err, domain.ErrInvalidConfig):

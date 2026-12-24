@@ -202,7 +202,8 @@ func (s *Store) GetOwnedAPIKeySecret(ctx context.Context, userID, keyID string) 
 
 func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
 	now := time.Now().UTC()
-	q := s.rebind(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`)
+	q := s.rebind(`UPDATE api_keys SET last_used_at = ? WHERE id = ?
+		AND EXISTS (SELECT 1 FROM ledger_maintenance WHERE id = 1 AND mode = 'normal')`)
 	_, _ = s.db.ExecContext(ctx, q, s.nowParam(now), id)
 }
 

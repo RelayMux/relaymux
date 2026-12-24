@@ -68,6 +68,8 @@ export const zhCN: Record<MessageKey, string> = {
   "modelScope.modalityRerank": "重排",
   "common.toggleTheme": "切换深浅主题",
   "common.toggleLanguage": "切换语言",
+  "common.toggleCurrency": "切换显示币种",
+  "common.staleCurrency": "汇率已过期",
   "common.copy": "复制",
   "common.copied": "已复制",
   "common.searchPlaceholder": "搜索模型、密钥、文档...",

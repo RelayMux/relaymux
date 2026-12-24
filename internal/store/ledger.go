@@ -116,7 +116,13 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 }
 
 func (s *Store) holdBalanceTx(ctx context.Context, tx *sql.Tx, req HoldRequest, now time.Time) (domain.Hold, error) {
+	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
+		return domain.Hold{}, err
+	}
 	if err := s.claimRequest(ctx, tx, req.Claim, req.RequestID); err != nil {
+		return domain.Hold{}, err
+	}
+	if err := s.writeStatusRequest(ctx, tx, req.RequestID, req.ModelID, now, false); err != nil {
 		return domain.Hold{}, err
 	}
 	nowVal := s.nowParam(now)

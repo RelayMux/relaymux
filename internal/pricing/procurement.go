@@ -120,6 +120,13 @@ func (b Book) item(m Meter) (Item, bool) {
 // Guard checks every tier (and every permitted specification), including the more expensive
 // of ordinary output and reasoning. An unbounded mismatched meter has no safe comparison.
 func (p Purchase) Guard(retail Book, floor int64) error {
+	return p.GuardWithMultiplier(retail, floor, domain.MicroScale)
+}
+
+func (p Purchase) GuardWithMultiplier(retail Book, floor, ppm int64) error {
+	if ppm <= 0 {
+		return invalid("invalid purchase multiplier")
+	}
 	if err := retail.Validate(); err != nil {
 		return err
 	}
@@ -142,13 +149,13 @@ func (p Purchase) Guard(retail Book, floor int64) error {
 			}
 			sub := p
 			sub.Book = cSel
-			if err := sub.guardFlat(rSel, floor); err != nil {
+			if err := sub.guardFlat(rSel, floor, ppm); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return p.guardFlat(retail, floor)
+	return p.guardFlat(retail, floor, ppm)
 }
 
 func isCrossMeterRetailUnit(m Meter) bool {
@@ -222,16 +229,18 @@ func (p Purchase) CrossMeterBound(retail Book) (Quantities, Book, bool, error) {
 	return bound, unitRetail, true, nil
 }
 
-func (p Purchase) guardFlat(retail Book, floor int64) error {
+func (p Purchase) guardFlat(retail Book, floor, ppm int64) error {
 	fx, err := p.ratio(p.Base)
 	if err != nil {
 		return err
 	}
+	fx.multiplierPPM = ppm
 	if bound, unitRetail, cross, err := p.CrossMeterBound(retail); cross {
 		if err != nil {
 			return err
 		}
-		_, err = p.Compare(unitRetail, bound, floor)
+		q := QuoteSnapshot{Version: 2, Retail: unitRetail, RetailPPM: domain.MicroScale, Purchase: p, CostPPM: ppm}
+		_, err = q.Replay(bound, nil, floor)
 		return err
 	}
 	for _, cost := range p.Items {

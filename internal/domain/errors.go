@@ -14,6 +14,7 @@ var (
 	ErrIPNotAllowed         = errors.New("client IP is not allowed for this API key")
 	ErrAccountDisabled      = errors.New("account disabled")
 	ErrInsufficientBalance  = errors.New("insufficient balance")
+	ErrLedgerMaintenance    = errors.New("ledger maintenance read only")
 	ErrOutstandingDebt      = errors.New("outstanding account debt must be settled first")
 	ErrRateLimited          = errors.New("rate limit exceeded")
 	ErrConcurrencyLimited   = errors.New("concurrency limit exceeded")

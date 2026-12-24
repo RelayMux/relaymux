@@ -35,6 +35,7 @@ export interface DocsPortalModules {
 
 export interface DocsPublicStatus {
   status: "ok" | "degraded";
+  observed_status?: "operational" | "degraded" | "outage" | "unknown" | "maintenance";
   version?: string;
   checked_at?: string;
   models?: Array<{ id: string; display_name?: string; modality: string; available: boolean }>;

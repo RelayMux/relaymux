@@ -329,10 +329,20 @@ func (s *Store) dashboardWindow(ctx context.Context, since time.Time) (domain.Da
 		return domain.DashboardWindow{}, err
 	}
 	var planRevenue int64
+	cfg, err := s.CommerceSettings(ctx)
+	if err != nil {
+		return domain.DashboardWindow{}, err
+	}
 	if err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COALESCE(SUM(amount_micro), 0) FROM payment_orders
-		WHERE kind = 'plan' AND status = 'paid' AND COALESCE(paid_at, created_at) >= ?
-	`), sinceParam).Scan(&planRevenue); err != nil {
+		WITH paid AS (
+			SELECT COALESCE(f.amount_micro, o.amount_micro) AS amount, COALESCE(f.currency, o.currency) AS currency
+			FROM payment_orders o LEFT JOIN payment_settlement_facts f ON f.order_id = o.id
+			WHERE o.kind = 'plan' AND o.status = 'paid' AND COALESCE(o.paid_at, o.created_at) >= ?
+		)
+		SELECT COALESCE(SUM(amount),0) FROM paid
+		WHERE currency = COALESCE(NULLIF(?, ''),
+			(SELECT CASE WHEN COUNT(DISTINCT currency) = 1 THEN MIN(currency) END FROM paid))
+	`), sinceParam, cfg.BaseCurrency).Scan(&planRevenue); err != nil {
 		return domain.DashboardWindow{}, err
 	}
 	w.RevenueMicro += planRevenue

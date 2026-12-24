@@ -20,6 +20,9 @@ func (s *Store) AdjustBalanceAs(ctx context.Context, actor domain.Actor, userID 
 		return AdjustResult{}, err
 	}
 	defer tx.Rollback()
+	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
+		return AdjustResult{}, err
+	}
 	result, err := s.adjustBalanceTx(ctx, tx, actor, userID, deltaMicro, eventType, note, idempotencyKey)
 	if err != nil {
 		return AdjustResult{}, err

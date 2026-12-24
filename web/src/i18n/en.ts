@@ -66,6 +66,8 @@ export const en = {
   "modelScope.modalityRerank": "Rerank",
   "common.toggleTheme": "Toggle theme",
   "common.toggleLanguage": "Switch language",
+  "common.toggleCurrency": "Switch display currency",
+  "common.staleCurrency": "Stale exchange rate",
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.searchPlaceholder": "Search models, keys, docs...",

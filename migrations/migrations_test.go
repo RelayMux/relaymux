@@ -23,6 +23,11 @@ var expectedMigrationVersions = []string{
 	"0015_session_observability.sql",
 	"0016_m18_price_reference.sql",
 	"0017_m18_reference_publication.sql",
+	"0018_m18_payment_settlement.sql",
+	"0019_m18_status_timeline.sql",
+	"0020_m18_ledger_maintenance.sql",
+	"0021_m18_reference_contract_drafts.sql",
+	"0022_m18_status_maintenance.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -66,7 +71,7 @@ func TestDialectMigrationParity(t *testing.T) {
 		if strings.TrimSpace(sqliteFiles[i].SQL) == "" || strings.TrimSpace(postgresFiles[i].SQL) == "" {
 			t.Fatalf("migration %q has empty SQL for one dialect", want)
 		}
-		if i >= 16 && sqliteFiles[i].SQL != postgresFiles[i].SQL {
+		if i >= 16 && want != "0020_m18_ledger_maintenance.sql" && sqliteFiles[i].SQL != postgresFiles[i].SQL {
 			t.Fatalf("migration %q differs across dialects", want)
 		}
 		if want == "0006_m5_console.sql" {

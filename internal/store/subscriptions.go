@@ -236,7 +236,6 @@ func (s *Store) GetActiveSubscription(ctx context.Context, userID string, now ti
 		now = time.Now().UTC()
 	}
 	now = now.UTC()
-	_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?`), userID, s.nowParam(now))
 
 	q := s.rebind(`
 		SELECT us.id, us.user_id, us.plan_id, us.plan_revision, us.status, us.starts_at, us.expires_at, us.source, us.source_ref, us.wallet_opt_in,

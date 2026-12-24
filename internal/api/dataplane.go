@@ -216,6 +216,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 	// 5. Model-First route selection (zone, failover/weighted, sticky, circuit-breaker).
 	candidates, seeds, sessionHash, err := s.inferenceRoutes(r, model, canonReq, ac.Key.ID, prices)
 	if err != nil {
+		s.recordEarlyStatusFailure(r.Context(), model, reqID, err)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}

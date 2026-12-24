@@ -19,8 +19,6 @@ test("M18 live source review and independent retail binding", async ({ page, bas
   const drawer = page.getByRole("dialog", { name: "Reference prices" });
   await expect(drawer.getByRole("button", { name: "Refresh now" })).toBeVisible();
   await drawer.getByRole("button", { name: "Refresh now" }).click();
-  const state = await (await page.request.get(`${path}/sources`, { headers })).json();
-  const data = state.data.find((item: { official: boolean }) => item.official);
   await expect.poll(async () => {
     const { data: sources } = await (await page.request.get(`${path}/sources`, { headers })).json();
     return sources.find((item: { official: boolean }) => item.official)?.state.latest_id;
@@ -33,18 +31,22 @@ test("M18 live source review and independent retail binding", async ({ page, bas
     await verify.click();
   }
   await expect(published).toBeVisible();
-  await chooseSelectOption(page, drawer.getByRole("combobox", { name: "Choose catalog entry" }), `${id} · ${id}`);
   const choices = drawer.getByRole("combobox", { name: "Choose exact billing model" });
   await choices.click();
   await page.getByRole("option", { name: /openai · gpt-6\.3-astra · global · standard · text · USD/ }).click();
-  const form = drawer.locator("form").filter({ has: published });
+  const form = drawer.getByRole("form", { name: "Publish reference binding" });
   await form.getByRole("textbox", { name: "Review reason" }).fill("Non-production publication");
-  await form.getByRole("button", { name: "Publish reference binding" }).click();
+  const catalog = form.getByRole("combobox", { name: "Choose catalog entry" });
+  await catalog.selectOption(id);
+  await expect(catalog).toHaveValue(id);
+  const submit = form.getByRole("button", { name: "Publish reference binding" });
+  await expect(submit).toBeEnabled();
+  await submit.click();
   await expect(form.getByRole("status")).toContainText("Reference binding published");
   const bindings = await (await page.request.get(`${path}/bindings?purpose=retail`, { headers })).json();
   const binding = bindings.data.find((item: { id: string }) => item.id === id);
   expect(binding.active.selector.model).toBe("gpt-6.3-astra");
-  if (data?.state.latest_id) expect(binding.active.version_id).toBeTruthy();
+  expect(binding.active.version_id).toBeTruthy();
   const publicResponse = await (await page.request.get("/api/v1/public/models")).text();
   expect(publicResponse).not.toContain(binding.active.version_id);
 });

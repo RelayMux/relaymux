@@ -4,6 +4,7 @@ import { Button } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import type { ThemeMode } from "@/lib/brand";
 import { cn } from "@/lib/cn";
+import { useDisplayCurrency } from "@/lib/display-currency-context";
 import { useTheme } from "@/lib/theme";
 
 export function Topbar({ className, ...props }: ComponentProps<"header">) {
@@ -31,9 +32,15 @@ export function AppearanceControls({ testIds = true, onThemeChange }: {
 } = {}) {
   const { locale, t, toggleLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
+  const display = useDisplayCurrency();
 
   return (
     <>
+      {display.selected && display.fx ? <TopbarIcon label={t("common.toggleCurrency")}
+        onClick={() => display.select(display.selected === "CNY" ? "USD" : "CNY")}
+        title={`${display.selected} · ${display.fx.quoted_at}${display.fx.stale ? ` · ${t("common.staleCurrency")}` : ""}`}>
+        <span aria-hidden className="font-mono text-sm">{display.selected === "CNY" ? "¥" : "$"}</span>
+      </TopbarIcon> : null}
       <TopbarIcon label={t("common.toggleLanguage")} onClick={toggleLocale} data-testid={testIds ? "locale-toggle" : undefined}>
         <Languages className="size-4" aria-hidden="true" />
         <span className="sr-only">{locale === "en" ? "EN" : "ZH"}</span>

@@ -2,7 +2,7 @@ import { InteractiveTrendChart, type TrendSeries } from "@/components/charts";
 import { Panel, PanelHeader } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import type { PortalOverview } from "./types";
 
 export function PortalSpendChart({
@@ -13,6 +13,7 @@ export function PortalSpendChart({
   currency: string;
 }) {
   const { t } = useI18n();
+  const formatMicroAmount = useReferenceMoney();
   const tx = useSurfaceText();
   const labels = daily.map((day) => day.date.slice(5));
   const series: TrendSeries[] = [

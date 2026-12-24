@@ -5,6 +5,7 @@ import { useStorefrontText } from "@/i18n/storefront";
 import { DocsLatencyTester } from "./DocsLatencyTester";
 import { statusAppearance } from "./m6-data";
 import type { DocsAnnouncement, DocsGatewayEndpoint, DocsPublicStatus } from "./m6-types";
+import { StatusTimeline } from "./StatusTimeline";
 
 const announcementLevels = {
   critical: { tone: "danger", label: "docs.levelCritical" },
@@ -57,6 +58,7 @@ export function DocsStatusSection({ status, announcements, baseUrl, endpoints }:
           </div>
         ) : null}
       </Panel>
+      <StatusTimeline />
       {announcements.length ? (
         <Panel id="announcements">
           <h2 className="border-b border-border px-4 py-4 text-base font-semibold md:px-5">{t("docs.announcementsTitle")}</h2>

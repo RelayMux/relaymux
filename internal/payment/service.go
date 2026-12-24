@@ -242,17 +242,25 @@ func (s *Service) HandleWebhook(ctx context.Context, eventIDHeader, tsHeader, si
 	if err := VerifySignature(payCfg.Secret, tsHeader, sigHeader, rawBody, s.nowFn().UTC()); err != nil {
 		return store.WebhookResult{}, err
 	}
+	payload, digest, err := decodePaymentWebhook(eventIDHeader, rawBody)
+	if err != nil {
+		return store.WebhookResult{}, err
+	}
+	return s.store.ApplyPaymentWebhook(ctx, payload, digest)
+}
+
+func decodePaymentWebhook(eventIDHeader string, rawBody []byte) (domain.PaymentWebhookPayload, string, error) {
 	var payload domain.PaymentWebhookPayload
 	if err := json.Unmarshal(rawBody, &payload); err != nil {
-		return store.WebhookResult{}, fmt.Errorf("%w: invalid webhook payload", domain.ErrInvalidConfig)
+		return payload, "", fmt.Errorf("%w: invalid webhook payload", domain.ErrInvalidConfig)
 	}
 	headerID := strings.TrimSpace(eventIDHeader)
 	if payload.EventID == "" {
 		payload.EventID = headerID
 	}
 	if payload.EventID == "" || (headerID != "" && payload.EventID != headerID) || strings.TrimSpace(payload.OrderID) == "" {
-		return store.WebhookResult{}, fmt.Errorf("%w: matching event_id and order_id required", domain.ErrInvalidConfig)
+		return payload, "", fmt.Errorf("%w: matching event_id and order_id required", domain.ErrInvalidConfig)
 	}
 	sum := sha256.Sum256(rawBody)
-	return s.store.ApplyPaymentWebhook(ctx, payload, hex.EncodeToString(sum[:]))
+	return payload, hex.EncodeToString(sum[:]), nil
 }

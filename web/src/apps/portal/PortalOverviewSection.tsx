@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import type { BrandConfig } from "@/lib/brand";
 import { PortalModelShare } from "./PortalModelShare";
 import { PortalQuickConnectPanel } from "./PortalQuickConnectPanel";
@@ -77,6 +78,7 @@ export function PortalOverviewSection({
   onNavigateSection: (section: "keys" | "usage" | "billing") => void;
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const sampleModel = models[0]?.id ?? "gpt-5.2";
   const heldMicro = overview?.held_micro ?? 0;
@@ -144,18 +146,18 @@ export function PortalOverviewSection({
           label={t("portal.walletBalance")}
           value={
             <span data-testid="portal-wallet-balance">
-              {formatMicroAmount(overview?.balance_micro ?? 0, currency)}
+              {referenceMoney(overview?.balance_micro ?? 0, currency)}
             </span>
           }
           meta={
             <>
               {t("portal.held")}{" "}
-              <span className="tabular-nums">{formatMicroAmount(heldMicro, currency)}</span>
+              <span className="tabular-nums">{referenceMoney(heldMicro, currency)}</span>
               {debtMicro > 0 ? (
                 <>
                   {" · "}
                   {t("portal.debt")}{" "}
-                  <span className="tabular-nums">{formatMicroAmount(debtMicro, currency)}</span>
+                  <span className="tabular-nums">{referenceMoney(debtMicro, currency)}</span>
                 </>
               ) : null}
             </>
@@ -165,13 +167,13 @@ export function PortalOverviewSection({
           icon={<Activity className="h-4 w-4" />}
           iconTone="healthy"
           label={t("portal.todaySpend")}
-          value={formatMicroAmount(overview?.today_spend_micro ?? 0, currency)}
+          value={referenceMoney(overview?.today_spend_micro ?? 0, currency)}
         />
         <KpiCard surface="card"
           icon={<TrendingUp className="h-4 w-4" />}
           iconTone="accent"
           label={t("portal.chartTotal")}
-          value={formatMicroAmount(overview?.seven_day_spend_micro ?? 0, currency)}
+          value={referenceMoney(overview?.seven_day_spend_micro ?? 0, currency)}
         />
         <KpiCard surface="card"
           icon={<KeyRound className="h-4 w-4" />}

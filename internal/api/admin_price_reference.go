@@ -119,11 +119,16 @@ func (s *Server) handleReferencePreview(w http.ResponseWriter, r *http.Request) 
 			matches = append(matches, row)
 		}
 	}
+	risks, err := s.referenceRiskPreview(ctx, version, prices)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	offset, _ := strconv.Atoi(query.Get("offset"))
 	offset = min(max(0, offset), len(matches))
 	end := min(offset+50, len(matches))
 	writeJSON(w, http.StatusOK, map[string]any{"version": version, "against": against, "summary": summary,
-		"entries": matches[offset:end], "total": len(matches), "offset": offset, "selectors": referenceSelectors(prices)})
+		"entries": matches[offset:end], "total": len(matches), "offset": offset, "selectors": referenceSelectors(prices), "risk": risks})
 }
 
 func (s *Server) handleReferenceVerify(w http.ResponseWriter, r *http.Request) {

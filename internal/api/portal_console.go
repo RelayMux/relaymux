@@ -342,6 +342,7 @@ func (s *Server) registerM5Routes() {
 	s.mux.HandleFunc("GET /api/v1/public/console-config", s.handlePublicConsoleConfig)
 	s.mux.HandleFunc("GET /api/v1/public/announcements", s.handlePublicAnnouncements)
 	s.mux.HandleFunc("GET /api/v1/public/status", s.handlePublicStatus)
+	s.mux.HandleFunc("GET /api/v1/public/status/v1", s.handleStatusTimeline)
 	s.mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
 
 	s.mux.HandleFunc("GET /api/v1/portal/models", s.requirePortalModule("models", s.handlePortalModels))

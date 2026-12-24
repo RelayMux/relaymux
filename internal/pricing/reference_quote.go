@@ -14,6 +14,7 @@ type QuoteSnapshot struct {
 	Version         int            `json:"v"`
 	RetailReference string         `json:"retail_reference,omitempty"`
 	CostReference   string         `json:"cost_reference,omitempty"`
+	ContractVersion int64          `json:"contract_revision,omitempty"`
 	Retail          Book           `json:"retail"`
 	RetailPPM       int64          `json:"retail_ppm,string"`
 	Purchase        Purchase       `json:"purchase"`
@@ -22,14 +23,33 @@ type QuoteSnapshot struct {
 }
 
 type ReferenceContract struct {
-	Mode         string          `json:"mode"`
-	Currency     domain.Currency `json:"currency"`
-	Multiplier   string          `json:"multiplier,omitempty"`
-	BundleMicro  int64           `json:"bundle_micro,string,omitempty"`
-	BundlePoints int64           `json:"bundle_points,string,omitempty"`
-	FixedRatePPM int64           `json:"fixed_rate_ppm,string,omitempty"`
-	FixedUntil   int64           `json:"fixed_until,omitempty"`
-	Custom       string          `json:"custom,omitempty"`
+	Mode            string          `json:"mode"`
+	Currency        domain.Currency `json:"currency"`
+	Multiplier      string          `json:"multiplier,omitempty"`
+	BundleMicro     int64           `json:"bundle_micro,string,omitempty"`
+	BundlePoints    int64           `json:"bundle_points,string,omitempty"`
+	FixedRatePPM    int64           `json:"fixed_rate_ppm,string,omitempty"`
+	FixedUntil      int64           `json:"fixed_until,omitempty"`
+	Custom          string          `json:"custom,omitempty"`
+	FollowsOfficial bool            `json:"follows_official,omitempty"`
+}
+
+func DecodeReferenceContract(raw string) (ReferenceContract, error) {
+	var c ReferenceContract
+	err := decodeSpec(raw, &c)
+	return c, err
+}
+
+// ValidateDraft checks contractual fields before saving an immutable operator
+// draft. A usable live rate is checked separately for each simulated quotation.
+func (c ReferenceContract) ValidateDraft(at time.Time) error {
+	if c.FollowsOfficial && c.Mode != "usd" && c.Mode != "bundle" {
+		return invalid("only reference procurement contracts may follow official rates")
+	}
+	fx := domain.FXQuote{ID: "validation", QuotedAt: at, RatePPM: domain.FXMinPPM}
+	book := Book{Version: 1, Items: []Item{flat(Calls, 1, 1)}}
+	_, _, err := c.Purchase(book, "", domain.USD, fx, at)
+	return err
 }
 
 func (c ReferenceContract) Purchase(book Book, override string, base domain.Currency, fx domain.FXQuote, at time.Time) (Purchase, int64, error) {

@@ -126,7 +126,20 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	planCurrency := cfg.BaseCurrency
+	if !planCurrency.Valid() && len(planOrders) > 0 {
+		planCurrency = planOrders[0].Currency
+		for _, po := range planOrders {
+			if po.Currency != planCurrency {
+				planCurrency = ""
+				break
+			}
+		}
+	}
 	for _, po := range planOrders {
+		if po.Currency != planCurrency {
+			continue
+		}
 		subRev += po.AmountMicro
 		if idx, ok := dailyIdx[po.PaidAt.UTC().Format(time.DateOnly)]; ok {
 			daily[idx].RevenueMicro += po.AmountMicro
