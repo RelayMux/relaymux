@@ -153,7 +153,7 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 
 func (s *Store) DeleteProvider(ctx context.Context, id string) error {
 	q := s.rebind(`DELETE FROM providers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_provider_id=providers.id)`)
-	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id)); err != nil {
+	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id), nil); err != nil {
 		return classifyDBErr(err)
 	}
 	s.invalidateHot(hotProvider, hotRoutes)
@@ -387,7 +387,7 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 		return domain.Model{}, domain.ErrConflict
 	}
 	if !m.VisibleInStorefront || !m.Enabled {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM public_status_snapshots"); err != nil {
+		if err := s.withdrawStatusModel(ctx, tx, m.ID); err != nil {
 			return domain.Model{}, err
 		}
 	}
@@ -452,12 +452,11 @@ func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Mode
 
 func (s *Store) DeleteModel(ctx context.Context, id string) error {
 	q := s.rebind(`DELETE FROM models WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_model_id=models.id)`)
-	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id)); err != nil {
+	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id), s.withdrawStatusModel); err != nil {
 		return err
 	}
 	s.invalidateHot(hotModel, hotRoutes)
-	_, err := s.db.ExecContext(ctx, "DELETE FROM public_status_snapshots")
-	return err
+	return nil
 }
 
 func scanModel(sc rowScanner) (domain.Model, error) {

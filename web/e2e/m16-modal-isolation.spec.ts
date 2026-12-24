@@ -10,6 +10,8 @@ async function maybeShot(page: import("@playwright/test").Page, name: string) {
 }
 
 async function assertVerticalNoOverlap(a: Locator, b: Locator, label: string) {
+  await a.scrollIntoViewIfNeeded();
+  await b.scrollIntoViewIfNeeded();
   const boxA = await a.boundingBox();
   const boxB = await b.boundingBox();
   expect(boxA, `${label}: first box missing`).not.toBeNull();
@@ -21,9 +23,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
   test("verifies Select layout, deploy account linkage, deployments/proxies/providers/routes ownership", async ({
     page,
     baseURL,
-    isMobile,
   }) => {
-    test.skip(isMobile, "Desktop visual and table ownership verification");
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
     page.on("console", (msg) => {
@@ -113,18 +113,24 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
       createdConnIds.push(c2.id);
 
       // Seed 1 deployment on modal-alpha so we verify both the Deployments Account column and slug disambiguation.
+      const existing = await apiRequestWithSession<{ data: Array<{ slug: string }> }>(
+        base, session, "GET", "/api/v1/admin/compute/deployments",
+      );
+      expect(existing.status).toBe(200);
+      const baseSlug = "vllm-serverless-llm";
+      const slug = existing.data!.data.some((item) => item.slug === baseSlug) ? baseSlug + "-" + tag : baseSlug;
       const depRes = await apiRequestWithSession<{ id: string }>(
         base,
         session,
         "POST",
         "/api/v1/admin/compute/deployments",
         {
-          slug: `vllm-serverless-llm`,
+          slug,
           connection_id: c1.id,
           artifact_id: "art-modal-vllm-serverless-llm-v2",
         },
       );
-      expect(depRes.status).toBe(201);
+      expect(depRes.status, depRes.raw).toBe(201);
       const depId = depRes.data!.id;
 
       // Seed 2 Modal providers (bound to c1 and c2) + 1 model with both mounted for failover/weighted ownership view.

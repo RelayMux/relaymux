@@ -132,7 +132,7 @@ func (s *Store) closeUnusedMonthlyContracts(ctx context.Context, tx *sql.Tx, at 
 	return err
 }
 
-func (s *Store) deleteCatalogWithMonthly(ctx context.Context, query, id string) error {
+func (s *Store) deleteCatalogWithMonthly(ctx context.Context, query, id string, afterDelete func(context.Context, *sql.Tx, string) error) error {
 	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return err
@@ -144,6 +144,11 @@ func (s *Store) deleteCatalogWithMonthly(ctx context.Context, query, id string) 
 	}
 	if err := s.closeUnusedMonthlyContracts(ctx, tx, time.Now().UTC()); err != nil {
 		return err
+	}
+	if afterDelete != nil {
+		if err := afterDelete(ctx, tx, id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

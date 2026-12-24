@@ -85,7 +85,14 @@ for (const theme of ["dark", "light"] as const) {
       const modelCount = liveModels.length;
       const llmCount = liveModels.filter((model) => model.modality === "llm").length;
 
+      const statusResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/v1/public/status" && res.ok());
       await page.goto(theme === "dark" ? "/" : "/?theme=light");
+      const { observed_status } = await (await statusResponse).json();
+      const statusLabels: Record<string, string> = {
+        operational: "All systems operational", degraded: "System degraded", outage: "Service outage",
+        maintenance: "Scheduled maintenance", unknown: "Status unavailable",
+      };
+      expect(statusLabels[observed_status]).toBeDefined();
       const home = page.getByTestId("storefront-home");
       const hero = page.getByTestId("storefront-hero");
       const orbit = page.getByTestId("hero-constellation");
@@ -153,7 +160,7 @@ for (const theme of ["dark", "light"] as const) {
       for (const title of ["Product", "Developers", "Resources"]) {
         await expect(footer.getByRole("heading", { name: title, exact: true })).toBeVisible();
       }
-      await expect(footer.getByRole("link", { name: "All systems operational" })).toHaveAttribute("href", "/status");
+      await expect(footer.getByRole("link", { name: statusLabels[observed_status], exact: true })).toHaveAttribute("href", "/status");
       await expect(footer.getByTestId("agpl-attribution")).toBeVisible();
       await expect(footer.getByRole("link", { name: /^(Plans|Pricing)$/i })).toHaveCount(0);
       const top = page.getByTestId("storefront-topbar");

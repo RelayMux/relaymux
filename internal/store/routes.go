@@ -127,7 +127,7 @@ func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 
 func (s *Store) DeleteRoute(ctx context.Context, id string) error {
 	q := s.rebind(`DELETE FROM model_routes WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_route_id=model_routes.id)`)
-	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id)); err != nil {
+	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id), nil); err != nil {
 		return err
 	}
 	s.invalidateHot(hotRoutes)

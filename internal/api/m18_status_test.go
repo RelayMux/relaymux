@@ -190,6 +190,9 @@ func exerciseStatusOutcomes(t *testing.T, srv *Server, st *store.Store) {
 	r := httptest.NewRequest("GET", "/api/v1/public/status/v1", nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `"id":"gateway"`) || !strings.Contains(w.Body.String(), `"id":"model:image-test"`) {
+		t.Fatal("withdrawal lost remaining status")
+	}
 	if strings.Contains(w.Body.String(), "Test model") {
 		t.Fatal("withdrawn model in status snapshot")
 	}

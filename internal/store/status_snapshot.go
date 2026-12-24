@@ -166,13 +166,6 @@ func (s *Store) assembleStatusSnapshot(ctx context.Context, tx *sql.Tx, site str
 		c := &components[i]
 		c.Buckets = domain.StatusEmptyBuckets(minute)
 		componentsByID[c.ID] = c
-		reportState := c.State
-		if reportState == domain.StatusOutage && c.Group != "platform" {
-			reportState = domain.StatusDegraded
-		}
-		if domain.StatusRank(reportState) > domain.StatusRank(snap.Summary) {
-			snap.Summary = reportState
-		}
 	}
 	q := s.rebind(`SELECT component, starts_at, state, covered, impact FROM public_status_buckets WHERE site = ? AND starts_at >= ?`)
 	rows, err := tx.QueryContext(ctx, q, site, oldest)
@@ -206,9 +199,6 @@ func (s *Store) assembleStatusSnapshot(ctx context.Context, tx *sql.Tx, site str
 		snap.Maintenance = append(snap.Maintenance, window)
 		if minute >= window.StartsAt && minute < window.EndsAt && domain.StatusRank(c.State) <= domain.StatusRank(domain.StatusMaintained) {
 			c.State = domain.StatusMaintained
-			if domain.StatusRank(snap.Summary) < domain.StatusRank(domain.StatusMaintained) {
-				snap.Summary = domain.StatusMaintained
-			}
 		}
 		for i := range c.Buckets {
 			b := &c.Buckets[i]
@@ -224,9 +214,6 @@ func (s *Store) assembleStatusSnapshot(ctx context.Context, tx *sql.Tx, site str
 			continue
 		}
 		snap.Incidents = append(snap.Incidents, ev)
-		if ev.EndsAt == 0 && c.State == domain.StatusUnknown && domain.StatusRank(snap.Summary) < domain.StatusRank(domain.StatusDegraded) {
-			snap.Summary = domain.StatusDegraded
-		}
 		for i := range c.Buckets {
 			b := &c.Buckets[i]
 			if ev.StartsAt < b.StartsAt+domain.StatusBucketSecs && (ev.EndsAt == 0 || ev.EndsAt > b.StartsAt) {
@@ -234,15 +221,37 @@ func (s *Store) assembleStatusSnapshot(ctx context.Context, tx *sql.Tx, site str
 			}
 		}
 	}
-	if snap.Summary == domain.StatusNormal {
-		for _, c := range components {
-			if c.State == domain.StatusUnknown {
-				snap.Summary = domain.StatusUnknown
-				break
-			}
+	summarizeStatus(&snap)
+	return snap, nil
+}
+
+func summarizeStatus(snap *domain.StatusSnapshot) {
+	snap.Summary = domain.StatusUnknown
+	open := make(map[string]bool)
+	for _, incident := range snap.Incidents {
+		if incident.EndsAt == 0 {
+			open[incident.Component] = true
 		}
 	}
-	return snap, nil
+	unknown := false
+	for _, c := range snap.Components {
+		state := c.State
+		if state == domain.StatusUnknown {
+			unknown = true
+			if open[c.ID] {
+				state = domain.StatusDegraded
+			}
+		}
+		if state == domain.StatusOutage && c.Group != "platform" {
+			state = domain.StatusDegraded
+		}
+		if domain.StatusRank(state) > domain.StatusRank(snap.Summary) {
+			snap.Summary = state
+		}
+	}
+	if unknown && snap.Summary == domain.StatusNormal {
+		snap.Summary = domain.StatusUnknown
+	}
 }
 
 func (s *Store) pruneStatusData(ctx context.Context, tx *sql.Tx, site string, minute int64) error {

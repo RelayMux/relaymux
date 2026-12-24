@@ -157,6 +157,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(settings.settings.base_currency).toBe("CNY");
       const brand = await (await page.request.get(`${baseURL}/api/v1/brand`)).json();
       expect(brand.brandName).toBe("M11 Test Gateway");
+      // Finish the initial release request before navigating away from the dashboard.
+      await expect(page.getByTestId("sidebar-version").getByTestId("update-available-dot")).toBeAttached();
       await page.goto(`${baseURL}/setup`);
       await expect(page).toHaveURL(`${baseURL}/admin/dashboard`);
 
