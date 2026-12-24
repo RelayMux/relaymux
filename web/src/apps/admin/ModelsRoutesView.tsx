@@ -20,6 +20,7 @@ import type { AdminMessageKey } from "./i18n";
 import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
 import { ModelRoutesTable } from "./ModelRoutesTable";
+import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
 import { RouteFormPanel } from "./RouteFormPanel";
 import type { AdminModel, AdminProvider, AdminRouteWithProvider, ProbeResult, RouteMarginInfo } from "./types";
@@ -61,6 +62,7 @@ export function ModelsRoutesView({
   const [routeDrawerOpen, setRouteDrawerOpen] = useState(false);
   const [editingRoute, setEditingRoute] = useState<AdminRouteWithProvider["route"] | null>(null);
   const [simulateOpen, setSimulateOpen] = useState(false);
+  const [priceReferenceOpen, setPriceReferenceOpen] = useState(false);
   const [probingRoutes, setProbingRoutes] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -278,12 +280,16 @@ export function ModelsRoutesView({
       <AdminPageHeader
         section="models"
         actions={
-          <Button variant="primary" data-testid="create-model" onClick={openCreateModel}>
-            <Plus className="h-3.5 w-3.5" />
-            <span>{ta("addModel")}</span>
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setPriceReferenceOpen(true)}>{ta("priceReferenceTitle")}</Button>
+            <Button variant="primary" data-testid="create-model" onClick={openCreateModel}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>{ta("addModel")}</span>
+            </Button>
+          </>
         }
       />
+      {priceReferenceOpen ? <PriceReferenceDrawer onClose={() => setPriceReferenceOpen(false)} ta={ta} /> : null}
 
       {statusMsg ? (
         <div className="rounded-md bg-positive-bg px-3 py-2 text-[13px] text-positive-fg">

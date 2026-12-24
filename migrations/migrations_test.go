@@ -21,6 +21,7 @@ var expectedMigrationVersions = []string{
 	"0013_model_capabilities.sql",
 	"0014_m16_modal_isolation.sql",
 	"0015_session_observability.sql",
+	"0016_m18_price_reference.sql",
 }
 
 func TestForDialect(t *testing.T) {

@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14 → M15 → M16 → M17`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14 → M15 → M16 → M17 → M18`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -26,6 +26,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | Complete locally | **M12 · OpenRouter-Inspired UI Rebuild** | `Mod 7` semantic dark and light themes, SSR branding, accessible shared primitives, and redesigned Docs, Portal, setup, and Admin | M11 | [subsystems/m12-openrouter-ui-rebuild.md](subsystems/m12-openrouter-ui-rebuild.md) | [Local acceptance](subsystems/m12-openrouter-ui-rebuild.md#6-本地验收记录) |
 | Local acceptance complete | **M14 · Wanflux Cutover Readiness** | Redemption-only billing, provider and media contracts, Modal live validation, Linux deployment assets, and first release | M13 storefront and existing M8 controls | [subsystems/m14-wanflux-cutover-readiness.md](subsystems/m14-wanflux-cutover-readiness.md) | [Acceptance and release evidence](subsystems/m14-wanflux-cutover-readiness.md#7-m14-交付验收记录) |
 | `[x]` | **M17 · Session Affinity, Isolation and Cache Metrics** | Routing, protocol translation, usage storage and Admin | M16 schema and approved plan B | [Session contract and local verification](subsystems/m17-session-affinity-isolation.md) | `3a768f5` |
+| `[ ]` | **M18 · USD Pricing, Ledger Migration and Public Status** | Pricing sources, procurement, retail, payments, ledger and public status | M17 and approved specification. Production cutover requires separate approval. | [Implementation plan](subsystems/m18-usd-pricing.md) · [Acceptance gates](subsystems/m18-usd-pricing-implementation.md) | Reference source sync and Admin candidate review implemented. Exact catalog bindings and release controls are pending. |
 
 ---
 

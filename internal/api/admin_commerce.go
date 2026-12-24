@@ -26,6 +26,7 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.requireAdmin(s.handleAuditLogs))
 	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
+	s.registerPriceReferenceRoutes()
 	s.mux.HandleFunc("GET /api/v1/admin/brands", s.requireAdmin(s.handleAdminListBrands))
 	s.mux.HandleFunc("PUT /api/v1/admin/brands", s.requireAdmin(s.handleAdminUpsertBrand))
 	s.mux.HandleFunc("POST /api/v1/admin/auth/totp/setup", s.requireAdmin(s.handleAdminTOTPSetup))
@@ -63,6 +64,8 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 	}()
 	fxDone := make(chan struct{})
 	go func() { defer close(fxDone); s.fx.Run(ctx) }()
+	referenceDone := make(chan struct{})
+	go func() { defer close(referenceDone); s.pricingsync.RunReferences(ctx, s.logger) }()
 	mmDone := make(chan struct{})
 	go func() {
 		defer close(mmDone)
@@ -79,6 +82,7 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 	}()
 	defer func() {
 		<-fxDone
+		<-referenceDone
 		<-mmDone
 		<-bkpDone
 		<-grDone
