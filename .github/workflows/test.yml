@@ -42,7 +42,7 @@ jobs:
         run: |
           SANDBOX_HOME="$(mktemp -d)"
           trap 'rm -rf "$SANDBOX_HOME"' EXIT
-          GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" HOME="$SANDBOX_HOME" CGO_ENABLED=1 go test -race -count=1 -v ./...
+          GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" HOME="$SANDBOX_HOME" CGO_ENABLED=1 go test -race -count=1 -timeout 20m -v ./...
 
   go-postgres:
     name: Go PostgreSQL 16 Real-DB Parity Tests

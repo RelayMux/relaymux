@@ -53,3 +53,17 @@ This file records rework causes, subtle regressions, and verification gaps disco
   - **Root Cause**: One flag described the entire usage block. Sparse frames lost zero values and fallback counted cached input again.
   - **Structural Fix**: Merge fields by presence, normalize cumulative totals and estimate only missing counters. `TestMessagesReportedZeroSettlement` checks both the wallet and usage record.
   - **Occurrences**: 1
+
+### 2026-12-24 — Graceful shutdown test
+
+- **Symptom**: The post-merge Linux race job for `4a65b7d` hit the five-second shutdown deadline after its health probe. The PR job passed on the same source tree.
+- **Root cause investigation**: The fixture closed the response without consuming its body and left connection reuse to the transport. Its separate active-request check inferred shutdown entry from a 100 ms delay. The runner log did not record socket state, and 24 isolated Linux race runs on the original tree passed.
+- **Structural fix**: Drain the probe to EOF and close idle connections before cancelling. Observe the listener exiting before releasing the blocked handler. Keep the five-second shutdown limit and verify the full in-flight response.
+- **Occurrences**: One post-merge failure in [CI run 51568578166](https://github.com/RelayMux/relaymux/actions/runs/51568578166/attempts/1).
+
+### 2026-12-24 — Package timeout in Linux race CI
+
+- **Symptom**: The race run on the release commit timed out at 600 seconds in `internal/api`. The active test had run for four seconds.
+- **Root cause**: The workflow inherited the ten-minute Go package timeout. Successful runs of the expanded API suite took 468–470 seconds, leaving little margin for a slower runner.
+- **Structural fix**: Set the Linux race package timeout to the same 20 minutes used in M18 acceptance. Keep the service and individual test deadlines.
+- **Occurrences**: One [timed-out run](https://github.com/RelayMux/relaymux/actions/runs/51568578166/attempts/2).

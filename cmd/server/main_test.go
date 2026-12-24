@@ -461,7 +461,13 @@ func TestGracefulShutdownDrainsActiveRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /health failed: %v", err)
 	}
-	_ = resp.Body.Close()
+	// Finish the probe and release its idle connection before measuring shutdown.
+	_, readErr := io.Copy(io.Discard, resp.Body)
+	closeErr := resp.Body.Close()
+	client.CloseIdleConnections()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		t.Fatalf("finish /health response: %v", err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /health status = %d, want 200", resp.StatusCode)
 	}
@@ -524,10 +530,19 @@ func TestGracefulShutdownDrainsActiveRequest(t *testing.T) {
 		shutdownDone <- srv.Shutdown(shutdownCtx)
 	}()
 
+	// Serve returns once Shutdown closes the listener, even with a handler in flight.
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Serve to return")
+	}
 	select {
 	case err := <-shutdownDone:
 		t.Fatalf("Shutdown returned before active request finished: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 
 	close(release)
@@ -547,14 +562,6 @@ func TestGracefulShutdownDrainsActiveRequest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for Shutdown")
-	}
-	select {
-	case err := <-serveDone:
-		if err != nil {
-			t.Fatalf("Serve returned error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for Serve to return")
 	}
 }
 
