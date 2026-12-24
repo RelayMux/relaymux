@@ -106,5 +106,5 @@ func (s *Store) allowLedgerAdmission(ctx context.Context, tx *sql.Tx) error {
 	if mode != "normal" {
 		return domain.ErrLedgerMaintenance
 	}
-	return nil
+	return s.checkLedgerExpectation(ctx, tx)
 }

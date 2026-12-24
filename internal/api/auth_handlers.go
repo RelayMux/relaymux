@@ -263,6 +263,11 @@ func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.Hand
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyUser, user)
 		ctx = context.WithValue(ctx, ctxKeySession, sess)
+		ctx, err = ledgerWriteContext(ctx, r)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
 		next(w, r.WithContext(ctx))
 	}
 }

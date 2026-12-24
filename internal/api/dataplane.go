@@ -72,6 +72,11 @@ func (s *Server) handleDataUsage(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
+	epoch, err := s.fullStore.LedgerCurrency(r.Context())
+	if err != nil {
+		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
+		return
+	}
 	bal, err := s.ledger.BalanceSummary(r.Context(), ac.User.ID)
 	if err != nil {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
@@ -83,7 +88,26 @@ func (s *Server) handleDataUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Preserve the legacy key set without exposing private routing identifiers.
+	if epoch.BatchID != "" {
+		for _, value := range []*int64{&bal.BalanceMicro, &bal.HeldMicro, &bal.DebtMicro} {
+			*value, err = pricing.ProjectLegacyAmount(*value, epoch.RatePPM)
+			if err != nil {
+				writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
+				return
+			}
+		}
+		w.Header().Set("X-RelayMux-Compatibility-Currency", "CNY")
+		w.Header().Set("X-RelayMux-Migration-Batch", epoch.BatchID)
+	}
 	for i := range records {
+		currency, err := epoch.EventCurrency(records[i].LedgerGeneration)
+		if err == nil && epoch.BatchID != "" && currency == domain.USD {
+			err = pricing.ProjectLegacyUsage(&records[i], epoch.RatePPM)
+		}
+		if err != nil {
+			writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
+			return
+		}
 		records[i].ProviderID, records[i].RouteID = "", ""
 		records[i].UpstreamModel = records[i].ModelID
 	}

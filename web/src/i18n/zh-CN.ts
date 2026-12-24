@@ -70,6 +70,7 @@ export const zhCN: Record<MessageKey, string> = {
   "common.toggleLanguage": "切换语言",
   "common.toggleCurrency": "切换显示币种",
   "common.staleCurrency": "汇率已过期",
+  "common.missingCurrency": "暂无汇率，显示原币金额。",
   "common.copy": "复制",
   "common.copied": "已复制",
   "common.searchPlaceholder": "搜索模型、密钥、文档...",

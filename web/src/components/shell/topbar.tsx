@@ -36,10 +36,10 @@ export function AppearanceControls({ testIds = true, onThemeChange }: {
 
   return (
     <>
-      {display.selected && display.fx ? <TopbarIcon label={t("common.toggleCurrency")}
+      {display.selected ? <TopbarIcon label={t("common.toggleCurrency")}
         onClick={() => display.select(display.selected === "CNY" ? "USD" : "CNY")}
-        title={`${display.selected} · ${display.fx.quoted_at}${display.fx.stale ? ` · ${t("common.staleCurrency")}` : ""}`}>
-        <span aria-hidden className="font-mono text-sm">{display.selected === "CNY" ? "¥" : "$"}</span>
+        title={display.fx ? `${display.selected} · ${display.fx.source} · ${display.fx.quoted_at}${display.fx.stale ? ` · ${t("common.staleCurrency")}` : ""}` : t("common.missingCurrency")}>
+        <span aria-hidden className="font-mono text-sm">{display.selected === "CNY" ? "¥" : "$"}{display.fx?.stale ? "*" : ""}</span>
       </TopbarIcon> : null}
       <TopbarIcon label={t("common.toggleLanguage")} onClick={toggleLocale} data-testid={testIds ? "locale-toggle" : undefined}>
         <Languages className="size-4" aria-hidden="true" />

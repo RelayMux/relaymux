@@ -197,8 +197,8 @@ func (s *Store) tryHoldSubscriptionTx(ctx context.Context, tx *sql.Tx, req HoldR
 		INSERT INTO holds (
 			request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro,
 			status, created_at, updated_at, funding_source, retail_snapshot_json, retail_revision,
-			user_subscription_id, window_5h_id, window_7d_id
-		) VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'subscription', ?, ?, ?, ?, ?)
+			user_subscription_id, window_5h_id, window_7d_id, ledger_generation
+		) VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'subscription', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), req.RequestID, req.UserID, req.APIKeyID, req.ModelID, req.Endpoint, req.HoldMicro,
 		nowVal, nowVal, req.RetailSnapshot, req.RetailRevision, subID, w5ID, w7ID); err != nil {
 		return domain.Hold{}, false, false, classifyDBErr(err)

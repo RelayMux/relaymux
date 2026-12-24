@@ -65,7 +65,7 @@ func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	}
 	now := time.Now().UTC()
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.ModelRoute{}, err
 	}

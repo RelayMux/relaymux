@@ -261,6 +261,7 @@ type Hold struct {
 }
 
 type LedgerEntry struct {
+	LedgerGeneration  int64     `json:"-"`
 	ID                string    `json:"id"`
 	RequestID         string    `json:"request_id"`
 	UserID            string    `json:"user_id"`
@@ -281,6 +282,7 @@ type UserDebt struct {
 }
 
 type UsageRecord struct {
+	LedgerGeneration  int64           `json:"-"`
 	SessionSource     string          `json:"-"`
 	ReplayUsage       json.RawMessage `json:"-"`
 	RequestID         string          `json:"request_id"`

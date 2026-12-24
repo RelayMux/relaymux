@@ -68,6 +68,7 @@ export const en = {
   "common.toggleLanguage": "Switch language",
   "common.toggleCurrency": "Switch display currency",
   "common.staleCurrency": "Stale exchange rate",
+  "common.missingCurrency": "No exchange rate available. Showing the original currency.",
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.searchPlaceholder": "Search models, keys, docs...",

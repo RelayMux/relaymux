@@ -369,7 +369,12 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 			enabled = excluded.enabled, sort_order = excluded.sort_order, updated_at = excluded.updated_at
 		WHERE models.retail_revision = ?
 	`)
-	result, err := s.db.ExecContext(ctx, q,
+	tx, err := s.beginLedgerWrite(ctx)
+	if err != nil {
+		return domain.Model{}, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, q,
 		m.ID, m.DisplayName, string(m.Modality), string(m.AccessMode), string(m.RoutingStrategy),
 		m.StickyEnabled, m.StickyTTLSec, string(m.BillingMode), m.InputMicroPer1M, m.OutputMicroPer1M,
 		m.CacheReadMicroPer1M, m.CacheWriteMicroPer1M, m.FixedMicro, m.MinHoldMicro, m.RetailSpecJSON,
@@ -384,6 +389,9 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 	}
 	if n != 1 {
 		return domain.Model{}, domain.ErrConflict
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Model{}, err
 	}
 	s.invalidateHot(hotModel)
 	return s.GetModel(ctx, m.ID)

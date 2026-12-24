@@ -31,7 +31,7 @@ func (s *Server) handleDataUsageV2(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	cfg, err := s.fullStore.CommerceSettings(ctx)
+	epoch, err := s.fullStore.LedgerCurrency(ctx)
 	if err != nil {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, requestID)
 		return
@@ -47,32 +47,40 @@ func (s *Server) handleDataUsageV2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type item struct {
-		RequestID string        `json:"request_id"`
-		Model     string        `json:"model"`
-		CreatedAt time.Time     `json:"created_at"`
-		Charge    explicitMoney `json:"charge"`
-		Wallet    explicitMoney `json:"wallet_debit"`
-		Debt      explicitMoney `json:"debt"`
-		Allowance explicitMoney `json:"allowance"`
-		Funding   string        `json:"funding_source"`
-		Status    int           `json:"status_code"`
+		Generation int64         `json:"generation,string"`
+		RequestID  string        `json:"request_id"`
+		Model      string        `json:"model"`
+		CreatedAt  time.Time     `json:"created_at"`
+		Charge     explicitMoney `json:"charge"`
+		Wallet     explicitMoney `json:"wallet_debit"`
+		Debt       explicitMoney `json:"debt"`
+		Allowance  explicitMoney `json:"allowance"`
+		Funding    string        `json:"funding_source"`
+		Status     int           `json:"status_code"`
 	}
 	data := make([]item, 0, len(rows))
-	money := func(micro int64) explicitMoney { return explicitMoney{Micro: micro, Currency: cfg.BaseCurrency} }
+	money := func(micro int64) explicitMoney { return explicitMoney{Micro: micro, Currency: epoch.Currency} }
 	for _, row := range rows {
-		data = append(data, item{RequestID: row.RequestID, Model: row.ModelID, CreatedAt: row.CreatedAt,
-			Charge: money(row.ChargeMicro), Wallet: money(row.WalletDebitMicro), Debt: money(row.DebtMicro),
-			Allowance: money(row.AllowanceMicro), Funding: row.FundingSource, Status: row.StatusCode})
+		currency, err := epoch.EventCurrency(row.LedgerGeneration)
+		if err != nil {
+			writeDomainError(w, domain.ProtocolOpenAIChat, err, requestID)
+			return
+		}
+		data = append(data, item{RequestID: row.RequestID, Model: row.ModelID, CreatedAt: row.CreatedAt, Generation: row.LedgerGeneration,
+			Charge: explicitMoney{row.ChargeMicro, currency}, Wallet: explicitMoney{row.WalletDebitMicro, currency},
+			Debt: explicitMoney{row.DebtMicro, currency}, Allowance: explicitMoney{row.AllowanceMicro, currency},
+			Funding: row.FundingSource, Status: row.StatusCode})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-RelayMux-Request-Id", requestID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"balance": money(bal.BalanceMicro), "held": money(bal.HeldMicro), "debt": money(bal.DebtMicro), "records": data,
+		"generation": strconv.FormatInt(epoch.Generation, 10),
+		"balance":    money(bal.BalanceMicro), "held": money(bal.HeldMicro), "debt": money(bal.DebtMicro), "records": data,
 	})
 }
 
 func (s *Server) handleDisplayCurrency(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.fullStore.CommerceSettings(r.Context())
+	epoch, err := s.fullStore.LedgerCurrency(r.Context())
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -82,9 +90,9 @@ func (s *Server) handleDisplayCurrency(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	out := map[string]any{"currency": cfg.BaseCurrency}
+	out := map[string]any{"currency": epoch.Currency, "generation": strconv.FormatInt(epoch.Generation, 10)}
 	if fx.ID != "" {
-		out["fx"] = map[string]any{"rate_ppm": strconv.FormatInt(fx.RatePPM, 10), "quoted_at": fx.QuotedAt, "stale": fx.Stale(time.Now().UTC())}
+		out["fx"] = map[string]any{"rate_ppm": strconv.FormatInt(fx.RatePPM, 10), "source": fx.Source, "quoted_at": fx.QuotedAt, "stale": fx.Stale(time.Now().UTC())}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)

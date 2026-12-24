@@ -36,7 +36,7 @@ func (s *Store) CreateRedeemBatch(ctx context.Context, actor domain.Actor, b dom
 	now := time.Now().UTC()
 	b.CreatedAt = now
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.RedeemBatch{}, err
 	}
@@ -171,7 +171,7 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash string, now tim
 	}
 	now = now.UTC()
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.RedeemResult{}, err
 	}

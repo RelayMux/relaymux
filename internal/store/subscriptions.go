@@ -24,7 +24,7 @@ func (s *Store) CreatePlan(ctx context.Context, actor domain.Actor, p domain.Sub
 	}
 	scopeJSON := marshalStringSlice(p.ModelScope, []string{"*"})
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.SubscriptionPlan{}, err
 	}
@@ -63,7 +63,7 @@ func (s *Store) UpdatePlan(ctx context.Context, actor domain.Actor, p domain.Sub
 	}
 	scopeJSON := marshalStringSlice(p.ModelScope, []string{"*"})
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.SubscriptionPlan{}, err
 	}

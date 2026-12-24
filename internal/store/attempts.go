@@ -43,8 +43,8 @@ func (s *Store) lockReferenceSourceForAttempt(ctx context.Context, tx *sql.Tx, r
 func (s *Store) startAttemptTx(ctx context.Context, tx *sql.Tx, a domain.SupplierAttempt) error {
 	_, err := tx.ExecContext(ctx, s.rebind(`
   INSERT INTO supplier_attempts(request_id,attempt,route_id,provider_id,cost_revision,
-    cost_snapshot_json,currency,fx_id,rate_ppm,status,created_at)
-  VALUES(?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,0),'pending',?)`),
+    cost_snapshot_json,currency,fx_id,rate_ppm,status,created_at,ledger_generation)
+  VALUES(?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,0),'pending',?,(SELECT generation FROM ledger_maintenance WHERE id=1))`),
 		a.RequestID, a.Attempt, a.RouteID, a.ProviderID, a.Revision, a.Snapshot, string(a.Currency), a.FXID, a.RatePPM, s.nowParam(time.Now()))
 	if err != nil {
 		return err

@@ -320,6 +320,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)
 		s.mux.HandleFunc("GET /v1/usage", s.handleDataUsage)
 		s.mux.HandleFunc("GET /v2/usage", s.handleDataUsageV2)
+		s.mux.HandleFunc("GET /v2/ledger", s.handleDataLedgerV2)
 		s.mux.HandleFunc("POST /v1/images/generations", s.handleImagesGenerations)
 		s.mux.HandleFunc("POST /v1/images/edits", s.handleImagesEdits)
 		for _, endpoint := range []string{"/v1/images/upscale", "/v1/images/layer-split", "/v1/cv/infer"} {

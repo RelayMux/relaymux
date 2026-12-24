@@ -104,8 +104,8 @@ func (s *Store) adjustBalanceTx(ctx context.Context, tx *sql.Tx, actor domain.Ac
 				}
 			}
 			if _, err := tx.ExecContext(ctx, s.rebind(`
-				INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-				VALUES (?, '', ?, NULL, 'debt_repay', ?, ?, ?, ?, ?)
+				INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+				VALUES (?, '', ?, NULL, 'debt_repay', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 			`), newID("ldg"), userID, repaid, -remainingDebt, "auto-repay outstanding debt", "debt_repay:"+idempotencyKey, nowVal); err != nil {
 				return AdjustResult{}, classifyDBErr(err)
 			}
@@ -121,8 +121,8 @@ func (s *Store) adjustBalanceTx(ctx context.Context, tx *sql.Tx, actor domain.Ac
 			return AdjustResult{}, err
 		}
 		if _, err := tx.ExecContext(ctx, s.rebind(`
-			INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-			VALUES (?, '', ?, NULL, ?, ?, ?, ?, ?, ?)
+			INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+			VALUES (?, '', ?, NULL, ?, ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 		`), newID("ldg"), userID, eventType, netCredit, nextBal, note, idempotencyKey, nowVal); err != nil {
 			return AdjustResult{}, classifyDBErr(err)
 		}
@@ -145,8 +145,8 @@ func (s *Store) adjustBalanceTx(ctx context.Context, tx *sql.Tx, actor domain.Ac
 		return AdjustResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-		VALUES (?, '', ?, NULL, ?, ?, ?, ?, ?, ?)
+		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+		VALUES (?, '', ?, NULL, ?, ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), newID("ldg"), userID, eventType, deltaMicro, nextBal, note, idempotencyKey, nowVal); err != nil {
 		return AdjustResult{}, classifyDBErr(err)
 	}

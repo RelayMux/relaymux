@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DisplayCurrencyContext, type Currency, type DisplayFX } from "./display-currency-context";
+import { setLedgerIdentity } from "./api";
 
-type CatalogCurrency = { currency: Currency | ""; fx?: DisplayFX };
+type CatalogCurrency = { currency: Currency | ""; generation?: string; fx?: DisplayFX };
 const storagePrefix = "relaymux-display-currency:";
 
 export function DisplayCurrencyProvider({ children, surface }: { children: ReactNode; surface: string }) {
@@ -23,6 +24,7 @@ export function DisplayCurrencyProvider({ children, surface }: { children: React
         if (!controller.signal.aborted) {
           const next = await currency.json() as CatalogCurrency;
           if (controller.signal.aborted) return;
+          setLedgerIdentity(next.currency, next.generation ?? "");
           setSite(next);
           setScope(key);
           try {
@@ -37,7 +39,7 @@ export function DisplayCurrencyProvider({ children, surface }: { children: React
       }
     }
     void update();
-    return () => controller.abort();
+    return () => { controller.abort(); setLedgerIdentity("", ""); };
   }, [surface]);
 
   function select(currency: Currency) {

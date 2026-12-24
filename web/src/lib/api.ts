@@ -50,6 +50,13 @@ export function getCsrfToken(): string {
   return cachedCsrfToken;
 }
 
+let ledgerIdentity: { currency: string; generation: string } | undefined;
+
+export function setLedgerIdentity(currency: string, generation: string) {
+  ledgerIdentity = (currency === "USD" || currency === "CNY") && /^[1-9][0-9]*$/.test(generation)
+    ? { currency, generation } : undefined;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -64,6 +71,10 @@ export async function apiRequest<T>(
     headers["Content-Type"] = "application/json";
   }
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    if (ledgerIdentity && /^\/api\/v1\/(?:portal|admin)\//.test(path)) {
+      headers["X-RelayMux-Ledger-Currency"] = ledgerIdentity.currency;
+      headers["X-RelayMux-Ledger-Generation"] = ledgerIdentity.generation;
+    }
     const token = options.csrf ?? cachedCsrfToken;
     if (token) {
       headers["X-CSRF-Token"] = token;
