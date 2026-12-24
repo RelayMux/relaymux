@@ -70,6 +70,11 @@ func (s *Server) handlePublicModels(w http.ResponseWriter, r *http.Request) {
 		if !m.VisibleInStorefront {
 			continue
 		}
+		m, err = s.publicRetail(r.Context(), m, cfg.BaseCurrency)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
 		out = append(out, publicModelView{
 			ID:                   m.ID,
 			DisplayName:          m.DisplayName,

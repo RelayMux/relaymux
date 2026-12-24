@@ -147,10 +147,26 @@ func exerciseM18PricePlan(t *testing.T, srv *Server, st *store.Store) {
 
 	// Attach the staged proposal only inside the disposable database. Production
 	// activation has its own later gate.
-	if _, err := st.SQLDB().ExecContext(ctx, "INSERT INTO active_reference_price_plans(model_id, revision) VALUES ('m18-quote-plan', 1)"); err != nil {
+	proposed, err := st.LatestReferencePricePlan(ctx, modelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollout := store.RolloutApproval{ID: "pilot", Mode: "pilot", Operator: actor.UserID, Reviewer: "fixture-reviewer", Observation: "isolated quote fixture", Models: []store.RolloutModel{{ModelID: modelID, Revision: proposed.Revision, Digest: proposed.Digest()}}}
+	if err := st.PublishReferenceRollout(ctx, rollout); err != nil {
 		t.Fatal(err)
 	}
 	newID := infer()
+	reconciliation, err := st.ReconcileReferenceRollout(ctx, rollout.ID, actor, store.SupplierInvoice{RequestID: newID, Attempt: 1, ActualUSD: 4446})
+	if err != nil || reconciliation.State != "confirmed" {
+		t.Fatal(reconciliation, err)
+	}
+	if err := st.RevertReferenceRollout(ctx, rollout.ID, actor, "revert isolated multiplier"); err != nil {
+		t.Fatal(err)
+	}
+	restored := infer()
+	if hold, err := st.GetHold(ctx, restored); err != nil || hold.SettledMicro != 12000 {
+		t.Fatal(hold, err)
+	}
 	raw, err := st.GetHoldRetailSnapshot(ctx, newID)
 	if err != nil || !strings.Contains(raw, `"v":2`) || !strings.Contains(raw, `"multiplier_ppm":"100000"`) {
 		t.Fatalf("USD retail snapshot: %s %v", raw, err)

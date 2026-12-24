@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,10 @@ type ReferencePricePlan struct {
 	Reason        string          `json:"reason"`
 	CreatedAt     int64           `json:"created_at"`
 	Content       json.RawMessage `json:"content"`
+}
+
+func (p ReferencePricePlan) Digest() string {
+	return fmt.Sprintf("%x", sha256.Sum256(p.Content))
 }
 
 func scanReferencePricePlan(row *sql.Row) (ReferencePricePlan, error) {
