@@ -22,7 +22,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token|paymux)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(session_source|commandcode|provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token|paymux)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()
@@ -194,7 +194,7 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	providerInput := map[string]any{
 		"name": secretSupplierName, "protocol_type": domain.ProtocolOpenAIChat, "base_url": up.URL, "api_key": providerAPIKey,
 		"auth_config":      map[string]string{"fixture_token": providerAuth},
-		"outbound_profile": domain.OutboundProfile{VersionPrefix: "/api/v3"},
+		"outbound_profile": domain.OutboundProfile{VersionPrefix: "/api/v3", SessionIDHeader: "CommandCode-Session-Id", SessionIDMode: "forward"},
 	}
 	created := call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/providers", providerInput, 201)
 	if err := json.Unmarshal([]byte(created), &prov); err != nil || !prov.HasAuthConfig || prov.OutboundProfile.VersionPrefix != "/api/v3" {
@@ -251,10 +251,18 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 
 	infReq := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"wl-model","messages":[{"role":"user","content":"hi"}]}`))
 	infReq.Header.Set("Authorization", "Bearer "+portalSecret)
+	infReq.Header.Set("Session-Id", "client-session-sentinel")
 	infW := httptest.NewRecorder()
 	srv.ServeHTTP(infW, infReq)
 	if infW.Code != 200 {
 		t.Fatalf("inference failed: %d %s", infW.Code, infW.Body.String())
+	}
+	usageReq := httptest.NewRequest("GET", "/v1/usage", nil)
+	usageReq.Header.Set("Authorization", "Bearer "+portalSecret)
+	usageW := httptest.NewRecorder()
+	srv.ServeHTTP(usageW, usageReq)
+	if usageW.Code != 200 || strings.Contains(strings.ToLower(usageW.Body.String()), "commandcode") || strings.Contains(usageW.Body.String(), "session_source") || strings.Contains(usageW.Body.String(), "client-session-sentinel") {
+		t.Fatal("usage firewall failure")
 	}
 	activeSub, err := srv.subscription.ActiveSummary(ctx, customer.ID)
 	if err != nil || activeSub == nil || activeSub.Window5h == nil || activeSub.Window5h.UsedMicro != 2_000_000 {
@@ -414,6 +422,9 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 			t.Fatalf("%s %s invalid json: %v", ep.method, ep.url, err)
 		}
 		walkJSONKeys(t, ep.method+" "+ep.url, decoded, "$")
+		if strings.Contains(strings.ToLower(raw), "commandcode") || strings.Contains(raw, "client-session-sentinel") {
+			t.Error("session detail leaked", ep.url)
+		}
 		for _, leaked := range leakValues {
 			if leaked == "" {
 				continue
@@ -529,4 +540,39 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 	}
 	call(adminTok, adminSess.CSRFToken, "POST", "/api/v1/admin/auth/totp/disable", map[string]any{"code": code3}, 200)
 	call("", "", "POST", "/api/v1/auth/login", map[string]any{"email": admin.Email, "password": adminPass}, 200)
+}
+
+func TestM17SessionFirewall(t *testing.T) {
+	srv, st := openM1TestServer(t)
+	_, key := p0aUser(t, srv)
+	srv.corsAllowedOrigins = []string{"https://app.example.test"}
+	pre := httptest.NewRequest("OPTIONS", "/v1/chat/completions", nil)
+	pre.Header.Set("Origin", srv.corsAllowedOrigins[0])
+	pre.Header.Set("Access-Control-Request-Headers", "CommandCode-Session-Id,Session-Id")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, pre)
+	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Idempotency-Key, X-RelayMux-Zone, Session-Id, X-Session-Id, X-Session-Affinity, X-Conversation-Id" {
+		t.Error("unsafe CORS preflight", w.Code, w.Header())
+	}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("CommandCode-Session-Id")
+		if id == "" {
+			t.Error("missing session")
+		}
+		w.WriteHeader(400)
+		json.NewEncoder(w).Encode(map[string]string{"error": "bad value for COMMANDCODE-session-ID " + id})
+	}))
+	defer up.Close()
+	if _, err := st.UpsertModel(t.Context(), domain.Model{ID: "m17-wl", Enabled: true, InputMicroPer1M: 1000, OutputMicroPer1M: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	p0aProvider(t, st, domain.Provider{Name: "private", ProtocolType: domain.ProtocolOpenAIChat, BaseURL: up.URL, OutboundProfile: domain.OutboundProfile{SessionIDHeader: "CommandCode-Session-Id", SessionIDMode: "auto_fingerprint"}}, "m17-wl", "private-up", 1)
+	res := p0aCall(t, srv, key, "/v1/chat/completions", `{"model":"m17-wl","messages":[{"role":"user","content":"hi"}]}`, 400)
+	if forbiddenWhiteLabelKeyRe.MatchString(strings.ReplaceAll(res.Body.String(), "upstream_invalid_request", "")) || !strings.Contains(res.Body.String(), "bad value for [session] [session]") {
+		t.Error("400 leaked session diagnostics")
+	}
+	rec, _, err := st.GetUsageByRequestID(t.Context(), res.Header().Get("X-RelayMux-Request-Id"))
+	if err != nil || rec.SessionSource != "random" {
+		t.Error("failed usage missing random source", err)
+	}
 }

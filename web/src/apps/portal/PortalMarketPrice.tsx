@@ -1,10 +1,9 @@
 import { useI18n } from "@/i18n";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { useMarketText } from "@/i18n/market";
 import { useSurfaceText } from "@/i18n/surface";
 import { parseRetailSpec } from "@/lib/retail-spec";
 import {
-  convertTokenPriceMicro,
-  formatPriceMicro,
   type PriceUnit,
 } from "./PortalMarketUtils";
 import type { PortalModelItem } from "./types";
@@ -21,6 +20,7 @@ export function MarketPrice({
   align?: "left" | "right";
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const mtx = useMarketText();
   const alignClass = align === "right" ? "items-end text-right" : "items-start text-left";
@@ -28,7 +28,7 @@ export function MarketPrice({
   if (model.billing_mode === "per_call") {
     return (
       <span className={`whitespace-nowrap ${align === "right" ? "text-right" : "text-left"}`}>
-        <span className="tabular-mono">{formatPriceMicro(model.fixed_micro, currency)}</span>{" "}
+        <span className="tabular-mono">{referenceMoney(model.fixed_micro, currency)}</span>{" "}
         <span className="text-fg-2">{t("portal.perCall")}</span>
       </span>
     );
@@ -42,7 +42,7 @@ export function MarketPrice({
         perCall: tx("surface.retailPerCall"),
         perUnit: tx("surface.retailPerUnit"),
       },
-      formatPriceMicro,
+      referenceMoney,
     );
     if (lines.length === 0) {
       return <span className="text-fg-2">{t("portal.tieredItemized")}</span>;
@@ -62,8 +62,8 @@ export function MarketPrice({
   }
 
   const unitLabel = unit === "1K" ? mtx("market.per1K") : mtx("market.per1M");
-  const input = formatPriceMicro(convertTokenPriceMicro(model.input_micro_per_1m, unit), currency);
-  const output = formatPriceMicro(convertTokenPriceMicro(model.output_micro_per_1m, unit), currency);
+  const input = referenceMoney(model.input_micro_per_1m, currency, unit === "1K" ? 6 : undefined, unit === "1K" ? 1000 : 1);
+  const output = referenceMoney(model.output_micro_per_1m, currency, unit === "1K" ? 6 : undefined, unit === "1K" ? 1000 : 1);
   const pairLabel = `${mtx("market.inputPrice")} / ${mtx("market.outputPrice")}`;
 
   return (

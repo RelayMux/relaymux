@@ -1,9 +1,8 @@
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { parseRetailSpec } from "@/lib/retail-spec";
 import type { CatalogRow } from "./catalog";
-import { formatTokenPrice } from "./m6-pricing";
 import type { PriceUnit } from "./m6-types";
 
 export function DocsModelPrice({
@@ -19,10 +18,11 @@ export function DocsModelPrice({
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
+  const referenceMoney = useReferenceMoney();
   const details = parseRetailSpec(model.retailSpecJson, currency, {
     perCall: tx("surface.retailPerCall"),
     perUnit: tx("surface.retailPerUnit"),
-  });
+  }, referenceMoney);
   const title = details.length > 0 ? details.join(" · ") : undefined;
   const unitLabel = unit === "1m" ? t("portal.per1m") : t("docs.per1k");
 
@@ -51,7 +51,7 @@ export function DocsModelPrice({
   if (model.billingMode === "per_call") {
     return (
       <span className="whitespace-nowrap" title={title}>
-        <span className="tabular-mono">{formatMicroAmount(model.fixedMicro, currency)}</span>{" "}
+        <span className="tabular-mono">{referenceMoney(model.fixedMicro, currency)}</span>{" "}
         <span className="text-fg-2">{t("portal.perCall")}</span>
       </span>
     );
@@ -70,11 +70,11 @@ export function DocsModelPrice({
   return (
     <span className="whitespace-nowrap" title={title}>
       <span className="tabular-mono">
-        {formatTokenPrice(model.inputMicroPer1m, currency, unit)}
+        {unit === "1m" ? referenceMoney(model.inputMicroPer1m, currency) : referenceMoney(model.inputMicroPer1m, currency, 6, 1000)}
       </span>
       <span className="text-fg-3"> / </span>
       <span className="tabular-mono">
-        {formatTokenPrice(model.outputMicroPer1m, currency, unit)}
+        {unit === "1m" ? referenceMoney(model.outputMicroPer1m, currency) : referenceMoney(model.outputMicroPer1m, currency, 6, 1000)}
       </span>{" "}
       <span className="text-fg-2">{unitLabel}</span>
     </span>

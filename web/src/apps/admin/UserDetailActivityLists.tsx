@@ -80,8 +80,8 @@ export function UserDetailActivityLists({
               <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span className="text-fg">
                   <span className="tabular-mono">{l.entry_type}</span> ·{" "}
-                  <span className="tabular-mono">{formatMicroAmount(l.amount_micro, currency)}</span> →{" "}
-                  <span className="tabular-mono">{formatMicroAmount(l.balance_after_micro, currency)}</span>
+                  <span className="tabular-mono">{formatMicroAmount(l.amount_micro_exact ?? l.amount_micro, l.currency || currency)}</span> →{" "}
+                  <span className="tabular-mono">{formatMicroAmount(l.balance_after_micro_exact ?? l.balance_after_micro, l.currency || currency)}</span>
                 </span>
                 <span className="truncate text-[12px] text-fg-2">
                   {l.note || new Date(l.created_at).toLocaleString()}
@@ -105,7 +105,7 @@ export function UserDetailActivityLists({
                 <span className="truncate text-fg">
                   <span className="tabular-mono">{u.model_id}</span> ·{" "}
                   <span className="tabular-mono">{u.status_code}</span> ·{" "}
-                  <span className="tabular-mono">{formatMicroAmount(u.charge_micro, currency)}</span>
+                  <span className="tabular-mono">{formatMicroAmount(u.charge_micro_exact ?? u.charge_micro, u.currency || currency)}</span>
                 </span>
                 <span className="shrink-0 text-[12px] text-fg-2">
                   {new Date(u.created_at).toLocaleTimeString()}

@@ -3,7 +3,15 @@ import {
   formatUsageDuration,
   requestOutputTps,
 } from "@/lib/usage-trend";
-import type { AdminUsageItem } from "./types";
+import type { AdminMessageKey } from "./i18n";
+import type { AdminUsageItem, SessionSource } from "./types";
+
+export const sourceLabels = {
+  explicit: "logsSessionExplicit",
+  fingerprint: "logsSessionFingerprint",
+  random: "logsSessionRandom",
+  "": "logsSessionNone",
+} as const satisfies Record<SessionSource | "", AdminMessageKey>;
 
 /** Known per-request first-token or total duration; 0/absent renders as a gap. */
 export function formatLogDuration(ms: number | null | undefined): string {

@@ -1,3 +1,4 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UsageTrendCharts } from "@/components/charts/UsageTrendCharts";
@@ -14,7 +15,7 @@ import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { usePortalUsageText } from "@/i18n/portal-usage";
 import { useSurfaceText } from "@/i18n/surface";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import {
   rollingUsageWindow,
   usageWindowQuery,
@@ -67,6 +68,7 @@ export function PortalUsageSection({
   keys: PortalApiKey[];
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tu = usePortalUsageText();
   const tx = useSurfaceText();
   const [usageWindow, setUsageWindow] = useState<UsageWindow>(defaultWindow);
@@ -354,7 +356,7 @@ export function PortalUsageSection({
           },
           {
             label: t("portal.usageCharge"),
-            value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
+            value: referenceMoney(summary?.charge_micro ?? 0, currency),
             tone: "accent",
           },
         ]}

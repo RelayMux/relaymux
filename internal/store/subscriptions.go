@@ -24,7 +24,7 @@ func (s *Store) CreatePlan(ctx context.Context, actor domain.Actor, p domain.Sub
 	}
 	scopeJSON := marshalStringSlice(p.ModelScope, []string{"*"})
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.SubscriptionPlan{}, err
 	}
@@ -63,7 +63,7 @@ func (s *Store) UpdatePlan(ctx context.Context, actor domain.Actor, p domain.Sub
 	}
 	scopeJSON := marshalStringSlice(p.ModelScope, []string{"*"})
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.SubscriptionPlan{}, err
 	}
@@ -183,7 +183,7 @@ func (s *Store) AdminGrantSubscription(ctx context.Context, actor domain.Actor, 
 	if !plan.Enabled {
 		return domain.UserSubscription{}, fmt.Errorf("%w: plan is disabled", domain.ErrInvalidConfig)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.UserSubscription{}, err
 	}
@@ -236,15 +236,14 @@ func (s *Store) GetActiveSubscription(ctx context.Context, userID string, now ti
 		now = time.Now().UTC()
 	}
 	now = now.UTC()
-	_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?`), userID, s.nowParam(now))
 
 	q := s.rebind(`
 		SELECT us.id, us.user_id, us.plan_id, us.plan_revision, us.status, us.starts_at, us.expires_at, us.source, us.source_ref, us.wallet_opt_in,
 		       p.id, p.revision, p.name, p.price_micro, p.duration_days, p.quota_5h_micro, p.quota_7d_micro, p.model_scope_json, p.enabled, p.sort_order
 		FROM user_subscriptions us
 		JOIN subscription_plans p ON p.id = us.plan_id AND p.revision = us.plan_revision
-		WHERE us.user_id = ? AND us.status = 'active' AND us.starts_at <= ? AND us.expires_at > ?
-		LIMIT 1
+		WHERE us.user_id = ? AND us.status IN ('active','scheduled') AND us.starts_at <= ? AND us.expires_at > ?
+		ORDER BY us.starts_at DESC, us.id LIMIT 1
 	`)
 	var (
 		sub    domain.UserSubscription
@@ -265,6 +264,7 @@ func (s *Store) GetActiveSubscription(ctx context.Context, userID string, now ti
 	}
 	sub.StartsAt = parseSQLTime(sa)
 	sub.ExpiresAt = parseSQLTime(ea)
+	sub.Status = "active"
 	if q5.Valid {
 		v := q5.Int64
 		plan.Quota5hMicro = &v
@@ -325,11 +325,10 @@ func (s *Store) readWindowUsage(ctx context.Context, subID, kind string, startsA
 // SetSubscriptionWalletOptIn toggles explicit overage wallet billing consent on a user's active subscription.
 func (s *Store) SetSubscriptionWalletOptIn(ctx context.Context, userID string, optIn bool) (domain.UserSubscription, error) {
 	now := time.Now().UTC()
-	_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?`), userID, s.nowParam(now))
 	res, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE user_subscriptions SET wallet_opt_in = ?
-		WHERE user_id = ? AND status = 'active' AND expires_at > ?
-	`), optIn, userID, s.nowParam(now))
+		WHERE user_id = ? AND status IN ('active','scheduled') AND starts_at <= ? AND expires_at > ?
+	`), optIn, userID, s.nowParam(now), s.nowParam(now))
 	if err != nil {
 		return domain.UserSubscription{}, err
 	}

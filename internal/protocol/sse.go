@@ -74,6 +74,8 @@ func ReadSSEFrames(r io.Reader, onFrame func(SSEFrame) error) error {
 type StreamMetrics struct {
 	Usage            Usage
 	TTFTMs           int
+	GenerationMS     int
+	Finished         bool
 	ToolCalls        map[int]*ToolCallState
 	EmittedText      strings.Builder
 	EmittedThinking  strings.Builder
@@ -110,6 +112,20 @@ func RelayStreamWithGuard(
 	onDelta func(deltaText string) error,
 	responseGuard ...func(string) bool,
 ) (StreamMetrics, error) {
+	return RelaySessionStream(ctx, w, flusher, upstreamBody, clientProto, upstreamProto, canonicalModel, startedAt, onDelta, OutboundSession{}, responseGuard...)
+}
+
+func RelaySessionStream(
+	ctx context.Context,
+	w io.Writer,
+	flusher http.Flusher,
+	upstreamBody io.Reader,
+	clientProto, upstreamProto domain.ProtocolType,
+	canonicalModel string,
+	startedAt time.Time,
+	onDelta func(deltaText string) error,
+	session OutboundSession, responseGuard ...func(string) bool,
+) (StreamMetrics, error) {
 	metrics := StreamMetrics{ToolCalls: make(map[int]*ToolCallState)}
 	sameProto := clientProto == upstreamProto
 	var frameBuffer bytes.Buffer
@@ -118,7 +134,14 @@ func RelayStreamWithGuard(
 		writer = newCrossStreamWriter(w, flusher, clientProto, canonicalModel)
 	}
 
+	var firstDelta time.Time
 	markTTFT := func() {
+		now := time.Now()
+		if firstDelta.IsZero() {
+			firstDelta = now
+		} else {
+			metrics.GenerationMS = int(now.Sub(firstDelta).Milliseconds())
+		}
 		if metrics.TTFTMs == 0 {
 			ms := int(time.Since(startedAt).Milliseconds())
 			if ms <= 0 {
@@ -194,6 +217,8 @@ func RelayStreamWithGuard(
 						deltaText.WriteString(ev.ToolArgs)
 					}
 				}
+			case EventFinish:
+				metrics.Finished = true
 			case EventUsage:
 				metrics.Usage.Merge(ev.Usage)
 			}
@@ -211,7 +236,7 @@ func RelayStreamWithGuard(
 		}
 
 		if sameProto {
-			outData := restoreModelInSSEObject(frame.Data, obj, canonicalModel)
+			outData := restoreModelInSSEObject(frame.Data, obj, canonicalModel, session)
 			writeSSEFrame(&frameBuffer, frame.Event, outData)
 			if _, werr := w.Write(frameBuffer.Bytes()); werr != nil {
 				metrics.ClientAborted = true
@@ -256,11 +281,11 @@ func writeSSEFrame(buf *bytes.Buffer, event, data string) {
 	buf.WriteByte('\n')
 }
 
-func restoreModelInSSEObject(data string, obj map[string]any, canonicalModel string) string {
+func restoreModelInSSEObject(data string, obj map[string]any, canonicalModel string, sessions ...OutboundSession) string {
 	if canonicalModel == "" {
 		return data
 	}
-	changed := false
+	changed := len(sessions) > 0 && sessions[0].restoreEcho(obj)
 	if value, ok := obj["model"]; ok && value != canonicalModel {
 		obj["model"] = canonicalModel
 		changed = true

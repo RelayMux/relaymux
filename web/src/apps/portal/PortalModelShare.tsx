@@ -1,9 +1,10 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { useEffect, useRef, useState } from "react";
 import { DonutShareChart, type ChartTone, type DonutSlice } from "@/components/charts";
 import { Button, DataTable, Panel, PanelHeader, SkeletonBar, type ColumnDef } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { formatBpsPercent, formatSignedMicroAmount } from "./portal-format";
 import { TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalModelAnalyticsResponse, PortalModelShareItem } from "./types";
@@ -33,6 +34,7 @@ function savingsTone(value: number): string {
 
 export function PortalModelShare({ currency }: { currency: string }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const [metric, setMetric] = useState<ShareMetric>("spend");
   const [analytics, setAnalytics] = useState<PortalModelAnalyticsResponse | null>(null);
@@ -85,7 +87,7 @@ export function PortalModelShare({ currency }: { currency: string }) {
     }))
     .filter((slice) => slice.value > 0);
   const formatMetricValue = (value: number) =>
-    metric === "spend" ? formatMicroAmount(value, currency) : value.toLocaleString();
+    metric === "spend" ? referenceMoney(value, currency) : value.toLocaleString();
   const noMetricMessage = tx("surface.modelShareNoMetric").replace("{metric}", activeMetricLabel.toLowerCase());
 
   const columns: ColumnDef<PortalModelShareItem>[] = [
@@ -130,7 +132,7 @@ export function PortalModelShare({ currency }: { currency: string }) {
       sortValue: (r) => r.charge_micro,
       cell: (r) => (
         <div className="flex flex-col items-end gap-0.5">
-          <span className="tabular-mono text-fg">{formatMicroAmount(r.charge_micro, currency)}</span>
+          <span className="tabular-mono text-fg">{referenceMoney(r.charge_micro, currency)}</span>
           <span className="text-[12px] text-fg-3 tabular-mono">{formatBpsPercent(r.spend_share_bps)}</span>
         </div>
       ),

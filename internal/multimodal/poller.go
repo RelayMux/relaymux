@@ -286,33 +286,24 @@ func (s *Service) finalizeCompleted(
 
 	quantities := normalizedToQuantities(normUsage, task.Modality)
 	reqOpts := pricing.ExtractRequestOptions(reqPayload)
-
-	var chargeMicro int64
-	var lineItems json.RawMessage
-	if snapRaw, snapErr := s.store.GetHoldRetailSnapshot(ctx, task.RequestID); snapErr == nil && strings.TrimSpace(snapRaw) != "" && snapRaw != "{}" {
-		var book pricing.Book
-		if json.Unmarshal([]byte(snapRaw), &book) == nil && len(book.Items) > 0 {
-			if quote, qErr := book.RetailQuote(quantities); qErr == nil {
-				chargeMicro = quote.Total
-				lineItems, _ = json.Marshal(quote.Lines)
-			}
-		}
+	replay, err := pricing.EncodeReplayUsage(quantities, reqOpts)
+	if err != nil {
+		return err
 	}
-	if chargeMicro == 0 && len(lineItems) == 0 {
-		if m, mErr := s.store.GetModel(ctx, task.ModelID); mErr == nil {
-			if book, bErr := pricing.Retail(m); bErr == nil {
-				if quote, qErr := book.RetailQuoteWithOptions(quantities, reqOpts); qErr == nil {
-					chargeMicro = quote.Total
-					lineItems, _ = json.Marshal(quote.Lines)
-				}
-			}
-		}
+
+	quote, err := s.asyncRetailQuote(ctx, task, quantities, reqOpts)
+	if err != nil {
+		s.logger.Error("could not settle async retail snapshot", "task_id", task.ID, "error", err)
+		return s.finalizeFailed(ctx, task, "billing_snapshot_invalid", "unable to settle pinned retail quote", http.StatusBadGateway)
+	}
+	lineItems, err := json.Marshal(quote.Lines)
+	if err != nil {
+		return err
 	}
 
 	var supplierCost *domain.SupplierCost
 	if att, aErr := s.store.GetPendingSupplierAttempt(ctx, task.RequestID); aErr == nil && strings.TrimSpace(att.Snapshot) != "" && att.Snapshot != "{}" {
-		var p pricing.Purchase
-		if json.Unmarshal([]byte(att.Snapshot), &p) == nil && p.Currency != "" {
+		if p, err := pricing.DecodePurchaseSnapshot(att.Snapshot); err == nil {
 			if conv, cErr := p.CostWithOptions(quantities, reqOpts, p.Base); cErr == nil {
 				if orig, oErr := p.CostWithOptions(quantities, reqOpts, p.Currency); oErr == nil {
 					supplierCost = &domain.SupplierCost{
@@ -322,6 +313,8 @@ func (s *Service) finalizeCompleted(
 					}
 				}
 			}
+		} else {
+			s.logger.Error("could not settle async procurement snapshot", "task_id", task.ID, "error", err)
 		}
 	}
 
@@ -358,8 +351,9 @@ func (s *Service) finalizeCompleted(
 			Endpoint:      task.Endpoint,
 			InputTokens:   quantities[pricing.Input],
 			OutputTokens:  quantities[pricing.Output],
-			ChargeMicro:   chargeMicro,
+			ChargeMicro:   quote.Total,
 			LineItems:     lineItems,
+			ReplayUsage:   replay,
 			DurationMs:    int(now.Sub(task.CreatedAt).Milliseconds()),
 			StatusCode:    http.StatusOK,
 			CreatedAt:     now,

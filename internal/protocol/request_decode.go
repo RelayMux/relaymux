@@ -125,6 +125,19 @@ func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) error
 			if !ok {
 				continue
 			}
+			if strField(mm["type"]) == "function_call" {
+				id := strField(mm["call_id"])
+				if id == "" {
+					id = strField(mm["id"])
+				}
+				call := CanonicalPart{Type: "tool_call", ToolCallID: id, ToolName: strField(mm["name"]), Arguments: strField(mm["arguments"])}
+				if n := len(req.Messages); n > 0 && req.Messages[n-1].Role == "assistant" {
+					req.Messages[n-1].Parts = append(req.Messages[n-1].Parts, call)
+				} else {
+					req.Messages = append(req.Messages, CanonicalMessage{Role: "assistant", Parts: []CanonicalPart{call}})
+				}
+				continue
+			}
 			role := strings.ToLower(strField(mm["role"]))
 			if role == "" {
 				role = "user"
@@ -283,9 +296,10 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) error {
 					if fc, ok := pm["functionCall"].(map[string]any); ok {
 						argsB, _ := json.Marshal(fc["args"])
 						parts = append(parts, CanonicalPart{
-							Type:      "tool_call",
-							ToolName:  strField(fc["name"]),
-							Arguments: string(argsB),
+							Type:       "tool_call",
+							ToolName:   strField(fc["name"]),
+							ToolCallID: strField(fc["id"]),
+							Arguments:  string(argsB),
 						})
 					}
 				}

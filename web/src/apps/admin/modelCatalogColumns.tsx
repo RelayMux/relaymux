@@ -30,24 +30,24 @@ function retailSummaryLabels(ta: AdminText) {
   };
 }
 
-export function formatRetailPricing(model: AdminModel, currency: string, ta: AdminText): string {
+export function formatRetailPricing(model: AdminModel, currency: string, ta: AdminText, money = formatMicroAmount): string {
   if (model.billing_mode === "per_call") {
-    return ta("pricingPerCall").replace("{amount}", formatMicroAmount(model.fixed_micro, currency));
+    return ta("pricingPerCall").replace("{amount}", money(model.fixed_micro, currency));
   }
   if (model.billing_mode === "items") {
-    const formatted = formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta));
+    const formatted = formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta), money);
     return formatted?.summary ?? ta("pricingTieredSpec");
   }
-  const input = formatMicroAmount(model.input_micro_per_1m, currency);
+  const input = money(model.input_micro_per_1m, currency);
   if (model.modality === "embedding") return ta("pricingEmbeddingSummary").replace("{input}", input);
   return ta("pricingTokenSummary")
     .replace("{input}", input)
-    .replace("{output}", formatMicroAmount(model.output_micro_per_1m, currency));
+    .replace("{output}", money(model.output_micro_per_1m, currency));
 }
 
-function retailPricingTooltip(model: AdminModel, currency: string, ta: AdminText): string | undefined {
+function retailPricingTooltip(model: AdminModel, currency: string, ta: AdminText, money: typeof formatMicroAmount): string | undefined {
   if (model.billing_mode !== "items") return undefined;
-  return formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta))?.tooltip;
+  return formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta), money)?.tooltip;
 }
 
 export function modelCatalogColumns(
@@ -56,6 +56,7 @@ export function modelCatalogColumns(
   openRoutesInspector: (model: AdminModel) => void,
   openEditModel: (model: AdminModel) => void,
   handleDeleteModel: (id: string) => Promise<void>,
+  money = formatMicroAmount,
 ): ColumnDef<AdminModel>[] {
   return [
     {
@@ -84,9 +85,9 @@ export function modelCatalogColumns(
       cell: (r) => (
         <span
           className="text-[13px] text-fg-2"
-          title={retailPricingTooltip(r, currency, ta)}
+          title={retailPricingTooltip(r, currency, ta, money)}
         >
-          {formatRetailPricing(r, currency, ta)}
+          {formatRetailPricing(r, currency, ta, money)}
         </span>
       ),
     },

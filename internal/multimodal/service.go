@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -178,12 +177,12 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	retailBook, cfg, fx, err := s.loadPricing(ctx, req.Model)
+	prices, err := pricing.LoadPriceContext(ctx, s.store, req.Model)
 	if err != nil {
 		return SubmitResponse{}, err
 	}
 	reqOpts := pricing.ExtractRequestOptions(req.Payload)
-	selectedBook, err := retailBook.Select(reqOpts)
+	selectedBook, err := prices.Retail.Select(reqOpts)
 	if err != nil {
 		return SubmitResponse{}, err
 	}
@@ -192,7 +191,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		Model:       req.Model,
 		Zone:        req.Zone,
 		SessionHash: req.SessionHash,
-		Evaluate:    s.marginEvaluator(retailBook, cfg, fx),
+		Evaluate:    s.marginEvaluator(ctx, prices),
 	})
 	if err != nil {
 		return SubmitResponse{}, err
@@ -244,7 +243,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 	}
 
 	holdMicro := estimateMultimodalHold(req.Model, selectedBook, req.Endpoint, req.Payload, s.ledger.HoldConfig())
-	retailSnap, err := json.Marshal(selectedBook)
+	retailSnap, err := prices.RetailSnapshot(selectedBook)
 	if err != nil {
 		return SubmitResponse{}, err
 	}
@@ -253,19 +252,13 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, err
 	}
 
-	admission, err := s.admitCandidate(ctx, req, eligible, holdMicro, string(retailSnap), string(reqJSONBytes))
+	admission, err := s.admitCandidate(ctx, req, eligible, holdMicro, retailSnap, string(reqJSONBytes), prices)
 	if err != nil {
 		return SubmitResponse{}, err
 	}
 	defer admission.release()
 	chosen, bundle, manifest := admission.cand, admission.bundle, admission.manifest
 	admittedTask, holdRec := admission.task, admission.hold
-
-	// Pin procurement snapshot before any upstream dispatch.
-	if err := s.recordSupplierAttempt(ctx, admittedTask.RequestID, chosen.Route, cfg, fx); err != nil {
-		_ = s.finalizeFailed(ctx, admittedTask, "purchase_unavailable", "unable to pin procurement price", http.StatusServiceUnavailable)
-		return SubmitResponse{}, err
-	}
 
 	if manifest.Async || manifest.LongSubmitFor(req.Endpoint) || req.PreferAsync {
 		return SubmitResponse{
@@ -407,33 +400,18 @@ func (s *Service) validateWebhookURL(raw string) error {
 	return nil
 }
 
-func (s *Service) loadPricing(ctx context.Context, m domain.Model) (pricing.Book, domain.CommerceSettings, domain.FXQuote, error) {
-	book, err := pricing.Retail(m)
-	if err != nil {
-		return pricing.Book{}, domain.CommerceSettings{}, domain.FXQuote{}, err
-	}
-	cfg, err := s.store.CommerceSettings(ctx)
-	if err != nil {
-		return pricing.Book{}, domain.CommerceSettings{}, domain.FXQuote{}, err
-	}
-	var fx domain.FXQuote
-	if cfg.Revision != 0 {
-		fx, err = s.store.LatestFX(ctx)
-		if errors.Is(err, domain.ErrNotFound) {
-			err = nil
-		}
-	}
-	return book, cfg, fx, err
-}
-
-func (s *Service) marginEvaluator(retail pricing.Book, cfg domain.CommerceSettings, fx domain.FXQuote) router.MarginEvaluator {
+func (s *Service) marginEvaluator(ctx context.Context, prices pricing.PriceContext) router.MarginEvaluator {
 	return func(_ domain.Model, c domain.RouteWithProvider) router.MarginDecision {
-		if strings.TrimSpace(c.Route.CostSpecJSON) == "" || c.Route.CostSpecJSON == "{}" {
+		if err := s.store.CheckReferenceDispatch(ctx, c.Route, time.Now()); err != nil {
+			s.logger.Warn("route blocked by supplier price review", "route_id", c.Route.ID, "error", err)
+			return router.MarginDecision{Blocked: true}
+		}
+		if !prices.HasPurchase(c.Route) {
 			return router.MarginDecision{}
 		}
-		cost, err := pricing.Procurement(c.Route.CostSpecJSON, cfg.BaseCurrency, fx)
+		cost, err := prices.Purchase(c.Route)
 		if err == nil {
-			err = cost.Guard(retail, cfg.MarginFloorBPS)
+			err = cost.Guard(prices.Retail, prices.Cfg.MarginFloorBPS)
 		}
 		if err == nil {
 			return router.MarginDecision{}
@@ -443,32 +421,6 @@ func (s *Service) marginEvaluator(retail pricing.Book, cfg domain.CommerceSettin
 		}
 		return router.MarginDecision{Blocked: true}
 	}
-}
-
-func (s *Service) recordSupplierAttempt(ctx context.Context, reqID string, r domain.ModelRoute, cfg domain.CommerceSettings, fx domain.FXQuote) error {
-	a := domain.SupplierAttempt{
-		RequestID:  reqID,
-		Attempt:    1,
-		RouteID:    r.ID,
-		ProviderID: r.ProviderID,
-		Revision:   r.CostRevision,
-		Snapshot:   r.CostSpecJSON,
-	}
-	if strings.TrimSpace(r.CostSpecJSON) != "" && r.CostSpecJSON != "{}" {
-		cost, err := pricing.Procurement(r.CostSpecJSON, cfg.BaseCurrency, fx)
-		if err != nil {
-			return err
-		}
-		snap, err := json.Marshal(cost)
-		if err != nil {
-			return err
-		}
-		a.Snapshot = string(snap)
-		a.Currency = cost.Currency
-		a.RatePPM = cost.Rate
-		a.FXID = cost.FXID
-	}
-	return s.store.StartAttempt(ctx, a)
 }
 
 func estimateMultimodalHold(m domain.Model, book pricing.Book, endpoint string, payload map[string]any, cfg ledger.HoldConfig) int64 {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/pricing"
@@ -18,9 +19,13 @@ func (s *Server) prices(ctx context.Context, m domain.Model) (priceContext, erro
 	return pricing.LoadPriceContext(ctx, s.fullStore, m)
 }
 
-func (s *Server) evaluator(p priceContext) router.MarginEvaluator {
+func (s *Server) evaluator(ctx context.Context, p priceContext) router.MarginEvaluator {
 	return func(_ domain.Model, c domain.RouteWithProvider) router.MarginDecision {
-		if c.Route.CostSpecJSON == "{}" {
+		if err := s.fullStore.CheckReferenceDispatch(ctx, c.Route, time.Now()); err != nil {
+			s.logger.Warn("route blocked by supplier price review", "route_id", c.Route.ID, "error", err)
+			return router.MarginDecision{Blocked: true}
+		}
+		if !p.HasPurchase(c.Route) {
 			s.logger.Warn("legacy route has unknown cost", "route_id", c.Route.ID)
 			return router.MarginDecision{}
 		}
@@ -171,22 +176,10 @@ type dispatchPrice struct {
 }
 
 func (s *Server) startAttempt(ctx context.Context, reqID string, attempt int, r domain.ModelRoute, p priceContext, selectedBook pricing.Book, opts pricing.Options) (dispatchPrice, error) {
-	d := dispatchPrice{book: selectedBook, options: opts, attempt: attempt}
-	a := domain.SupplierAttempt{RequestID: reqID, Attempt: attempt, RouteID: r.ID, ProviderID: r.ProviderID, Revision: r.CostRevision, Snapshot: r.CostSpecJSON}
-	if r.CostSpecJSON != "{}" {
-		cost, err := p.Purchase(r)
-		if err != nil {
-			return d, err
-		}
-		snapshot, err := json.Marshal(cost)
-		if err != nil {
-			return d, err
-		}
-		a.Snapshot = string(snapshot)
-		a.Currency = cost.Currency
-		a.RatePPM = cost.Rate
-		a.FXID = cost.FXID
-		d.purchase = &cost
+	a, purchase, err := p.SupplierAttempt(reqID, attempt, r)
+	d := dispatchPrice{book: selectedBook, options: opts, attempt: attempt, purchase: purchase}
+	if err != nil {
+		return d, err
 	}
 	return d, s.fullStore.StartAttempt(ctx, a)
 }

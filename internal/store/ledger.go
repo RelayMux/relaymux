@@ -11,17 +11,19 @@ import (
 )
 
 type HoldRequest struct {
-	Claim          RequestClaim
-	RequestID      string
-	UserID         string
-	APIKeyID       string
-	ModelID        string
-	Endpoint       string
-	HoldMicro      int64
-	RetailSnapshot string
-	RetailRevision int64
-	ForceWallet    bool
-	Now            time.Time
+	Claim             RequestClaim
+	RequestID         string
+	UserID            string
+	APIKeyID          string
+	ModelID           string
+	Endpoint          string
+	HoldMicro         int64
+	RetailSnapshot    string
+	RetailRevision    int64
+	PricePlanRevision *int64
+	LedgerGeneration  int64
+	ForceWallet       bool
+	Now               time.Time
 }
 
 type SettleResult struct {
@@ -116,7 +118,28 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 }
 
 func (s *Store) holdBalanceTx(ctx context.Context, tx *sql.Tx, req HoldRequest, now time.Time) (domain.Hold, error) {
+	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
+		return domain.Hold{}, err
+	}
+	if req.LedgerGeneration != 0 {
+		var actual, revision int64
+		stmt := s.rebind("SELECT generation,COALESCE((SELECT retail_revision FROM models WHERE id=?),-1) FROM ledger_maintenance WHERE id=1")
+		if err := tx.QueryRowContext(ctx, stmt, req.ModelID).Scan(&actual, &revision); err != nil {
+			return domain.Hold{}, err
+		}
+		if actual != req.LedgerGeneration || revision != req.RetailRevision {
+			return domain.Hold{}, domain.ErrConflict
+		}
+	}
+	if req.PricePlanRevision != nil {
+		if err := s.checkReferencePlanRevision(ctx, tx, req.ModelID, *req.PricePlanRevision); err != nil {
+			return domain.Hold{}, err
+		}
+	}
 	if err := s.claimRequest(ctx, tx, req.Claim, req.RequestID); err != nil {
+		return domain.Hold{}, err
+	}
+	if err := s.writeStatusRequest(ctx, tx, req.RequestID, req.ModelID, now, false); err != nil {
 		return domain.Hold{}, err
 	}
 	nowVal := s.nowParam(now)
@@ -174,16 +197,16 @@ func (s *Store) holdBalanceTx(ctx context.Context, tx *sql.Tx, req HoldRequest, 
 	}
 
 	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO holds (request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro, status, created_at, updated_at, funding_source, retail_snapshot_json, retail_revision)
-		VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'wallet', ?, ?)
+		INSERT INTO holds (request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro, status, created_at, updated_at, funding_source, retail_snapshot_json, retail_revision, ledger_generation)
+		VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'wallet', ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), req.RequestID, req.UserID, req.APIKeyID, req.ModelID, req.Endpoint, req.HoldMicro, nowVal, nowVal, req.RetailSnapshot, req.RetailRevision); err != nil {
 		return domain.Hold{}, classifyDBErr(err)
 	}
 
 	apiKeyID := req.APIKeyID
 	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-		VALUES (?, ?, ?, ?, 'hold', ?, ?, ?, ?, ?)
+		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+		VALUES (?, ?, ?, ?, 'hold', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), newID("ldg"), req.RequestID, req.UserID, &apiKeyID, -req.HoldMicro, balanceAfter, "pre-auth hold "+req.ModelID, "hold:"+req.RequestID, nowVal); err != nil {
 		return domain.Hold{}, classifyDBErr(err)
 	}
@@ -318,8 +341,8 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 		note = "settle " + modelID
 	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-		VALUES (?, ?, ?, ?, 'settle', ?, ?, ?, ?, ?)
+		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+		VALUES (?, ?, ?, ?, 'settle', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), newID("ldg"), requestID, userID, &apiKeyID, balanceDelta, nextBalance, note, "settle:"+requestID, nowVal); err != nil {
 		return SettleResult{}, classifyDBErr(err)
 	}
@@ -339,8 +362,8 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 			return SettleResult{}, err
 		}
 		if _, err := tx.ExecContext(ctx, s.rebind(`
-			INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-			VALUES (?, ?, ?, ?, 'debt_incurred', ?, ?, ?, ?, ?)
+			INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+			VALUES (?, ?, ?, ?, 'debt_incurred', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 		`), newID("ldg"), requestID, userID, &apiKeyID, -debtRecorded, -totalDebt, "settle shortfall recorded to user_debts", "debt_incurred:"+requestID, nowVal); err != nil {
 			return SettleResult{}, classifyDBErr(err)
 		}
@@ -447,8 +470,8 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 		note = "release failed hold"
 	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at)
-		VALUES (?, ?, ?, ?, 'release', ?, ?, ?, ?, ?)
+		INSERT INTO ledger_entries (id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation)
+		VALUES (?, ?, ?, ?, 'release', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), newID("ldg"), requestID, userID, &apiKeyID, holdMicro, balanceAfter, note, "release:"+requestID, nowVal); err != nil {
 		return false, classifyDBErr(err)
 	}
@@ -473,7 +496,7 @@ func (s *Store) ListLedgerEntries(ctx context.Context, userID string, limit int)
 		limit = 50
 	}
 	q := s.rebind(`
-		SELECT id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at
+		SELECT id, request_id, user_id, api_key_id, event_type, delta_micro, balance_after_micro, note, idempotency_key, created_at, ledger_generation
 		FROM ledger_entries WHERE user_id = ? ORDER BY created_at DESC LIMIT ?
 	`)
 	rows, err := s.db.QueryContext(ctx, q, strings.TrimSpace(userID), limit)
@@ -488,7 +511,7 @@ func (s *Store) ListLedgerEntries(ctx context.Context, userID string, limit int)
 			keyID sql.NullString
 			ca    any
 		)
-		if err := rows.Scan(&e.ID, &e.RequestID, &e.UserID, &keyID, &e.EventType, &e.DeltaMicro, &e.BalanceAfterMicro, &e.Note, &e.IdempotencyKey, &ca); err != nil {
+		if err := rows.Scan(&e.ID, &e.RequestID, &e.UserID, &keyID, &e.EventType, &e.DeltaMicro, &e.BalanceAfterMicro, &e.Note, &e.IdempotencyKey, &ca, &e.LedgerGeneration); err != nil {
 			return nil, err
 		}
 		if keyID.Valid {

@@ -50,6 +50,13 @@ export function getCsrfToken(): string {
   return cachedCsrfToken;
 }
 
+let ledgerIdentity: { currency: string; generation: string } | undefined;
+
+export function setLedgerIdentity(currency: string, generation: string) {
+  ledgerIdentity = (currency === "USD" || currency === "CNY") && /^[1-9][0-9]*$/.test(generation)
+    ? { currency, generation } : undefined;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -64,6 +71,10 @@ export async function apiRequest<T>(
     headers["Content-Type"] = "application/json";
   }
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    if (ledgerIdentity && /^\/api\/v1\/(?:portal|admin)\//.test(path)) {
+      headers["X-RelayMux-Ledger-Currency"] = ledgerIdentity.currency;
+      headers["X-RelayMux-Ledger-Generation"] = ledgerIdentity.generation;
+    }
     const token = options.csrf ?? cachedCsrfToken;
     if (token) {
       headers["X-CSRF-Token"] = token;
@@ -175,10 +186,17 @@ export function currencySymbol(currency?: string): string {
   return "";
 }
 
-export function formatMicroAmount(micro: number, currency?: string, digits?: number): string {
+export function formatMicroAmount(micro: number | string, currency?: string, digits?: number): string {
+  if (typeof micro === "string") {
+    if (!/^-?[0-9]+$/.test(micro)) return "—";
+    const exact = BigInt(micro);
+    const abs = exact < 0n ? -exact : exact;
+    const fraction = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+    return (exact < 0n ? "-" : "") + currencySymbol(currency) + (abs / 1_000_000n).toLocaleString("en-US") + (fraction ? "." + fraction : "");
+  }
   const units = micro / 1_000_000;
   const sym = currencySymbol(currency);
-  const precision = digits ?? (units !== 0 && Math.abs(units) < 0.10 ? 4 : 2);
+  const precision = units !== 0 && Math.abs(units) < 0.00005 ? Math.max(6, digits ?? 0) : digits ?? (units !== 0 && Math.abs(units) < 0.10 ? 4 : 2);
   const abs = Math.abs(units).toLocaleString("en-US", {
     minimumFractionDigits: precision,
     maximumFractionDigits: precision,

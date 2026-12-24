@@ -5,12 +5,11 @@ import { ModelExampleTabs } from "@/components/ui/model-example-tabs";
 import { buildModelRequestSnippets } from "@/components/ui/model-request-examples";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { parseRetailSpec } from "@/lib/retail-spec";
 import { MODALITY_LABELS, type CatalogRow } from "./catalog";
 import { useCopyFeedback } from "./m6-copy";
 import { DocsMetricBadges } from "./DocsMetricBadges";
-import { formatTokenPrice } from "./m6-pricing";
 import type { PublicModelMetric } from "./m6-types";
 
 export function DocsModelDrawer({
@@ -27,6 +26,7 @@ export function DocsModelDrawer({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const { copiedKey, copyText } = useCopyFeedback();
   const copied = model ? copiedKey === `drawer-${model.id}` : false;
@@ -34,7 +34,7 @@ export function DocsModelDrawer({
     ? parseRetailSpec(model.retailSpecJson, currency, {
         perCall: tx("surface.retailPerCall"),
         perUnit: tx("surface.retailPerUnit"),
-      })
+      }, referenceMoney)
     : [];
 
   function field(label: string, value: ReactNode) {
@@ -107,7 +107,7 @@ export function DocsModelDrawer({
             </h2>
             {model.billingMode === "per_call" ? (
               <div className="rounded-md bg-hover p-4 text-[14px]">
-                <span className="tabular-mono">{formatMicroAmount(model.fixedMicro, currency)}</span>{" "}
+                <span className="tabular-mono">{referenceMoney(model.fixedMicro, currency)}</span>{" "}
                 <span className="text-fg-2">{t("portal.perCall")}</span>
               </div>
             ) : details.length > 0 ? (
@@ -132,11 +132,11 @@ export function DocsModelDrawer({
                   >
                     <span className="text-fg-2">{label}</span>
                     <span className="tabular-mono text-fg">
-                      {formatTokenPrice(micro, currency, "1m")}{" "}
+                      {referenceMoney(micro, currency)}{" "}
                       <span className="text-fg-3">/</span>{" "}
                       {t("portal.per1m")}{" "}
                       <span className="text-fg-3">·</span>{" "}
-                      {formatTokenPrice(micro, currency, "1k")}{" "}
+                      {referenceMoney(micro, currency, 6, 1000)}{" "}
                       <span className="text-fg-3">/</span>{" "}
                       {t("docs.per1k")}
                     </span>

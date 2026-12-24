@@ -15,6 +15,7 @@ import (
 type AdmitTaskRequest struct {
 	Task             domain.AsyncTask
 	Hold             HoldRequest
+	Purchase         *domain.SupplierAttempt
 	MaxAsyncTasks    int
 	BypassRateLimits bool
 }
@@ -68,6 +69,11 @@ func (s *Store) AdmitAsyncTask(ctx context.Context, req AdmitTaskRequest) (domai
 		return domain.AsyncTask{}, domain.Hold{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if req.Purchase != nil {
+		if err := s.lockReferenceSourceForAttempt(ctx, tx, task.RouteID); err != nil {
+			return domain.AsyncTask{}, domain.Hold{}, err
+		}
+	}
 
 	// Serialize concurrent admissions per user on PostgreSQL; SQLite already serializes writers.
 	lockQ := s.rebind(`SELECT id FROM users WHERE id = ?`)
@@ -119,6 +125,16 @@ func (s *Store) AdmitAsyncTask(ctx context.Context, req AdmitTaskRequest) (domai
 	holdRec, err := s.holdBalanceTx(ctx, tx, req.Hold, now)
 	if err != nil {
 		return domain.AsyncTask{}, domain.Hold{}, err
+	}
+	if req.Purchase != nil {
+		attempt := *req.Purchase
+		if attempt.RouteID != task.RouteID || attempt.ProviderID != task.ProviderID {
+			return domain.AsyncTask{}, domain.Hold{}, domain.ErrInvalidConfig
+		}
+		attempt.RequestID = task.RequestID
+		if err := s.startAttemptTx(ctx, tx, attempt); err != nil {
+			return domain.AsyncTask{}, domain.Hold{}, err
+		}
 	}
 
 	nowVal := s.nowParam(now)
@@ -370,7 +386,7 @@ func (s *Store) FinalizeAsyncTask(ctx context.Context, req FinalizeTaskRequest) 
 	if req.Usage.CreatedAt.IsZero() {
 		req.Usage.CreatedAt = time.Now().UTC()
 	}
-	pending := pendingUsage{Record: req.Usage, Release: req.ReleaseHold, Cost: req.SupplierCost}
+	pending := pendingUsage{Record: req.Usage, ReplayUsage: req.Usage.ReplayUsage, Release: req.ReleaseHold, Cost: req.SupplierCost}
 	pendingRaw, err := json.Marshal(pending)
 	if err != nil {
 		return false, err

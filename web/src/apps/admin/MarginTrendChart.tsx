@@ -1,6 +1,7 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { InteractiveTrendChart, type TrendSeries } from "@/components/charts";
 import { Panel, PanelHeader } from "@/components/ui";
-import { formatMicroAmount } from "@/lib/api";
+
 import { useAdminText } from "./i18n";
 
 interface DailyPoint {
@@ -22,6 +23,7 @@ export function MarginTrendChart({
   hint: string;
 }) {
   const ta = useAdminText();
+  const referenceMoney = useReferenceMoney();
   const series: TrendSeries[] = [
     {
       key: "revenue",
@@ -48,7 +50,7 @@ export function MarginTrendChart({
           labels={daily.map((d) => d.date.slice(5))}
           series={series}
           height={240}
-          formatValue={(value) => formatMicroAmount(value, currency)}
+          formatValue={(value) => referenceMoney(value, currency)}
           emptyMessage={ta("telemetryEmptyData")}
         />
         <p data-testid="margin-trend-readout" className="mt-3 text-[12px] leading-5 text-fg-2">

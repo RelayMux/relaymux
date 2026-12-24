@@ -1,10 +1,11 @@
-import { StatusDot, type ColumnDef } from "@/components/ui";
+import { Badge, StatusDot, type ColumnDef } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
 import type { AdminMessageKey } from "./i18n";
 import { formatCount } from "./telemetry";
 import {
   formatLogDuration,
   formatLogOutputTps,
+  sourceLabels,
 } from "./requestLogFormat";
 import type { AdminUsageItem } from "./types";
 
@@ -79,6 +80,16 @@ export function buildRequestLogColumns({
           />
         );
       },
+    },
+    {
+      key: "session_source",
+      header: ta("logsSessionSource"),
+      className: "whitespace-nowrap",
+      cell: (r) => (
+        <Badge tone={r.session_source ? "accent" : "neutral"}>
+          {ta(sourceLabels[r.session_source ?? ""])}
+        </Badge>
+      ),
     },
     {
       key: "user",
@@ -172,7 +183,7 @@ export function buildRequestLogColumns({
       sortValue: (r) => r.charge_micro,
       cell: (r) => (
         <span className="whitespace-nowrap font-medium tabular-nums text-fg">
-          {formatMicroAmount(r.charge_micro, currency)}
+          {formatMicroAmount(r.charge_micro_exact ?? r.charge_micro, r.currency || currency)}
         </span>
       ),
     },

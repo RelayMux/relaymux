@@ -41,7 +41,7 @@ func TestUsageAtomicRecovery(t *testing.T) {
 			if !tc.release {
 				purchase = &domain.SupplierCost{Attempt: 2, OriginalMicro: 10, CostMicro: 72}
 			}
-			rec := domain.UsageRecord{RouteID: "r", RequestID: hold.RequestID, UserID: u.ID, APIKeyID: k.ID, ModelID: "model", ChargeMicro: tc.charge, EstimatedFields: []string{"input_tokens"}}
+			rec := domain.UsageRecord{SessionSource: domain.SourceFingerprint, RouteID: "r", RequestID: hold.RequestID, UserID: u.ID, APIKeyID: k.ID, ModelID: "model", ChargeMicro: tc.charge, EstimatedFields: []string{"input_tokens"}}
 			if _, err = st.db.ExecContext(ctx, "CREATE TRIGGER fail_usage BEFORE INSERT ON usage_records BEGIN SELECT RAISE(ABORT,'forced usage error'); END"); err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestUsageAtomicRecovery(t *testing.T) {
 				t.Fatal("unexpected final balance", after.BalanceMicro, after.HeldMicro, err)
 			}
 			rows, err := st.ListUsageRecords(ctx, u.ID, 10)
-			if err != nil || len(rows) != 1 || len(rows[0].EstimatedFields) != 1 || rows[0].EstimatedFields[0] != "input_tokens" {
+			if err != nil || len(rows) != 1 || rows[0].SessionSource != domain.SourceFingerprint || len(rows[0].EstimatedFields) != 1 || rows[0].EstimatedFields[0] != "input_tokens" {
 				t.Fatal(rows, err)
 			}
 			var unknown, settled int

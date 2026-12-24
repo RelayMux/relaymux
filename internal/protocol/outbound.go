@@ -61,7 +61,7 @@ func ReplyProtocol(p domain.Provider) domain.ProtocolType {
 	return p.ProtocolType
 }
 
-func PrepareInferenceUpstream(p domain.Provider, request CanonicalRequest, raw []byte, model string) ([]byte, string, http.Header, error) {
+func PrepareInferenceUpstream(p domain.Provider, request CanonicalRequest, raw []byte, model string, session OutboundSession) ([]byte, string, http.Header, error) {
 	if p.OutboundProfile.CloudProvider == domain.CloudAzure && p.ProtocolType != domain.ProtocolOpenAIChat && p.ProtocolType != domain.ProtocolOpenAIResponses {
 		return nil, "", nil, domain.ErrUnsupportedProtocol
 	}
@@ -69,6 +69,14 @@ func PrepareInferenceUpstream(p domain.Provider, request CanonicalRequest, raw [
 	if err != nil {
 		return nil, "", nil, err
 	}
+	if p.OutboundProfile.SessionHeaderEnabled() {
+		name := p.OutboundProfile.SessionIDHeader
+		headers.Del(name)
+		if session.ID != "" {
+			headers.Set(name, session.ID)
+		}
+	}
+	request.session = session
 	proto := ReplyProtocol(p)
 	if proto == protocolBedrockConverse {
 		body, err := encodeBedrockConverse(request)
@@ -78,7 +86,7 @@ func PrepareInferenceUpstream(p domain.Provider, request CanonicalRequest, raw [
 	policy := p.OutboundProfile.StreamIncludeUsagePolicy
 	var body []byte
 	if proto == request.SourceProtocol {
-		body, err = PrepareSameProtocolBody(proto, raw, model, request.Stream, policy)
+		body, err = prepareSameProtocolBody(proto, raw, model, request.Stream, policy, session)
 	} else {
 		body, err = EncodeRequest(proto, request, model, policy)
 	}

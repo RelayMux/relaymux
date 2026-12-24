@@ -36,7 +36,7 @@ func (s *Store) CreateRedeemBatch(ctx context.Context, actor domain.Actor, b dom
 	now := time.Now().UTC()
 	b.CreatedAt = now
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.RedeemBatch{}, err
 	}
@@ -61,8 +61,8 @@ func (s *Store) CreateRedeemBatch(ctx context.Context, actor domain.Actor, b dom
 	}
 
 	_, err = tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO redeem_batches (id, kind, amount_micro, plan_id, plan_revision, code_count, code_expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO redeem_batches (id, kind, amount_micro, plan_id, plan_revision, code_count, code_expires_at, created_at, ledger_generation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT generation FROM ledger_maintenance WHERE id=1))
 	`), b.ID, b.Kind, b.AmountMicro, b.PlanID, b.PlanRevision, b.CodeCount, s.nullableTimeParam(b.CodeExpiresAt), s.nowParam(now))
 	if err != nil {
 		return domain.RedeemBatch{}, classifyDBErr(err)
@@ -171,7 +171,7 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash string, now tim
 	}
 	now = now.UTC()
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.RedeemResult{}, err
 	}
@@ -198,10 +198,12 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash string, now tim
 		expRaw        any
 	)
 	err = tx.QueryRowContext(ctx, s.rebind(`
-		SELECT b.id, b.kind, b.amount_micro, b.plan_id, b.plan_revision, b.code_expires_at
+		SELECT b.id,b.kind,COALESCE(m.amount_micro,b.amount_micro),b.plan_id,COALESCE(m.plan_revision,b.plan_revision),b.code_expires_at
 		FROM redeem_codes c
 		JOIN redeem_batches b ON b.id = c.batch_id
-		WHERE c.code_hash = ?
+ JOIN ledger_maintenance l ON l.id=1
+ LEFT JOIN migrated_redemptions m ON m.batch_id=b.id AND m.ledger_generation=l.generation
+ WHERE c.code_hash=? AND (b.ledger_generation=l.generation OR m.batch_id IS NOT NULL)
 	`), codeHash).Scan(&batchID, &kind, &amt, &planID, &planRev, &expRaw)
 	if err != nil {
 		return domain.RedeemResult{}, err
@@ -222,7 +224,7 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash string, now tim
 		out.RepaidDebtMicro = adj.RepaidDebtMicro
 		out.RemainingDebt = adj.RemainingDebt
 	case "plan":
-		subID, err := s.grantPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "redeem", codeHash, now)
+		subID, err := s.fulfilPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "redeem", codeHash, now, true)
 		if err != nil {
 			return domain.RedeemResult{}, err
 		}

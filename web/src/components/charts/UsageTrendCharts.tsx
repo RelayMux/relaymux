@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { MetricStrip, type MetricItem } from "@/components/ui/metric-strip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useUsageText } from "@/i18n/usage";
-import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import {
   formatOutputTps,
   formatUsageDuration,
@@ -148,6 +148,7 @@ export function UsageTrendCharts({
   currency,
 }: UsageTrendChartsProps) {
   const u = useUsageText();
+  const referenceMoney = useReferenceMoney();
   const buckets = trend.buckets;
   const summary = trend.summary;
   const windowKey = `${trend.from}|${trend.until}|${trend.bucket}`;
@@ -221,7 +222,7 @@ export function UsageTrendCharts({
     },
     {
       label: u("usage.trendSummaryCharge"),
-      value: formatMicroAmount(countValue(summary.charge_micro), currency, 4),
+      value: referenceMoney(countValue(summary.charge_micro), currency, 4),
       tone: "accent",
     },
   ];

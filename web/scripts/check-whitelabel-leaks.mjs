@@ -23,6 +23,10 @@ for (const prefix of requiredChunks) {
 }
 
 const FORBIDDEN_TERMS = [
+  "session_source",
+  "session_id_header",
+  "CommandCode",
+  "Command Code",
   "cost_multiplier",
   "upstream_model",
   "encrypted_credentials",

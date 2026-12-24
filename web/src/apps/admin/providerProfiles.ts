@@ -16,6 +16,17 @@ const withPrefix = (version_prefix: string): ProviderOutboundProfile => ({
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: "openai", label: "OpenAI · /v1", baseUrl: "https://api.openai.com", profile: withPrefix("/v1") },
+  {
+    id: "commandcode",
+    label: "Command Code",
+    baseUrl: "https://api.commandcode.ai/provider/v1",
+    profile: {
+      ...withPrefix("/provider/v1"),
+      session_id_header: "CommandCode-Session-Id",
+      session_id_mode: "auto_fingerprint",
+      session_body_isolation: "strip",
+    },
+  },
   { id: "ark", label: "Volcengine Ark · /api/v3", baseUrl: "https://ark.cn-beijing.volces.com", profile: withPrefix("/api/v3") },
   { id: "qianfan", label: "Baidu Qianfan · /v2", baseUrl: "https://qianfan.baidubce.com", profile: withPrefix("/v2") },
   { id: "zhipu", label: "Zhipu · /api/paas/v4", baseUrl: "https://open.bigmodel.cn", profile: withPrefix("/api/paas/v4") },

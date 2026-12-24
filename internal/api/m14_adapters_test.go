@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
@@ -316,6 +317,35 @@ func TestM14OpenAIImageTierAndTokenSettlement(t *testing.T) {
 		if tc.model == tierModel && (len(supplier) != 1 || supplier[0].CostMicro != 69) {
 			t.Fatalf("unexpected per-token purchase cost for per-image retail: %+v", supplier)
 		}
+	}
+	history, err := st.ReferenceReplayUsage(t.Context(), tierModel, 10)
+	if err != nil || len(history) != 2 {
+		t.Fatal(history, err)
+	}
+	model, err := st.GetModel(t.Context(), tierModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prices, err := s.prices(t.Context(), model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes, err := st.ListRoutesForModel(t.Context(), tierModel, false)
+	if err != nil || len(routes) != 1 {
+		t.Fatal(routes, err)
+	}
+	purchase, err := prices.Purchase(routes[0].Route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals := referenceReplayTotals{quote: pricing.QuoteSnapshot{Version: 2, Retail: prices.Retail, RetailPPM: domain.MicroScale,
+		Purchase: purchase, CostPPM: domain.MicroScale}}
+	for _, record := range history {
+		totals.add(record)
+	}
+	replayed := totals.result()
+	if totals.matched != 2 || replayed["retail_micro"] != "2400" || replayed["cost_micro"] != "138" {
+		t.Fatalf("image resolution and actual token replay: %+v", replayed)
 	}
 }
 

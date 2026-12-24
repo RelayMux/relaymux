@@ -4,6 +4,7 @@ import { Button, DateRangePicker, Input } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
+import { sourceLabels } from "./requestLogFormat";
 import type { AdminMessageKey } from "./i18n";
 import {
   hasRangeSelection,
@@ -24,6 +25,8 @@ export function RequestLogsFilters({
   onClearRange,
   status,
   onStatusChange,
+  source,
+  onSourceChange,
   userId,
   onUserIdChange,
   modelId,
@@ -45,6 +48,8 @@ export function RequestLogsFilters({
   onTimeFrom: (value: string) => void;
   onTimeTo: (value: string) => void;
   onClearRange: () => void;
+  source: string;
+  onSourceChange: (value: string) => void;
   status: string;
   onStatusChange: (value: string) => void;
   userId: string;
@@ -114,6 +119,21 @@ export function RequestLogsFilters({
               <SelectOption value="all">{ta("logsAll")}</SelectOption>
               <SelectOption value="ok">{ta("logsOk")}</SelectOption>
               <SelectOption value="error">{ta("logsError")}</SelectOption>
+            </Select>
+          </div>
+
+          <div className="w-[164px] shrink-0">
+            <Select
+              id="logs-session-filter"
+              aria-label={ta("logsSessionSource")}
+              className="w-full min-w-0"
+              value={source}
+              onChange={onSourceChange}
+            >
+              <SelectOption value="all">{ta("logsSessionAll")}</SelectOption>
+              {Object.entries(sourceLabels).map(([value, label]) => (
+                <SelectOption key={value} value={value}>{ta(label)}</SelectOption>
+              ))}
             </Select>
           </div>
 

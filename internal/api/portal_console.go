@@ -100,6 +100,11 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 		if !m.VisibleInStorefront {
 			continue
 		}
+		m, err = s.publicRetail(r.Context(), m, cfg.BaseCurrency)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
 		out = append(out, portalModelView{
 			ID:                   m.ID,
 			DisplayName:          m.DisplayName,
@@ -177,6 +182,7 @@ func (s *Server) handlePortalUsage(w http.ResponseWriter, r *http.Request) {
 
 func portalUsageFromRecord(rec domain.UsageRecord) portalUsageView {
 	return portalUsageView{
+		Currency: rec.AccountingCurrency, ChargeExact: rec.ChargeExact,
 		RequestID:         rec.RequestID,
 		APIKeyID:          rec.APIKeyID,
 		ModelID:           rec.ModelID,
@@ -342,6 +348,7 @@ func (s *Server) registerM5Routes() {
 	s.mux.HandleFunc("GET /api/v1/public/console-config", s.handlePublicConsoleConfig)
 	s.mux.HandleFunc("GET /api/v1/public/announcements", s.handlePublicAnnouncements)
 	s.mux.HandleFunc("GET /api/v1/public/status", s.handlePublicStatus)
+	s.mux.HandleFunc("GET /api/v1/public/status/v1", s.handleStatusTimeline)
 	s.mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
 
 	s.mux.HandleFunc("GET /api/v1/portal/models", s.requirePortalModule("models", s.handlePortalModels))

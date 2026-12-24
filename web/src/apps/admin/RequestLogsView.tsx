@@ -4,11 +4,14 @@ import {
   DataTable,
   MetricStrip,
   Pagination,
+  Progress,
   SkeletonBar,
 } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { formatUsageDuration } from "@/lib/usage-trend";
 import { useStableAdminText } from "./adminStableText";
+import { sourceLabels } from "./requestLogFormat";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import { RequestLogsFilters } from "./RequestLogsFilters";
 import { buildRequestLogColumns } from "./requestLogColumns";
@@ -23,11 +26,13 @@ import type { AdminUsageResponse } from "./types";
 
 export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = {}) {
   const ta = useStableAdminText();
+  const referenceMoney = useReferenceMoney();
   const requestSeq = useRef(0);
   const [range, setRange] = useState<LogsRangeState>(() => initialLogsRange(preset));
   const [userId, setUserId] = useState(preset?.userId ?? "");
   const [modelId, setModelId] = useState(preset?.modelId ?? "");
   const [providerId, setProviderId] = useState("");
+  const [source, setSource] = useState("all");
   const [status, setStatus] = useState("all");
   const [errorCode, setErrorCode] = useState("");
   const [offset, setOffset] = useState(0);
@@ -66,6 +71,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
       if (userId.trim()) params.set("user_id", userId.trim());
       if (modelId.trim()) params.set("model_id", modelId.trim());
       if (providerId.trim()) params.set("provider_id", providerId.trim());
+      if (source !== "all") params.set("session_source", source);
       if (status !== "all") params.set("status", status);
       if (errorCode.trim()) params.set("error_code", errorCode.trim());
       const res = await apiRequest<AdminUsageResponse>(`/api/v1/admin/usage?${params.toString()}`);
@@ -77,7 +83,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
     } finally {
       if (reqId === requestSeq.current) setLoading(false);
     }
-  }, [range, userId, modelId, providerId, status, errorCode, offset, limit, ta]);
+  }, [range, userId, modelId, providerId, source, status, errorCode, offset, limit, ta]);
 
   useEffect(() => {
     void load();
@@ -126,6 +132,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
     setUserId("");
     setModelId("");
     setProviderId("");
+    setSource("all");
     setStatus("all");
     setErrorCode("");
     setOffset(0);
@@ -135,6 +142,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
   const hasActiveFilters =
     range.days !== 7 ||
     hasRangeSelection(range) ||
+    source !== "all" ||
     status !== "all" ||
     userId.trim() !== "" ||
     modelId.trim() !== "" ||
@@ -164,6 +172,8 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
           onTimeFrom={(value) => updateRange({ timeFrom: value })}
           onTimeTo={(value) => updateRange({ timeTo: value })}
           onClearRange={clearRange}
+          source={source}
+          onSourceChange={(value) => applyFilter(setSource, value)}
           status={status}
           onStatusChange={(value) => applyFilter(setStatus, value)}
           userId={userId}
@@ -198,7 +208,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
               },
               {
                 label: ta("logsCharge"),
-                value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
+                value: referenceMoney(summary?.charge_micro ?? 0, currency),
               },
               {
                 label: ta("logsAvgTotalDuration"),
@@ -206,6 +216,29 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
               },
             ]}
           />
+          {summary?.by_session_source?.length ? (
+            <section className="mt-3 border-t border-border pt-3" data-testid="logs-session-rates">
+              <h2 className="text-[13px] font-medium">{ta("logsSessionRates")}</h2>
+              <div className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
+                {summary.by_session_source.map((group) => {
+                  const label = ta(sourceLabels[group.session_source]);
+                  const rate = group.cache_hit_bps / 100;
+                  return (
+                    <div key={group.session_source} className="min-w-0 space-y-1.5 text-xs">
+                      <div className="flex justify-between gap-2">
+                        <span>{label} · {group.requests.toLocaleString()} {ta("logsRequests")}</span>
+                        <span className="tabular-mono">{rate.toFixed(2)}%</span>
+                      </div>
+                      <Progress percent={rate} aria-label={label} size="small" showText={false} />
+                      <p className="text-fg-2 tabular-nums">
+                        {ta("logsSessionTokens")} · {group.input_tokens.toLocaleString()} / {group.cached_input_tokens.toLocaleString()}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
         </div>
 
         <section

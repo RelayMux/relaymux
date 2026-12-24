@@ -94,7 +94,7 @@ func (s *Server) applyDataPlaneCORS(w http.ResponseWriter, r *http.Request) bool
 			w.Header().Set("Access-Control-Allow-Headers", "Range, Content-Type")
 		} else {
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, HEAD, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-RelayMux-Zone")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-RelayMux-Zone, Session-Id, X-Session-Id, X-Session-Affinity, X-Conversation-Id")
 		}
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)

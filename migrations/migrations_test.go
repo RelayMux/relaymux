@@ -20,6 +20,23 @@ var expectedMigrationVersions = []string{
 	"0012_auth_security_hardening.sql",
 	"0013_model_capabilities.sql",
 	"0014_m16_modal_isolation.sql",
+	"0015_session_observability.sql",
+	"0016_m18_price_reference.sql",
+	"0017_m18_reference_publication.sql",
+	"0018_m18_payment_settlement.sql",
+	"0019_m18_status_timeline.sql",
+	"0020_m18_ledger_maintenance.sql",
+	"0021_m18_reference_contract_drafts.sql",
+	"0022_m18_status_maintenance.sql",
+	"0023_m18_reference_effective_at.sql",
+	"0024_m18_reference_replay_usage.sql",
+	"0025_m18_reference_price_plans.sql",
+	"0026_m18_currency_epochs.sql",
+	"0027_m18_monthly_contract_periods.sql",
+	"0028_m18_checkout_entitlements.sql",
+	"0029_m18_ledger_cutover.sql",
+	"0030_m18_public_status_sampling.sql",
+	"0031_m18_reference_rollouts.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -63,6 +80,9 @@ func TestDialectMigrationParity(t *testing.T) {
 		if strings.TrimSpace(sqliteFiles[i].SQL) == "" || strings.TrimSpace(postgresFiles[i].SQL) == "" {
 			t.Fatalf("migration %q has empty SQL for one dialect", want)
 		}
+		if i >= 16 && want != "0020_m18_ledger_maintenance.sql" && sqliteFiles[i].SQL != postgresFiles[i].SQL {
+			t.Fatalf("migration %q differs across dialects", want)
+		}
 		if want == "0006_m5_console.sql" {
 			foundM5 = true
 			for _, ddl := range []string{"announcements", "idx_usage_created_model", "idx_usage_provider_created", "idx_orders_status_created", "idx_subs_status_expires"} {
@@ -96,6 +116,11 @@ func TestDialectMigrationParity(t *testing.T) {
 				!strings.Contains(sqliteFiles[i].SQL, "capabilities_json TEXT NOT NULL DEFAULT '{}'") {
 				t.Fatal("model capabilities migration differs across dialects or lacks compatible defaults")
 			}
+		}
+		if want == "0015_session_observability.sql" && (sqliteFiles[i].SQL != postgresFiles[i].SQL ||
+			!strings.Contains(sqliteFiles[i].SQL, "session_source TEXT NOT NULL DEFAULT ''") ||
+			!strings.Contains(sqliteFiles[i].SQL, "CHECK (session_source IN ('', 'explicit', 'fingerprint', 'random'))")) {
+			t.Fatal("session source constraint or parity mismatch")
 		}
 		if want == "0014_m16_modal_isolation.sql" {
 			if sqliteFiles[i].SQL != postgresFiles[i].SQL ||

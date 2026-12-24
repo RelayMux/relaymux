@@ -11,7 +11,8 @@ import {
   Tooltip,
   type ColumnDef,
 } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminKeyEditModal } from "./AdminKeyEditModal";
 import { AdminKeyIssueModal } from "./AdminKeyIssueModal";
 import { adminEnumLabel } from "./adminEnums";
@@ -36,6 +37,7 @@ export function TiersKeysPanel({
   onReload: () => Promise<void>;
 }) {
   const ta = useCommerceText();
+  const referenceMoney = useReferenceMoney();
   const [tierDrawerOpen, setTierDrawerOpen] = useState(false);
   const [editTier, setEditTier] = useState<AdminAccessTier | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
@@ -244,8 +246,8 @@ export function TiersKeysPanel({
       align: "right",
       cell: (r) =>
         r.budget_micro !== null
-          ? `${formatMicroAmount(r.spent_micro, currency)} / ${formatMicroAmount(r.budget_micro, currency)}`
-          : `${formatMicroAmount(r.spent_micro, currency)} / ${ta("unlimited")}`,
+          ? `${referenceMoney(r.spent_micro, currency)} / ${referenceMoney(r.budget_micro, currency)}`
+          : `${referenceMoney(r.spent_micro, currency)} / ${ta("unlimited")}`,
     },
     {
       key: "status",

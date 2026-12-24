@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 
-import { apiRequestWithSession, getAdminSession, useAdminSession } from "./m6-developer-fixtures";
+import { apiRequestWithSession, getAdminSession, routeCostCurrency, useAdminSession } from "./m6-developer-fixtures";
 
 const SHOT_DIR = process.env.M16_SCREENSHOT_DIR || "";
 
@@ -10,6 +10,8 @@ async function maybeShot(page: import("@playwright/test").Page, name: string) {
 }
 
 async function assertVerticalNoOverlap(a: Locator, b: Locator, label: string) {
+  await a.scrollIntoViewIfNeeded();
+  await b.scrollIntoViewIfNeeded();
   const boxA = await a.boundingBox();
   const boxB = await b.boundingBox();
   expect(boxA, `${label}: first box missing`).not.toBeNull();
@@ -21,9 +23,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
   test("verifies Select layout, deploy account linkage, deployments/proxies/providers/routes ownership", async ({
     page,
     baseURL,
-    isMobile,
   }) => {
-    test.skip(isMobile, "Desktop visual and table ownership verification");
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
     page.on("console", (msg) => {
@@ -113,18 +113,24 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
       createdConnIds.push(c2.id);
 
       // Seed 1 deployment on modal-alpha so we verify both the Deployments Account column and slug disambiguation.
+      const existing = await apiRequestWithSession<{ data: Array<{ slug: string }> }>(
+        base, session, "GET", "/api/v1/admin/compute/deployments",
+      );
+      expect(existing.status).toBe(200);
+      const baseSlug = "vllm-serverless-llm";
+      const slug = existing.data!.data.some((item) => item.slug === baseSlug) ? baseSlug + "-" + tag : baseSlug;
       const depRes = await apiRequestWithSession<{ id: string }>(
         base,
         session,
         "POST",
         "/api/v1/admin/compute/deployments",
         {
-          slug: `vllm-serverless-llm`,
+          slug,
           connection_id: c1.id,
           artifact_id: "art-modal-vllm-serverless-llm-v2",
         },
       );
-      expect(depRes.status).toBe(201);
+      expect(depRes.status, depRes.raw).toBe(201);
       const depId = depRes.data!.id;
 
       // Seed 2 Modal providers (bound to c1 and c2) + 1 model with both mounted for failover/weighted ownership view.
@@ -150,13 +156,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
       expect(prov2Res.status).toBe(201);
       createdProvIds.push(prov2Res.data!.id);
 
-      // Set base currency USD so margin guard accepts USD cost specs.
-      await apiRequestWithSession(base, session, "PUT", "/api/v1/admin/settings", {
-        revision: 0,
-        base_currency: "USD",
-        margin_floor_bps: 0,
-        sync_fx: false,
-      });
+      const currency = await routeCostCurrency(base, session, "USD");
 
       const modelId = `m16-qwen-${tag}`;
       const modelRes = await apiRequestWithSession(base, session, "POST", "/api/v1/admin/models", {
@@ -174,7 +174,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
 
       const costSpec = JSON.stringify({
         v: 1,
-        currency: "USD",
+        currency,
         items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: 50_000 }] }],
       });
       const r1Res = await apiRequestWithSession<{ id: string }>(

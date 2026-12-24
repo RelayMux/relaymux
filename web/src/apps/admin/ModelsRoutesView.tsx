@@ -14,13 +14,16 @@ import {
   SelectOption,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel, MARGIN_FILTERS } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
 import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
 import { ModelRoutesTable } from "./ModelRoutesTable";
+import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
+import { ReferencePlanEditor } from "./ReferencePlanEditor";
 import { RouteFormPanel } from "./RouteFormPanel";
 import type { AdminModel, AdminProvider, AdminRouteWithProvider, ProbeResult, RouteMarginInfo } from "./types";
 
@@ -61,6 +64,7 @@ export function ModelsRoutesView({
   const [routeDrawerOpen, setRouteDrawerOpen] = useState(false);
   const [editingRoute, setEditingRoute] = useState<AdminRouteWithProvider["route"] | null>(null);
   const [simulateOpen, setSimulateOpen] = useState(false);
+  const [priceReferenceOpen, setPriceReferenceOpen] = useState(false);
   const [probingRoutes, setProbingRoutes] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -270,20 +274,25 @@ export function ModelsRoutesView({
     }
   }
 
-  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel);
-  const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta) : "";
+  const referenceMoney = useReferenceMoney();
+  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel, referenceMoney);
+  const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta, referenceMoney) : "";
 
   return (
     <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader
         section="models"
         actions={
-          <Button variant="primary" data-testid="create-model" onClick={openCreateModel}>
-            <Plus className="h-3.5 w-3.5" />
-            <span>{ta("addModel")}</span>
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setPriceReferenceOpen(true)}>{ta("priceReferenceTitle")}</Button>
+            <Button variant="primary" data-testid="create-model" onClick={openCreateModel}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>{ta("addModel")}</span>
+            </Button>
+          </>
         }
       />
+      {priceReferenceOpen ? <PriceReferenceDrawer onClose={() => setPriceReferenceOpen(false)} ta={ta} /> : null}
 
       {statusMsg ? (
         <div className="rounded-md bg-positive-bg px-3 py-2 text-[13px] text-positive-fg">
@@ -466,6 +475,7 @@ export function ModelsRoutesView({
               />
             ) : null}
 
+            <ReferencePlanEditor key={activeModel.id} modelID={activeModel.id} modality={activeModel.modality} routes={routes} />
             <section className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[14px] font-semibold text-fg">

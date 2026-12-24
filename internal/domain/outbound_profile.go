@@ -73,6 +73,9 @@ type VertexOutbound struct {
 
 // OutboundProfile contains routing metadata only. Authentication material lives separately.
 type OutboundProfile struct {
+	SessionIDHeader          string                       `json:"session_id_header,omitempty"`
+	SessionIDMode            string                       `json:"session_id_mode,omitempty"`
+	SessionBodyIsolation     string                       `json:"session_body_isolation,omitempty"`
 	RerankFormat             RerankFormat                 `json:"rerank_format,omitempty"`
 	PathMode                 OutboundPathMode             `json:"path_mode,omitempty"`
 	VersionPrefix            string                       `json:"version_prefix,omitempty"`
@@ -95,10 +98,11 @@ var operationPaths = map[OutboundOperation]string{
 }
 
 var (
-	outboundPath  = regexp.MustCompile(`^(/[A-Za-z0-9_.~:-]+)+$`)
-	outboundLabel = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	sessionHeaderName = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+	outboundPath      = regexp.MustCompile(`^(/[A-Za-z0-9_.~:-]+)+$`)
+	outboundLabel     = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 	// Longest first when a base ends in both a simple and a composite prefix.
-	knownOutboundPrefixes = []string{"/compatible-mode/v1", "/api/paas/v4", "/v1/openai", "/openai/v1", "/api/v3", "/api/v1", "/v1beta", "/v2", "/v1"}
+	knownOutboundPrefixes = []string{"/compatible-mode/v1", "/provider/v1", "/api/paas/v4", "/v1/openai", "/openai/v1", "/api/v3", "/api/v1", "/v1beta", "/v2", "/v1"}
 )
 
 func validOutboundPath(path string) bool {
@@ -113,7 +117,51 @@ func validOutboundPath(path string) bool {
 	return true
 }
 
+const (
+	SessionOff         = "off"
+	SessionForward     = "forward"
+	SessionFingerprint = "auto_fingerprint"
+	SessionRandom      = "auto_random"
+	SessionPreserve    = "preserve"
+	SessionRewrite     = "rewrite"
+	SessionStrip       = "strip"
+)
+
+func (p OutboundProfile) SessionHeaderEnabled() bool {
+	return p.CloudProvider == "" && p.SessionIDMode != "" && p.SessionIDMode != SessionOff
+}
+
+func (p OutboundProfile) validateSession() error {
+	if h := p.SessionIDHeader; h != "" {
+		if !sessionHeaderName.MatchString(h) {
+			return fmt.Errorf("%w: invalid session header name", ErrInvalidConfig)
+		}
+		switch strings.ToLower(h) {
+		case "authorization", "proxy-authorization", "host", "content-type", "content-length", "transfer-encoding", "connection", "cookie", "x-api-key", "x-goog-api-key", "anthropic-version":
+			return fmt.Errorf("%w: reserved session header name", ErrInvalidConfig)
+		}
+	}
+	switch p.SessionIDMode {
+	case "", SessionOff:
+	case SessionForward, SessionFingerprint, SessionRandom:
+		if p.SessionIDHeader == "" {
+			return fmt.Errorf("%w: session header name required", ErrInvalidConfig)
+		}
+	default:
+		return fmt.Errorf("%w: invalid session ID mode", ErrInvalidConfig)
+	}
+	switch p.SessionBodyIsolation {
+	case "", SessionPreserve, SessionRewrite, SessionStrip:
+		return nil
+	default:
+		return fmt.Errorf("%w: invalid session body isolation", ErrInvalidConfig)
+	}
+}
+
 func (p OutboundProfile) Validate() error {
+	if err := p.validateSession(); err != nil {
+		return err
+	}
 	switch p.RerankFormat {
 	case "", RerankCohere, RerankDashScope:
 	default:
@@ -203,7 +251,11 @@ func (p OutboundProfile) Endpoint(base string, proto ProtocolType, op OutboundOp
 	}
 	path := strings.TrimRight(u.EscapedPath(), "/")
 	if p.VersionPrefix != "" {
-		path = strings.TrimSuffix(path, matchingOutboundPrefix(path)) + p.VersionPrefix
+		prefix := p.VersionPrefix
+		if !strings.HasSuffix(path, prefix) {
+			prefix = matchingOutboundPrefix(path)
+		}
+		path = strings.TrimSuffix(path, prefix) + p.VersionPrefix
 	} else if prefix := p.resolvePrefix(path, proto); prefix != "" && !strings.HasSuffix(path, prefix) {
 		path += prefix
 	}

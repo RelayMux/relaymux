@@ -31,12 +31,14 @@ func (s *Server) relayAndSettle(
 	estInputTokens int64,
 	startedAt time.Time,
 	grCfg domain.GuardrailsSettings,
+	session protocol.OutboundSession,
 ) {
 	var (
-		finalUsage protocol.Usage
-		ttftMs     int
-		statusCode = resp.StatusCode
-		errCode    string
+		finalUsage   protocol.Usage
+		ttftMs       int
+		generationMs int
+		statusCode   = resp.StatusCode
+		errCode      string
 	)
 
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
@@ -62,7 +64,7 @@ func (s *Server) relayAndSettle(
 		}
 
 		streamGuard := s.guardrails.NewStreamGuard(r.Context(), grCfg, grEvalCtx)
-		metrics, streamErr := protocol.RelayStreamWithGuard(
+		metrics, streamErr := protocol.RelaySessionStream(
 			r.Context(),
 			w,
 			flusher,
@@ -72,9 +74,14 @@ func (s *Server) relayAndSettle(
 			model.ID,
 			startedAt,
 			streamGuard,
+			session,
 			cloudGuard,
 		)
 		ttftMs = metrics.TTFTMs
+		generationMs = metrics.GenerationMS
+		if streamErr == nil && !metrics.DoneSeen && !metrics.Finished && !metrics.ClientAborted && !metrics.GuardrailBlocked {
+			streamErr = io.ErrUnexpectedEOF
+		}
 		if metrics.GuardrailBlocked {
 			statusCode = http.StatusBadRequest
 			errCode = "content_blocked"
@@ -107,7 +114,7 @@ func (s *Server) relayAndSettle(
 		}
 		var outBytes []byte
 		if upstreamProto == clientProto {
-			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID)
+			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID, session)
 			outBytes = rewritten
 			var text, thinking string
 			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
@@ -147,13 +154,13 @@ func (s *Server) relayAndSettle(
 		_, _ = w.Write(outBytes)
 	}
 
-	s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, isStream, startedAt, finalUsage, ttftMs, statusCode, errCode)
+	s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, isStream, startedAt, finalUsage, ttftMs, generationMs, statusCode, errCode)
 }
 
 func (s *Server) settleInference(
 	r *http.Request, reqID string, ac auth.AuthContext, model domain.Model,
 	dispatch dispatchPrice, cand router.Candidate, clientProto domain.ProtocolType,
-	isStream bool, startedAt time.Time, finalUsage protocol.Usage, ttftMs, statusCode int, errCode string,
+	isStream bool, startedAt time.Time, finalUsage protocol.Usage, ttftMs, generationMs, statusCode int, errCode string,
 ) bool {
 	// Settle with an independent background timeout so client disconnect never aborts billing!
 	settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -173,7 +180,14 @@ func (s *Server) settleInference(
 		s.logger.Error("encode price lines", "request_id", reqID, "error", err)
 		return false
 	}
+	replay, err := pricing.EncodeReplayUsage(quantities, dispatch.options)
+	if err != nil {
+		s.logger.Error("encode replay quantities", "request_id", reqID, "error", err)
+		return false
+	}
 	record := domain.UsageRecord{
+		SessionSource:     cand.SessionSource,
+		ReplayUsage:       replay,
 		LineItems:         lines,
 		EstimatedFields:   finalUsage.EstimatedFields(),
 		RequestID:         reqID,
@@ -193,6 +207,7 @@ func (s *Server) settleInference(
 		ReasoningTokens:   finalUsage.ReasoningTokens,
 		ChargeMicro:       quote.Total,
 		TTFTMs:            ttftMs,
+		GenerationMS:      generationMs,
 		DurationMs:        int(time.Since(startedAt).Milliseconds()),
 		StatusCode:        statusCode,
 		ErrorCode:         errCode,
@@ -222,6 +237,7 @@ func (s *Server) releaseAndRecordFailure(
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	record := domain.UsageRecord{
+		SessionSource: cand.SessionSource,
 		RequestID:     reqID,
 		UserID:        ac.User.ID,
 		APIKeyID:      ac.Key.ID,

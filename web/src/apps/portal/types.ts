@@ -48,6 +48,7 @@ export interface PortalOverview {
   };
   base_currency: string;
   balance_micro: number;
+  balance_micro_exact?: string;
   held_micro: number;
   debt_micro: number;
   today_spend_micro: number;
@@ -102,6 +103,8 @@ export interface PortalModelAnalyticsResponse {
 }
 
 export interface PortalUsageRow {
+  currency?: string;
+  charge_micro_exact?: string;
   request_id: string;
   api_key_id: string;
   model_id: string;

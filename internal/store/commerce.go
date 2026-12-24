@@ -26,7 +26,12 @@ func loadCommerce(ctx context.Context, db rowReader) (domain.CommerceSettings, e
 	if err != nil {
 		return cfg, err
 	}
-	if err = json.Unmarshal([]byte(data), &cfg); err != nil {
+	return decodeCommerce(data, revision)
+}
+
+func decodeCommerce(data string, revision int64) (domain.CommerceSettings, error) {
+	var cfg domain.CommerceSettings
+	if err := json.Unmarshal([]byte(data), &cfg); err != nil {
 		return cfg, fmt.Errorf("decode commerce settings: %w", err)
 	}
 	cfg.Revision = revision
@@ -178,9 +183,13 @@ func (s *Store) LatestFX(ctx context.Context) (domain.FXQuote, error) {
 }
 
 func (s *Store) latestFX(ctx context.Context) (domain.FXQuote, error) {
+	return latestFXFrom(ctx, s.db)
+}
+
+func latestFXFrom(ctx context.Context, db rowReader) (domain.FXQuote, error) {
 	var q domain.FXQuote
 	var quoted, fetched any
-	err := s.db.QueryRowContext(ctx, `SELECT id,rate_ppm,source,quoted_at,fetched_at FROM fx_rates
+	err := db.QueryRowContext(ctx, `SELECT id,rate_ppm,source,quoted_at,fetched_at FROM fx_rates
   WHERE pair='USD/CNY' ORDER BY quoted_at DESC, fetched_at DESC,id DESC LIMIT 1`).Scan(&q.ID, &q.RatePPM, &q.Source, &quoted, &fetched)
 	if errors.Is(err, sql.ErrNoRows) {
 		return q, domain.ErrNotFound

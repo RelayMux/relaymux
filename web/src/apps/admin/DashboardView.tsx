@@ -1,3 +1,4 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { Activity, RefreshCw, TrendingUp, Users, Wallet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -20,7 +21,7 @@ import {
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
 import type {
@@ -41,6 +42,7 @@ export function DashboardView({
   onNavigateSection: (id: string) => void;
 }) {
   const [data, setData] = useState<AdminDashboardResponse | null>(null);
+  const referenceMoney = useReferenceMoney();
   const [marginData, setMarginData] = useState<MarginAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState("");
@@ -126,7 +128,7 @@ export function DashboardView({
       id: p.provider_id,
       label: p.provider_name,
       value: p.total_cost_micro,
-      formattedValue: formatMicroAmount(p.total_cost_micro, currency),
+      formattedValue: referenceMoney(p.total_cost_micro, currency),
       meta: (
         <span className="truncate">
           {ta("telemetryDashRankMeta")
@@ -193,15 +195,15 @@ export function DashboardView({
               icon={<Wallet className="h-4 w-4" />}
               iconTone="accent"
               label={`${ta("dashRevenue")} (${ta("dashLast7d")})`}
-              value={formatMicroAmount(data.last_7d.revenue_micro, currency)}
-              meta={`${ta("dashLast24h")}: ${formatMicroAmount(data.last_24h.revenue_micro, currency)}`}
+              value={referenceMoney(data.last_7d.revenue_micro, currency)}
+              meta={`${ta("dashLast24h")}: ${referenceMoney(data.last_24h.revenue_micro, currency)}`}
             />
             <KpiCard surface="card"
               icon={<TrendingUp className="h-4 w-4" />}
               iconTone={data.last_7d.margin_bps >= 0 ? "healthy" : "danger"}
               label={`${ta("dashBlendedMargin")} (${ta("dashLast7d")})`}
               value={marginPct(data.last_7d.margin_bps)}
-              meta={`${ta("dashUpstreamCost")}: ${formatMicroAmount(data.last_7d.cost_micro, currency)} · 24h ${marginPct(data.last_24h.margin_bps)}`}
+              meta={`${ta("dashUpstreamCost")}: ${referenceMoney(data.last_7d.cost_micro, currency)} · 24h ${marginPct(data.last_24h.margin_bps)}`}
             />
             <KpiCard surface="card"
               icon={<Activity className="h-4 w-4" />}
@@ -230,7 +232,7 @@ export function DashboardView({
                   labels={marginDaily.map((d) => d.date.slice(5))}
                   series={trendSeries}
                   height={230}
-                  formatValue={(value) => formatMicroAmount(value, currency)}
+                  formatValue={(value) => referenceMoney(value, currency)}
                   emptyMessage={ta("telemetryEmptyData")}
                 />
               </div>
@@ -242,7 +244,7 @@ export function DashboardView({
                 <DonutShareChart
                   slices={revenueSlices}
                   centerLabel={ta("dashLast7d")}
-                  formatValue={(value) => formatMicroAmount(value, currency)}
+                  formatValue={(value) => referenceMoney(value, currency)}
                   emptyMessage={ta("telemetryEmptyData")}
                 />
               </div>

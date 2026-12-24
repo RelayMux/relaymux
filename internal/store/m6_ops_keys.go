@@ -42,9 +42,17 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, key_ciphertext, allowed_models_json, allowed_ips_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
 	`)
-	if _, err := s.db.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON, marshalStringSlice(allowedIPs, []string{}),
+	tx, err := s.beginLedgerWrite(ctx)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON, marshalStringSlice(allowedIPs, []string{}),
 		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.APIKey{}, classifyDBErr(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.APIKey{}, err
 	}
 	return s.GetAPIKeyByHash(ctx, k.KeyHash)
 }
@@ -92,12 +100,21 @@ func (s *Store) UpdateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	if strings.TrimSpace(k.UserID) == "" {
 		return domain.APIKey{}, domain.ErrNotFound
 	}
-	return s.updateAPIKey(ctx, s.db, k, strings.TrimSpace(k.UserID))
+	tx, err := s.beginLedgerWrite(ctx)
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	defer tx.Rollback()
+	updated, err := s.updateAPIKey(ctx, tx, k, strings.TrimSpace(k.UserID))
+	if err != nil {
+		return domain.APIKey{}, err
+	}
+	return updated, tx.Commit()
 }
 
 // AdminUpdateAPIKey updates a key and writes its audit entry in the same transaction.
 func (s *Store) AdminUpdateAPIKey(ctx context.Context, actor domain.Actor, k domain.APIKey) (domain.APIKey, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.APIKey{}, err
 	}
@@ -202,7 +219,8 @@ func (s *Store) GetOwnedAPIKeySecret(ctx context.Context, userID, keyID string) 
 
 func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
 	now := time.Now().UTC()
-	q := s.rebind(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`)
+	q := s.rebind(`UPDATE api_keys SET last_used_at = ? WHERE id = ?
+		AND EXISTS (SELECT 1 FROM ledger_maintenance WHERE id = 1 AND mode = 'normal')`)
 	_, _ = s.db.ExecContext(ctx, q, s.nowParam(now), id)
 }
 

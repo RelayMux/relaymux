@@ -45,6 +45,7 @@ func mergeCommercePatch(cur domain.CommerceSettings, p *domain.CommerceSettingsP
 	next := cur
 	copyPatch(&next.BaseCurrency, p.BaseCurrency)
 	copyPatch(&next.MarginFloorBPS, p.MarginFloorBPS)
+	copyPatch(&next.DefaultRetailPPM, p.DefaultRetailPPM)
 	copyPatch(&next.SyncFX, p.SyncFX)
 	return next
 }
@@ -54,6 +55,7 @@ func mergePaymuxPatch(cur domain.PaymuxSettings, p *domain.PaymuxSettingsPatch) 
 	copyPatch(&next.Enabled, p.Enabled)
 	copyPatch(&next.Endpoint, p.Endpoint)
 	copyPatch(&next.Secret, p.Secret)
+	copyPatch(&next.CurrencyUnits, p.CurrencyUnits)
 	next.Endpoint = strings.TrimRight(strings.TrimSpace(next.Endpoint), "/")
 	return next
 }
@@ -382,7 +384,7 @@ func (s *Store) paymuxSettingPayload(cfg domain.PaymuxSettings) (string, string,
 	if err != nil {
 		return "", "", err
 	}
-	payload, err := json.Marshal(storedPaymuxSettings{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, SecretEnc: enc})
+	payload, err := json.Marshal(storedPaymuxSettings{CurrencyUnits: cfg.CurrencyUnits, Enabled: cfg.Enabled, Endpoint: cfg.Endpoint, SecretEnc: enc})
 	if err != nil {
 		return "", "", err
 	}

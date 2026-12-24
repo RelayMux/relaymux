@@ -21,14 +21,15 @@ func (c Currency) Valid() bool { return c == USD || c == CNY }
 
 // Revision zero describes an installation awaiting its initial denomination.
 type CommerceSettings struct {
-	Revision       int64    `json:"revision"`
-	BaseCurrency   Currency `json:"base_currency"`
-	MarginFloorBPS int64    `json:"margin_floor_bps"`
-	SyncFX         bool     `json:"sync_fx"`
+	Revision         int64    `json:"revision"`
+	BaseCurrency     Currency `json:"base_currency"`
+	MarginFloorBPS   int64    `json:"margin_floor_bps"`
+	SyncFX           bool     `json:"sync_fx"`
+	DefaultRetailPPM int64    `json:"default_retail_ppm,string,omitempty"`
 }
 
 func (cfg CommerceSettings) Validate() error {
-	if !cfg.BaseCurrency.Valid() || cfg.Revision < 0 || cfg.MarginFloorBPS < 0 || cfg.MarginFloorBPS > 10_000 {
+	if !cfg.BaseCurrency.Valid() || cfg.Revision < 0 || cfg.MarginFloorBPS < 0 || cfg.MarginFloorBPS > 10_000 || cfg.DefaultRetailPPM < 0 {
 		return fmt.Errorf("%w: require CNY or USD, nonnegative revision and margin floor between 0 and 10000 bps", ErrInvalidConfig)
 	}
 	return nil
@@ -114,7 +115,16 @@ type MarginRouteAlert struct {
 	AllowLossyFailover bool   `json:"allow_lossy_failover"`
 }
 
+type CurrencyMargin struct {
+	Currency Currency `json:"currency"`
+	Revenue  int64    `json:"revenue_micro,string"`
+	Cost     int64    `json:"cost_micro,string"`
+	Profit   int64    `json:"profit_micro,string"`
+	Unknown  int64    `json:"unknown_cost_count"`
+}
+
 type MarginAnalytics struct {
+	ByCurrency               []CurrencyMargin        `json:"by_currency"`
 	Days                     int                     `json:"days"`
 	BaseCurrency             Currency                `json:"base_currency"`
 	MarginFloorBPS           int64                   `json:"margin_floor_bps"`

@@ -13,9 +13,10 @@ import (
 )
 
 type storedPaymuxSettings struct {
-	Enabled   bool   `json:"enabled"`
-	Endpoint  string `json:"endpoint"`
-	SecretEnc string `json:"secret_enc"`
+	CurrencyUnits map[domain.Currency]int64 `json:"currency_units,omitempty"`
+	Enabled       bool                      `json:"enabled"`
+	Endpoint      string                    `json:"endpoint"`
+	SecretEnc     string                    `json:"secret_enc"`
 }
 
 func (s *Store) PaymuxSettings(ctx context.Context, includeSecret bool) (domain.PaymuxSettings, error) {
@@ -36,9 +37,10 @@ func (s *Store) loadPaymuxSettingFrom(ctx context.Context, db rowReader, include
 		return domain.PaymuxSettings{}, fmt.Errorf("decode paymux settings: %w", err)
 	}
 	out := domain.PaymuxSettings{
-		Enabled:   st.Enabled,
-		Endpoint:  st.Endpoint,
-		HasSecret: st.SecretEnc != "",
+		CurrencyUnits: st.CurrencyUnits,
+		Enabled:       st.Enabled,
+		Endpoint:      st.Endpoint,
+		HasSecret:     st.SecretEnc != "",
 	}
 	if includeSecret && st.SecretEnc != "" {
 		plain, err := s.decryptSecret(st.SecretEnc)
@@ -67,9 +69,10 @@ func (s *Store) SavePaymuxSettings(ctx context.Context, actor domain.Actor, cfg 
 		return domain.PaymuxSettings{}, err
 	}
 	payload, err := json.Marshal(storedPaymuxSettings{
-		Enabled:   cfg.Enabled,
-		Endpoint:  cfg.Endpoint,
-		SecretEnc: enc,
+		CurrencyUnits: cfg.CurrencyUnits,
+		Enabled:       cfg.Enabled,
+		Endpoint:      cfg.Endpoint,
+		SecretEnc:     enc,
 	})
 	if err != nil {
 		return domain.PaymuxSettings{}, err
@@ -113,6 +116,14 @@ func (s *Store) SaveGuardrailsSettings(ctx context.Context, actor domain.Actor, 
 }
 
 func (s *Store) CreatePaymentOrder(ctx context.Context, o domain.PaymentOrder) (domain.PaymentOrder, error) {
+	return s.createPaymentOrder(ctx, o, nil, nil)
+}
+
+func (s *Store) CreateQuotedPaymentOrder(ctx context.Context, o domain.PaymentOrder, quote domain.PaymentSettlementQuote) (domain.PaymentOrder, error) {
+	return s.createPaymentOrder(ctx, o, &quote, nil)
+}
+
+func (s *Store) createPaymentOrder(ctx context.Context, o domain.PaymentOrder, quote *domain.PaymentSettlementQuote, checkout *domain.CheckoutQuote) (domain.PaymentOrder, error) {
 	if o.UserID == "" || !o.Currency.Valid() || o.AmountMicro <= 0 {
 		return domain.PaymentOrder{}, fmt.Errorf("%w: invalid payment order", domain.ErrInvalidConfig)
 	}
@@ -124,12 +135,33 @@ func (s *Store) CreatePaymentOrder(ctx context.Context, o domain.PaymentOrder) (
 	}
 	o.Status = "pending"
 	o.CreatedAt = time.Now().UTC()
-	_, err := s.db.ExecContext(ctx, s.rebind(`
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.PaymentOrder{}, err
+	}
+	defer tx.Rollback()
+	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
+		return domain.PaymentOrder{}, err
+	}
+	if checkout != nil {
+		if err := s.claimCheckout(ctx, tx, *checkout, o.CreatedAt); err != nil {
+			return domain.PaymentOrder{}, err
+		}
+	}
+	_, err = tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO payment_orders (id, user_id, kind, plan_id, plan_revision, amount_micro, currency, status, provider_ref, checkout_url, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)
 	`), o.ID, o.UserID, o.Kind, o.PlanID, o.PlanRevision, o.AmountMicro, string(o.Currency), s.nowParam(o.CreatedAt))
 	if err != nil {
 		return domain.PaymentOrder{}, classifyDBErr(err)
+	}
+	if quote != nil {
+		if err := s.writePaymentQuote(ctx, tx, o, *quote, checkout); err != nil {
+			return domain.PaymentOrder{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.PaymentOrder{}, err
 	}
 	return s.GetPaymentOrder(ctx, o.ID)
 }
@@ -231,11 +263,25 @@ type WebhookResult struct {
 // ApplyPaymentWebhook enforces strict idempotency, amount+currency verification, and
 // atomic wallet credit (auto-repaying debt) or subscription plan grant inside one tx.
 func (s *Store) ApplyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhookPayload, payloadSHA256 string) (WebhookResult, error) {
+	return s.applyPaymentWebhook(ctx, ev, payloadSHA256, time.Time{})
+}
+
+func (s *Store) ApplyReceivedPaymentWebhook(ctx context.Context, ev domain.PaymentWebhookPayload, payloadSHA256 string, received time.Time) (WebhookResult, error) {
+	if received.IsZero() {
+		return WebhookResult{}, domain.ErrInvalidConfig
+	}
+	return s.applyPaymentWebhook(ctx, ev, payloadSHA256, received)
+}
+
+func (s *Store) applyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhookPayload, payloadSHA256 string, received time.Time) (WebhookResult, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return WebhookResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
+		return WebhookResult{}, err
+	}
 
 	// 1. Strictly idempotent replay check via event_id PK.
 	var priorOrderID, priorHash string
@@ -244,7 +290,7 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 		if priorHash != payloadSHA256 || priorOrderID != ev.OrderID {
 			return WebhookResult{}, domain.ErrConflict
 		}
-		return WebhookResult{Duplicate: true, OrderID: priorOrderID, Status: "replayed"}, nil
+		return s.duplicatePayment(ctx, tx, priorOrderID, received)
 	}
 	if err != sql.ErrNoRows {
 		return WebhookResult{}, err
@@ -269,12 +315,31 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 	}
 
 	now := time.Now().UTC()
-	nowVal := s.nowParam(now)
-	if _, err := tx.ExecContext(ctx, s.rebind(`
+	eventInsert, err := tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO payment_webhook_events (event_id, order_id, payload_sha256, received_at)
-		VALUES (?, ?, ?, ?)
-	`), ev.EventID, orderID, payloadSHA256, nowVal); err != nil {
+		VALUES (?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING
+	`), ev.EventID, orderID, payloadSHA256, s.nowParam(receiptTime(received, now)))
+	if err != nil {
 		return WebhookResult{}, classifyDBErr(err)
+	}
+	n, err := eventInsert.RowsAffected()
+	if err != nil {
+		return WebhookResult{}, err
+	}
+	if n == 0 {
+		err := tx.QueryRowContext(ctx, s.rebind(`SELECT order_id, payload_sha256 FROM payment_webhook_events WHERE event_id = ?`), ev.EventID).Scan(&priorOrderID, &priorHash)
+		if err != nil {
+			return WebhookResult{}, err
+		}
+		if priorOrderID != ev.OrderID || priorHash != payloadSHA256 {
+			return WebhookResult{}, domain.ErrConflict
+		}
+		return s.duplicatePayment(ctx, tx, priorOrderID, received)
+	}
+
+	mismatch := ev.AmountMicro != amountMicro || ev.Currency != domain.Currency(cur)
+	if !received.IsZero() && ev.Status == "paid" && status != "pending" && (status != "paid" || mismatch) {
+		return WebhookResult{}, domain.ErrPaymentReview
 	}
 
 	// Already finalized order -> record event and return 200 idempotent no-op.
@@ -287,7 +352,7 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 
 	switch ev.Status {
 	case "paid":
-		if ev.AmountMicro != amountMicro || ev.Currency != domain.Currency(cur) {
+		if mismatch {
 			if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE payment_orders SET status = 'amount_mismatch' WHERE id = ? AND status = 'pending'`), orderID); err != nil {
 				return WebhookResult{}, err
 			}
@@ -306,9 +371,14 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 			return WebhookResult{OrderID: orderID, Status: "amount_mismatch"}, domain.ErrOrderAmountMismatch
 		}
 
+		quote, err := s.paymentSettlementQuote(ctx, tx, orderID, domain.Currency(cur), amountMicro, receiptTime(received, now))
+		if err != nil {
+			return WebhookResult{}, err
+		}
+
 		paidAt := ev.PaidAt.UTC()
 		if paidAt.IsZero() {
-			paidAt = now
+			paidAt = receiptTime(received, now)
 		}
 		res, err := tx.ExecContext(ctx, s.rebind(`
 			UPDATE payment_orders
@@ -323,16 +393,26 @@ func (s *Store) ApplyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 		}
 
 		out := WebhookResult{OrderID: orderID, Status: "paid"}
+		var adjust AdjustResult
 		if kind == "topup" {
-			if _, err := s.adjustBalanceTx(ctx, tx, domain.Actor{UserID: "paymux"}, userID, amountMicro, "topup", "payment order "+orderID, "payment:"+orderID); err != nil {
+			adjust, err = s.adjustBalanceTx(ctx, tx, domain.Actor{UserID: "paymux"}, userID, quote.Amount, "topup", "payment order "+orderID, "payment:"+orderID)
+			if err != nil {
 				return WebhookResult{}, err
 			}
 		} else {
-			subID, err := s.grantPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "payment", orderID, paidAt)
+			if quote.Generation > 1 && cur == string(domain.CNY) {
+				if err := tx.QueryRowContext(ctx, s.rebind("SELECT COALESCE((SELECT plan_revision FROM migrated_payments WHERE order_id=? AND ledger_generation=?), (SELECT plan_revision FROM payment_orders WHERE id=?))"), orderID, quote.Generation, orderID).Scan(&planRev.Int64); err != nil {
+					return WebhookResult{}, err
+				}
+			}
+			subID, err := s.fulfilPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "payment", orderID, paidAt, !received.IsZero() || quote.ExpiresAt > 0)
 			if err != nil {
 				return WebhookResult{}, err
 			}
 			out.SubscriptionID = subID
+		}
+		if err := s.recordPaymentSettlement(ctx, tx, orderID, quote, adjust); err != nil {
+			return WebhookResult{}, err
 		}
 		if err := tx.Commit(); err != nil {
 			return WebhookResult{}, err

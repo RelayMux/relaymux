@@ -1,6 +1,7 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount, formatRelativeReset } from "@/lib/api";
+import { formatRelativeReset } from "@/lib/api";
 import type { PortalWindowUsage } from "./types";
 
 export function PortalWindowBar({
@@ -11,6 +12,7 @@ export function PortalWindowBar({
   currency: string;
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const usedTotal = w.used_micro + w.held_micro;
   const pct =
@@ -22,9 +24,9 @@ export function PortalWindowBar({
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12px]">
         <span className="font-medium text-fg">
           <span className="tabular-mono">{w.window_kind.toUpperCase()}</span> ·{" "}
-          <span className="tabular-mono">{formatMicroAmount(usedTotal, currency)}</span>{" "}
+          <span className="tabular-mono">{referenceMoney(usedTotal, currency)}</span>{" "}
           <span className="font-normal text-fg-3">
-            / <span className="tabular-mono">{formatMicroAmount(w.limit_micro, currency)}</span>
+            / <span className="tabular-mono">{referenceMoney(w.limit_micro, currency)}</span>
           </span>
         </span>
         <span className="text-fg-2">

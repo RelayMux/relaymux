@@ -145,6 +145,7 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	if err != nil {
+		s.recordEarlyStatusFailure(r.Context(), model, reqID, err)
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}

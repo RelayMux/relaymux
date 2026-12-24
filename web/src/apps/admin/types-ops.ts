@@ -15,6 +15,7 @@ export interface MarginRouteAlert {
 }
 
 export interface MarginAnalyticsResponse {
+  by_currency: Array<{ currency: string; revenue_micro: string; cost_micro: string; profit_micro: string; unknown_cost_count: number }>;
   days: number;
   base_currency: string;
   margin_floor_bps: number;
@@ -81,7 +82,20 @@ export interface AdminDashboardResponse {
   recent_alerts: MarginRouteAlert[];
 }
 
+export type SessionSource = "explicit" | "fingerprint" | "random";
+
+export interface SessionUsageSummary {
+  session_source: SessionSource | "";
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  cache_hit_bps: number;
+}
+
 export interface AdminUsageItem {
+  currency?: string;
+  charge_micro_exact?: string;
+  session_source?: SessionSource;
   request_id: string;
   user_id: string;
   api_key_id: string;
@@ -117,6 +131,7 @@ export interface AdminUsageResponse {
   limit: number;
   offset: number;
   summary: {
+    by_session_source: SessionUsageSummary[];
     requests: number;
     errors: number;
     input_tokens: number;
@@ -207,6 +222,9 @@ export interface AdminUserDetailResponse {
     entry_type: string;
     amount_micro: number;
     balance_after_micro: number;
+    currency?: string;
+    amount_micro_exact?: string;
+    balance_after_micro_exact?: string;
     note: string;
     created_at: string;
   }>;
@@ -306,10 +324,11 @@ export interface AdminSettingsPayload {
     revision: number;
     base_currency: string;
     margin_floor_bps: number;
+    default_retail_ppm?: string;
     sync_fx: boolean;
   };
   guardrails: AdminGuardrailsSettings;
-  paymux: { enabled: boolean; endpoint: string; has_secret: boolean };
+  paymux: { enabled: boolean; endpoint: string; has_secret: boolean; currency_units?: Record<string, number> };
   media_s3?: AdminS3Config;
   backup_s3?: AdminS3Config;
   console_config?: AdminConsoleConfig;

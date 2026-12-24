@@ -9,6 +9,7 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
 )
@@ -39,7 +40,7 @@ type taskAdmission struct {
 	release func()
 }
 
-func (s *Service) admitCandidate(ctx context.Context, req SubmitRequest, eligible []eligibleCandidate, holdMicro int64, retailSnapshot, requestJSON string) (taskAdmission, error) {
+func (s *Service) admitCandidate(ctx context.Context, req SubmitRequest, eligible []eligibleCandidate, holdMicro int64, retailSnapshot, requestJSON string, prices pricing.PriceContext) (taskAdmission, error) {
 	var backlogged []eligibleCandidate
 	var sawDraining, sawSaturated bool
 	for _, item := range eligible {
@@ -65,14 +66,14 @@ func (s *Service) admitCandidate(ctx context.Context, req SubmitRequest, eligibl
 					release()
 				}
 			}()
-			task, hold, err := s.admitOnRoute(ctx, req, item, holdMicro, retailSnapshot, requestJSON)
+			task, hold, err := s.admitOnRoute(ctx, req, item, holdMicro, retailSnapshot, requestJSON, prices)
 			if err != nil {
 				return taskAdmission{}, err
 			}
 			transferred = true
 			return taskAdmission{eligibleCandidate: item, task: task, hold: hold, release: release}, nil
 		}()
-		if errors.Is(err, domain.ErrRouteDraining) {
+		if errors.Is(err, domain.ErrRouteDraining) || errors.Is(err, domain.ErrReferenceIncrease) {
 			sawDraining = true
 			continue
 		}
@@ -81,8 +82,8 @@ func (s *Service) admitCandidate(ctx context.Context, req SubmitRequest, eligibl
 
 	// Async tasks may wait for capacity with a pinned route, without occupying a slot.
 	for _, item := range backlogged {
-		task, hold, err := s.admitOnRoute(ctx, req, item, holdMicro, retailSnapshot, requestJSON)
-		if errors.Is(err, domain.ErrRouteDraining) {
+		task, hold, err := s.admitOnRoute(ctx, req, item, holdMicro, retailSnapshot, requestJSON, prices)
+		if errors.Is(err, domain.ErrRouteDraining) || errors.Is(err, domain.ErrReferenceIncrease) {
 			sawDraining = true
 			continue
 		}
@@ -100,7 +101,7 @@ func (s *Service) admitCandidate(ctx context.Context, req SubmitRequest, eligibl
 	return taskAdmission{}, domain.ErrNoRoutes
 }
 
-func (s *Service) admitOnRoute(ctx context.Context, req SubmitRequest, item eligibleCandidate, holdMicro int64, retailSnapshot, requestJSON string) (domain.AsyncTask, domain.Hold, error) {
+func (s *Service) admitOnRoute(ctx context.Context, req SubmitRequest, item eligibleCandidate, holdMicro int64, retailSnapshot, requestJSON string, prices pricing.PriceContext) (domain.AsyncTask, domain.Hold, error) {
 	if s.beforeAdmitHook != nil {
 		s.beforeAdmitHook(ctx, item.cand.Route.ID)
 	}
@@ -118,6 +119,10 @@ func (s *Service) admitOnRoute(ctx context.Context, req SubmitRequest, item elig
 		timeoutSec = 600
 	}
 	now := s.nowFn()
+	purchase, _, err := prices.SupplierAttempt(req.RequestID, 1, item.cand.Route)
+	if err != nil {
+		return domain.AsyncTask{}, domain.Hold{}, err
+	}
 	return s.store.AdmitAsyncTask(ctx, store.AdmitTaskRequest{
 		Task: domain.AsyncTask{
 			UserID:        req.Auth.User.ID,
@@ -134,17 +139,19 @@ func (s *Service) admitOnRoute(ctx context.Context, req SubmitRequest, item elig
 			TimeoutAt:     now.Add(time.Duration(timeoutSec) * time.Second),
 		},
 		Hold: store.HoldRequest{
-			Claim:          req.Claim,
-			RequestID:      req.RequestID,
-			UserID:         req.Auth.User.ID,
-			APIKeyID:       req.Auth.Key.ID,
-			ModelID:        req.Model.ID,
-			Endpoint:       req.Endpoint,
-			HoldMicro:      holdMicro,
-			RetailSnapshot: retailSnapshot,
-			RetailRevision: req.Model.RetailRevision,
-			Now:            now,
+			Claim:            req.Claim,
+			RequestID:        req.RequestID,
+			UserID:           req.Auth.User.ID,
+			APIKeyID:         req.Auth.Key.ID,
+			ModelID:          req.Model.ID,
+			Endpoint:         req.Endpoint,
+			HoldMicro:        holdMicro,
+			RetailSnapshot:   retailSnapshot,
+			RetailRevision:   req.Model.RetailRevision,
+			LedgerGeneration: prices.LedgerGeneration, PricePlanRevision: prices.ExpectedPlanRevision(),
+			Now: now,
 		},
+		Purchase:         &purchase,
 		MaxAsyncTasks:    req.Auth.Limits.MaxAsyncTasks,
 		BypassRateLimits: req.Auth.Limits.BypassRateLimits,
 	})

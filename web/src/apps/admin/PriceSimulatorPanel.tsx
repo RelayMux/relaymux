@@ -1,7 +1,8 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { Calculator } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { Badge, Button, Input, Panel, PanelHeader } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useAdminText } from "./i18n";
 import type { PriceSimulationResponse } from "./types";
@@ -16,6 +17,7 @@ export function PriceSimulatorPanel({
   onClose: () => void;
 }) {
   const ta = useAdminText();
+  const referenceMoney = useReferenceMoney();
   const [inTok, setInTok] = useState(modality === "llm" || modality === "embedding" ? "10000" : "0");
   const [outTok, setOutTok] = useState(modality === "llm" ? "2000" : modality === "video" ? "108000" : modality === "image" ? "1200" : "0");
   const [cacheRead, setCacheRead] = useState("0");
@@ -138,7 +140,7 @@ export function PriceSimulatorPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-fg-2">{ta("simRetailQuote").replace("{rev}", String(result.retail_revision))}</span>
               <span className="font-semibold text-fg tabular-mono">
-                {formatMicroAmount(result.quote?.total_micro ?? 0, currency, 4)}
+                {referenceMoney(result.quote?.total_micro ?? 0, currency, 4)}
               </span>
             </div>
             {(result.routes ?? []).map((r) => (
@@ -151,10 +153,10 @@ export function PriceSimulatorPanel({
                   {r.simulation ? (
                     <>
                       <span className="text-fg-2">
-                        {ta("simCost").replace("{amount}", formatMicroAmount(r.simulation.cost.total_micro, currency, 4))}
+                        {ta("simCost").replace("{amount}", referenceMoney(r.simulation.cost.total_micro, currency, 4))}
                       </span>
                       <span className={r.simulation.profit_micro >= 0 ? "text-positive-fg" : "text-negative-fg"}>
-                        {ta("simProfit").replace("{amount}", formatMicroAmount(r.simulation.profit_micro, currency, 4))}
+                        {ta("simProfit").replace("{amount}", referenceMoney(r.simulation.profit_micro, currency, 4))}
                       </span>
                     </>
                   ) : null}

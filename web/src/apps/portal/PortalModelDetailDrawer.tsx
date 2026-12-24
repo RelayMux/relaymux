@@ -4,13 +4,12 @@ import { ModelExampleTabs } from "@/components/ui/model-example-tabs";
 import { catalogModality } from "@/components/ui/model-catalog-data";
 import { buildModelRequestSnippets } from "@/components/ui/model-request-examples";
 import { useI18n } from "@/i18n";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { useMarketText } from "@/i18n/market";
 import { useSurfaceText } from "@/i18n/surface";
 import { CopyModelIdButton } from "./PortalMarketCopy";
 import { MarketHealthDrawer } from "./PortalMarketHealth";
 import {
-  convertTokenPriceMicro,
-  formatPriceMicro,
   parseRetailLines,
   modalityLabel,
   type MarketModelMetric,
@@ -61,6 +60,7 @@ export function PortalModelDetailDrawer({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const mtx = useMarketText();
   const unitLabel = unit === "1K" ? mtx("market.per1K") : mtx("market.per1M");
@@ -68,7 +68,7 @@ export function PortalModelDetailDrawer({
     ? parseRetailLines(model.retail_spec_json, currency, {
       perCall: tx("surface.retailPerCall"),
       perUnit: tx("surface.retailPerUnit"),
-    })
+    }, referenceMoney)
     : [];
   const billingLabel = !model
     ? ""
@@ -130,7 +130,7 @@ export function PortalModelDetailDrawer({
               {model.billing_mode === "per_call" ? (
                 <DetailRow label={t("portal.price")}>
                   <span className="tabular-mono">
-                    {formatPriceMicro(model.fixed_micro, currency)}
+                    {referenceMoney(model.fixed_micro, currency)}
                   </span>{" "}
                   <span className="text-fg-2">{t("portal.perCall")}</span>
                 </DetailRow>
@@ -156,16 +156,10 @@ export function PortalModelDetailDrawer({
               {model.billing_mode !== "per_call" && model.billing_mode !== "items" ? (
                 <>
                   <DetailRow label={`${mtx("market.inputPrice")} · ${unitLabel}`} mono>
-                    {formatPriceMicro(
-                      convertTokenPriceMicro(model.input_micro_per_1m, unit),
-                      currency,
-                    )}
+                    {referenceMoney(model.input_micro_per_1m, currency, unit === "1K" ? 6 : undefined, unit === "1K" ? 1000 : 1)}
                   </DetailRow>
                   <DetailRow label={`${mtx("market.outputPrice")} · ${unitLabel}`} mono>
-                    {formatPriceMicro(
-                      convertTokenPriceMicro(model.output_micro_per_1m, unit),
-                      currency,
-                    )}
+                    {referenceMoney(model.output_micro_per_1m, currency, unit === "1K" ? 6 : undefined, unit === "1K" ? 1000 : 1)}
                   </DetailRow>
                 </>
               ) : null}

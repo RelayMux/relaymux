@@ -15,6 +15,14 @@ export function statusAppearance(status: DocsPublicStatus | null): {
   tone: "healthy" | "warning" | "neutral";
   label: StorefrontKey;
 } {
+  if (status?.observed_status) {
+    if (status.observed_status === "operational") return { tone: "healthy", label: "sfOperational" };
+    if (status.observed_status === "outage" || status.observed_status === "degraded") {
+      return { tone: "warning", label: status.observed_status === "outage" ? "sfStatusOutage" : "sfDegraded" };
+    }
+    if (status.observed_status === "maintenance") return { tone: "warning", label: "sfStatusMaintenance" };
+    return { tone: "neutral", label: "sfStatusUnknown" };
+  }
   if (status?.status === "ok") return { tone: "healthy", label: "sfOperational" };
   if (status?.status === "degraded") return { tone: "warning", label: "sfDegraded" };
   return { tone: "neutral", label: "sfStatusUnknown" };

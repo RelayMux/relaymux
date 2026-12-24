@@ -280,6 +280,9 @@ func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	if !saved.VisibleInStorefront || !saved.Enabled {
+		s.invalidatePublicStatusCache(r)
+	}
 	writeJSON(w, http.StatusOK, saved)
 }
 
@@ -288,6 +291,7 @@ func (s *Server) handleAdminDeleteModel(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	s.invalidatePublicStatusCache(r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -299,6 +303,7 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight             int    `json:"weight"`
 		Zone               string `json:"zone"`
 		CostSpecJSON       string `json:"cost_spec_json"`
+		MonthlyContractID  string `json:"monthly_contract_id"`
 		PluginID           string `json:"plugin_id"`
 		PluginConfigJSON   string `json:"plugin_config_json"`
 		AllowLossyFailover bool   `json:"allow_lossy_failover"`
@@ -320,6 +325,7 @@ func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight:             body.Weight,
 		Zone:               body.Zone,
 		CostSpecJSON:       body.CostSpecJSON,
+		MonthlyContractID:  body.MonthlyContractID,
 		PluginID:           body.PluginID,
 		PluginConfigJSON:   body.PluginConfigJSON,
 		AllowLossyFailover: body.AllowLossyFailover,
@@ -340,6 +346,7 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight             int    `json:"weight"`
 		Zone               string `json:"zone"`
 		CostSpecJSON       string `json:"cost_spec_json"`
+		MonthlyContractID  string `json:"monthly_contract_id"`
 		PluginID           string `json:"plugin_id"`
 		PluginConfigJSON   string `json:"plugin_config_json"`
 		AllowLossyFailover bool   `json:"allow_lossy_failover"`
@@ -361,6 +368,7 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 		Weight:             body.Weight,
 		Zone:               body.Zone,
 		CostSpecJSON:       body.CostSpecJSON,
+		MonthlyContractID:  body.MonthlyContractID,
 		PluginID:           body.PluginID,
 		PluginConfigJSON:   body.PluginConfigJSON,
 		AllowLossyFailover: body.AllowLossyFailover,

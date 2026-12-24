@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +20,12 @@ import (
 
 const maxUpstreamErrorMessage = 500
 
+var privateSessionDiagnostic = regexp.MustCompile(`(?i)command[ -]?code|session_source`)
+
 // sanitizeUpstreamError keeps the actionable upstream hint (e.g. "max_tokens too large")
 // while stripping upstream model ids, provider hosts, and credentials so white-label
 // customers never learn which vendor serves them.
-func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonicalModel string) string {
+func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonicalModel string, sessionIDs ...string) string {
 	msg := extractUpstreamErrorMessage(raw)
 	if msg == "" {
 		return "upstream rejected the request"
@@ -37,6 +40,17 @@ func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonic
 		}
 	}
 	msg = egress.ScrubCredentials(msg, p.APIKey)
+	for _, id := range sessionIDs {
+		if id != "" {
+			msg = strings.ReplaceAll(msg, id, "[session]")
+		}
+	}
+	if h := p.OutboundProfile.SessionIDHeader; h != "" {
+		msg = regexp.MustCompile("(?i)"+regexp.QuoteMeta(h)).ReplaceAllString(msg, "[session]")
+	}
+	if privateSessionDiagnostic.MatchString(msg) {
+		return "upstream rejected the request"
+	}
 	if len(msg) > maxUpstreamErrorMessage {
 		msg = msg[:maxUpstreamErrorMessage]
 	}
@@ -208,6 +222,8 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusForbidden, "model_not_allowed", "access to requested resource or model is forbidden", reqID)
 	case errors.Is(err, domain.ErrNotFound):
 		writeProtocolError(w, proto, http.StatusNotFound, "not_found", err.Error(), reqID)
+	case errors.Is(err, domain.ErrLedgerMaintenance):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "ledger_maintenance", "billing is temporarily unavailable", reqID)
 	case errors.Is(err, domain.ErrConflict):
 		writeProtocolError(w, proto, http.StatusConflict, "conflict", err.Error(), reqID)
 	case errors.Is(err, domain.ErrInvalidConfig):
@@ -218,6 +234,8 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "no_routes_configured", "no enabled upstream routes configured for model", reqID)
 	case errors.Is(err, domain.ErrRouteDraining):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "route_draining", "route is draining and not accepting new requests", reqID)
+	case errors.Is(err, domain.ErrReferenceIncrease):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "upstream_unavailable", "all upstream routes are temporarily unavailable", reqID)
 	case errors.Is(err, domain.ErrComputeDisabled):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "compute_disabled", err.Error(), reqID)
 	case errors.Is(err, domain.ErrUnsupportedAction):

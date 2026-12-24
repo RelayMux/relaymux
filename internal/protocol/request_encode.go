@@ -11,6 +11,10 @@ import (
 // PrepareSameProtocolBody rewrites model to upstreamModel while preserving vendor-specific fields.
 // Streaming OpenAI Chat requests apply the provider's usage policy.
 func PrepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool, policies ...domain.StreamUsagePolicy) ([]byte, error) {
+	return prepareSameProtocolBody(proto, raw, upstreamModel, isStream, streamUsagePolicy(policies), OutboundSession{})
+}
+
+func prepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool, policy domain.StreamUsagePolicy, session OutboundSession) ([]byte, error) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("invalid json request body: %w", err)
@@ -22,8 +26,9 @@ func PrepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamMode
 		m["model"] = upstreamModel
 	}
 	if proto == domain.ProtocolOpenAIChat {
-		applyStreamUsage(m, isStream, streamUsagePolicy(policies))
+		applyStreamUsage(m, isStream, policy)
 	}
+	session.applyBody(m, proto)
 	return json.Marshal(m)
 }
 
@@ -134,6 +139,7 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 		}
 		payload["tools"] = tools
 	}
+	req.session.applyBody(payload, domain.ProtocolOpenAIChat)
 	return json.Marshal(payload)
 }
 
@@ -170,6 +176,7 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 	if req.Temperature != nil {
 		payload["temperature"] = *req.Temperature
 	}
+	req.session.applyBody(payload, domain.ProtocolOpenAIResponses)
 	return json.Marshal(payload)
 }
 
@@ -248,6 +255,7 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 		}
 		payload["tools"] = tools
 	}
+	req.session.applyBody(payload, domain.ProtocolAnthropic)
 	return json.Marshal(payload)
 }
 
@@ -304,5 +312,6 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 	if len(gc) > 0 {
 		payload["generationConfig"] = gc
 	}
+	req.session.applyBody(payload, domain.ProtocolGemini)
 	return json.Marshal(payload)
 }

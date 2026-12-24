@@ -38,7 +38,7 @@ func scanUsageWithCost(sc rowScanner) (domain.AdminUsageItem, error) {
 		&proto, &r.Endpoint, &r.IsStream, &r.InputTokens, &r.OutputTokens, &r.CachedInputTokens,
 		&r.CacheWriteTokens, &r.ReasoningTokens, &r.ChargeMicro, &r.TTFTMs, &r.DurationMs,
 		&r.StatusCode, &r.ErrorCode, &created, &r.FundingSource,
-		&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines, &settled,
+		&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines, &r.LedgerGeneration, &r.AccountingCurrency, &r.SessionSource, &settled,
 	)
 	if err != nil {
 		return domain.AdminUsageItem{}, err
@@ -52,8 +52,10 @@ func scanUsageWithCost(sc rowScanner) (domain.AdminUsageItem, error) {
 		}
 		r.LineItems = json.RawMessage(lines)
 	}
+	r.ChargeExact = fmt.Sprint(r.ChargeMicro)
 	r.Protocol = domain.ProtocolType(proto)
 	r.CreatedAt = parseSQLTime(created)
+	item.SessionSource = r.SessionSource
 	item.SettledCostMicro = settled
 	item.ProfitMicro = r.ChargeMicro - settled
 	return item, nil
@@ -65,10 +67,45 @@ const adminUsageSelect = `
 	       u.cache_write_tokens, u.reasoning_tokens, u.charge_micro, u.ttft_ms, u.duration_ms,
 	       u.status_code, u.error_code, u.created_at, u.funding_source,
 	       COALESCE(u.wallet_debit_micro, u.charge_micro), COALESCE(u.debt_micro, 0), COALESCE(u.allowance_micro, 0),
-	       COALESCE(u.estimated_fields_json, '[]'), COALESCE(u.line_items_json, ''),
+	       COALESCE(u.estimated_fields_json, '[]'), COALESCE(u.line_items_json, ''), u.ledger_generation, COALESCE((SELECT currency FROM ledger_currency_epochs WHERE generation=u.ledger_generation),''), u.session_source,
 	       COALESCE((SELECT SUM(CASE WHEN sa.status = 'settled' THEN sa.cost_micro ELSE 0 END)
 	                 FROM supplier_attempts sa WHERE sa.request_id = u.request_id), 0)
 	FROM usage_records u`
+
+// Group before pagination. All totals and per-source ratios reflect the same rows.
+func (s *Store) summarizeAdminUsage(ctx context.Context, where string, args []any) (domain.UsageSummary, error) {
+	summary := domain.UsageSummary{BySessionSource: []domain.SessionUsageSummary{}}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`
+		SELECT u.session_source, COUNT(*),
+		       SUM(CASE WHEN u.status_code >= 400 OR u.error_code <> '' THEN 1 ELSE 0 END),
+		       SUM(u.input_tokens), SUM(u.cached_input_tokens), SUM(u.cache_write_tokens),
+		       SUM(u.output_tokens), SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), SUM(u.duration_ms)
+		FROM usage_records u`+where+` GROUP BY u.session_source ORDER BY u.session_source`), args...)
+	if err != nil {
+		return summary, err
+	}
+	defer rows.Close()
+	var durationSum int64
+	for rows.Next() {
+		var g domain.SessionUsageSummary
+		var failures, write, output, charge, duration int64
+		if err := rows.Scan(&g.SessionSource, &g.Requests, &failures, &g.InputTokens, &g.CachedInputTokens, &write, &output, &charge, &duration); err != nil {
+			return summary, err
+		}
+		g.CacheHitBPS = analyticsBPSTotal(g.CachedInputTokens, g.InputTokens, g.CachedInputTokens, write)
+		summary.BySessionSource = append(summary.BySessionSource, g)
+		summary.Requests += g.Requests
+		summary.Errors += failures
+		summary.InputTokens += g.InputTokens
+		summary.OutputTokens += output
+		summary.ChargeMicro += charge
+		durationSum += duration
+	}
+	if summary.Requests > 0 {
+		summary.AvgDurationMs = durationSum / summary.Requests
+	}
+	return summary, rows.Err()
+}
 
 func (s *Store) ListAdminUsage(ctx context.Context, f domain.UsageFilter) ([]domain.AdminUsageItem, domain.UsageSummary, int64, error) {
 	limit, offset := normalizePage(f.Limit, f.Offset)
@@ -109,26 +146,21 @@ func (s *Store) ListAdminUsage(ctx context.Context, f domain.UsageFilter) ([]dom
 		conds = append(conds, "u.error_code = ?")
 		args = append(args, v)
 	}
+	if f.SessionSource != nil {
+		if !domain.ValidSessionSource(*f.SessionSource) {
+			return nil, domain.UsageSummary{}, 0, fmt.Errorf("%w: invalid session source", domain.ErrInvalidConfig)
+		}
+		conds = append(conds, "u.session_source = ?")
+		args = append(args, *f.SessionSource)
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
-	var summary domain.UsageSummary
-	var durationSum int64
-	if err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COUNT(*),
-		       COALESCE(SUM(CASE WHEN u.status_code >= 400 OR u.error_code <> '' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
-		       COALESCE(SUM(u.charge_micro), 0), COALESCE(SUM(u.duration_ms), 0)
-		FROM usage_records u`+where), args...).Scan(
-		&summary.Requests, &summary.Errors, &summary.InputTokens, &summary.OutputTokens,
-		&summary.ChargeMicro, &durationSum,
-	); err != nil {
+	summary, err := s.summarizeAdminUsage(ctx, where, args)
+	if err != nil {
 		return nil, domain.UsageSummary{}, 0, err
-	}
-	if summary.Requests > 0 {
-		summary.AvgDurationMs = durationSum / summary.Requests
 	}
 	rows, err := s.db.QueryContext(ctx, s.rebind(adminUsageSelect+where+` ORDER BY u.created_at DESC, u.request_id DESC LIMIT ? OFFSET ?`),
 		append(append([]any{}, args...), limit, offset)...)
@@ -202,7 +234,7 @@ func (s *Store) ListUserLedgerEntries(ctx context.Context, userID string, limit 
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, s.rebind(`
-		SELECT id, event_type, delta_micro, balance_after_micro, note, created_at
+		SELECT id, event_type, delta_micro, balance_after_micro, note, created_at,COALESCE((SELECT currency FROM ledger_currency_epochs WHERE generation=ledger_entries.ledger_generation),'')
 		FROM ledger_entries WHERE user_id = ?
 		ORDER BY created_at DESC, id DESC LIMIT ?
 	`), strings.TrimSpace(userID), limit)
@@ -214,9 +246,11 @@ func (s *Store) ListUserLedgerEntries(ctx context.Context, userID string, limit 
 	for rows.Next() {
 		var e domain.LedgerEntryView
 		var created any
-		if err := rows.Scan(&e.ID, &e.EntryType, &e.AmountMicro, &e.BalanceAfterMicro, &e.Note, &created); err != nil {
+		if err := rows.Scan(&e.ID, &e.EntryType, &e.AmountMicro, &e.BalanceAfterMicro, &e.Note, &created, &e.Currency); err != nil {
 			return nil, err
 		}
+		e.AmountExact = fmt.Sprint(e.AmountMicro)
+		e.BalanceExact = fmt.Sprint(e.BalanceAfterMicro)
 		e.CreatedAt = parseSQLTime(created)
 		out = append(out, e)
 	}
@@ -288,32 +322,55 @@ func marginBPS(revenue, cost int64) int64 {
 func (s *Store) dashboardWindow(ctx context.Context, since time.Time) (domain.DashboardWindow, error) {
 	sinceParam := s.nowParam(since.UTC())
 	var w domain.DashboardWindow
+	epoch, err := s.LedgerCurrency(ctx)
+	if err != nil {
+		return w, err
+	}
 	if err := s.db.QueryRowContext(ctx, s.rebind(`
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN status_code >= 400 OR error_code <> '' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN funding_source = 'subscription' THEN 0
 		                         ELSE COALESCE(wallet_debit_micro, charge_micro) + COALESCE(debt_micro, 0) END), 0)
-		FROM usage_records WHERE created_at >= ?
-	`), sinceParam).Scan(&w.Requests, &w.Errors, &w.RevenueMicro); err != nil {
+		FROM usage_records WHERE created_at >= ? AND ledger_generation = ?
+	`), sinceParam, epoch.Generation).Scan(&w.Requests, &w.Errors, &w.RevenueMicro); err != nil {
 		return domain.DashboardWindow{}, err
 	}
 	var planRevenue int64
+	cfg, err := s.CommerceSettings(ctx)
+	if err != nil {
+		return domain.DashboardWindow{}, err
+	}
 	if err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COALESCE(SUM(amount_micro), 0) FROM payment_orders
-		WHERE kind = 'plan' AND status = 'paid' AND COALESCE(paid_at, created_at) >= ?
-	`), sinceParam).Scan(&planRevenue); err != nil {
+		WITH paid AS (
+			SELECT COALESCE(f.amount_micro, o.amount_micro) AS amount, COALESCE(f.currency, o.currency) AS currency
+			FROM payment_orders o LEFT JOIN payment_settlement_facts f ON f.order_id = o.id
+			WHERE o.kind = 'plan' AND o.status = 'paid' AND COALESCE(o.paid_at, o.created_at) >= ?
+		)
+		SELECT COALESCE(SUM(amount),0) FROM paid
+		WHERE currency = COALESCE(NULLIF(?, ''),
+			(SELECT CASE WHEN COUNT(DISTINCT currency) = 1 THEN MIN(currency) END FROM paid))
+	`), sinceParam, cfg.BaseCurrency).Scan(&planRevenue); err != nil {
 		return domain.DashboardWindow{}, err
 	}
 	w.RevenueMicro += planRevenue
 	if err := s.db.QueryRowContext(ctx, s.rebind(`
 		SELECT COALESCE(SUM(cost_micro), 0) FROM supplier_attempts
-		WHERE status = 'settled' AND created_at >= ?
-	`), sinceParam).Scan(&w.SettledCostMicro); err != nil {
+		WHERE status = 'settled' AND created_at >= ? AND ledger_generation = ?
+	`), sinceParam, epoch.Generation).Scan(&w.SettledCostMicro); err != nil {
 		return domain.DashboardWindow{}, err
 	}
 	w.CostMicro = w.SettledCostMicro
-	w.ProfitMicro = w.RevenueMicro - w.SettledCostMicro
-	w.MarginBPS = marginBPS(w.RevenueMicro, w.SettledCostMicro)
+	charges, err := s.MonthlyCharges(ctx, since, time.Now().UTC())
+	if err != nil {
+		return w, err
+	}
+	for _, charge := range charges {
+		if charge.Currency == epoch.Currency {
+			w.CostMicro += charge.AmountMicro
+		}
+	}
+	w.ProfitMicro = w.RevenueMicro - w.CostMicro
+	w.MarginBPS = marginBPS(w.RevenueMicro, w.CostMicro)
 	return w, nil
 }
 
@@ -339,9 +396,10 @@ func (s *Store) DashboardStats(ctx context.Context, since24h, since7d time.Time)
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE status = 'active'`).Scan(&stats.ActiveUsersCount); err != nil {
 		return domain.DashboardStats{}, err
 	}
+	now := s.nowParam(time.Now().UTC())
 	if err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COUNT(*) FROM user_subscriptions WHERE status = 'active' AND expires_at > ?
-	`), s.nowParam(time.Now().UTC())).Scan(&stats.ActiveSubscriptionsCount); err != nil {
+		SELECT COUNT(*) FROM user_subscriptions WHERE status IN ('active','scheduled') AND starts_at <= ? AND expires_at > ?
+	`), now, now).Scan(&stats.ActiveSubscriptionsCount); err != nil {
 		return domain.DashboardStats{}, err
 	}
 	return stats, nil

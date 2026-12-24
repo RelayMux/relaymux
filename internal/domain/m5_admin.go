@@ -38,28 +38,49 @@ func (a Announcement) Validate() error {
 	return nil
 }
 
+const (
+	SourceExplicit    = "explicit"
+	SourceFingerprint = "fingerprint"
+	SourceRandom      = "random"
+)
+
+func ValidSessionSource(s string) bool {
+	return s == "" || s == SourceExplicit || s == SourceFingerprint || s == SourceRandom
+}
+
 type UsageFilter struct {
-	Since      time.Time
-	Until      time.Time
-	UserID     string
-	ModelID    string
-	ProviderID string
-	Status     string
-	ErrorCode  string
-	Limit      int
-	Offset     int
+	SessionSource *string
+	Since         time.Time
+	Until         time.Time
+	UserID        string
+	ModelID       string
+	ProviderID    string
+	Status        string
+	ErrorCode     string
+	Limit         int
+	Offset        int
+}
+
+type SessionUsageSummary struct {
+	SessionSource     string `json:"session_source"`
+	Requests          int64  `json:"requests"`
+	InputTokens       int64  `json:"input_tokens"`
+	CachedInputTokens int64  `json:"cached_input_tokens"`
+	CacheHitBPS       int64  `json:"cache_hit_bps"`
 }
 
 type UsageSummary struct {
-	Requests      int64 `json:"requests"`
-	Errors        int64 `json:"errors"`
-	InputTokens   int64 `json:"input_tokens"`
-	OutputTokens  int64 `json:"output_tokens"`
-	ChargeMicro   int64 `json:"charge_micro"`
-	AvgDurationMs int64 `json:"avg_duration_ms"`
+	BySessionSource []SessionUsageSummary `json:"by_session_source"`
+	Requests        int64                 `json:"requests"`
+	Errors          int64                 `json:"errors"`
+	InputTokens     int64                 `json:"input_tokens"`
+	OutputTokens    int64                 `json:"output_tokens"`
+	ChargeMicro     int64                 `json:"charge_micro"`
+	AvgDurationMs   int64                 `json:"avg_duration_ms"`
 }
 
 type AdminUsageItem struct {
+	SessionSource string `json:"session_source,omitempty"`
 	UsageRecord
 	SettledCostMicro int64 `json:"settled_cost_micro"`
 	ProfitMicro      int64 `json:"profit_micro"`
@@ -79,6 +100,9 @@ type AdminSupplierAttemptView struct {
 }
 
 type LedgerEntryView struct {
+	Currency          Currency  `json:"currency,omitempty"`
+	AmountExact       string    `json:"amount_micro_exact"`
+	BalanceExact      string    `json:"balance_after_micro_exact"`
 	ID                string    `json:"id"`
 	EntryType         string    `json:"entry_type"`
 	AmountMicro       int64     `json:"amount_micro"`

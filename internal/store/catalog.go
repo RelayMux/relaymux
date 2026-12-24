@@ -153,12 +153,8 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 
 func (s *Store) DeleteProvider(ctx context.Context, id string) error {
 	q := s.rebind(`DELETE FROM providers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_provider_id=providers.id)`)
-	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(id))
-	if err != nil {
+	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id), nil); err != nil {
 		return classifyDBErr(err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.ErrNotFound
 	}
 	s.invalidateHot(hotProvider, hotRoutes)
 	return nil
@@ -369,7 +365,12 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 			enabled = excluded.enabled, sort_order = excluded.sort_order, updated_at = excluded.updated_at
 		WHERE models.retail_revision = ?
 	`)
-	result, err := s.db.ExecContext(ctx, q,
+	tx, err := s.beginLedgerWrite(ctx)
+	if err != nil {
+		return domain.Model{}, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, q,
 		m.ID, m.DisplayName, string(m.Modality), string(m.AccessMode), string(m.RoutingStrategy),
 		m.StickyEnabled, m.StickyTTLSec, string(m.BillingMode), m.InputMicroPer1M, m.OutputMicroPer1M,
 		m.CacheReadMicroPer1M, m.CacheWriteMicroPer1M, m.FixedMicro, m.MinHoldMicro, m.RetailSpecJSON,
@@ -385,6 +386,14 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 	if n != 1 {
 		return domain.Model{}, domain.ErrConflict
 	}
+	if !m.VisibleInStorefront || !m.Enabled {
+		if err := s.withdrawStatusModel(ctx, tx, m.ID); err != nil {
+			return domain.Model{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Model{}, err
+	}
 	s.invalidateHot(hotModel)
 	return s.GetModel(ctx, m.ID)
 }
@@ -397,13 +406,17 @@ func (s *Store) GetModel(ctx context.Context, id string) (domain.Model, error) {
 }
 
 func (s *Store) getModel(ctx context.Context, id string) (domain.Model, error) {
+	return s.getModelFrom(ctx, s.db, id)
+}
+
+func (s *Store) getModelFrom(ctx context.Context, db rowReader, id string) (domain.Model, error) {
 	q := s.rebind(`
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
 		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models WHERE id = ?
 	`)
-	return scanModel(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+	return scanModel(db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
 }
 
 func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Model, error) {
@@ -439,12 +452,8 @@ func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Mode
 
 func (s *Store) DeleteModel(ctx context.Context, id string) error {
 	q := s.rebind(`DELETE FROM models WHERE id = ? AND NOT EXISTS (SELECT 1 FROM compute_deployments WHERE published_model_id=models.id)`)
-	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(id))
-	if err != nil {
+	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id), s.withdrawStatusModel); err != nil {
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.ErrNotFound
 	}
 	s.invalidateHot(hotModel, hotRoutes)
 	return nil

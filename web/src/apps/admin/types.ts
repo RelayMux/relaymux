@@ -35,6 +35,9 @@ export interface AdminModel {
 }
 
 export interface ProviderOutboundProfile {
+  session_id_header?: string;
+  session_id_mode?: "off" | "forward" | "auto_fingerprint" | "auto_random";
+  session_body_isolation?: "preserve" | "rewrite" | "strip";
   path_mode?: "auto" | "legacy" | "prefix" | "base_path";
   version_prefix?: string;
   operation_paths?: Record<string, string>;
@@ -87,6 +90,7 @@ export interface AdminRouteWithProvider extends ProviderOwnership {
     zone: string;
     cost_revision: number;
     cost_spec_json: string;
+    monthly_contract_id?: string;
     plugin_id: string;
     plugin_config_json: string;
     allow_lossy_failover: boolean;
