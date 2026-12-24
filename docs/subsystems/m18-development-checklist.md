@@ -5,6 +5,7 @@
 | 阶段 | 开发与验收 | 当前证据 |
 | --- | --- | --- |
 | Phase 0 | 核对原有改动、规则和分批提交范围 | `c7c623d`，21 个未提交文件，`git diff --check` 通过，`git ls-files -u` 无结果 |
+| 基线回归 | 通过 | 在 `7bce9c4` 上补齐 CNY 旧报价和历史接口测试。本位币锁、支付直接入账和 M17 双库及浏览器回归通过 |
 | M18-A | 来源抓取、精确映射、独立发布、变价毛利保护 | 一手来源及发现流实抓通过。采购与零售基准绑定、锁版、排期复核、重发旧版通过双库测试。可预览涨价影响与毛利，运行时保护及生效复核待验收 |
 | M18-B | 合同、倍率、零售、报价快照、毛利、历史回放 | 合同草稿保留版本。USD 试算、倍率继承覆盖、独立原币计算、历史请求抽样回放和 v2 快照可用。待接模型零售和路由倍率的持久化发布、预扣结算快照及完整历史回放 |
 | M18-C1 | 显示币种、接口兼容、代次写入、历史报表 | 有显式币种与字符串微单位的用量接口、实收及到账分币种报表、部分页面的显示切换。仍需全站覆盖、代次校验、迁移后旧读投影和历史包月成本 |
@@ -31,7 +32,7 @@
 
 ## 工程门槛
 
-- [ ] v1 报价、本位币锁定、原支付入账、无币种历史读取回归。
+- [x] v1 报价、本位币锁定、原支付入账、无币种历史读取回归。
 - [x] Go 格式与架构、LOC 检查，Windows/Linux vet，全量测试，Linux race。全量竞态使用固定源码快照，后续变更按受影响包补测。
 - [ ] SQLite 和真实 PostgreSQL 回归及故障演练。双库回归及冻结备份恢复已通过，原子切换与首笔 USD 写入之后的恢复演练待完成。
 - [x] 前端类型、lint、ESLint 规则、LOC、构建、白标、国际化。ESLint 规则 43 项，前端最大文件 565/600 行。
@@ -39,6 +40,7 @@
 
 ## 非生产验证记录
 
+- 基线回归：`TestM18CNYQuoteAndLegacyUsageBaseline` 验证 3 微元扣费、保存在预扣记录的 v1 报价、旧记录的 72,000 微元和 `/v1/usage` 原数字字段。`TestCommerceUpgrade` 在 SQLite 与 PostgreSQL 16 均拒绝普通设置换币。`TestOrdersWebhookReplayMismatchAndDebtRepay` 验证 CNY 旧支付直接入账、重复通知及先抵欠款。M17 Go 回归矩阵和 `playwright test m17-session.spec.ts` 的桌面、移动及深浅色共 4 项通过。
 - `go test -count=1 -timeout 5m ./...`、Windows/Linux amd64 `CGO_ENABLED=0 go vet ./...`、规范换行源码的 `gofmt -l .` 在 `0779dc7` 通过。
 - Linux 非 root 容器 `CGO_ENABLED=1 go test -p 3 -race -count=1 -timeout 20m ./...` 在 `a811dbb` 通过。对 `0779dc7` 的 `./cmd/server ./internal/store ./internal/payment` 追加 Linux 竞态复验通过。
 - SQLite 与本地 PostgreSQL 16 在 `0779dc7` 运行 `go test -count=1 -timeout 5m ./internal/store/... ./internal/ops/... ./internal/media/... ./internal/multimodal/...` 通过。两笔原币实收分别为 ¥72 和 $10，套餐收入合计 $20，后缴费的套餐按上一份权益的到期时间排队。
