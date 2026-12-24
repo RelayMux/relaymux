@@ -22,7 +22,8 @@ export interface ComputeAccountRef {
 
 export interface ComputeConnection {
   id: string;
-  synthetic_hostname?: string;
+  workspace_id?: string;
+  environment_name?: string;
   namespace_prefix?: string;
   last_egress_ip?: string;
   proxy_name?: string;

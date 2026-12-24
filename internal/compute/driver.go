@@ -24,15 +24,17 @@ const (
 
 // DriverContext carries decrypted operator-only credentials and egress configuration for a single call.
 type DriverContext struct {
-	restore     bool
-	Build       *domain.WorkloadBuild
-	Lease       *domain.ResourceLease
-	Pool        *egress.Pool
-	workerKey   []byte
-	Connection  domain.ComputeConnection
-	ProxyRecord *domain.EgressProxy
-	ProxyURL    string
-	Secrets     []string
+	JobID        string
+	RecoverJobID string
+	restore      bool
+	Build        *domain.WorkloadBuild
+	Lease        *domain.ResourceLease
+	Pool         *egress.Pool
+	workerKey    []byte
+	Connection   domain.ComputeConnection
+	ProxyRecord  *domain.EgressProxy
+	ProxyURL     string
+	Secrets      []string
 }
 
 // VerifyResult captures a platform connection credential and egress probe outcome.

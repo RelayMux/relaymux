@@ -106,6 +106,15 @@ func loadModalBundles() []modalBundle {
 	return bundles
 }
 
+// ModalArtifactDigests is the build-time execution allowlist baked into the Compute image.
+func ModalArtifactDigests() map[string]string {
+	pins := map[string]string{"relaymux_asgi.py": sourceHash(portableModal)}
+	for _, b := range modalBundles {
+		pins[b.spec.ArtifactFile] = b.artifact.ArtifactSHA256
+	}
+	return pins
+}
+
 func BuiltinArtifacts() []domain.ComputeArtifact {
 	items := make([]domain.ComputeArtifact, 0, len(modalBundles))
 	for _, bundle := range modalBundles {

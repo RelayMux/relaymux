@@ -92,6 +92,8 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
     const connName = `e2e-modal-${Date.now()}`;
     await drawer.locator("#compute-conn-name").fill(connName);
     await drawer.locator("#compute-conn-token-id").fill("ak-e2e-ui-secret-id");
+    await drawer.locator("#compute-conn-workspace").fill("ta-" + connName);
+    await drawer.locator("#compute-conn-environment").fill("staging");
     await drawer.locator("#compute-conn-token-secret").fill("as-e2e-ui-secret-val");
     await drawer.getByRole("button", { name: "Save", exact: true }).click();
     await expect(drawer).toBeHidden({ timeout: 10_000 });

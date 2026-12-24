@@ -35,12 +35,9 @@ services:
       RELAYMUX_EGRESS_ALLOW_CIDRS: ${RELAYMUX_EGRESS_ALLOW_CIDRS:-}
       RELAYMUX_TRUSTED_PROXY_CIDRS: ${RELAYMUX_TRUSTED_PROXY_CIDRS:-}
       RELAYMUX_COMPUTE_ENABLED: ${RELAYMUX_COMPUTE_ENABLED:-false}
-      RELAYMUX_COMPUTE_MODAL_RUNNER: ${RELAYMUX_COMPUTE_MODAL_RUNNER:-}
-      RELAYMUX_COMPUTE_MODAL_BIN: ${RELAYMUX_COMPUTE_MODAL_BIN:-/opt/relaymux/venv/bin/modal}
-      RELAYMUX_COMPUTE_PYTHON_BIN: ${RELAYMUX_COMPUTE_PYTHON_BIN:-/opt/relaymux/venv/bin/python3}
-      RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256: ${RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256:-}
     volumes:
       - relaymux_data:/data
+      - relaymux_control:/run/relaymux-runner:ro
     networks:
       - relaymux_net
     healthcheck:
@@ -49,6 +46,31 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  compute-launcher:
+    profiles: [compute]
+    image: ${RELAYMUX_IMAGE:-ghcr.io/relaymux/relaymux:latest-compute}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-compute
+    entrypoint: ["/opt/relaymux/venv/bin/python3", "-B", "/opt/relaymux/tasks/task_launcher.py"]
+    command: []
+    user: "0:65532"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: bridge
+    healthcheck:
+      test: ["CMD", "/opt/relaymux/venv/bin/python3", "-B", "/opt/relaymux/tasks/task_launcher.py", "health"]
+      interval: 10s
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - relaymux_control:/run/relaymux-runner
+      - relaymux_jobs:/run/relaymux-jobs
+    tmpfs:
+      - /data
 
   postgres:
     image: postgres:16-alpine
@@ -92,6 +114,8 @@ services:
       - relaymux_net
 
 volumes:
+  relaymux_control:
+  relaymux_jobs:
   relaymux_data:
   relaymux_pgdata:
 

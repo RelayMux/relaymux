@@ -29,7 +29,8 @@ export function ComputeConnectionDrawer({
   const [egressMode, setEgressMode] = useState("direct");
   const [proxyId, setProxyId] = useState("");
   const [namespacePrefix, setNamespacePrefix] = useState("");
-  const [syntheticHostname, setSyntheticHostname] = useState("");
+  const [workspace, setWorkspace] = useState("");
+  const [environment, setEnvironment] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
@@ -47,7 +48,8 @@ export function ComputeConnectionDrawer({
       setEgressMode(editing.egress_mode || "direct");
       setProxyId(editing.proxy_id ?? "");
       setNamespacePrefix(editing.namespace_prefix ?? "");
-      setSyntheticHostname(editing.synthetic_hostname ?? "");
+      setWorkspace(editing.workspace_id ?? "");
+      setEnvironment(editing.environment_name ?? "");
       setEnabled(editing.enabled);
       return;
     }
@@ -59,7 +61,8 @@ export function ComputeConnectionDrawer({
     setEgressMode("direct");
     setProxyId("");
     setNamespacePrefix("");
-    setSyntheticHostname("");
+    setWorkspace("");
+    setEnvironment("");
     setEnabled(true);
   }, [open, editing]);
 
@@ -96,7 +99,7 @@ export function ComputeConnectionDrawer({
         proxy_id: proxyId ? proxyId : null,
         enabled,
         ...(driver === "modal"
-          ? { namespace_prefix: namespacePrefix.trim(), synthetic_hostname: syntheticHostname.trim() }
+          ? { namespace_prefix: namespacePrefix.trim(), workspace_id: workspace.trim(), environment_name: environment.trim() }
           : {}),
       };
       if (editing) {
@@ -215,7 +218,10 @@ export function ComputeConnectionDrawer({
             id="compute-conn-egress"
             label={ta("egressModeLabel")}
             value={egressMode}
-            onChange={setEgressMode}
+            onChange={(mode) => {
+              setEgressMode(mode);
+              if (mode === "direct") setProxyId("");
+            }}
           >
             <SelectOption value="direct">{ta("egressDirectOption")}</SelectOption>
             <SelectOption value="proxy_required">{ta("egressProxyOption")}</SelectOption>
@@ -260,15 +266,10 @@ export function ComputeConnectionDrawer({
                 pattern="[a-z0-9][a-z0-9\-]{2,62}"
                 className="tabular-mono"
               />
-              <Input
-                id="compute-conn-hostname"
-                label={ta("m16SyntheticHostname")}
-                value={syntheticHostname}
-                onChange={(e) => setSyntheticHostname(e.target.value.toLowerCase())}
-                placeholder={ta("m16AutoGenerate")}
-                pattern="[a-z0-9][a-z0-9\-]{2,62}"
-                className="tabular-mono"
-              />
+              <Input id="compute-conn-workspace" label={ta("modalWorkspaceID")} value={workspace}
+                onChange={(e) => setWorkspace(e.target.value)} required disabled={Boolean(editing?.workspace_id)} />
+              <Input id="compute-conn-environment" label={ta("modalEnvironment")} value={environment}
+                onChange={(e) => setEnvironment(e.target.value)} required disabled={Boolean(editing?.workspace_id)} />
             </div>
             <p className="text-[12px] text-fg-2">{ta("m16IsolationHint")}</p>
           </div>

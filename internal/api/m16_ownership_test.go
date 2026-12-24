@@ -220,7 +220,7 @@ func TestM16AdminAPIEnrichmentModalAppNameGuardAndNoSecretLeak(t *testing.T) {
 
 	// Create two Modal connections with unique proxies and same measured egress IP to exercise collision enrichment.
 	c1Rec := doAdmin(http.MethodPost, "/api/v1/admin/compute/connections",
-		`{"name":"modal-acct-1","driver":"modal","credential_json":"{\"token_id\":\"`+secretTokenID+`\",\"token_secret\":\"`+secretTokenVal+`\"}","egress_mode":"proxy_required","proxy_id":"`+prx1.ID+`","namespace_prefix":"m16aaa1","synthetic_hostname":"lab-a1b2c3"}`)
+		`{"name":"modal-acct-1","driver":"modal","credential_json":"{\"token_id\":\"`+secretTokenID+`\",\"token_secret\":\"`+secretTokenVal+`\"}","egress_mode":"proxy_required","proxy_id":"`+prx1.ID+`","namespace_prefix":"m16aaa1","workspace_id":"ta-m16","environment_name":"staging"}`)
 	if c1Rec.Code != http.StatusCreated {
 		t.Fatalf("create c1 status=%d body=%s", c1Rec.Code, c1Rec.Body.String())
 	}

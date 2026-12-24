@@ -57,14 +57,13 @@ func TestM15SheetSage2ModalLiveBatchE(t *testing.T) {
 	}
 	credPath := strings.TrimSpace(os.Getenv("RELAYMUX_MODAL_CRED_FILE"))
 	modalBin := strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_BIN"))
-	pythonBin := strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_PYTHON_BIN"))
 	audioDir := strings.TrimSpace(os.Getenv("RELAYMUX_M15_AUDIO_DIR"))
 	outDir := strings.TrimSpace(os.Getenv("RELAYMUX_M15_OUT_DIR"))
 	appName := strings.TrimSpace(os.Getenv("RELAYMUX_M15_APP_NAME"))
 	if appName == "" {
 		appName = "rm-sheetsage2"
 	}
-	if credPath == "" || modalBin == "" || pythonBin == "" || audioDir == "" || outDir == "" {
+	if credPath == "" || modalBin == "" || os.Getenv("RELAYMUX_TEST_WORKSPACE_ID") == "" || os.Getenv("RELAYMUX_TEST_ENVIRONMENT") == "" || audioDir == "" || outDir == "" {
 		t.Fatal("missing required RELAYMUX_M15_* / RELAYMUX_COMPUTE_* environment variables")
 	}
 	_ = os.MkdirAll(outDir, 0o755)
@@ -157,11 +156,8 @@ func TestM15SheetSage2ModalLiveBatchE(t *testing.T) {
 	// Register store close via t.Cleanup BEFORE DrainAndStop cleanup (LIFO ensures DrainAndStop runs first).
 	t.Cleanup(func() { _ = st.Close() })
 
-	runnerPath, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "compute", "relaymux-modal-runner.py"))
 	modalDrv := compute.NewModalDriver(compute.ModalDriverConfig{
-		PythonBin:      pythonBin,
-		RunnerPath:     runnerPath,
-		ModalBin:       modalBin,
+		SocketPath:     os.Getenv("RELAYMUX_COMPUTE_LAUNCHER_SOCKET"),
 		CommandTimeout: 20 * time.Minute,
 	})
 	srv, err := NewServer(st, nil, "m15-live", nil,
@@ -204,11 +200,13 @@ func TestM15SheetSage2ModalLiveBatchE(t *testing.T) {
 		"token_secret": tokenSecret,
 	})
 	conn, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
-		Name:           "modal-m15-live",
-		Driver:         domain.ComputeDriverModal,
-		CredentialJSON: string(credJSON),
-		EgressMode:     domain.EgressDirect,
-		Enabled:        true,
+		Name:            "modal-m15-live",
+		Driver:          domain.ComputeDriverModal,
+		WorkspaceID:     os.Getenv("RELAYMUX_TEST_WORKSPACE_ID"),
+		EnvironmentName: os.Getenv("RELAYMUX_TEST_ENVIRONMENT"),
+		CredentialJSON:  string(credJSON),
+		EgressMode:      domain.EgressDirect,
+		Enabled:         true,
 	})
 	if err != nil {
 		t.Fatal(err)

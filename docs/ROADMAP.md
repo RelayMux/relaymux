@@ -143,6 +143,9 @@ The [M9 implementation record](subsystems/m9-multi-cloud-compute.md) tracks appr
 
 ### `[x]` M16 · Multi-Account Modal Anti-Correlation Isolation & Admin Ownership
 
+- [x] **Isolated task runner follow-up.** Version 2 replaces the synthetic hostname override with native SDK metadata in disposable job containers. Each verified connection binds an immutable workspace and environment. Both database engines, two offline accounts and a read-only real workspace check passed. [Execution and recovery contract](subsystems/modal-task-runner.md).
+
+
 - **Scope.** Paired `0014_m16_modal_isolation.sql` migration, 1:1 Modal proxy exclusivity with transactional provider egress cascade and 409 delete/disable guards, Modal Runner v1.3.0 isolation (`py_` temp dirs, UTS `unshare` / `MODAL_OVERRIDE_HEADERS`, proxied `egress_ip` + collision alerts, per-account namespaced secrets/volumes/proxy-tokens), ComfyUI/vLLM `-v2` artifacts preserving all 13 M8 pins, Fail-Closed `ResolveProxy` and orphan `*.modal.run` guards, Admin API ownership enrichment, and 6 Admin UI ownership surfaces plus `<Select>` vertical-form fix. Spec: [subsystems/m16-modal-multi-account-isolation.md](subsystems/m16-modal-multi-account-isolation.md).
 - **Local acceptance.** Both OS vet targets, full `go test ./...` (including DAG/LOC/boundary ratchets, zero M8 pin drift, managed `output_upload_urls` contract test), offline `check-modal-artifacts.py` (16/16), all 7 frontend gates, and single-binary Playwright E2E with 5-view screenshot inspection passed with `$0.00` cloud spend.
 

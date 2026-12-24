@@ -86,7 +86,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
           egress_mode: "proxy_required",
           proxy_id: p1Id,
           namespace_prefix: `m1a${tag}`,
-          synthetic_hostname: `lab-a-${tag}`,
+          workspace_id: `ta-a-${tag}`, environment_name: "staging",
         },
       );
       expect(c1Res.status).toBe(201);
@@ -105,7 +105,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
           egress_mode: "proxy_required",
           proxy_id: p2Id,
           namespace_prefix: `m1b${tag}`,
-          synthetic_hostname: `lab-b-${tag}`,
+          workspace_id: `ta-b-${tag}`, environment_name: "staging",
         },
       );
       expect(c2Res.status).toBe(201);
@@ -255,10 +255,10 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
       await page.keyboard.press("Escape");
       await deployDialog.getByRole("button", { name: "Cancel" }).click();
 
-      // 3. Connections tab: verify namespace, virtual hostname, proxy, counts + Add Connection drawer Select non-overlap.
+      // 3. Connections tab: verify namespace, workspace, proxy, counts + Add Connection drawer Select non-overlap.
       await page.getByRole("tab", { name: "Connections" }).click();
       await expect(page.getByTestId(`compute-conn-namespace-${c1.id}`)).toContainText(c1.namespace_prefix);
-      await expect(page.getByText(`lab-a-${tag}`)).toBeVisible();
+      await expect(page.getByText(`ta-a-${tag}`)).toBeVisible();
       await expect(page.getByText(`m16-hk-${tag} (socks5h)`)).toBeVisible();
       await maybeShot(page, "03-compute-connections-table");
 

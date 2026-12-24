@@ -128,6 +128,7 @@ func (s *Service) DrainAndStop(ctx context.Context, actor domain.Actor, deployme
 	}
 	var cleanLog string
 	if !unusedBinding {
+		dctx.JobID = job.ID
 		stopRes, stopErr := drv.Stop(ctx, dctx, dep)
 		cleanLog = scrubLog(stopRes.Logs, dctx.Secrets...)
 		if stopErr != nil {

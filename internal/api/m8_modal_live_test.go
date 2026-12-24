@@ -36,21 +36,18 @@ func TestM8ModalLiveClosedLoop(t *testing.T) {
 	tokenID := strings.TrimSpace(os.Getenv("RELAYMUX_MODAL_TOKEN_ID"))
 	tokenSecret := strings.TrimSpace(os.Getenv("RELAYMUX_MODAL_TOKEN_SECRET"))
 	proxyRaw := strings.TrimSpace(os.Getenv("RELAYMUX_MODAL_PROXY_URL"))
-	modalBin := strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_BIN"))
-	pythonBin := strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_PYTHON_BIN"))
 	appName := strings.TrimSpace(os.Getenv("RELAYMUX_MODAL_APP_NAME"))
 	if appName == "" {
 		appName = "rm-ace-e2e"
 	}
-	if tokenID == "" || tokenSecret == "" || proxyRaw == "" || modalBin == "" || pythonBin == "" {
-		t.Fatal("RELAYMUX_MODAL_TOKEN_ID/SECRET, RELAYMUX_MODAL_PROXY_URL, RELAYMUX_COMPUTE_MODAL_BIN, RELAYMUX_COMPUTE_PYTHON_BIN are required")
+	if tokenID == "" || tokenSecret == "" || proxyRaw == "" || os.Getenv("RELAYMUX_TEST_WORKSPACE_ID") == "" || os.Getenv("RELAYMUX_TEST_ENVIRONMENT") == "" {
+		t.Fatal("RELAYMUX_MODAL_TOKEN_ID/SECRET, RELAYMUX_MODAL_PROXY_URL, RELAYMUX_TEST_WORKSPACE_ID and RELAYMUX_TEST_ENVIRONMENT are required")
 	}
 	proxyURL, err := url.Parse(proxyRaw)
 	if err != nil || proxyURL.Hostname() == "" || proxyURL.Port() == "" {
 		t.Fatalf("invalid RELAYMUX_MODAL_PROXY_URL")
 	}
 	proxyPort, _ := strconv.Atoi(proxyURL.Port())
-	runnerPath, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "compute", "relaymux-modal-runner.py"))
 
 	ctx := context.Background()
 	logf := func(format string, args ...any) {
@@ -93,9 +90,7 @@ func TestM8ModalLiveClosedLoop(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	modalDrv := compute.NewModalDriver(compute.ModalDriverConfig{
-		PythonBin:      pythonBin,
-		RunnerPath:     runnerPath,
-		ModalBin:       modalBin,
+		SocketPath:     os.Getenv("RELAYMUX_COMPUTE_LAUNCHER_SOCKET"),
 		CommandTimeout: 75 * time.Minute,
 	})
 	srv, err := NewServer(st, nil, "m8-live", nil,
@@ -165,8 +160,9 @@ func TestM8ModalLiveClosedLoop(t *testing.T) {
 	// 1. Encrypted operator connection bound to the fail-closed isolated proxy.
 	var conn domain.ComputeConnection
 	_ = json.Unmarshal(mustAdmin(http.MethodPost, "/api/v1/admin/compute/connections", map[string]any{
-		"name":            "modal-live",
-		"driver":          "modal",
+		"name":         "modal-live",
+		"driver":       "modal",
+		"workspace_id": os.Getenv("RELAYMUX_TEST_WORKSPACE_ID"), "environment_name": os.Getenv("RELAYMUX_TEST_ENVIRONMENT"),
 		"credential_json": `{"token_id":"` + tokenID + `","token_secret":"` + tokenSecret + `"}`,
 		"egress_mode":     "proxy_required",
 		"proxy_id":        proxyRec.ID,

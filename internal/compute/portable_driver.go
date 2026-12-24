@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"fmt"
-	"os"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -57,21 +55,6 @@ func (m *ModalDriver) Preflight(ctx context.Context, dc DriverContext, b domain.
 	cred, err := parseModalCreds(dc.Connection.CredentialJSON)
 	if err != nil || t.Prepared.Account != accountDigest(dc.Connection.ID, cred.TokenID) {
 		return domain.ErrInvalidConfig
-	}
-	if strings.TrimSpace(m.cfg.RunnerPath) != "" {
-		if strings.TrimSpace(m.cfg.ExpectedRunnerSHA256) == "" {
-			return fmt.Errorf("%w: pin the verified runner SHA256", domain.ErrInvalidConfig)
-		}
-		if _, err := os.Stat(m.cfg.RunnerPath); err != nil {
-			return domain.ErrUnsupportedAction
-		}
-	} else {
-		if expected := strings.ToLower(strings.TrimSpace(m.cfg.ExpectedRunnerSHA256)); expected != "" && EmbeddedModalRunnerSHA256() != expected {
-			return fmt.Errorf("%w: modal runner sha256 verification failed", domain.ErrInvalidConfig)
-		}
-		if !m.runnerAvailable() {
-			return domain.ErrUnsupportedAction
-		}
 	}
 	_, err = m.verifyAssets(ctx, dc, t.Prepared)
 	return err

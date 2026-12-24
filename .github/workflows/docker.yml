@@ -12,6 +12,10 @@ on:
       - .github/workflows/docker.yml
       - docker-compose.yml
       - cmd/updater/**
+      - deploy/docker-compose.prod.yml
+      - internal/compute/**
+      - scripts/compute/check-task-launcher.py
+      - scripts/compute/fixtures/task_cli.py
   workflow_dispatch:
 
 permissions:
@@ -81,6 +85,19 @@ jobs:
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
           cache-from: type=gha,scope=docker-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+
+      - name: Build isolated Compute runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-compute
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: relaymux:task-smoke
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+
+      - name: Verify isolated task lifecycle and proxy enforcement
+        run: python3 scripts/compute/check-task-launcher.py relaymux:task-smoke
 
       - name: Live container smoke test
         shell: bash

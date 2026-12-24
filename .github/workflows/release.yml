@@ -141,6 +141,22 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           done
 
+      - name: Load and verify isolated Compute before publication
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-compute
+          platforms: linux/amd64
+          load: true
+          tags: relaymux:release-check
+          build-args: |
+            VERSION=${{ steps.build.outputs.version }}
+            COMMIT=${{ steps.build.outputs.commit }}
+            BUILD_TIME=${{ steps.build.outputs.build_time }}
+
+      - name: Run two-account container acceptance
+        run: python3 scripts/compute/check-task-launcher.py relaymux:release-check
+
       - name: Publish the production Compute image
         uses: docker/build-push-action@v6
         with:

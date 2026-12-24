@@ -1,9 +1,10 @@
 export const adminEnM16 = {
   m16Namespace: "Namespace",
   m16NamespacePrefix: "Namespace prefix",
-  m16SyntheticHostname: "Virtual hostname",
   m16AutoGenerate: "Leave empty to auto-generate",
-  m16IsolationHint: "Each Modal account uses its own namespace, virtual hostname, and dedicated proxy so accounts cannot be linked to each other.",
+  modalWorkspaceID: "Workspace ID",
+  modalEnvironment: "Environment",
+  m16IsolationHint: "Use the Workspace ID from modal token info and the exact target environment name.",
   m16LastEgressIp: "Last egress IP",
   m16IpCollisionTip: "Same egress IP as: {accounts}",
   m16IpCollision: "Egress IP {ip} is shared with other Modal accounts: {accounts}. Assign each account a distinct proxy.",

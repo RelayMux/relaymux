@@ -68,7 +68,6 @@ RUN apt-get update \
     && mkdir -p /data \
     && chown 65532:65532 /data \
     && chmod 0750 /data
-COPY --link --from=go-builder --chmod=0755 /out/relaymux /usr/local/bin/relaymux
 ENV RELAYMUX_ENV=production \
     RELAYMUX_ADDR=:8080 \
     RELAYMUX_DB_DRIVER=sqlite \
@@ -90,6 +89,9 @@ RUN apt-get update \
     && /opt/relaymux/venv/bin/pip install --no-cache-dir modal==1.7.1 python-dotenv==1.2.4 \
     && chmod -R go-w /opt/relaymux/venv \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+COPY --link --from=go-builder --chmod=0755 /out/relaymux /usr/local/bin/relaymux
+COPY internal/compute/adapters/*.py /opt/relaymux/tasks/
+RUN /usr/local/bin/relaymux compute-artifact-digests > /opt/relaymux/tasks/artifact-digests.json
 ENV RELAYMUX_IMAGE_VARIANT=compute \
     RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
     RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
@@ -97,3 +99,4 @@ USER 65532:65532
 
 # Keep ordinary builds on the minimal image.
 FROM runtime-base AS runtime
+COPY --link --from=go-builder --chmod=0755 /out/relaymux /usr/local/bin/relaymux

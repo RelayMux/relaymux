@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -117,7 +116,9 @@ rec = {
 }
 with open(%q, "a", encoding="utf-8") as f:
     f.write(json.dumps(rec) + "\n")
-if args[:3] == ["app", "list", "--json"]:
+if args == ["token", "info"]:
+    print("Workspace: sandbox (ta-fixture)")
+elif args[:3] == ["app", "list", "--json"]:
     print("[]")
 elif args[:3] == ["workspace", "proxy-tokens", "create"]:
     print(json.dumps({"Modal-Key": "wk-m16key123456", "Modal-Secret": "ws-m16sec789012"}))
@@ -142,7 +143,7 @@ elif args[:2] == ["app", "stop"]:
 	}))
 	defer probeSrv.Close()
 
-	drv := NewModalDriver(ModalDriverConfig{
+	drv := newFixtureModalDriver(t, modalFixtureConfig{
 		PythonBin:        py,
 		RunnerPath:       runner,
 		ModalBin:         mockBin,
@@ -151,14 +152,15 @@ elif args[:2] == ["app", "stop"]:
 	})
 	dctx := DriverContext{
 		Connection: domain.ComputeConnection{
-			ID:                "ccn_m16",
-			Name:              "modal-isolated",
-			Driver:            domain.ComputeDriverModal,
-			CredentialJSON:    `{"token_id":"ak-m16-1111","token_secret":"as-m16-2222"}`,
-			EgressMode:        domain.EgressDirect,
-			SyntheticHostname: "lab-9a4b2c",
-			NamespacePrefix:   "m7x2k9",
-			Enabled:           true,
+			ID:              "ccn_m16",
+			Name:            "modal-isolated",
+			Driver:          domain.ComputeDriverModal,
+			WorkspaceID:     "ta-fixture",
+			EnvironmentName: "staging",
+			CredentialJSON:  `{"token_id":"ak-m16-1111","token_secret":"as-m16-2222"}`,
+			EgressMode:      domain.EgressDirect,
+			NamespacePrefix: "m7x2k9",
+			Enabled:         true,
 		},
 		Secrets: []string{"ak-m16-1111", "as-m16-2222"},
 	}
@@ -210,9 +212,8 @@ elif args[:2] == ["app", "stop"]:
 		if rec.HFToken != "" || rec.HFHubToken != "" {
 			t.Fatalf("host HF token leaked into modal child env: %+v", rec)
 		}
-		var hdrs map[string]string
-		if err := json.Unmarshal([]byte(rec.OverrideHeaders), &hdrs); err != nil || hdrs["x-modal-node"] != "lab-9a4b2c" {
-			t.Fatalf("missing x-modal-node override header on args=%v: got %q", rec.Args, rec.OverrideHeaders)
+		if rec.OverrideHeaders != "" {
+			t.Fatal("native SDK metadata was overridden")
 		}
 		if len(rec.Args) >= 3 && rec.Args[0] == "workspace" && rec.Args[1] == "proxy-tokens" && rec.Args[2] == "create" {
 			sawProxyToken = true
@@ -261,51 +262,13 @@ elif args[:2] == ["app", "stop"]:
 	}
 }
 
-func TestM16RunnerUTSUnshareWrapping(t *testing.T) {
-	py := findPythonForTest(t)
-	runner := repoRunnerPath(t)
-	script := fmt.Sprintf(`import importlib.util, json, os, shutil, sys
-spec = importlib.util.spec_from_file_location("rm_runner", %q)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-# 1. Non-root fallback merges MODAL_OVERRIDE_HEADERS.
-mod.uts_unshare_bin = lambda: None
-argv, env, mode = mod.wrap_modal_argv(["/bin/modal", "app", "list"], {"MODAL_OVERRIDE_HEADERS": json.dumps({"x-extra": "1"})}, "box-a1b2c3")
-assert mode == "override_headers", mode
-assert argv == ["/bin/modal", "app", "list"], argv
-parsed = json.loads(env["MODAL_OVERRIDE_HEADERS"])
-assert parsed == {"x-extra": "1", "x-modal-node": "box-a1b2c3"}, parsed
-
-# 2. Linux root with unshare uses unshare --uts wrapper.
-orig_plat, orig_which = sys.platform, shutil.which
-try:
-    sys.platform = "linux"
-    shutil.which = lambda name: "/usr/bin/unshare" if name == "unshare" else None
-    os.geteuid = lambda: 0
-    mod.uts_unshare_bin = lambda: "/usr/bin/unshare" if (sys.platform.startswith("linux") and os.geteuid() == 0 and shutil.which("unshare")) else None
-    argv2, env2, mode2 = mod.wrap_modal_argv(["/bin/modal", "deploy", "w.py"], {"PATH": "/usr/bin"}, "box-a1b2c3")
-    assert mode2 == "uts_unshare", mode2
-    assert argv2[:7] == ["/usr/bin/unshare", "--uts", "--", "sh", "-c", 'hostname "$1" && shift && exec "$@"', "_"], argv2
-    assert argv2[7:] == ["box-a1b2c3", "/bin/modal", "deploy", "w.py"], argv2
-finally:
-    sys.platform = orig_plat
-    shutil.which = orig_which
-print("ok")
-`, runner)
-	out, err := exec.Command(py, "-c", script).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "ok" {
-		t.Fatalf("UTS unshare check failed: err=%v out=%s", err, string(out))
-	}
-}
-
 func TestM16VerifyEgressIPThroughProxyAndCollisionWarning(t *testing.T) {
 	py := findPythonForTest(t)
 	runner := repoRunnerPath(t)
 	tmpDir := t.TempDir()
 
 	mockPy := filepath.Join(tmpDir, "mock_modal.py")
-	if err := os.WriteFile(mockPy, []byte("import sys\nprint('[]')\n"), 0o600); err != nil {
+	if err := os.WriteFile(mockPy, []byte("import sys\nprint('Workspace: sandbox (ta-fixture)' if sys.argv[1:]==['token','info'] else '[]')\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	mockBin := writeMockModalWrapper(t, py, mockPy)
@@ -332,7 +295,7 @@ func TestM16VerifyEgressIPThroughProxyAndCollisionWarning(t *testing.T) {
 		return n
 	}
 
-	drv := NewModalDriver(ModalDriverConfig{
+	drv := newFixtureModalDriver(t, modalFixtureConfig{
 		PythonBin:        py,
 		RunnerPath:       runner,
 		ModalBin:         mockBin,
@@ -366,16 +329,20 @@ func TestM16VerifyEgressIPThroughProxyAndCollisionWarning(t *testing.T) {
 
 	c1, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
 		Name: "modal-one", Driver: domain.ComputeDriverModal,
-		CredentialJSON: `{"token_id":"ak-1","token_secret":"as-1"}`,
-		EgressMode:     domain.EgressProxyRequired, ProxyID: &prx1.ID, Enabled: true,
+		WorkspaceID:     "ta-fixture",
+		EnvironmentName: "staging",
+		CredentialJSON:  `{"token_id":"ak-1","token_secret":"as-1"}`,
+		EgressMode:      domain.EgressProxyRequired, ProxyID: &prx1.ID, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c2, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
 		Name: "modal-two", Driver: domain.ComputeDriverModal,
-		CredentialJSON: `{"token_id":"ak-2","token_secret":"as-2"}`,
-		EgressMode:     domain.EgressProxyRequired, ProxyID: &prx2.ID, Enabled: true,
+		WorkspaceID:     "ta-fixture",
+		EnvironmentName: "staging-two",
+		CredentialJSON:  `{"token_id":"ak-2","token_secret":"as-2"}`,
+		EgressMode:      domain.EgressProxyRequired, ProxyID: &prx2.ID, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
