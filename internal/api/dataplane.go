@@ -83,6 +83,11 @@ func (s *Server) handleDataUsage(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
+	// Preserve the legacy key set without exposing private routing identifiers.
+	for i := range records {
+		records[i].ProviderID, records[i].RouteID = "", ""
+		records[i].UpstreamModel = records[i].ModelID
+	}
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"balance_micro": bal.BalanceMicro,
@@ -209,14 +214,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// 5. Model-First route selection (zone, failover/weighted, sticky, circuit-breaker).
-	sessionHash := router.ExtractSessionHash(r.Header, canonReq.PromptCacheKey, canonReq.MetadataUserID, ac.Key.ID)
-	zone := strings.TrimSpace(r.Header.Get("X-RelayMux-Zone"))
-	candidates, err := s.router.SelectCandidates(r.Context(), router.SelectRequest{
-		Model:       model,
-		Zone:        zone,
-		SessionHash: sessionHash,
-		Evaluate:    s.evaluator(prices),
-	})
+	candidates, seeds, sessionHash, err := s.inferenceRoutes(r, model, canonReq, ac.Key.ID, prices)
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return
@@ -271,18 +269,15 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 	// 7. Failover dispatch across ordered candidates.
 	var (
 		lastBlockedErr error
-		lastProviderID string
-		lastRouteID    string
-		lastUpModel    string
+		last           router.Candidate
 		incompatible   error
 		dispatched     bool
 		badEmbedding   bool
 	)
 	for idx, cand := range candidates {
-		lastProviderID = cand.Provider.ID
-		lastRouteID = cand.Route.ID
-		lastUpModel = cand.Route.UpstreamModel
-
+		if !dispatched {
+			last = cand
+		}
 		releaseSlot := s.router.AcquireProviderSlot(cand.Provider.ID, cand.Provider.MaxConcurrency)
 		if releaseSlot == nil {
 			continue
@@ -297,6 +292,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 
 		var (
+			session      protocol.OutboundSession
 			outBody      []byte
 			targetURL    string
 			upHeaders    http.Header
@@ -309,7 +305,8 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 				vertexBodies, err = protocol.VertexPredictionRequests(canonReq)
 			}
 		} else {
-			outBody, targetURL, upHeaders, err = protocol.PrepareInferenceUpstream(cand.Provider, canonReq, rawBody, cand.Route.UpstreamModel)
+			session = seeds.ForProvider(cand.Provider, canonReq.RawBodyMap)
+			outBody, targetURL, upHeaders, err = protocol.PrepareInferenceUpstream(cand.Provider, canonReq, rawBody, cand.Route.UpstreamModel, session)
 		}
 		if err != nil {
 			releaseSlot()
@@ -358,10 +355,12 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			cancel()
 			releaseSlot()
 			s.logger.Error("cannot record purchase attempt", "request_id", reqID, "error", err)
-			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, 503, "purchase_unavailable")
+			s.releaseAndRecordFailure(reqID, ac, model, last, clientProto, r.URL.Path, canonReq.Stream, startedAt, 503, "purchase_unavailable")
 			writeProtocolError(w, clientProto, 503, "purchase_unavailable", "unable to process request", reqID)
 			return
 		}
+		cand.SessionSource = session.Source
+		last = cand
 		dispatched = true
 		opts := egress.RequestOptions{
 			Mode:         cand.Provider.EgressMode,
@@ -414,7 +413,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, resp.StatusCode, "upstream_client_error")
 			message := "upstream rejected the request"
 			if cand.Provider.OutboundProfile.CloudProvider == "" {
-				message = sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, model.ID)
+				message = sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, model.ID, session.ID)
 			}
 			writeProtocolError(w, clientProto, resp.StatusCode, "upstream_invalid_request", message, reqID)
 			return
@@ -442,8 +441,8 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 
 		// 2xx success: mark healthy & bind sticky affinity, then relay response and settle exact usage.
-		s.router.RecordSuccess(r.Context(), cand, model, sessionHash)
-		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt, grCfg)
+		s.router.RecordSuccess(r.Context(), cand, model, bindingHash(sessionHash, session))
+		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt, grCfg, session)
 		_ = resp.Body.Close()
 		cancel()
 		releaseSlot()
@@ -457,10 +456,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 	} else if !dispatched && lastBlockedErr == nil && incompatible != nil {
 		status, code = http.StatusBadRequest, "unsupported_protocol"
 	}
-	s.releaseAndRecordFailure(reqID, ac, model, router.Candidate{
-		Route:    domain.ModelRoute{ID: lastRouteID, UpstreamModel: lastUpModel},
-		Provider: domain.Provider{ID: lastProviderID},
-	}, clientProto, r.URL.Path, canonReq.Stream, startedAt, status, code)
+	s.releaseAndRecordFailure(reqID, ac, model, last, clientProto, r.URL.Path, canonReq.Stream, startedAt, status, code)
 
 	if badEmbedding {
 		writeProtocolError(w, clientProto, status, code, "upstream did not return valid metered embeddings", reqID)

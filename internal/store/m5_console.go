@@ -38,7 +38,7 @@ func scanUsageWithCost(sc rowScanner) (domain.AdminUsageItem, error) {
 		&proto, &r.Endpoint, &r.IsStream, &r.InputTokens, &r.OutputTokens, &r.CachedInputTokens,
 		&r.CacheWriteTokens, &r.ReasoningTokens, &r.ChargeMicro, &r.TTFTMs, &r.DurationMs,
 		&r.StatusCode, &r.ErrorCode, &created, &r.FundingSource,
-		&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines, &settled,
+		&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines, &r.SessionSource, &settled,
 	)
 	if err != nil {
 		return domain.AdminUsageItem{}, err
@@ -54,6 +54,7 @@ func scanUsageWithCost(sc rowScanner) (domain.AdminUsageItem, error) {
 	}
 	r.Protocol = domain.ProtocolType(proto)
 	r.CreatedAt = parseSQLTime(created)
+	item.SessionSource = r.SessionSource
 	item.SettledCostMicro = settled
 	item.ProfitMicro = r.ChargeMicro - settled
 	return item, nil
@@ -65,10 +66,45 @@ const adminUsageSelect = `
 	       u.cache_write_tokens, u.reasoning_tokens, u.charge_micro, u.ttft_ms, u.duration_ms,
 	       u.status_code, u.error_code, u.created_at, u.funding_source,
 	       COALESCE(u.wallet_debit_micro, u.charge_micro), COALESCE(u.debt_micro, 0), COALESCE(u.allowance_micro, 0),
-	       COALESCE(u.estimated_fields_json, '[]'), COALESCE(u.line_items_json, ''),
+	       COALESCE(u.estimated_fields_json, '[]'), COALESCE(u.line_items_json, ''), u.session_source,
 	       COALESCE((SELECT SUM(CASE WHEN sa.status = 'settled' THEN sa.cost_micro ELSE 0 END)
 	                 FROM supplier_attempts sa WHERE sa.request_id = u.request_id), 0)
 	FROM usage_records u`
+
+// Group before pagination. All totals and per-source ratios reflect the same rows.
+func (s *Store) summarizeAdminUsage(ctx context.Context, where string, args []any) (domain.UsageSummary, error) {
+	summary := domain.UsageSummary{BySessionSource: []domain.SessionUsageSummary{}}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`
+		SELECT u.session_source, COUNT(*),
+		       SUM(CASE WHEN u.status_code >= 400 OR u.error_code <> '' THEN 1 ELSE 0 END),
+		       SUM(u.input_tokens), SUM(u.cached_input_tokens), SUM(u.cache_write_tokens),
+		       SUM(u.output_tokens), SUM(u.charge_micro), SUM(u.duration_ms)
+		FROM usage_records u`+where+` GROUP BY u.session_source ORDER BY u.session_source`), args...)
+	if err != nil {
+		return summary, err
+	}
+	defer rows.Close()
+	var durationSum int64
+	for rows.Next() {
+		var g domain.SessionUsageSummary
+		var failures, write, output, charge, duration int64
+		if err := rows.Scan(&g.SessionSource, &g.Requests, &failures, &g.InputTokens, &g.CachedInputTokens, &write, &output, &charge, &duration); err != nil {
+			return summary, err
+		}
+		g.CacheHitBPS = analyticsBPSTotal(g.CachedInputTokens, g.InputTokens, g.CachedInputTokens, write)
+		summary.BySessionSource = append(summary.BySessionSource, g)
+		summary.Requests += g.Requests
+		summary.Errors += failures
+		summary.InputTokens += g.InputTokens
+		summary.OutputTokens += output
+		summary.ChargeMicro += charge
+		durationSum += duration
+	}
+	if summary.Requests > 0 {
+		summary.AvgDurationMs = durationSum / summary.Requests
+	}
+	return summary, rows.Err()
+}
 
 func (s *Store) ListAdminUsage(ctx context.Context, f domain.UsageFilter) ([]domain.AdminUsageItem, domain.UsageSummary, int64, error) {
 	limit, offset := normalizePage(f.Limit, f.Offset)
@@ -109,26 +145,21 @@ func (s *Store) ListAdminUsage(ctx context.Context, f domain.UsageFilter) ([]dom
 		conds = append(conds, "u.error_code = ?")
 		args = append(args, v)
 	}
+	if f.SessionSource != nil {
+		if !domain.ValidSessionSource(*f.SessionSource) {
+			return nil, domain.UsageSummary{}, 0, fmt.Errorf("%w: invalid session source", domain.ErrInvalidConfig)
+		}
+		conds = append(conds, "u.session_source = ?")
+		args = append(args, *f.SessionSource)
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
-	var summary domain.UsageSummary
-	var durationSum int64
-	if err := s.db.QueryRowContext(ctx, s.rebind(`
-		SELECT COUNT(*),
-		       COALESCE(SUM(CASE WHEN u.status_code >= 400 OR u.error_code <> '' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
-		       COALESCE(SUM(u.charge_micro), 0), COALESCE(SUM(u.duration_ms), 0)
-		FROM usage_records u`+where), args...).Scan(
-		&summary.Requests, &summary.Errors, &summary.InputTokens, &summary.OutputTokens,
-		&summary.ChargeMicro, &durationSum,
-	); err != nil {
+	summary, err := s.summarizeAdminUsage(ctx, where, args)
+	if err != nil {
 		return nil, domain.UsageSummary{}, 0, err
-	}
-	if summary.Requests > 0 {
-		summary.AvgDurationMs = durationSum / summary.Requests
 	}
 	rows, err := s.db.QueryContext(ctx, s.rebind(adminUsageSelect+where+` ORDER BY u.created_at DESC, u.request_id DESC LIMIT ? OFFSET ?`),
 		append(append([]any{}, args...), limit, offset)...)

@@ -33,6 +33,7 @@ type CanonicalTool struct {
 
 // CanonicalRequest is the normalized multi-protocol inference request.
 type CanonicalRequest struct {
+	session        OutboundSession
 	Model          string
 	Stream         bool
 	System         string

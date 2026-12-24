@@ -31,6 +31,7 @@ func (s *Server) relayAndSettle(
 	estInputTokens int64,
 	startedAt time.Time,
 	grCfg domain.GuardrailsSettings,
+	session protocol.OutboundSession,
 ) {
 	var (
 		finalUsage protocol.Usage
@@ -62,7 +63,7 @@ func (s *Server) relayAndSettle(
 		}
 
 		streamGuard := s.guardrails.NewStreamGuard(r.Context(), grCfg, grEvalCtx)
-		metrics, streamErr := protocol.RelayStreamWithGuard(
+		metrics, streamErr := protocol.RelaySessionStream(
 			r.Context(),
 			w,
 			flusher,
@@ -72,6 +73,7 @@ func (s *Server) relayAndSettle(
 			model.ID,
 			startedAt,
 			streamGuard,
+			session,
 			cloudGuard,
 		)
 		ttftMs = metrics.TTFTMs
@@ -107,7 +109,7 @@ func (s *Server) relayAndSettle(
 		}
 		var outBytes []byte
 		if upstreamProto == clientProto {
-			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID)
+			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID, session)
 			outBytes = rewritten
 			var text, thinking string
 			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
@@ -174,6 +176,7 @@ func (s *Server) settleInference(
 		return false
 	}
 	record := domain.UsageRecord{
+		SessionSource:     cand.SessionSource,
 		LineItems:         lines,
 		EstimatedFields:   finalUsage.EstimatedFields(),
 		RequestID:         reqID,
@@ -222,6 +225,7 @@ func (s *Server) releaseAndRecordFailure(
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	record := domain.UsageRecord{
+		SessionSource: cand.SessionSource,
 		RequestID:     reqID,
 		UserID:        ac.User.ID,
 		APIKeyID:      ac.Key.ID,

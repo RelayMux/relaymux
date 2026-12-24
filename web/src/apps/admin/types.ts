@@ -35,6 +35,9 @@ export interface AdminModel {
 }
 
 export interface ProviderOutboundProfile {
+  session_id_header?: string;
+  session_id_mode?: "off" | "forward" | "auto_fingerprint" | "auto_random";
+  session_body_isolation?: "preserve" | "rewrite" | "strip";
   path_mode?: "auto" | "legacy" | "prefix" | "base_path";
   version_prefix?: string;
   operation_paths?: Record<string, string>;

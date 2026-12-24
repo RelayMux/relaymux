@@ -3,7 +3,7 @@ import { Badge, Drawer, MetricStrip, Panel, PanelHeader, SkeletonBar } from "@/c
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableAdminText } from "./adminStableText";
-import { formatLogDuration, formatLogOutputTps } from "./requestLogFormat";
+import { formatLogDuration, formatLogOutputTps, sourceLabels } from "./requestLogFormat";
 import { formatCount } from "./telemetry";
 import type { AdminUsageDetailResponse } from "./types";
 
@@ -117,6 +117,15 @@ export function RequestDetailDrawer({
             <PanelHeader title={ta("detailMetaTitle")} />
             <dl className="grid grid-cols-1 gap-x-5 px-4 pb-2 sm:grid-cols-2 md:px-5">
               <MetaRow label={ta("logsColRequestId")} value={record.request_id} />
+              <MetaRow
+                label={ta("logsSessionSource")}
+                mono={false}
+                value={
+                  <Badge tone={record.session_source ? "accent" : "neutral"}>
+                    {ta(sourceLabels[record.session_source ?? ""])}
+                  </Badge>
+                }
+              />
               <MetaRow label={ta("logsUserId")} value={record.user_id || "--"} />
               <MetaRow label={ta("detailApiKeyId")} value={record.api_key_id || "--"} />
               <MetaRow label={ta("logsModelId")} value={record.model_id} />

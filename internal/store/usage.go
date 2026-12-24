@@ -33,14 +33,14 @@ func (s *Store) insertUsage(ctx context.Context, tx *sql.Tx, p pendingUsage, fun
 			protocol, endpoint, is_stream, input_tokens, output_tokens, cached_input_tokens,
 			cache_write_tokens, reasoning_tokens, charge_micro, ttft_ms, duration_ms,
 			status_code, error_code, created_at, funding_source, estimated_fields_json,
-			wallet_debit_micro, debt_micro, allowance_micro, line_items_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			wallet_debit_micro, debt_micro, allowance_micro, line_items_json, session_source
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	_, err = tx.ExecContext(ctx, q,
 		rec.RequestID, rec.UserID, rec.APIKeyID, rec.ModelID, rec.ProviderID, rec.RouteID, rec.UpstreamModel,
 		string(rec.Protocol), rec.Endpoint, rec.IsStream, rec.InputTokens, rec.OutputTokens, rec.CachedInputTokens,
 		rec.CacheWriteTokens, rec.ReasoningTokens, rec.ChargeMicro, rec.TTFTMs, rec.DurationMs,
-		rec.StatusCode, rec.ErrorCode, s.nowParam(now), fundingSource, string(estimated), wallet, debt, allowance, string(rec.LineItems),
+		rec.StatusCode, rec.ErrorCode, s.nowParam(now), fundingSource, string(estimated), wallet, debt, allowance, string(rec.LineItems), p.SessionSource,
 	)
 	return err
 }
@@ -65,7 +65,7 @@ func (s *Store) ListUsageRecordsSince(ctx context.Context, userID string, since 
 			       cache_write_tokens, reasoning_tokens, charge_micro, ttft_ms, duration_ms,
 			       status_code, error_code, created_at, funding_source,
 			       COALESCE(wallet_debit_micro, charge_micro), COALESCE(debt_micro, 0), COALESCE(allowance_micro, 0),
-			       COALESCE(estimated_fields_json,'[]'), COALESCE(line_items_json,'')
+			       COALESCE(estimated_fields_json,'[]'), COALESCE(line_items_json,''), session_source
 			FROM usage_records
 			WHERE user_id = ? AND ` + cond + `
 			ORDER BY created_at DESC
@@ -81,7 +81,7 @@ func (s *Store) ListUsageRecordsSince(ctx context.Context, userID string, since 
 			       cache_write_tokens, reasoning_tokens, charge_micro, ttft_ms, duration_ms,
 			       status_code, error_code, created_at, funding_source,
 			       COALESCE(wallet_debit_micro, charge_micro), COALESCE(debt_micro, 0), COALESCE(allowance_micro, 0),
-			       COALESCE(estimated_fields_json,'[]'), COALESCE(line_items_json,'')
+			       COALESCE(estimated_fields_json,'[]'), COALESCE(line_items_json,''), session_source
 			FROM usage_records
 			WHERE user_id = ?
 			ORDER BY created_at DESC
@@ -106,7 +106,7 @@ func (s *Store) ListUsageRecordsSince(ctx context.Context, userID string, since 
 			&proto, &r.Endpoint, &r.IsStream, &r.InputTokens, &r.OutputTokens, &r.CachedInputTokens,
 			&r.CacheWriteTokens, &r.ReasoningTokens, &r.ChargeMicro, &r.TTFTMs, &r.DurationMs,
 			&r.StatusCode, &r.ErrorCode, &ca, &r.FundingSource,
-			&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines,
+			&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines, &r.SessionSource,
 		); err != nil {
 			return nil, err
 		}

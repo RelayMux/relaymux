@@ -20,6 +20,7 @@ var expectedMigrationVersions = []string{
 	"0012_auth_security_hardening.sql",
 	"0013_model_capabilities.sql",
 	"0014_m16_modal_isolation.sql",
+	"0015_session_observability.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -96,6 +97,11 @@ func TestDialectMigrationParity(t *testing.T) {
 				!strings.Contains(sqliteFiles[i].SQL, "capabilities_json TEXT NOT NULL DEFAULT '{}'") {
 				t.Fatal("model capabilities migration differs across dialects or lacks compatible defaults")
 			}
+		}
+		if want == "0015_session_observability.sql" && (sqliteFiles[i].SQL != postgresFiles[i].SQL ||
+			!strings.Contains(sqliteFiles[i].SQL, "session_source TEXT NOT NULL DEFAULT ''") ||
+			!strings.Contains(sqliteFiles[i].SQL, "CHECK (session_source IN ('', 'explicit', 'fingerprint', 'random'))")) {
+			t.Fatal("session source constraint or parity mismatch")
 		}
 		if want == "0014_m16_modal_isolation.sql" {
 			if sqliteFiles[i].SQL != postgresFiles[i].SQL ||

@@ -2,8 +2,6 @@ package router
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -66,14 +64,17 @@ type MarginEvaluator func(model domain.Model, candidate domain.RouteWithProvider
 
 // SelectRequest specifies routing context for a single inference request.
 type SelectRequest struct {
-	Model       domain.Model
-	Zone        string
-	SessionHash string
-	Evaluate    MarginEvaluator
+	Model           domain.Model
+	Zone            string
+	SessionHash     string
+	FirstTurnHash   string
+	FingerprintOnly bool
+	Evaluate        MarginEvaluator
 }
 
 // Candidate wraps an ordered route candidate and router scheduling metadata.
 type Candidate struct {
+	SessionSource    string
 	Route            domain.ModelRoute
 	Provider         domain.Provider
 	IsLossy          bool
@@ -114,37 +115,6 @@ func New(st *store.Store) *Router {
 		nowFn:     time.Now,
 		randFloat: rand.Float64,
 	}
-}
-
-// ExtractSessionHash computes a per-key sticky affinity key from headers or body hints.
-func ExtractSessionHash(headers http.Header, promptCacheKey, metadataUserID, apiKeyID string) string {
-	var raw string
-	if headers != nil {
-		for _, h := range []string{
-			"Session-Id",
-			"X-Session-Id",
-			"X-Session-Affinity",
-			"X-Conversation-Id",
-			"Conversation-Id",
-		} {
-			if v := strings.TrimSpace(headers.Get(h)); v != "" {
-				raw = v
-				break
-			}
-		}
-	}
-	if raw == "" {
-		if v := strings.TrimSpace(promptCacheKey); v != "" {
-			raw = v
-		} else if v := strings.TrimSpace(metadataUserID); v != "" {
-			raw = v
-		}
-	}
-	if raw == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(apiKeyID + ":" + raw))
-	return hex.EncodeToString(sum[:16])
 }
 
 // ParseRetryAfter parses an upstream Retry-After header (seconds or HTTP-date) clamped to [5s, 120s].
@@ -243,7 +213,7 @@ func (r *Router) SelectCandidates(ctx context.Context, req SelectRequest) ([]Can
 
 	// Apply sticky affinity only to healthy non-lossy routes; evict stale backup locks in failover mode.
 	if req.Model.StickyEnabled && req.SessionHash != "" && len(orderedSafe) > 0 {
-		orderedSafe = r.applySticky(req.Model, req.SessionHash, orderedSafe, cooling, bestPri, now)
+		orderedSafe = r.applySticky(req, orderedSafe, cooling, bestPri, now)
 	}
 
 	out := make([]Candidate, 0, len(orderedSafe)+len(orderedLossy)+len(cooling))
@@ -334,15 +304,9 @@ func (r *Router) weightedShuffle(items []Candidate) []Candidate {
 	return out
 }
 
-func (r *Router) applySticky(model domain.Model, sessionHash string, safe, cooling []Candidate, bestPri int, now time.Time) []Candidate {
-	stickyKey := model.ID + ":" + sessionHash
-	r.mu.Lock()
-	hit, ok := r.sticky[stickyKey]
-	if ok && !now.Before(hit.expiresAt) {
-		delete(r.sticky, stickyKey)
-		ok = false
-	}
-	r.mu.Unlock()
+func (r *Router) applySticky(req SelectRequest, safe, cooling []Candidate, bestPri int, now time.Time) []Candidate {
+	model := req.Model
+	stickyKey, hit, ok := r.lookupSticky(req, now)
 	if !ok {
 		return safe
 	}
@@ -356,6 +320,9 @@ func (r *Router) applySticky(model domain.Model, sessionHash string, safe, cooli
 	}
 	if idx >= 0 {
 		pinned := safe[idx]
+		if req.FingerprintOnly && !acceptsFingerprint(pinned.Provider) {
+			return safe
+		}
 		// In failover mode, release sticky lock on a lower-priority backup once a primary recovers.
 		if model.RoutingStrategy != domain.RoutingWeighted && pinned.Route.Priority > bestPri {
 			r.mu.Lock()

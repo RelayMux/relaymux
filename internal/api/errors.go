@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +20,12 @@ import (
 
 const maxUpstreamErrorMessage = 500
 
+var privateSessionDiagnostic = regexp.MustCompile(`(?i)command[ -]?code|session_source`)
+
 // sanitizeUpstreamError keeps the actionable upstream hint (e.g. "max_tokens too large")
 // while stripping upstream model ids, provider hosts, and credentials so white-label
 // customers never learn which vendor serves them.
-func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonicalModel string) string {
+func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonicalModel string, sessionIDs ...string) string {
 	msg := extractUpstreamErrorMessage(raw)
 	if msg == "" {
 		return "upstream rejected the request"
@@ -37,6 +40,17 @@ func sanitizeUpstreamError(raw []byte, p domain.Provider, upstreamModel, canonic
 		}
 	}
 	msg = egress.ScrubCredentials(msg, p.APIKey)
+	for _, id := range sessionIDs {
+		if id != "" {
+			msg = strings.ReplaceAll(msg, id, "[session]")
+		}
+	}
+	if h := p.OutboundProfile.SessionIDHeader; h != "" {
+		msg = regexp.MustCompile("(?i)"+regexp.QuoteMeta(h)).ReplaceAllString(msg, "[session]")
+	}
+	if privateSessionDiagnostic.MatchString(msg) {
+		return "upstream rejected the request"
+	}
 	if len(msg) > maxUpstreamErrorMessage {
 		msg = msg[:maxUpstreamErrorMessage]
 	}

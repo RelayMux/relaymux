@@ -244,6 +244,10 @@ func (s *Server) handleAdminListUsage(w http.ResponseWriter, r *http.Request) {
 		Limit:      limit,
 		Offset:     offset,
 	}
+	if q.Has("session_source") {
+		source := q.Get("session_source")
+		f.SessionSource = &source
+	}
 	items, summary, total, err := s.fullStore.ListAdminUsage(r.Context(), f)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -274,7 +278,7 @@ func (s *Server) handleAdminUsageDetail(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	revenue := rec.ChargeMicro
-	item := domain.AdminUsageItem{UsageRecord: rec, SettledCostMicro: settledCost, ProfitMicro: revenue - settledCost}
+	item := domain.AdminUsageItem{UsageRecord: rec, SessionSource: rec.SessionSource, SettledCostMicro: settledCost, ProfitMicro: revenue - settledCost}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"record":             item,
 		"attempts":           attempts,

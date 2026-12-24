@@ -43,6 +43,7 @@ export function ProviderProfileFields({
 }) {
   const t = useAdminCatalogText();
   const { cloud_provider: cloud, azure, aws, vertex, auth_mode: authMode } = profile;
+  const sessionEnabled = Boolean(profile.session_id_mode && profile.session_id_mode !== "off");
   const isAzureDeployment = azure?.api === "deployment" || (!azure?.api && Boolean(azure?.deployment));
 
   return (
@@ -116,6 +117,48 @@ export function ProviderProfileFields({
         <SelectOption value="auto">{t("catalogStreamAuto")}</SelectOption>
         <SelectOption value="always">{t("catalogStreamAlways")}</SelectOption>
         <SelectOption value="omit">{t("catalogStreamOmit")}</SelectOption>
+      </Select>
+
+      {!cloud ? (
+        <>
+          <Select
+            id="provider-session-mode"
+            label={t("catalogSessionMode")}
+            value={profile.session_id_mode || "off"}
+            onChange={(value) => onProfile({
+              ...profile,
+              session_id_mode: value as ProviderOutboundProfile["session_id_mode"],
+              session_id_header: value === "off" ? undefined : profile.session_id_header,
+            })}
+          >
+            <SelectOption value="off">{t("catalogSessionOff")}</SelectOption>
+            <SelectOption value="forward">{t("catalogSessionForward")}</SelectOption>
+            <SelectOption value="auto_fingerprint">{t("catalogSessionFingerprint")}</SelectOption>
+            <SelectOption value="auto_random">{t("catalogSessionRandom")}</SelectOption>
+          </Select>
+          <Input
+            id="provider-session-header"
+            label={t("catalogSessionHeader")}
+            value={profile.session_id_header ?? ""}
+            onChange={(event) => onProfile({ ...profile, session_id_header: event.target.value })}
+            placeholder="X-Session-Id"
+            className="tabular-mono"
+            disabled={!sessionEnabled}
+            required={sessionEnabled}
+            maxLength={64}
+            pattern="[A-Za-z0-9\-]{1,64}"
+          />
+        </>
+      ) : null}
+      <Select
+        id="provider-session-body"
+        label={t("catalogSessionBody")}
+        value={profile.session_body_isolation || "preserve"}
+        onChange={(value) => onProfile({ ...profile, session_body_isolation: value as ProviderOutboundProfile["session_body_isolation"] })}
+      >
+        <SelectOption value="preserve">{t("catalogSessionPreserve")}</SelectOption>
+        <SelectOption value="rewrite">{t("catalogSessionRewrite")}</SelectOption>
+        <SelectOption value="strip">{t("catalogSessionStrip")}</SelectOption>
       </Select>
 
       {cloud === "azure" ? (

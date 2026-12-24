@@ -178,7 +178,14 @@ export function ProviderFormDrawer({
         max_concurrency: Number(maxConc || 20),
         pricing_sync_json: pricingSyncJSON.trim() || "{}",
         enabled,
-        outbound_profile: { ...profile, version_prefix: profile.version_prefix?.trim() || undefined, operation_paths: paths },
+        outbound_profile: {
+          ...profile,
+          version_prefix: profile.version_prefix?.trim() || undefined,
+          operation_paths: paths,
+          session_id_header: profile.session_id_mode && profile.session_id_mode !== "off"
+            ? profile.session_id_header?.trim()
+            : undefined,
+        },
         ...(credentials ? { auth_config: credentials } : {}),
         ...(!profile.cloud_provider && (!editing || apiKey.trim()) ? { api_key: apiKey.trim() } : {}),
       };

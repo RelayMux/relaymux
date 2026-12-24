@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 
-import { apiRequestWithSession, getAdminSession, useAdminSession } from "./m6-developer-fixtures";
+import { apiRequestWithSession, getAdminSession, routeCostCurrency, useAdminSession } from "./m6-developer-fixtures";
 
 const SHOT_DIR = process.env.M16_SCREENSHOT_DIR || "";
 
@@ -150,13 +150,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
       expect(prov2Res.status).toBe(201);
       createdProvIds.push(prov2Res.data!.id);
 
-      // Set base currency USD so margin guard accepts USD cost specs.
-      await apiRequestWithSession(base, session, "PUT", "/api/v1/admin/settings", {
-        revision: 0,
-        base_currency: "USD",
-        margin_floor_bps: 0,
-        sync_fx: false,
-      });
+      const currency = await routeCostCurrency(base, session, "USD");
 
       const modelId = `m16-qwen-${tag}`;
       const modelRes = await apiRequestWithSession(base, session, "POST", "/api/v1/admin/models", {
@@ -174,7 +168,7 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
 
       const costSpec = JSON.stringify({
         v: 1,
-        currency: "USD",
+        currency,
         items: [{ meter: "calls", basis: 1, tiers: [{ price_micro: 50_000 }] }],
       });
       const r1Res = await apiRequestWithSession<{ id: string }>(

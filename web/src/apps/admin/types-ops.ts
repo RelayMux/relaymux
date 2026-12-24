@@ -81,7 +81,18 @@ export interface AdminDashboardResponse {
   recent_alerts: MarginRouteAlert[];
 }
 
+export type SessionSource = "explicit" | "fingerprint" | "random";
+
+export interface SessionUsageSummary {
+  session_source: SessionSource | "";
+  requests: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  cache_hit_bps: number;
+}
+
 export interface AdminUsageItem {
+  session_source?: SessionSource;
   request_id: string;
   user_id: string;
   api_key_id: string;
@@ -117,6 +128,7 @@ export interface AdminUsageResponse {
   limit: number;
   offset: number;
   summary: {
+    by_session_source: SessionUsageSummary[];
     requests: number;
     errors: number;
     input_tokens: number;

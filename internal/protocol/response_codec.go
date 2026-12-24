@@ -11,12 +11,13 @@ import (
 
 // RestoreModelAndExtractUsage rewrites upstream model identifiers back to canonicalModel
 // for same-protocol non-streaming JSON responses and extracts normalized Usage.
-func RestoreModelAndExtractUsage(proto domain.ProtocolType, raw []byte, canonicalModel string) ([]byte, Usage, error) {
+func RestoreModelAndExtractUsage(proto domain.ProtocolType, raw []byte, canonicalModel string, session OutboundSession) ([]byte, Usage, error) {
 	var obj map[string]any
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return raw, Usage{}, nil
 	}
 	usage := ExtractUsageFromMap(proto, obj)
+	session.restoreEcho(obj)
 	if canonicalModel != "" {
 		if _, has := obj["model"]; has {
 			obj["model"] = canonicalModel

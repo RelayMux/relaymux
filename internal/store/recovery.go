@@ -11,9 +11,11 @@ import (
 )
 
 type pendingUsage struct {
-	Cost    *domain.SupplierCost `json:"cost,omitempty"`
-	Record  domain.UsageRecord   `json:"record"`
-	Release bool                 `json:"release"`
+	// UsageRecord deliberately omits this from public JSON. Preserve it for recovery only.
+	SessionSource string               `json:"session_source,omitempty"`
+	Cost          *domain.SupplierCost `json:"cost,omitempty"`
+	Record        domain.UsageRecord   `json:"record"`
+	Release       bool                 `json:"release"`
 }
 
 // Freeze final quantities before settling. A duplicate cannot overwrite an
@@ -23,13 +25,13 @@ func (s *Store) FinalizeUsage(ctx context.Context, rec domain.UsageRecord, relea
 }
 
 func (s *Store) FinalizePurchase(ctx context.Context, rec domain.UsageRecord, release bool, cost *domain.SupplierCost) error {
-	if rec.ChargeMicro < 0 || release && (rec.ChargeMicro != 0 || cost != nil) || cost != nil && (cost.Attempt < 1 || cost.CostMicro < 0 || cost.OriginalMicro < 0) {
+	if !domain.ValidSessionSource(rec.SessionSource) || rec.ChargeMicro < 0 || release && (rec.ChargeMicro != 0 || cost != nil) || cost != nil && (cost.Attempt < 1 || cost.CostMicro < 0 || cost.OriginalMicro < 0) {
 		return domain.ErrInvalidConfig
 	}
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = time.Now().UTC()
 	}
-	pending := pendingUsage{Record: rec, Release: release, Cost: cost}
+	pending := pendingUsage{Record: rec, SessionSource: rec.SessionSource, Release: release, Cost: cost}
 	raw, err := json.Marshal(pending)
 	if err != nil {
 		return err

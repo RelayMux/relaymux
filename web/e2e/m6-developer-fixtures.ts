@@ -233,6 +233,22 @@ export async function apiRequestWithSession<T>(
   return { status: res.status, data: parsed as T, raw };
 }
 
+// Specs share a gateway. Match its base currency when pricing a new route.
+export async function routeCostCurrency(base: string, admin: LoginSession, initial: "CNY" | "USD") {
+  const path = "/api/v1/admin/settings";
+  const current = await apiRequestWithSession<{ settings: { revision: number; base_currency: string } }>(
+    base, admin, "GET", path,
+  );
+  expect(current.status).toBe(200);
+  const { revision, base_currency } = current.data.settings;
+  if (revision) return base_currency;
+  const saved = await apiRequestWithSession(base, admin, "PUT", path, {
+    revision, base_currency: initial, margin_floor_bps: 0, sync_fx: false,
+  });
+  expect(saved.status).toBe(200);
+  return initial;
+}
+
 export async function seedUniqueUser(
   baseURL: string,
   admin: LoginSession,
