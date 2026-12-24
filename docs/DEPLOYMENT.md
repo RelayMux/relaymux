@@ -80,18 +80,23 @@ Then mount `./data:/data` in your Compose override. Logs stream with `docker com
 
 ### 1.4 Optional Modal Compute
 
-The default gateway image keeps Compute disabled. The optional `runtime-compute` image is published as `<version>-compute` on GHCR. It includes Python 3, Modal `1.7.1`, and `python-dotenv` `1.2.4`; the Modal Runner script is embedded directly inside the `relaymux` binary. The gateway still runs as UID/GID `65532` with the read-only root filesystem.
+Use the release's production Compose file and the same versioned Compute image for the gateway and launcher. The launcher requires Docker Engine 27 or later and holds the daemon socket. Each job runs as UID 65532 with a private working directory. The gateway mounts only the launcher control socket.
 
-Set the following values in the protected production Compose `.env`:
+Set the following values in the protected production Compose environment, replacing VERSION with the release number.
 
 ```dotenv
-RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:0.1.1-compute
+RELAYMUX_IMAGE=ghcr.io/relaymux/relaymux:VERSION-compute
 RELAYMUX_COMPUTE_ENABLED=true
-RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3
-RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
 ```
 
-Leave `RELAYMUX_COMPUTE_MODAL_RUNNER` and `RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256` empty to use the embedded Runner (or set both only when overriding with a custom external script). Apply image updates via `docker compose pull relaymux && docker compose up -d --no-build relaymux`. Keep the `updater` profile and `RELAYMUX_UPDATER_SECRET` disabled for Compute deployments so in-app upgrades cannot replace the Compute image with the base gateway.
+Apply the gateway and launcher together on install and upgrade:
+
+```bash
+docker compose --profile compute pull relaymux compute-launcher
+docker compose --profile compute up -d --no-build relaymux compute-launcher
+```
+
+The dashboard updater currently replaces only the gateway container. Use the paired Compose rollout for this installation. In Admin → Compute, enter the Workspace ID shown in parentheses by `modal token info` and the exact environment name. A bound target is immutable. Use a separate connection for a different target.
 
 For a source build, set `RELAYMUX_DOCKER_TARGET=runtime-compute` and a local `RELAYMUX_IMAGE` tag in the checkout's `.env`, then run `docker compose build relaymux` and `docker compose up -d --no-build --pull never relaymux`. Configure Modal deployment credentials in Admin → Compute.
 
@@ -308,19 +313,11 @@ sudo systemctl status relaymux
 sudo journalctl -u relaymux -f
 ```
 
-Omit `--version` to install the latest stable release. For native Modal Compute, install Python 3 with venv support and add `--with-modal-runner`:
-
-```bash
-sudo bash install.sh --version v0.1.1 --with-modal-runner
-# Or via the pinned one-liner:
-curl -fsSL https://raw.githubusercontent.com/RelayMux/relaymux/v0.1.1/deploy/install.sh | sudo bash -s -- --version v0.1.1 --with-modal-runner
-```
-
-The installer creates the root-owned `/opt/relaymux/venv` with `modal==1.7.1` and `python-dotenv==1.2.4` and enables Compute in `/etc/relaymux/relaymux.env`. Because the Modal Runner script is embedded in the `relaymux` binary, no separate Runner download or post-upgrade Runner sync is needed. Configure deployment credentials in Admin → Compute.
+For a native gateway using Modal Compute, install Docker Engine 27 or later and run the installer from the desired release with `--with-modal-runner`. It installs the matching image and a separate `relaymux-compute.service` systemd unit. Run the same installer option after upgrading the gateway to update the launcher. Configure the workspace ID, environment and credentials in Admin → Compute.
 
 The binary is `/opt/relaymux/bin/relaymux`. SQLite, its generated key, and upgrade backups live in `/var/lib/relaymux`. On a fresh install the service binds to `127.0.0.1:8080`. The installer generates a 32-byte random setup token and saves it as 64 hexadecimal characters in `/etc/relaymux/relaymux.env` with mode `0600`. Open `http://127.0.0.1:8080/setup`, read the `RELAYMUX_SETUP_TOKEN` value locally with `sudo grep '^RELAYMUX_SETUP_TOKEN=' /etc/relaymux/relaymux.env`, and enter it in the setup wizard. For setup from another machine, use `ssh -L 8080:127.0.0.1:8080 <user>@<host>` and the same local URL. After initialization, remove the setup token from the environment file and restart the service.
 
-In **Ops & Audit → System Upgrade**, review the release notes, keep the backup option selected, and choose **Upgrade now**. When TOTP is enabled, enter a current six-digit code. The server creates a local SQLite snapshot under `/var/lib/relaymux/backups` and also runs the configured S3 backup when enabled. It verifies the download and runs a version preflight before replacing the executable. The service drains and restarts. If the new process fails its 30-second health check during a pending upgrade, the guard verifies and restores the retained binary. Use **Roll back to the previous version** when the console reports that a verified previous binary is available. The embedded Modal Runner upgrades and rolls back atomically with the gateway binary.
+In **Ops & Audit → System Upgrade**, review the release notes, keep the backup option selected, and choose **Upgrade now**. When TOTP is enabled, enter a current six-digit code. The server creates a local SQLite snapshot under `/var/lib/relaymux/backups` and also runs the configured S3 backup when enabled. It verifies the download and runs a version preflight before replacing the executable. The service drains and restarts. If the new process fails its 30-second health check during a pending upgrade, the guard verifies and restores the retained binary. Use **Roll back to the previous version** when the console reports that a verified previous binary is available. For Compute installations, align the launcher image with the restored gateway release before running the next control-plane task.
 
 Run `sudo bash install.sh --uninstall` to stop and disable the service and remove its unit and executables. The data and environment file are retained for reinstalls. Pass `--with-modal-runner` when reinstalling a gateway that uses Compute. After taking any required backup, use `sudo bash install.sh --uninstall --purge` to also delete `/var/lib/relaymux` and `/etc/relaymux/relaymux.env`.
 
@@ -343,18 +340,28 @@ docker compose exec relaymux /usr/local/bin/relaymux version
 docker compose exec relaymux /usr/local/bin/relaymux healthcheck
 ```
 
-To enable **Docker Updater** for the base gateway image, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. The standalone Compose file pulls the helper from GHCR. Set `RELAYMUX_UPDATER_IMAGE=ghcr.io/relaymux/relaymux:0.1.1-updater` to pin the helper to the matching release. If you use a custom project name, keep `COMPOSE_PROJECT_NAME` consistent so the helper can identify its gateway.
+To enable **Docker Updater** for the base or Compute gateway, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. The standalone Compose file pulls the helper from GHCR. Pin `RELAYMUX_UPDATER_IMAGE` to a tested helper. Compute requires a helper whose internal `/health` returns `"preserves_compute":true`. This helper accepts update requests from existing gateways, including v0.1.3. If you use a custom project name, keep `COMPOSE_PROJECT_NAME` consistent so the helper can identify its gateway.
 
 ```bash
-docker compose --profile updater pull relaymux updater
-docker compose --profile updater up -d --no-build relaymux updater
+docker compose --profile updater pull updater
+docker compose --profile updater up -d --no-build --no-deps relaymux updater
 ```
+
+For a persistent image selection, use the supplied updater service's `./updater-state:/state` mount and `RELAYMUX_UPDATER_PIN_DIR=/state`. Create `updater-state/gateway-image.yml` once, using the exact current gateway image. For example, an existing v0.1.3 Compute installation starts with:
+
+```yaml
+services:
+  relaymux:
+    image: ghcr.io/relaymux/relaymux:0.1.3-compute
+```
+
+On Linux, append `:updater-state/gateway-image.yml` to the project's `COMPOSE_FILE` in its protected `.env` (for example, `COMPOSE_FILE=docker-compose.prod.yml:updater-state/gateway-image.yml`). Use that same file list for future Compose commands. Include `updater` in the project's enabled profiles alongside existing profiles. The helper reads the running image's build defaults, pulls the matching versioned image, and replaces the override atomically after the replacement passes its health check. A failed health check preserves the previous pin and restores the previous container. Reboot and Compose recreation use the recorded version.
 
 With the repository's source Compose file, run `docker compose --profile updater build updater` to build the helper locally before starting it.
 
 The helper listens on the Compose network without a published host port. It authenticates gateway requests and limits image changes to the RelayMux image and its own project's gateway container. The gateway keeps the read-only root filesystem, UID/GID `65532`, and `no-new-privileges`. The helper alone mounts the Docker socket, which grants it Docker Engine control. If the replacement fails the helper's 30-second health check, the helper restores the previous container.
 
-After either Docker upgrade path, verify that `/health` reports the target version with `status: "ok"` and persist the new image tag or digest in `.env` so later Compose actions keep that version. Check the Portal and Admin, and confirm a keyless call to `/v1/chat/completions` returns `401` on the initialized gateway. Plan for a brief interruption on a single-node deployment and keep a single gateway writer per SQLite database.
+After either Docker upgrade path, verify that `/health` reports the target version with `status: "ok"` and confirm the image selected by `docker compose config --images`. For installations using manual updates without the managed override, persist the new image tag or digest in `.env`. Check the Portal and Admin, and confirm a keyless call to `/v1/chat/completions` returns `401` on the initialized gateway. Plan for a brief interruption on a single-node deployment and keep a single gateway writer per SQLite database.
 
 ### 5.4 Operator Rollback and Data Restore
 

@@ -39,7 +39,7 @@ print(json.dumps({'ok': True, 'volume_verified': True, 'registry_verified': True
 	if err = os.WriteFile(runner, []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	mp := NewModalDriver(ModalDriverConfig{RunnerPath: runner, PythonBin: py, ExpectedRunnerSHA256: sourceHash([]byte(fixture))})
+	mp := newFixtureModalDriver(t, modalFixtureConfig{RunnerPath: runner, PythonBin: py})
 	rp := NewRunpodDriver()
 	var stock string
 	rp.transport = func(req *http.Request, _ egress.RequestOptions) (*http.Response, error) {

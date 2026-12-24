@@ -39,7 +39,8 @@ export function ComputeConnectionsTable({
       header: ta("m16Namespace"),
       cell: (row) => <span data-testid={`compute-conn-namespace-${row.id}`}>{mono(row.namespace_prefix)}</span>,
     },
-    { key: "hostname", header: ta("m16SyntheticHostname"), cell: (row) => mono(row.synthetic_hostname) },
+    { key: "workspace", header: ta("modalWorkspaceID"), cell: (row) => mono(row.workspace_id) },
+    { key: "environment", header: ta("modalEnvironment"), cell: (row) => mono(row.environment_name) },
     {
       key: "egress",
       header: ta("computeColEgress"),

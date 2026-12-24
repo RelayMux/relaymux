@@ -43,24 +43,21 @@ const (
 )
 
 type serverConfig struct {
-	Addr                   string
-	DBDriver               string
-	DBDSN                  string
-	SecretKey              string
-	SecretKeyFile          string
-	SetupToken             string
-	AdminEmail             string
-	AdminPassword          string
-	BrandSeedJSON          string
-	EgressAllowCIDR        string
-	TrustedProxyCIDRs      []netip.Prefix
-	CORSAllowedOrigins     []string
-	Env                    string
-	ComputeEnabled         bool
-	ComputeModalRunner     string
-	ComputeModalBin        string
-	ComputePythonBin       string
-	ComputeRunnerSHA256    string
+	Addr               string
+	DBDriver           string
+	DBDSN              string
+	SecretKey          string
+	SecretKeyFile      string
+	SetupToken         string
+	AdminEmail         string
+	AdminPassword      string
+	BrandSeedJSON      string
+	EgressAllowCIDR    string
+	TrustedProxyCIDRs  []netip.Prefix
+	CORSAllowedOrigins []string
+	Env                string
+	ComputeEnabled     bool
+
 	ShutdownTimeout        time.Duration
 	ShutdownTimeoutClamped bool
 }
@@ -99,24 +96,21 @@ func parseArgs(args []string) (serverConfig, error) {
 	}
 
 	cfg := serverConfig{
-		Addr:                   envOrDefault("RELAYMUX_ADDR", ":8080"),
-		DBDriver:               envOrDefault("RELAYMUX_DB_DRIVER", string(store.DriverSQLite)),
-		DBDSN:                  envOrDefault("RELAYMUX_DB_DSN", "./relaymux.db"),
-		SecretKey:              os.Getenv("RELAYMUX_SECRET_KEY"),
-		SecretKeyFile:          strings.TrimSpace(os.Getenv("RELAYMUX_SECRET_KEY_FILE")),
-		SetupToken:             os.Getenv("RELAYMUX_SETUP_TOKEN"),
-		AdminEmail:             os.Getenv("RELAYMUX_ADMIN_EMAIL"),
-		AdminPassword:          os.Getenv("RELAYMUX_ADMIN_PASSWORD"),
-		BrandSeedJSON:          os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
-		EgressAllowCIDR:        os.Getenv("RELAYMUX_EGRESS_ALLOW_CIDRS"),
-		TrustedProxyCIDRs:      trustedProxies,
-		CORSAllowedOrigins:     corsOrigins,
-		Env:                    envName,
-		ComputeEnabled:         strings.EqualFold(strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")), "true") || strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")) == "1",
-		ComputeModalRunner:     strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_RUNNER")),
-		ComputeModalBin:        strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_BIN")),
-		ComputePythonBin:       strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_PYTHON_BIN")),
-		ComputeRunnerSHA256:    strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256")),
+		Addr:               envOrDefault("RELAYMUX_ADDR", ":8080"),
+		DBDriver:           envOrDefault("RELAYMUX_DB_DRIVER", string(store.DriverSQLite)),
+		DBDSN:              envOrDefault("RELAYMUX_DB_DSN", "./relaymux.db"),
+		SecretKey:          os.Getenv("RELAYMUX_SECRET_KEY"),
+		SecretKeyFile:      strings.TrimSpace(os.Getenv("RELAYMUX_SECRET_KEY_FILE")),
+		SetupToken:         os.Getenv("RELAYMUX_SETUP_TOKEN"),
+		AdminEmail:         os.Getenv("RELAYMUX_ADMIN_EMAIL"),
+		AdminPassword:      os.Getenv("RELAYMUX_ADMIN_PASSWORD"),
+		BrandSeedJSON:      os.Getenv("RELAYMUX_BRAND_SEED_JSON"),
+		EgressAllowCIDR:    os.Getenv("RELAYMUX_EGRESS_ALLOW_CIDRS"),
+		TrustedProxyCIDRs:  trustedProxies,
+		CORSAllowedOrigins: corsOrigins,
+		Env:                envName,
+		ComputeEnabled:     strings.EqualFold(strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")), "true") || strings.TrimSpace(os.Getenv("RELAYMUX_COMPUTE_ENABLED")) == "1",
+
 		ShutdownTimeout:        shutdownTimeout,
 		ShutdownTimeoutClamped: shutdownClamped,
 	}
@@ -194,6 +188,8 @@ func runWithIO(ctx context.Context, args []string, stdout io.Writer, logger *slo
 	switch args[0] {
 	case "version":
 		return runVersion(args[1:], stdout)
+	case "compute-artifact-digests":
+		return json.NewEncoder(stdout).Encode(compute.ModalArtifactDigests())
 	case "healthcheck":
 		return runHealthcheck(ctx, args[1:])
 	case "payment-inbox":
@@ -299,11 +295,8 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 			compute.WithPreparedDir(os.Getenv("RELAYMUX_PREPARED_DIR")),
 			compute.WithWorkerImages(os.Getenv("RELAYMUX_COMFY_IMAGE"), os.Getenv("RELAYMUX_VLLM_IMAGE")),
 			assets, portable, compute.WithDrivers(rp, compute.NewModalDriver(compute.ModalDriverConfig{
-				RunnerPath:           cfg.ComputeModalRunner,
-				ModalBin:             cfg.ComputeModalBin,
-				PythonBin:            cfg.ComputePythonBin,
-				ExpectedRunnerSHA256: cfg.ComputeRunnerSHA256,
-				EgressIPProbeURL:     os.Getenv("RELAYMUX_COMPUTE_EGRESS_IP_PROBE_URL"),
+				SocketPath:       os.Getenv("RELAYMUX_COMPUTE_LAUNCHER_SOCKET"),
+				EgressIPProbeURL: os.Getenv("RELAYMUX_COMPUTE_EGRESS_IP_PROBE_URL"),
 			})),
 		))
 	}

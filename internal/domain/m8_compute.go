@@ -63,24 +63,24 @@ type ComputeCapabilities struct {
 // ComputeConnection stores an operator-only GPU platform connection.
 // Credentials are encrypted at rest and never serialized to JSON.
 type ComputeConnection struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Driver         ComputeDriverType `json:"driver"`
-	CredentialJSON string            `json:"-"`
-	HasCredentials bool              `json:"has_credentials"`
-	EgressMode     EgressMode        `json:"egress_mode"`
-	ProxyID        *string           `json:"proxy_id"`
-	MetadataJSON   string            `json:"metadata_json"`
-	Status         string            `json:"status"`
-	LastVerifiedAt *time.Time        `json:"last_verified_at"`
-	LastError      string            `json:"last_error"`
-	Enabled        bool              `json:"enabled"`
-	// SyntheticHostname and NamespacePrefix are per-account anti-correlation identities (Modal only).
-	SyntheticHostname string    `json:"synthetic_hostname"`
-	NamespacePrefix   string    `json:"namespace_prefix"`
-	LastEgressIP      string    `json:"last_egress_ip"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	WorkspaceID     string            `json:"workspace_id,omitempty"`
+	EnvironmentName string            `json:"environment_name,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Driver          ComputeDriverType `json:"driver"`
+	CredentialJSON  string            `json:"-"`
+	HasCredentials  bool              `json:"has_credentials"`
+	EgressMode      EgressMode        `json:"egress_mode"`
+	ProxyID         *string           `json:"proxy_id"`
+	MetadataJSON    string            `json:"metadata_json"`
+	Status          string            `json:"status"`
+	LastVerifiedAt  *time.Time        `json:"last_verified_at"`
+	LastError       string            `json:"last_error"`
+	Enabled         bool              `json:"enabled"`
+	NamespacePrefix string            `json:"namespace_prefix"`
+	LastEgressIP    string            `json:"last_egress_ip"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
 }
 
 // ComputeArtifact describes a versioned, trusted deployment template/artifact.

@@ -9,13 +9,12 @@ Usage: install.sh [--version vX.Y.Z] [--with-modal-runner]
        install.sh --help
 
 Install RelayMux on Linux amd64 or arm64 with systemd (default: latest release).
---with-modal-runner  Install the pinned Python/Modal runtime and enable Compute
-                     (the Modal Runner script is embedded in the binary).
+--with-modal-runner  Install the version-matched Docker task launcher and enable Compute.
 --uninstall          Remove the systemd service, binaries and optional runtime.
 --purge              Also remove /var/lib/relaymux and the installer environment file.
 
 Upgrade an installed gateway through Admin → Ops & Audit → System Upgrade.
-The embedded Modal Runner upgrades automatically with the gateway binary.
+After a gateway upgrade, rerun --with-modal-runner to update the matching launcher.
 HELP
 }
 
@@ -68,6 +67,11 @@ exec 9>/run/lock/relaymux-install.lock
 flock -n 9 || die "Another RelayMux install or uninstall is running."
 
 if $uninstall; then
+  if [[ -e /etc/systemd/system/relaymux-compute.service ]]; then
+    systemctl disable --now relaymux-compute.service
+    rm -f -- /etc/systemd/system/relaymux-compute.service
+    systemctl daemon-reload
+  fi
   if [[ -e "$service" || -L "$service" ]]; then
     systemctl disable --now relaymux.service
     rm -f -- "$service"
@@ -93,7 +97,7 @@ for tool in curl sha256sum useradd install; do
   command -v "$tool" >/dev/null || die "Missing required tool $tool"
 done
 if $with_modal; then
-  command -v python3 >/dev/null || die "Install Python 3 with venv support to use --with-modal-runner."
+  command -v docker >/dev/null || die "Docker Engine 27 or later is required for the isolated launcher."
 fi
 
 # Fail before installing the binary if a new config cannot get a secure token.
@@ -124,12 +128,14 @@ if [[ -e "$bin/relaymux" || -L "$bin/relaymux" ]]; then
   $with_modal || die "RelayMux is installed. Use Admin system upgrades for the existing installation."
   installed=true
   [[ -f "$conf" && ! -L "$conf" ]] || die "The installer environment file is missing or is a symlink."
-  if $version_set && [[ "$version" != latest ]]; then
+  if $with_modal; then
     [[ $(id -u relaymux) != 0 ]] || die "RelayMux needs a non-root service account."
     command -v runuser >/dev/null || die "Missing required tool runuser"
     current=$(runuser -u relaymux -- "$bin/relaymux" version | awk 'NR == 1 {print $2}')
-    [[ "${current#v}" == "${version#v}" ]] ||
+    [[ "$version" == latest || "${current#v}" == "${version#v}" ]] ||
       die "The installed gateway is $current, not $version. Upgrade through Admin first."
+    version=v${current#v}
+    [[ "$version" =~ $stable_tag ]] || die "Expected a stable installed gateway version."
   fi
 fi
 
@@ -169,23 +175,42 @@ else
 fi
 
 install -d -o root -g root -m 0755 "$prefix" /etc/relaymux
+if ! id relaymux >/dev/null 2>&1; then
+  useradd --system --user-group --home-dir "$data" --no-create-home --shell /usr/sbin/nologin relaymux
+fi
+[[ $(id -u relaymux) != 0 ]] || die "RelayMux needs a non-root service account."
+group=$(id -gn relaymux)
 if $with_modal; then
-  venv=$prefix/venv
-  [[ ! -L "$venv" ]] || die "Refusing to use a symlinked Python environment."
-  (
-    # The service runs as relaymux and needs to read the root-owned packages.
-    umask 022
-    if [[ ! -x "$venv/bin/python3" ]]; then
-      python3 -m venv "$venv" || die "Could not create the Python environment. Install your Linux distribution's python3-venv package."
-    fi
-    "$venv/bin/python3" -I -m pip install --disable-pip-version-check modal==1.7.1 python-dotenv==1.2.4
-  )
+  image="ghcr.io/relaymux/relaymux:${version#v}-compute"
+  docker pull "$image"
+  docker run --rm --network none --entrypoint /usr/bin/test "$image" -f /opt/relaymux/tasks/task_launcher.py ||
+    die "This Compute release does not contain the isolated launcher."
+  docker_bin=$(command -v docker)
+  cat > "$tmp/relaymux-compute.service" <<UNIT
+[Unit]
+Description=RelayMux isolated Compute launcher
+Requires=docker.service
+After=docker.service
+Before=relaymux.service
+
+[Service]
+RuntimeDirectory=relaymux-runner
+ExecStart=$docker_bin run --rm --name relaymux-compute-systemd --user 0:$(id -g relaymux) --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data --no-healthcheck --mount type=bind,src=/run/relaymux-runner,dst=/run/relaymux-runner --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock,readonly --mount type=volume,src=relaymux-systemd-jobs,dst=/run/relaymux-jobs --entrypoint /opt/relaymux/venv/bin/python3 $image -B /opt/relaymux/tasks/task_launcher.py
+ExecStop=$docker_bin stop relaymux-compute-systemd
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  install -o root -g root -m 0644 "$tmp/relaymux-compute.service" /etc/systemd/system/relaymux-compute.service
+  systemctl daemon-reload
+  systemctl enable relaymux-compute.service
+  systemctl restart relaymux-compute.service
   sed -E '/^[[:space:]]*RELAYMUX_COMPUTE_(ENABLED|MODAL_RUNNER|MODAL_RUNNER_SHA256|PYTHON_BIN|MODAL_BIN)=/d' \
     "$tmp/relaymux.env" > "$tmp/modal.env"
   cat >> "$tmp/modal.env" <<ENV
 RELAYMUX_COMPUTE_ENABLED=true
-RELAYMUX_COMPUTE_PYTHON_BIN=$venv/bin/python3
-RELAYMUX_COMPUTE_MODAL_BIN=$venv/bin/modal
 ENV
   mv -- "$tmp/modal.env" "$tmp/relaymux.env"
 fi
@@ -194,15 +219,10 @@ install -o root -g root -m 0600 "$tmp/relaymux.env" "$staged_conf"
 mv -Tf -- "$staged_conf" "$conf"
 if $installed; then
   systemctl restart relaymux.service
-  printf 'Enabled the Modal Python runtime for RelayMux (using the embedded Runner) and restarted the service.\n'
+  printf 'Enabled the version-matched isolated task launcher and restarted the service.\n'
   exit 0
 fi
 
-if ! id relaymux >/dev/null 2>&1; then
-  useradd --system --user-group --home-dir "$data" --no-create-home --shell /usr/sbin/nologin relaymux
-fi
-[[ $(id -u relaymux) != 0 ]] || die "RelayMux needs a non-root service account."
-group=$(id -gn relaymux)
 # The gateway must be able to replace its binary and persist rollback markers.
 # Keep the directory root-owned until the installer has written its contents.
 install -d -o root -g "$group" -m 0750 "$bin"

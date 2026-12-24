@@ -240,3 +240,31 @@ func TestUpdaterSidecarSigningAndJobs(t *testing.T) {
 		t.Fatalf("dispatch failed: %v", err)
 	}
 }
+
+func TestComputeUpgradeRequiresVariantAwareHelper(t *testing.T) {
+	var supports atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			if supports.Load() {
+				_, _ = w.Write([]byte(`{"status":"ok","preserves_compute":true}`))
+			} else {
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			}
+		} else if r.URL.Path == "/job" {
+			_, _ = w.Write([]byte("{}"))
+		} else {
+			_, _ = w.Write([]byte(`{"tag_name":"v2.0.0"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	u := openUpdateFixture(t, UpdateConfig{Version: "1.2.3", APIBase: server.URL,
+		computeImage: true, UpdaterEndpoint: server.URL, UpdaterSecret: strings.Repeat("u", 32)})
+	status := u.Status(t.Context(), true)
+	if status.CanOneClickUpgrade || strings.Count(status.ManualCommand, imagePrefix+"2.0.0-compute ") != 2 {
+		t.Fatalf("legacy helper: mode=%s command=%s", status.DeployMode, status.ManualCommand)
+	}
+	supports.Store(true)
+	if status = u.Status(t.Context(), false); !status.CanOneClickUpgrade || status.DeployMode != modeDocker {
+		t.Fatal("compute-aware helper unavailable")
+	}
+}

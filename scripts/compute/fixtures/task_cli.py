@@ -1,0 +1,47 @@
+#!/opt/relaymux/venv/bin/python3
+"""Offline Modal CLI fixture for the container boundary test."""
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+from urllib.parse import urlsplit
+
+from grpclib.metadata import encode_metadata
+from modal.client import _get_metadata
+from modal_proto import api_pb2
+
+args = sys.argv[1:]
+account = os.environ["MODAL_TOKEN_ID"]
+assert account in {"a", "b"}
+assert os.environ["MODAL_TOKEN_SECRET"] == "fixture-" + account
+assert os.environ["MODAL_ENVIRONMENT"] == "stage-" + account
+assert "MODAL_OVERRIDE_HEADERS" not in os.environ
+assert not Path("/var/run/docker.sock").exists()
+assert not Path("/run/relaymux-runner/launcher.sock").exists()
+assert not Path("/tmp/other-" + ("b" if account == "a" else "a")).exists()
+Path("/tmp/other-" + account).touch()
+meta = _get_metadata(api_pb2.CLIENT_TYPE_CLIENT, None, "1.7.1")
+encode_metadata(meta)
+assert meta["x-modal-node"] == socket.gethostname()
+count = 1 if account == "a" else 2
+
+if args == ["token", "info"]:
+    time.sleep(1.4)
+    print(f"Workspace: test-{account} (ta-{account})")
+elif args == ["app", "list", "--json"]:
+    print(json.dumps([{"name": f"ns{account}-demo", "state": "deployed", "app_id": "ap-fixture"}] * count))
+elif args[:3] == ["workspace", "proxy-tokens", "create"]:
+    print(json.dumps({"Modal-Key": "wk-fixturekey", "Modal-Secret": "ws-fixturesecret"}))
+elif args[:3] == ["workspace", "proxy-tokens", "allow"]:
+    assert args[-1] == "stage-" + account
+elif args[:2] == ["secret", "create"]:
+    assert any(item.startswith("RELAYMUX_APP_NAME=ns" + account + "-") for item in args)
+elif args[0] == "deploy":
+    assert Path(args[1]).is_file() and Path(args[1]).parent == Path(os.environ["HOME"])
+    print(f"https://fixture--ns{account}-web-app.modal.run")
+elif args[0] == "run":
+    assert Path(args[1].split("::")[0]).is_file()
+else:
+    sys.exit(3)

@@ -157,6 +157,7 @@ func (s *Service) VerifyConnection(ctx context.Context, actor domain.Actor, conn
 		return s.store.GetComputeJob(ctx, job.ID)
 	}
 
+	dctx.JobID = job.ID
 	res, vErr := drv.VerifyConnection(ctx, dctx)
 	cleanLog := scrubLog(res.Logs, dctx.Secrets...)
 	if vErr != nil {
@@ -240,6 +241,7 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 	}
 
 	spec.JobID = job.ID
+	dctx.JobID = job.ID
 	spec.Deployment = dep
 	res, deployErr := drv.Deploy(ctx, dctx, spec)
 	if res.InferenceSecret != "" {
@@ -353,6 +355,10 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 		}
 		dctx.Build = &b
 		dctx.restore = !hasUnconfirmed && dep.LeaseID != "" && (dep.LifecycleState == domain.ComputeStateDeployed || dep.LifecycleState == domain.ComputeStateHealthy || dep.LifecycleState == domain.ComputeStatePublished)
+	}
+	dctx.JobID = recJob.ID
+	if hasUnconfirmed && unconfirmed.Action == domain.ComputeActionDeploy {
+		dctx.RecoverJobID = unconfirmed.ID
 	}
 	obs, obsErr := drv.Observe(ctx, dctx, dep)
 	if obs.InferenceSecret != "" {

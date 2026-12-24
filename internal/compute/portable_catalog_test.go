@@ -65,7 +65,7 @@ print(json.dumps({'ok': True, 'volume_verified': True, 'registry_verified': True
 	if err = os.WriteFile(mock, []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	modal := NewModalDriver(ModalDriverConfig{RunnerPath: mock, PythonBin: py, ExpectedRunnerSHA256: sourceHash([]byte(fixture))})
+	modal := newFixtureModalDriver(t, modalFixtureConfig{RunnerPath: mock, PythonBin: py})
 	runpod := NewRunpodDriver()
 	stock := ""
 	runpod.transport = func(req *http.Request, _ egress.RequestOptions) (*http.Response, error) {

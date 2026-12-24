@@ -179,7 +179,7 @@ func TestModalRunnerProxyFailClosedZeroDirectConnectAndAllowlist(t *testing.T) {
 	rc, resp = runRaw(map[string]any{
 		"action":             "deploy",
 		"app_name":           "rm-valid-app",
-		"artifact_dir":       tmpDir,
+		"artifact_source":    []byte("print(1)"),
 		"artifact_file":      "worker.py",
 		"expected_sha256":    strings.Repeat("0", 64),
 		"modal_token_id":     "ak-test-12345678",
@@ -193,7 +193,7 @@ func TestModalRunnerProxyFailClosedZeroDirectConnectAndAllowlist(t *testing.T) {
 	rc, resp = runRaw(map[string]any{
 		"action":             "deploy",
 		"app_name":           "rm-valid-app",
-		"artifact_dir":       tmpDir,
+		"artifact_source":    []byte("print(1)"),
 		"artifact_file":      "../escape.py",
 		"expected_sha256":    strings.Repeat("a", 64),
 		"modal_token_id":     "ak-test-12345678",
@@ -217,7 +217,9 @@ func TestModalDriverMockCLIRoundTripAndSecretScrub(t *testing.T) {
 	mockPy := filepath.Join(tmpDir, "mock_modal.py")
 	mockCode := `import json, os, sys
 args = sys.argv[1:]
-if args[:3] == ["app", "list", "--json"]:
+if args == ["token", "info"]:
+    print("Workspace: sandbox (ta-fixture)")
+elif args[:3] == ["app", "list", "--json"]:
     print(json.dumps([
         {"description": "rm-ace-demo", "app_id": "ap-12345", "state": "deployed"},
         {"Description": "rm-transitional", "App ID": "ap-stopping", "State": "stopping", "Tasks": "1", "Created at": "2026-01-01"},
@@ -295,7 +297,7 @@ else:
 		}
 	}
 
-	drv := NewModalDriver(ModalDriverConfig{
+	drv := newFixtureModalDriver(t, modalFixtureConfig{
 		PythonBin:      py,
 		RunnerPath:     runner,
 		ModalBin:       mockBin,
@@ -303,12 +305,14 @@ else:
 	})
 	dctx := DriverContext{
 		Connection: domain.ComputeConnection{
-			ID:             "ccn_1",
-			Name:           "modal-mock",
-			Driver:         domain.ComputeDriverModal,
-			CredentialJSON: `{"token_id":"ak-mock-id-9999","token_secret":"as-mock-secret-8888","hf_token":"hf_mock_test_value"}`,
-			EgressMode:     domain.EgressDirect,
-			Enabled:        true,
+			ID:              "ccn_1",
+			Name:            "modal-mock",
+			Driver:          domain.ComputeDriverModal,
+			WorkspaceID:     "ta-fixture",
+			EnvironmentName: "staging",
+			CredentialJSON:  `{"token_id":"ak-mock-id-9999","token_secret":"as-mock-secret-8888","hf_token":"hf_mock_test_value"}`,
+			EgressMode:      domain.EgressDirect,
+			Enabled:         true,
 		},
 		Secrets: []string{"ak-mock-id-9999", "as-mock-secret-8888", "hf_mock_test_value"},
 	}
@@ -343,11 +347,6 @@ else:
 			t.Fatalf("mock CLI %s: %v", other.ID, err)
 		}
 	}
-	src, err := os.ReadFile(runner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	drv.cfg.ExpectedRunnerSHA256 = sourceHash(src)
 	target, _ := drv.Target(domain.Serverless, "auto")
 	target.DeliveryRoot = strings.Repeat("a", 64)
 	target.Driver, target.Image, target.ConnectionID = drv.Type(), "ghcr.io/example/worker@sha256:"+strings.Repeat("a", 64), dctx.Connection.ID
@@ -430,11 +429,11 @@ func TestEmbeddedModalRunnerMatchesRepoScript(t *testing.T) {
 	}
 }
 
-func TestModalDriverEmbeddedRunnerDefault(t *testing.T) {
+func TestModalDriverChecksExpectedWorkspace(t *testing.T) {
 	py := findPythonForTest(t)
 	tmpDir := t.TempDir()
 	mockPy := filepath.Join(tmpDir, "mock_modal.py")
-	if err := os.WriteFile(mockPy, []byte("import json, sys\nprint(json.dumps([{\"description\":\"rm-embed\",\"app_id\":\"ap-embed\",\"state\":\"deployed\"}]))\n"), 0o600); err != nil {
+	if err := os.WriteFile(mockPy, []byte("import json, sys\nif sys.argv[1:] == [\x27token\x27,\x27info\x27]: print(\x27Workspace: sandbox (ta-fixture)\x27); sys.exit()\nprint(json.dumps([{\"description\":\"rm-embed\",\"app_id\":\"ap-embed\",\"state\":\"deployed\"}]))\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var mockBin string
@@ -450,17 +449,19 @@ func TestModalDriverEmbeddedRunnerDefault(t *testing.T) {
 		}
 	}
 
-	drv := NewModalDriver(ModalDriverConfig{PythonBin: py, ModalBin: mockBin, CommandTimeout: 15 * time.Second})
+	drv := newFixtureModalDriver(t, modalFixtureConfig{PythonBin: py, ModalBin: mockBin, CommandTimeout: 15 * time.Second})
 	if !drv.Capabilities().RunnerAvailable {
 		t.Fatal("expected embedded modal runner to be available when python exists")
 	}
 	dctx := DriverContext{
 		Connection: domain.ComputeConnection{
-			ID:             "ccn_embed",
-			Driver:         domain.ComputeDriverModal,
-			CredentialJSON: `{"token_id":"ak-embed","token_secret":"as-embed"}`,
-			EgressMode:     domain.EgressDirect,
-			Enabled:        true,
+			ID:              "ccn_embed",
+			Driver:          domain.ComputeDriverModal,
+			WorkspaceID:     "ta-fixture",
+			EnvironmentName: "staging",
+			CredentialJSON:  `{"token_id":"ak-embed","token_secret":"as-embed"}`,
+			EgressMode:      domain.EgressDirect,
+			Enabled:         true,
 		},
 	}
 	res, err := drv.VerifyConnection(context.Background(), dctx)
@@ -468,12 +469,8 @@ func TestModalDriverEmbeddedRunnerDefault(t *testing.T) {
 		t.Fatalf("embedded runner VerifyConnection failed: res=%+v err=%v", res, err)
 	}
 
-	pinnedBad := NewModalDriver(ModalDriverConfig{
-		PythonBin:            py,
-		ModalBin:             mockBin,
-		ExpectedRunnerSHA256: strings.Repeat("0", 64),
-	})
-	if _, err := pinnedBad.VerifyConnection(context.Background(), dctx); !errors.Is(err, domain.ErrInvalidConfig) {
-		t.Fatalf("expected sha256 mismatch error, got %v", err)
+	dctx.Connection.WorkspaceID = "ta-other"
+	if _, err := drv.VerifyConnection(context.Background(), dctx); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("mismatched workspace: %v", err)
 	}
 }

@@ -35,7 +35,7 @@ print(json.dumps(dict(ok=True, volume_verified=True)))
 	if err = os.WriteFile(path, []byte(runnerFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	modal := NewModalDriver(ModalDriverConfig{RunnerPath: path, PythonBin: py, ExpectedRunnerSHA256: sourceHash([]byte(runnerFixture))})
+	modal := newFixtureModalDriver(t, modalFixtureConfig{RunnerPath: path, PythonBin: py})
 	runpod := NewRunpodDriver()
 	var stock string
 	runpod.transport = func(req *http.Request, _ egress.RequestOptions) (*http.Response, error) {

@@ -1,13 +1,13 @@
 # RelayMux
 
-**Model-First, White-Label Commercial AI Gateway & Managed Compute Control Plane** — a single static Go binary (`CGO_ENABLED=0`, embedded React 19 SPA) with SQLite/PostgreSQL dual-engine storage, zero-FOUC multi-domain white-label injection, and an embedded Modal Runner for deploying and selling self-hosted GPU models in the same Model-First catalog and billing path.
+**Model-First, White-Label Commercial AI Gateway & Managed Compute Control Plane** — a single static Go binary (`CGO_ENABLED=0`, embedded React 19 SPA) with SQLite/PostgreSQL dual-engine storage, zero-FOUC multi-domain white-label injection, and an isolated Modal task launcher for deploying and selling self-hosted GPU models in the same Model-First catalog and billing path.
 
 ## Core Capabilities
 
 - **Unified Multi-Protocol LLM & Retrieval Gateway**: Serve OpenAI (`/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`), Anthropic (`/v1/messages`), Gemini (`/v1beta/models/*`), and `/v1/rerank` through a single Model-First catalog with deterministic weighted/failover routing and fail-closed SSRF egress protection.
 - **28 Built-in Multimodal Adapters & White-Label Media Custody**: Sync image/audio and 6-state async video/audio/music pipelines (`/v1/images/{generations,edits}`, `/v1/videos`, `/v1/audio/{speech,transcriptions,translations,generations,music}`, `/v1/tasks/{id}`) execute in a bounded sandbox. Generated artifacts are staged to private S3/R2 buckets and served exclusively through short-lived HMAC-signed `/v1/media/{id}` URLs.
 - **Commercial Billing, Access Tiers & Monetization**: Exact `int64` fixed-point micro-unit ledger with atomic `Hold/Settle/Release` accounting, item/token/duration pricing, access tiers, and built-in redemption codes (zero bundled payment SDKs), plus optional webhook integration with an external `paymux` checkout service.
-- **Optional Managed Compute (Modal)**: Deploy and sell self-hosted image, video, and music models from **Admin → Compute** on the same catalog and billing path. The Modal Runner script is embedded directly inside the `relaymux` binary with no external runner sync required.
+- **Optional Managed Compute (Modal)**: Deploy and sell self-hosted image, video, and music models from **Admin → Compute** on the same catalog and billing path. Each task runs in a disposable container from the matching Compute image. Configure its workspace ID and environment in Admin.
 - **Production Operations & Safety**: First-run `/setup` wizard, Admin TOTP 2FA, optional pre/post Guardrails (vLLM Qwen3Guard, Prompt Guard 2, or custom classifiers), scheduled S3/R2 backups, and in-app upgrades with automatic health-check rollback.
 
 ## Quick Deploy (`v0.1.1`)
@@ -57,7 +57,7 @@ Each [GitHub Release](https://github.com/RelayMux/relaymux/releases) ships 4 art
 
 | Artifact | Purpose |
 | :--- | :--- |
-| `relaymux-linux-amd64` / `relaymux-linux-arm64` | Static single Linux binary with embedded SPA & Modal Runner |
+| `relaymux-linux-amd64` / `relaymux-linux-arm64` | Static Linux gateway with embedded SPA |
 | `relaymux-deploy-linux.tar.gz` | `install.sh`, `docker-compose.prod.yml`, `.env.example`, Nginx/Caddy templates |
 | `checksums.txt` | SHA-256 manifest used by `install.sh` and Admin one-click upgrades |
 | `ghcr.io/relaymux/relaymux:<ver>` | Multi-arch (`amd64`/`arm64`) images: `<ver>`, `<ver>-compute`, `<ver>-updater` |

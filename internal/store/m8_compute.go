@@ -50,10 +50,10 @@ func (s *Store) CreateComputeConnection(ctx context.Context, actor domain.Actor,
 	if _, err := tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO compute_connections (
 			id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
-			status, last_verified_at, last_error, enabled, created_at, updated_at, synthetic_hostname, namespace_prefix
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?)
+			status, last_verified_at, last_error, enabled, created_at, updated_at, namespace_prefix, workspace_id, environment_name
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, ?)
 	`), c.ID, c.Name, string(c.Driver), credEnc, string(c.EgressMode), nullableString(c.ProxyID),
-		c.MetadataJSON, c.Status, c.Enabled, nowVal, nowVal, c.SyntheticHostname, c.NamespacePrefix); err != nil {
+		c.MetadataJSON, c.Status, c.Enabled, nowVal, nowVal, c.NamespacePrefix, c.WorkspaceID, c.EnvironmentName); err != nil {
 		return domain.ComputeConnection{}, classifyDBErr(err)
 	}
 	if err := s.audit(ctx, tx, actor, "compute.connection.create", c.ID, map[string]any{
@@ -87,8 +87,8 @@ func (s *Store) UpdateComputeConnection(ctx context.Context, actor domain.Actor,
 		c.MetadataJSON = prev.MetadataJSON
 	}
 	c.Driver = prev.Driver
-	if strings.TrimSpace(c.SyntheticHostname) == "" {
-		c.SyntheticHostname = prev.SyntheticHostname
+	if c.WorkspaceID == "" && c.EnvironmentName == "" {
+		c.WorkspaceID, c.EnvironmentName = prev.WorkspaceID, prev.EnvironmentName
 	}
 	if strings.TrimSpace(c.NamespacePrefix) == "" {
 		c.NamespacePrefix = prev.NamespacePrefix
@@ -114,14 +114,21 @@ func (s *Store) UpdateComputeConnection(ctx context.Context, actor domain.Actor,
 	if err := s.prepareModalConnection(ctx, tx, &c); err != nil {
 		return domain.ComputeConnection{}, err
 	}
-	if _, err := tx.ExecContext(ctx, s.rebind(`
+	result, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE compute_connections
 		SET name = ?, credential_enc = ?, egress_mode = ?, proxy_id = ?, metadata_json = ?, enabled = ?, updated_at = ?,
-		    synthetic_hostname = ?, namespace_prefix = ?, last_egress_ip = CASE WHEN ? THEN '' ELSE last_egress_ip END
-		WHERE id = ?
+		    workspace_id = ?, environment_name = ?, status = CASE WHEN ? THEN 'unverified' ELSE status END, last_verified_at = CASE WHEN ? THEN NULL ELSE last_verified_at END,
+		    namespace_prefix = ?, last_egress_ip = CASE WHEN ? THEN '' ELSE last_egress_ip END
+		WHERE id = ? AND (workspace_id = '' OR (workspace_id = ? AND environment_name = ?))
 	`), c.Name, credEnc, string(c.EgressMode), nullableString(c.ProxyID), c.MetadataJSON, c.Enabled, s.nowParam(now),
-		c.SyntheticHostname, c.NamespacePrefix, egressChanged, c.ID); err != nil {
+		c.WorkspaceID, c.EnvironmentName, rotated || egressChanged, rotated || egressChanged, c.NamespacePrefix, egressChanged, c.ID, c.WorkspaceID, c.EnvironmentName)
+	if err != nil {
 		return domain.ComputeConnection{}, classifyDBErr(err)
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return domain.ComputeConnection{}, err
+	} else if count != 1 {
+		return domain.ComputeConnection{}, fmt.Errorf("%w: a bound workspace and environment are immutable", domain.ErrConflict)
 	}
 	if egressChanged {
 		if err := s.cascadeConnectionEgress(ctx, tx, c); err != nil {
@@ -204,7 +211,7 @@ func (s *Store) GetComputeConnection(ctx context.Context, id string, includeSecr
 	row := s.db.QueryRowContext(ctx, s.rebind(`
 		SELECT id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
 		       status, last_verified_at, last_error, enabled, created_at, updated_at,
-		       synthetic_hostname, namespace_prefix, last_egress_ip
+		       namespace_prefix, last_egress_ip, workspace_id, environment_name
 		FROM compute_connections WHERE id = ?
 	`), strings.TrimSpace(id))
 	return s.scanComputeConnection(row, includeSecret)
@@ -215,7 +222,7 @@ func (s *Store) ListComputeConnections(ctx context.Context) ([]domain.ComputeCon
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
 		       status, last_verified_at, last_error, enabled, created_at, updated_at,
-		       synthetic_hostname, namespace_prefix, last_egress_ip
+		       namespace_prefix, last_egress_ip, workspace_id, environment_name
 		FROM compute_connections ORDER BY created_at DESC, id ASC
 	`)
 	if err != nil {
@@ -422,7 +429,7 @@ func (s *Store) scanComputeConnection(sc rowScanner, includeSecret bool) (domain
 	if err := sc.Scan(
 		&c.ID, &c.Name, &drv, &credEnc, &eMode, &proxyID, &c.MetadataJSON,
 		&c.Status, &lastVer, &c.LastError, &c.Enabled, &ca, &ua,
-		&c.SyntheticHostname, &c.NamespacePrefix, &c.LastEgressIP,
+		&c.NamespacePrefix, &c.LastEgressIP, &c.WorkspaceID, &c.EnvironmentName,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ComputeConnection{}, domain.ErrNotFound

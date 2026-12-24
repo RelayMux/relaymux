@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -77,9 +79,22 @@ func TestUpdaterHMACReplayAndInputWhitelist(t *testing.T) {
 }
 
 func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
-	for _, failHealth := range []bool{false, true} {
-		t.Run(fmt.Sprintf("healthFailure=%v", failHealth), func(t *testing.T) {
+	for _, tc := range []struct{ compute, failHealth bool }{{}, {false, true}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("compute=%v/healthFailure=%v", tc.compute, tc.failHealth), func(t *testing.T) {
+			failHealth := tc.failHealth
 			u := testUpdater(t)
+			u.pinDir = t.TempDir()
+			pin := filepath.Join(u.pinDir, "gateway-image.yml")
+			if err := os.WriteFile(pin, []byte("old pin\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			targetImage := allowedImage
+			var imageEnv []string
+			if tc.compute {
+				targetImage += "-compute"
+				imageEnv = []string{"RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal"}
+			}
+			oldImageID := "sha256:" + strings.Repeat("f", 64)
 			oldID := strings.Repeat("a", 64)
 			newID := strings.Repeat("b", 64)
 			newImageID := "sha256:" + strings.Repeat("c", 64)
@@ -87,6 +102,7 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 			newExecID := strings.Repeat("e", 64)
 			name := "/" + u.name
 			oldName := name
+			probePolls := 0
 			oldStopped, newStarted, oldRestarted, oldDeleted, newDeleted := false, false, false, false, false
 			var config map[string]json.RawMessage
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +110,7 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 				switch r.Method + " " + p {
 				case "GET /containers/" + u.name + "/json":
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"Id": oldID, "Name": name, "State": map[string]bool{"Running": true},
+						"Id": oldID, "Image": oldImageID, "Name": name, "State": map[string]bool{"Running": true},
 						"Config": map[string]any{"Image": "old-digest", "User": "65532:65532", "Env": []string{"FIXTURE=ok"},
 							"Labels": map[string]string{"com.docker.compose.project": u.project, "com.docker.compose.service": "relaymux"}},
 						"HostConfig": map[string]any{"ReadonlyRootfs": true, "SecurityOpt": []string{"no-new-privileges:true"},
@@ -103,13 +119,15 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 							{"Type": "volume", "Name": "anonymous-cache", "Destination": "/cache", "RW": false}},
 						"NetworkSettings": map[string]any{"Networks": map[string]any{"fixture_net": map[string]any{"Aliases": []string{"relaymux"}}}},
 					})
+				case "GET /images/" + oldImageID + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]any{"Id": oldImageID, "Config": map[string]any{"Env": imageEnv}})
 				case "POST /images/create":
-					if r.URL.Query().Get("fromImage") != allowedImage {
+					if r.URL.Query().Get("fromImage") != targetImage {
 						t.Error("incorrect image requested")
 					}
 					_, _ = w.Write([]byte("{\"status\":\"done\"}\n"))
-				case "GET /images/" + allowedImage + "/json":
-					_ = json.NewEncoder(w).Encode(map[string]string{"Id": newImageID})
+				case "GET /images/" + targetImage + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]any{"Id": newImageID, "Config": map[string]any{"Env": imageEnv}})
 				case "POST /containers/" + oldID + "/stop":
 					oldStopped = true
 					w.WriteHeader(204)
@@ -128,12 +146,18 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 					newStarted = true
 					w.WriteHeader(204)
 				case "POST /containers/" + newID + "/exec":
+					probePolls = 0
 					_ = json.NewEncoder(w).Encode(map[string]string{"Id": newExecID})
 				case "POST /containers/" + oldID + "/exec":
 					_ = json.NewEncoder(w).Encode(map[string]string{"Id": oldExecID})
 				case "POST /exec/" + newExecID + "/start", "POST /exec/" + oldExecID + "/start":
 					w.WriteHeader(200)
 				case "GET /exec/" + newExecID + "/json":
+					probePolls++
+					if probePolls == 1 {
+						_ = json.NewEncoder(w).Encode(map[string]any{"Running": true, "ExitCode": nil})
+						return
+					}
 					code := 0
 					if failHealth {
 						code = 1
@@ -162,6 +186,13 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 			err := u.update(t.Context(), allowedImage)
 			if err != nil != failHealth {
 				t.Fatalf("update: %v", err)
+			}
+			wantPin := "services:\n  relaymux:\n    image: " + targetImage + "\n"
+			if failHealth {
+				wantPin = "old pin\n"
+			}
+			if got, err := os.ReadFile(pin); err != nil || string(got) != wantPin {
+				t.Fatalf("Compose pin after swap: %q, %v", got, err)
 			}
 			if !newStarted || oldDeleted == failHealth || oldRestarted != failHealth || newDeleted != failHealth || (failHealth && oldName != name) {
 				t.Fatalf("invalid replacement cleanup: newStarted=%v oldDeleted=%v restored=%v newDeleted=%v", newStarted, oldDeleted, oldRestarted, newDeleted)

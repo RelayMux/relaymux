@@ -3,9 +3,10 @@ import type { adminEnM16 } from "./en-m16";
 export const adminZhM16: Record<keyof typeof adminEnM16, string> = {
   m16Namespace: "命名空间",
   m16NamespacePrefix: "命名空间前缀",
-  m16SyntheticHostname: "虚拟主机名",
   m16AutoGenerate: "留空则自动生成",
-  m16IsolationHint: "每个 Modal 账号使用独立的命名空间、虚拟主机名和专属代理，避免账号之间被关联。",
+  modalWorkspaceID: "工作区 ID",
+  modalEnvironment: "环境名称",
+  m16IsolationHint: "填写 modal token info 返回的工作区 ID，以及目标环境的准确名称。",
   m16LastEgressIp: "最近出口 IP",
   m16IpCollisionTip: "与以下账号出口 IP 相同：{accounts}",
   m16IpCollision: "出口 IP {ip} 与其他 Modal 账号共用：{accounts}。请为每个账号分配不同的代理。",

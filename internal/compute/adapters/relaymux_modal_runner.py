@@ -7,11 +7,9 @@ Security invariants:
 - Strict action allowlist: verify_connection, deploy, inspect, stop (no arbitrary code or shell).
 - Fixed argv execution (shell=False) against an explicit modal CLI binary path.
 - Ephemeral per-job HOME/TMPDIR cleaned up in finally (never shares host ~/.modal.toml).
-- Trusted artifact integrity: deploy only executes a file inside artifact_dir matching expected_sha256.
-- Independent Fail-Closed proxy enforcement: proxy_required without a reachable valid http/socks5/socks5h
-  proxy aborts before spawning modal, guaranteeing zero direct bytes to any remote endpoint.
-- Per-account anti-correlation: every modal process sees the account's synthetic hostname (UTS namespace
-  as root, MODAL_OVERRIDE_HEADERS otherwise), neutral temp paths, and namespaced remote resource names.
+- Verify the dispatched artifact bytes before writing a module under the private job HOME.
+- Authenticate the expected workspace and select the bound environment for every action.
+- The launcher supplies a dedicated container and enforces restricted network policy.
 """
 
 from __future__ import annotations
@@ -23,7 +21,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets as pysecrets
 import shutil
 import socket
 import ssl
@@ -34,7 +31,7 @@ import tempfile
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-RUNNER_VERSION = "1.3.0"
+RUNNER_VERSION = "2.0.0"
 ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"})
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -46,11 +43,9 @@ MODAL_URL_RE = re.compile(r"https://[a-z0-9-]+--[a-z0-9-]+(?:\.[a-z0-9-]+)*\.mod
 MODAL_ENDPOINT_LOG_RE = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)*modal\.run\b", re.IGNORECASE)
 GENERIC_SECRET_RE = re.compile(r"\b(?:ak|as|wk|ws|sk|hf)[-_][A-Za-z0-9._-]{6,}\b")
 PROXY_CRED_RE = re.compile(r"\b((?:https?|socks5h?)://)([^/\s:@\"'<>]+(?::[^/\s@\"'<>]*)?)@", re.IGNORECASE)
-RESERVED_ENV = frozenset({
-    "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-    "LD_PRELOAD", "PYTHONPATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_DISABLE_API_PROXY", "MODAL_OVERRIDE_HEADERS",
-    "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN",
+ARTIFACT_SETTINGS = frozenset({
+    "FLASHVSR_DEFAULT_MODE", "MINIMAX_MUSIC3_GPU", "SEEDVR2_DIT_MODEL",
+    "SHEETSAGE2_GPU", "YUE2_DEFAULT_COT", "YUE2_GPU",
 })
 
 
@@ -197,56 +192,22 @@ def probe_egress_ip(proxy: dict[str, Any] | None, url: str, timeout_sec: float =
     return str(ipaddress.ip_address(body.decode("ascii", errors="replace").strip()))
 
 
-def real_host_tokens() -> set[str]:
-    name = (socket.gethostname() or "").strip().lower()
-    return {name, name.split(".", 1)[0]} - {""}
-
-
-def resolve_synthetic_hostname(raw: str) -> str:
-    host = str(raw or "").strip().lower()
-    if not host:
-        host = "node-" + pysecrets.token_hex(3)
-    if not HOSTNAME_RE.fullmatch(host) or host in real_host_tokens():
-        raise ValueError("synthetic_hostname is invalid or equals the real host name")
-    return host
-
-
-def uts_unshare_bin() -> str | None:
-    if not sys.platform.startswith("linux") or not hasattr(os, "geteuid") or os.geteuid() != 0:
-        return None
-    return shutil.which("unshare")
-
-
-def wrap_modal_argv(argv: list[str], env: dict[str, str], synthetic_hostname: str) -> tuple[list[str], dict[str, str], str]:
-    """Hides the real host name behind the account's synthetic `x-modal-node` identity."""
-    unshare = uts_unshare_bin()
-    if unshare:
-        script = 'hostname "$1" && shift && exec "$@"'
-        return [unshare, "--uts", "--", "sh", "-c", script, "_", synthetic_hostname, *argv], env, "uts_unshare"
-    wrapped = dict(env)
-    headers: dict[str, str] = {}
-    try:
-        parsed = json.loads(wrapped.get("MODAL_OVERRIDE_HEADERS") or "{}")
-        if isinstance(parsed, dict):
-            headers.update({str(k): str(v) for k, v in parsed.items()})
-    except ValueError:
-        pass
-    headers["x-modal-node"] = synthetic_hostname
-    wrapped["MODAL_OVERRIDE_HEADERS"] = json.dumps(headers, separators=(",", ":"))
-    return list(argv), wrapped, "override_headers"
-
-
 class ModalCLI:
-    """Runs every modal subprocess under the same isolated environment and host identity."""
-
-    def __init__(self, exe: str, env: dict[str, str], synthetic_hostname: str) -> None:
-        self.exe, self.env, self.host = exe, env, synthetic_hostname
-        self.mode = wrap_modal_argv([], env, synthetic_hostname)[2]
+    def __init__(self, exe: str, env: dict[str, str]) -> None:
+        self.exe, self.env = exe, env
 
     def run(self, args: list[str], timeout: int, env: dict[str, str] | None = None, text: bool = True) -> subprocess.CompletedProcess:
-        argv, cmd_env, _ = wrap_modal_argv([self.exe, *args], env if env is not None else self.env, self.host)
-        kwargs: dict[str, Any] = {"encoding": "utf-8", "errors": "replace"} if text else {}
-        return subprocess.run(argv, shell=False, env=cmd_env, capture_output=True, text=text, timeout=timeout, **kwargs)
+        kwargs = {"encoding": "utf-8", "errors": "replace"} if text else {}
+        return subprocess.run([self.exe, *args], env=env or self.env, capture_output=True, text=text, timeout=timeout, **kwargs)
+
+    def verify_target(self, workspace: str) -> None:
+        # Pinned CLI 1.7.1 prints the immutable workspace ID in parentheses.
+        info = self.run(["token", "info"], 30)
+        if info.returncode:
+            raise ValueError("Modal token identity verification failed")
+        match = re.search(r"^Workspace: [^\r\n]+ \(([A-Za-z0-9_-]+)\)\s*$", info.stdout, re.MULTILINE)
+        if not match or match[1] != workspace:
+            raise ValueError("Modal token workspace does not match the connection")
 
 
 def build_env(modal_bin: Path, token_id: str, token_secret: str, home_dir: Path, proxy: dict[str, Any] | None, extra: dict[str, str] | None) -> dict[str, str]:
@@ -288,8 +249,10 @@ def build_env(modal_bin: Path, token_id: str, token_secret: str, home_dir: Path,
     if isinstance(extra, dict):
         for k, v in extra.items():
             key = str(k or "").strip()
-            if re.match(r"^[A-Z0-9_]{2,64}$", key) and key not in RESERVED_ENV:
-                env[key] = str(v)
+            allowed = key.startswith(("RELAYMUX_", "RM_")) or key in ARTIFACT_SETTINGS
+            if not allowed or not re.fullmatch(r"[A-Z0-9_]{2,64}", key):
+                raise ValueError("unsupported artifact environment setting")
+            env[key] = str(v)
     return env
 
 
@@ -302,20 +265,16 @@ def run_cmd(cli: ModalCLI, args: list[str], timeout_sec: int, secrets: list[str]
     return proc.returncode, cleaned
 
 
-def resolve_trusted_artifact(artifact_dir_raw: str, artifact_file_raw: str, expected_sha: str) -> Path:
-    if not artifact_dir_raw or not artifact_file_raw:
-        raise ValueError("artifact_dir and artifact_file are required")
-    sha = str(expected_sha or "").strip().lower()
-    if not SHA256_RE.match(sha):
-        raise ValueError("expected_sha256 must be a 64-char hex digest")
-    root = Path(artifact_dir_raw).resolve()
-    candidate = (root / artifact_file_raw).resolve()
-    if not candidate.is_relative_to(root) or not candidate.is_file():
-        raise ValueError("artifact file is outside trusted artifact_dir or missing")
-    actual = hashlib.sha256(candidate.read_bytes()).hexdigest()
-    if actual != sha:
-        raise ValueError(f"artifact sha256 mismatch (got {actual[:12]}..., want {sha[:12]}...)")
-    return candidate
+def materialize_artifact(home: Path, req: dict[str, Any]) -> Path:
+    filename = str(req.get("artifact_file") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_]+\.py", filename):
+        raise ValueError("artifact file is outside trusted artifact_dir")
+    source = base64.b64decode(req.get("artifact_source", ""), validate=True)
+    if not source or hashlib.sha256(source).hexdigest() != req.get("expected_sha256"):
+        raise ValueError("artifact sha256 mismatch")
+    target = home / filename
+    target.write_bytes(source)
+    return target
 
 
 def verify_reference(cli: ModalCLI, name: str, kind: str) -> bool:
@@ -403,12 +362,23 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         (job_home / ".cache").mkdir(parents=True, exist_ok=True)
         deploy_env = req.get("deploy_env") if isinstance(req.get("deploy_env"), dict) else None
         env = build_env(modal_bin, token_id, token_secret, job_home, proxy_info, deploy_env)
-        cli = ModalCLI(modal_exec, env, resolve_synthetic_hostname(req.get("synthetic_hostname", "")))
+        app_name = str(req.get("app_name") or "").strip()
+        if action != "verify_connection" and not APP_NAME_RE.fullmatch(app_name):
+            raise ValueError("invalid modal app_name")
+        artifact_path = materialize_artifact(job_home, req) if action == "deploy" else None
+        workspace = str(req.get("workspace_id") or "")
+        environment = str(req.get("environment_name") or "")
+        if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", v) for v in (workspace, environment)):
+            raise ValueError("bind the connection to a workspace ID and environment")
+        env["MODAL_ENVIRONMENT"] = environment
+        cli = ModalCLI(modal_exec, env)
+        cli.verify_target(workspace)
 
         if action in ("verify_connection", "inspect"):
-            rc, out = run_cmd(cli, ["app", "list", "--json"], 30, secrets, logs)
+            inventory = cli.run(["app", "list", "--json"], 30)
+            rc, out = inventory.returncode, inventory.stdout
             if rc != 0:
-                raise RuntimeError(f"modal app list failed (rc={rc}): {out[-300:]}")
+                raise RuntimeError(f"Modal app list failed in the bound environment (rc={rc})")
             items = json.loads(out)
             if not isinstance(items, list) or not all(isinstance(row, dict) for row in items):
                 raise ValueError("invalid Modal app list")
@@ -422,11 +392,8 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
                     egress_err = scrub(f"{type(exc).__name__}: {exc}", secrets)[:200]
                 return {"ok": True, "runner_version": RUNNER_VERSION, "app_count": len(items),
                         "volume_verified": volume, "registry_verified": verified, "egress_ip": egress_ip,
-                        "egress_ip_error": egress_err, "host_isolation": cli.mode, "logs": "\n".join(logs)}
+                        "egress_ip_error": egress_err, "host_isolation": "native", "logs": "\n".join(logs)}
 
-        app_name = str(req.get("app_name") or "").strip()
-        if not APP_NAME_RE.fullmatch(app_name):
-            raise ValueError("invalid modal app_name")
 
         if action == "inspect":
             matches = []
@@ -454,17 +421,16 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         if action == "stop":
             rc, out = run_cmd(cli, ["app", "stop", "--yes", app_name], 60, secrets, logs)
             if rc != 0:
-                raise RuntimeError(f"modal app stop failed (rc={rc}): {out[-300:]}")
+                raise UnconfirmedMutation(f"modal app stop failed (rc={rc}): {out[-300:]}")
             return {"ok": True, "stopped": True, "remote_app_id": app_name, "logs": "\n".join(logs)}
 
         # action == "deploy"
-        artifact_path = resolve_trusted_artifact(
-            str(req.get("artifact_dir") or ""),
-            str(req.get("artifact_file") or ""),
-            str(req.get("expected_sha256") or ""),
-        )
         names = resolve_resource_names(req, app_name)
         secret_name = names["secret_name"]
+
+        # Check environment access before creating a workspace-scoped credential.
+        if cli.run(["app", "list", "--json"], 30).returncode:
+            raise ValueError("Modal environment is unavailable")
 
         # Issue or reuse Modal proxy-auth bearer token (wk.ws) for edge-enforced inference auth.
         inference_bearer = str(req.get("inference_bearer") or "").strip()
@@ -479,7 +445,7 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         key, secret = inference_bearer.split(".")
         secrets.extend([key, secret, inference_bearer])
         if not req.get("inference_bearer"):
-            rc, _ = run_cmd(cli, ["workspace", "proxy-tokens", "allow", key, "main"], 15, secrets, logs)
+            rc, _ = run_cmd(cli, ["workspace", "proxy-tokens", "allow", key, environment], 15, secrets, logs)
             if rc:
                 raise RuntimeError(f"Modal proxy token binding failed (rc={rc})")
 
@@ -514,7 +480,7 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
 
         rc_dep, out_dep = run_cmd(cli, ["deploy", str(artifact_path)], 1200, secrets, logs)
         if rc_dep != 0:
-            raise RuntimeError(f"modal deploy failed (rc={rc_dep}): {out_dep[-400:]}")
+            raise UnconfirmedMutation(f"modal deploy failed (rc={rc_dep}): {out_dep[-400:]}")
 
         unwrapped = re.sub(r"\r?\n[│\s]+", "", out_dep)
         urls = MODAL_URL_RE.findall(unwrapped) or MODAL_URL_RE.findall(out_dep)
@@ -538,11 +504,10 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         shutil.rmtree(job_home, ignore_errors=True)
 
 
-def main() -> int:
+def handle(raw: str) -> tuple[dict[str, Any], int]:
     secrets: list[str] = []
     try:
         # The Go driver sends UTF-8 JSON, independent of the host console locale.
-        raw = sys.stdin.buffer.read().decode("utf-8")
         req = json.loads(raw or "{}")
         if isinstance(req, dict):
             for k in ("modal_token_id", "modal_token_secret", "hf_token", "proxy_url", "inference_bearer"):
@@ -566,6 +531,11 @@ def main() -> int:
 
     # A failed response after a remote mutation must never become a definitive
     # deployment failure. No valid reply makes the driver require reconciliation.
+    return result, status
+
+
+def main() -> int:
+    result, status = handle(sys.stdin.buffer.read().decode("utf-8"))
     sys.stdout.buffer.write((json.dumps(result) + "\n").encode("utf-8"))
     return status
 

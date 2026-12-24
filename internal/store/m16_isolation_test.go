@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -87,17 +86,6 @@ func TestM16ModalProxyExclusiveHttpsRejectionAndDeleteDisableConflict(t *testing
 		t.Fatalf("expected ErrInvalidConfig for https proxy on Modal, got %v", err)
 	}
 
-	// Reject real host name as synthetic_hostname.
-	if realHost, hErr := os.Hostname(); hErr == nil && strings.TrimSpace(realHost) != "" {
-		if _, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
-			Name: "modal-realhost", Driver: domain.ComputeDriverModal,
-			EgressMode: domain.EgressDirect, SyntheticHostname: strings.ToLower(strings.TrimSpace(realHost)), Enabled: true,
-		}); !errors.Is(err, domain.ErrInvalidConfig) {
-			t.Fatalf("expected ErrInvalidConfig for real hostname, got %v", err)
-		}
-	}
-
-	// Auto-generate unique namespace_prefix and synthetic_hostname.
 	c1, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
 		Name: "modal-alpha", Driver: domain.ComputeDriverModal,
 		EgressMode: domain.EgressProxyRequired, ProxyID: &pSocks.ID, Enabled: true,
@@ -108,9 +96,6 @@ func TestM16ModalProxyExclusiveHttpsRejectionAndDeleteDisableConflict(t *testing
 	if !strings.HasPrefix(c1.NamespacePrefix, "m") || len(c1.NamespacePrefix) != 7 {
 		t.Fatalf("unexpected generated namespace_prefix %q", c1.NamespacePrefix)
 	}
-	if !domain.IsolationNameRE.MatchString(c1.SyntheticHostname) {
-		t.Fatalf("unexpected generated synthetic_hostname %q", c1.SyntheticHostname)
-	}
 
 	// 1:1 proxy exclusivity: second Modal connection on same proxy fails with ErrConflict naming occupant.
 	if _, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
@@ -120,20 +105,13 @@ func TestM16ModalProxyExclusiveHttpsRejectionAndDeleteDisableConflict(t *testing
 		t.Fatalf("expected conflict naming modal-alpha, got %v", err)
 	}
 
-	// Duplicate synthetic_hostname or namespace_prefix rejected.
+	// Duplicate namespace_prefix rejected.
 	if _, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
 		Name: "modal-dup-ns", Driver: domain.ComputeDriverModal,
 		EgressMode: domain.EgressDirect, NamespacePrefix: c1.NamespacePrefix, Enabled: true,
 	}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("expected conflict for duplicate namespace_prefix, got %v", err)
 	}
-	if _, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
-		Name: "modal-dup-host", Driver: domain.ComputeDriverModal,
-		EgressMode: domain.EgressDirect, SyntheticHostname: c1.SyntheticHostname, Enabled: true,
-	}); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("expected conflict for duplicate synthetic_hostname, got %v", err)
-	}
-
 	// Disabling or deleting a proxy referenced by a Modal connection returns ErrConflict naming the connection.
 	pSocks.Enabled = false
 	if _, err := st.UpdateProxy(ctx, pSocks, true); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "modal-alpha") {
@@ -329,7 +307,7 @@ func TestM16OrphanModalProviderGuardAndRebindAndBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if legacyConn.NamespacePrefix == "" || legacyConn.SyntheticHostname == "" {
+	if legacyConn.NamespacePrefix == "" {
 		t.Fatalf("expected startup backfill to populate identities: %+v", legacyConn)
 	}
 	// Re-running Migrate must keep the same identities.
@@ -337,7 +315,7 @@ func TestM16OrphanModalProviderGuardAndRebindAndBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyConn2, _ := st.GetComputeConnection(ctx, "ccn_legacy", false)
-	if legacyConn2.NamespacePrefix != legacyConn.NamespacePrefix || legacyConn2.SyntheticHostname != legacyConn.SyntheticHostname {
+	if legacyConn2.NamespacePrefix != legacyConn.NamespacePrefix {
 		t.Fatalf("backfill not idempotent: %+v vs %+v", legacyConn, legacyConn2)
 	}
 

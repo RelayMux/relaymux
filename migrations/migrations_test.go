@@ -37,6 +37,7 @@ var expectedMigrationVersions = []string{
 	"0029_m18_ledger_cutover.sql",
 	"0030_m18_public_status_sampling.sql",
 	"0031_m18_reference_rollouts.sql",
+	"0032_modal_connection_target.sql",
 }
 
 func TestForDialect(t *testing.T) {
