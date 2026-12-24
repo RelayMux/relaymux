@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -11,12 +12,34 @@ import (
 // Record before dispatch so failover cannot erase an earlier purchase whose
 // eventual invoice is still unknown. The caller supplies only a price snapshot.
 func (s *Store) StartAttempt(ctx context.Context, a domain.SupplierAttempt) error {
-	_, err := s.db.ExecContext(ctx, s.rebind(`
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, s.rebind(`
   INSERT INTO supplier_attempts(request_id,attempt,route_id,provider_id,cost_revision,
     cost_snapshot_json,currency,fx_id,rate_ppm,status,created_at)
   VALUES(?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,0),'pending',?)`),
 		a.RequestID, a.Attempt, a.RouteID, a.ProviderID, a.Revision, a.Snapshot, string(a.Currency), a.FXID, a.RatePPM, s.nowParam(time.Now()))
-	return err
+	if err != nil {
+		return err
+	}
+	// SQLite serializes writers on insertion. PostgreSQL shares the source
+	// fence with review and publication, so an affected attempt can only pin
+	// its snapshot on one side of the price change.
+	if s.driver == DriverPostgres {
+		q := s.rebind(`SELECT id FROM price_reference_sources WHERE id = ? AND EXISTS (
+			SELECT 1 FROM active_price_references WHERE purpose = 'procurement' AND target_id = ?) FOR SHARE`)
+		var id string
+		if err := tx.QueryRowContext(ctx, q, domain.PriceSourceOpenAIStandard, a.RouteID).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	if err := s.checkReferenceDispatch(ctx, tx, a.RouteID, a.Revision, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) resolveAttempts(ctx context.Context, tx *sql.Tx, rec domain.UsageRecord, cost *domain.SupplierCost) error {

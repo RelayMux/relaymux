@@ -234,6 +234,8 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "no_routes_configured", "no enabled upstream routes configured for model", reqID)
 	case errors.Is(err, domain.ErrRouteDraining):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "route_draining", "route is draining and not accepting new requests", reqID)
+	case errors.Is(err, domain.ErrReferenceIncrease):
+		writeProtocolError(w, proto, http.StatusServiceUnavailable, "upstream_unavailable", "all upstream routes are temporarily unavailable", reqID)
 	case errors.Is(err, domain.ErrComputeDisabled):
 		writeProtocolError(w, proto, http.StatusServiceUnavailable, "compute_disabled", err.Error(), reqID)
 	case errors.Is(err, domain.ErrUnsupportedAction):

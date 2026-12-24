@@ -192,7 +192,7 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		Model:       req.Model,
 		Zone:        req.Zone,
 		SessionHash: req.SessionHash,
-		Evaluate:    s.marginEvaluator(retailBook, cfg, fx),
+		Evaluate:    s.marginEvaluator(ctx, retailBook, cfg, fx),
 	})
 	if err != nil {
 		return SubmitResponse{}, err
@@ -426,8 +426,12 @@ func (s *Service) loadPricing(ctx context.Context, m domain.Model) (pricing.Book
 	return book, cfg, fx, err
 }
 
-func (s *Service) marginEvaluator(retail pricing.Book, cfg domain.CommerceSettings, fx domain.FXQuote) router.MarginEvaluator {
+func (s *Service) marginEvaluator(ctx context.Context, retail pricing.Book, cfg domain.CommerceSettings, fx domain.FXQuote) router.MarginEvaluator {
 	return func(_ domain.Model, c domain.RouteWithProvider) router.MarginDecision {
+		if err := s.store.CheckReferenceDispatch(ctx, c.Route, time.Now()); err != nil {
+			s.logger.Warn("route blocked by supplier price review", "route_id", c.Route.ID, "error", err)
+			return router.MarginDecision{Blocked: true}
+		}
 		if strings.TrimSpace(c.Route.CostSpecJSON) == "" || c.Route.CostSpecJSON == "{}" {
 			return router.MarginDecision{}
 		}

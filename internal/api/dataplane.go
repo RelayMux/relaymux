@@ -355,6 +355,10 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		if err != nil {
 			cancel()
 			releaseSlot()
+			if errors.Is(err, domain.ErrReferenceIncrease) {
+				lastBlockedErr = err
+				continue
+			}
 			s.logger.Error("cannot record purchase attempt", "request_id", reqID, "error", err)
 			s.releaseAndRecordFailure(reqID, ac, model, last, clientProto, r.URL.Path, canonReq.Stream, startedAt, 503, "purchase_unavailable")
 			writeProtocolError(w, clientProto, 503, "purchase_unavailable", "unable to process request", reqID)

@@ -16,12 +16,16 @@ type ReferenceContractDraft struct {
 }
 
 func (s *Store) ReferenceContractDraft(ctx context.Context, provider string, asOf int64) (ReferenceContractDraft, error) {
+	return s.referenceContractFrom(ctx, s.db, provider, asOf)
+}
+
+func (s *Store) referenceContractFrom(ctx context.Context, db rowReader, provider string, asOf int64) (ReferenceContractDraft, error) {
 	var draft ReferenceContractDraft
 	var raw string
 	q := s.rebind(`SELECT revision, effective_at, contract_json FROM reference_contract_versions
 		WHERE provider_id = ? AND (? = 0 OR effective_at <= ?)
 		ORDER BY CASE WHEN ? = 0 THEN 0 ELSE effective_at END DESC, revision DESC LIMIT 1`)
-	err := s.db.QueryRowContext(ctx, q, provider, asOf, asOf, asOf).Scan(&draft.Revision, &draft.EffectiveAt, &raw)
+	err := db.QueryRowContext(ctx, q, provider, asOf, asOf, asOf).Scan(&draft.Revision, &draft.EffectiveAt, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return draft, domain.ErrNotFound
 	}

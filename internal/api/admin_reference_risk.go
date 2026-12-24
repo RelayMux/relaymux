@@ -17,6 +17,62 @@ type referenceRisk struct {
 	OfficialRaise  bool   `json:"official_raise"`
 	Change         string `json:"change"`
 	Assessment     string `json:"assessment"`
+	DispatchPaused bool   `json:"dispatch_paused,omitempty"`
+}
+
+func (s *Server) logReferenceIncrease(ctx context.Context, source string) {
+	state, err := s.fullStore.ReferenceSource(ctx, source)
+	if err != nil {
+		s.logger.Error("risk check could not read reference source", "source", source, "error", err)
+		return
+	}
+	version, prices, err := s.fullStore.ReferenceVersion(ctx, state.LatestID)
+	if err != nil {
+		s.logger.Error("risk check could not read reference version", "source", source, "error", err)
+		return
+	}
+	risks, err := s.referenceRiskPreview(ctx, version, prices)
+	if err != nil {
+		s.logger.Error("risk check could not assess affected procurement", "version", version.ID, "error", err)
+		return
+	}
+	for _, risk := range risks {
+		if risk.OfficialRaise {
+			s.logger.Warn("supplier price increase assessment", "version", version.ID, "model_id", risk.ModelID,
+				"route_id", risk.RouteID, "assessment", risk.Assessment)
+		}
+	}
+}
+
+func (s *Server) referenceDiscoveryConflicts(ctx context.Context, version domain.ReferenceVersion, rows []domain.ReferencePrice) ([]domain.ReferenceKey, error) {
+	conflicts := []domain.ReferenceKey{}
+	if version.SourceID != domain.PriceSourceOpenAIStandard {
+		return conflicts, nil
+	}
+	state, err := s.fullStore.ReferenceSource(ctx, domain.PriceSourceLiteLLM)
+	if err != nil || state.LatestID == "" {
+		return conflicts, err
+	}
+	_, discovery, err := s.fullStore.ReferenceVersion(ctx, state.LatestID)
+	if err != nil {
+		return nil, err
+	}
+	type meter struct{ vendor, model, meter, unit string }
+	indexed := make(map[meter]domain.ReferencePrice)
+	for _, row := range discovery {
+		if row.State == "priced" && (row.Modality == "chat" || row.Modality == "text") && row.Currency == domain.USD {
+			indexed[meter{row.Vendor, row.Model, row.Meter, row.Unit}] = row
+		}
+	}
+	for _, row := range rows {
+		if row.State != "priced" || row.Modality != "text" || row.Currency != domain.USD || row.Context != "" || row.Retention != 0 {
+			continue
+		}
+		if other, ok := indexed[meter{row.Vendor, row.Model, row.Meter, row.Unit}]; ok && domain.CompareReferenceRate(row, other) != 0 {
+			conflicts = append(conflicts, row.ReferenceKey)
+		}
+	}
+	return conflicts, nil
 }
 
 func (s *Server) referenceRiskPreview(ctx context.Context, revision domain.ReferenceVersion, prices []domain.ReferencePrice) ([]referenceRisk, error) {
@@ -52,6 +108,14 @@ func (s *Server) referenceRiskPreview(ctx context.Context, revision domain.Refer
 			return nil, err
 		}
 		risk := referenceRisk{RouteID: route.ID, ModelID: route.ModelID, CurrentVersion: binding.VersionID, Assessment: "unverified_contract"}
+		if route.Enabled && binding.FollowOfficial {
+			if err := s.fullStore.CheckReferenceDispatch(ctx, route, now); err != nil {
+				if !errors.Is(err, domain.ErrReferenceIncrease) {
+					return nil, err
+				}
+				risk.DispatchPaused = true
+			}
+		}
 		candidate, err := domain.SelectReference(prices, binding.Selector)
 		if err != nil {
 			risk.Change = "mapping_review"

@@ -70,7 +70,7 @@ func (s *Server) handleReferenceConfigure(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleReferenceRefresh(w http.ResponseWriter, r *http.Request) {
-	if err := s.pricingsync.RefreshReference(r.Context(), r.PathValue("id"), s.logger); err != nil {
+	if err := s.pricingsync.RefreshReference(r.Context(), r.PathValue("id"), s.logger, s.logReferenceIncrease); err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
@@ -124,24 +124,30 @@ func (s *Server) handleReferencePreview(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	conflicts, err := s.referenceDiscoveryConflicts(ctx, version, prices)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	offset, _ := strconv.Atoi(query.Get("offset"))
 	offset = min(max(0, offset), len(matches))
 	end := min(offset+50, len(matches))
 	writeJSON(w, http.StatusOK, map[string]any{"version": version, "against": against, "summary": summary,
-		"entries": matches[offset:end], "total": len(matches), "offset": offset, "selectors": referenceSelectors(prices), "risk": risks})
+		"entries": matches[offset:end], "total": len(matches), "offset": offset, "selectors": referenceSelectors(prices), "risk": risks, "discovery_conflicts": conflicts})
 }
 
 func (s *Server) handleReferenceVerify(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Digest string `json:"digest"`
-		Reason string `json:"reason"`
+		Digest      string `json:"digest"`
+		Reason      string `json:"reason"`
+		EffectiveAt int64  `json:"effective_at,omitempty"`
 	}
 	if !decodeReferenceBody(w, r, &body) {
 		writeDomainError(w, "", domain.ErrInvalidConfig, "")
 		return
 	}
 	since := time.Now().UTC().Add(-pricingsync.ReferenceMaxAge)
-	err := s.fullStore.VerifyReferenceVersion(r.Context(), adminActor(r), r.PathValue("id"), body.Digest, body.Reason, since)
+	err := s.fullStore.VerifyReferenceEffective(r.Context(), adminActor(r), r.PathValue("id"), body.Digest, body.Reason, since, body.EffectiveAt)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return

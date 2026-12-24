@@ -135,12 +135,16 @@ func (s *Store) DeleteRoute(ctx context.Context, id string) error {
 }
 
 func (s *Store) GetRoute(ctx context.Context, id string) (domain.ModelRoute, error) {
+	return s.getRouteFrom(ctx, s.db, id)
+}
+
+func (s *Store) getRouteFrom(ctx context.Context, db rowReader, id string) (domain.ModelRoute, error) {
 	q := s.rebind(`
 		SELECT id, model_id, provider_id, upstream_model, priority, weight, zone,
 		       cost_spec_json, plugin_id, plugin_config_json, allow_lossy_failover, drain_state, enabled, created_at, updated_at, cost_revision
 		FROM model_routes WHERE id = ?
 	`)
-	r, err := scanModelRoute(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+	r, err := scanModelRoute(db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
 	if err == sql.ErrNoRows {
 		return domain.ModelRoute{}, domain.ErrNotFound
 	}

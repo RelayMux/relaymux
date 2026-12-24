@@ -3,7 +3,6 @@ package pricingsync
 import (
 	"cmp"
 	"fmt"
-	"math/big"
 	"slices"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -88,9 +87,7 @@ func referenceChangeStatus(old, next *domain.ReferencePrice) string {
 		return "changed"
 	}
 	if old.State == "priced" {
-		a := new(big.Int).Mul(big.NewInt(old.PriceMicro), big.NewInt(next.Basis))
-		b := new(big.Int).Mul(big.NewInt(next.PriceMicro), big.NewInt(old.Basis))
-		switch a.Cmp(b) {
+		switch domain.CompareReferenceRate(*old, *next) {
 		case -1:
 			return "raised"
 		case 1:

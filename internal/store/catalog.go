@@ -397,13 +397,17 @@ func (s *Store) GetModel(ctx context.Context, id string) (domain.Model, error) {
 }
 
 func (s *Store) getModel(ctx context.Context, id string) (domain.Model, error) {
+	return s.getModelFrom(ctx, s.db, id)
+}
+
+func (s *Store) getModelFrom(ctx context.Context, db rowReader, id string) (domain.Model, error) {
 	q := s.rebind(`
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
 		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models WHERE id = ?
 	`)
-	return scanModel(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+	return scanModel(db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
 }
 
 func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Model, error) {

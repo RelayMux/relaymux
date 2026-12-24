@@ -11,7 +11,7 @@ import (
 
 // Resolve before selection; the same immutable seeds are used across failover.
 func (s *Server) inferenceRoutes(r *http.Request, model domain.Model, request protocol.CanonicalRequest, keyID string, prices priceContext) ([]router.Candidate, protocol.SessionSeeds, string, error) {
-	req := router.SelectRequest{Model: model, Zone: strings.TrimSpace(r.Header.Get("X-RelayMux-Zone")), Evaluate: s.evaluator(prices)}
+	req := router.SelectRequest{Model: model, Zone: strings.TrimSpace(r.Header.Get("X-RelayMux-Zone")), Evaluate: s.evaluator(r.Context(), prices)}
 	var seeds protocol.SessionSeeds
 	if request.Embedding != nil {
 		req.SessionHash = router.ExtractSessionHash(r.Header, request.PromptCacheKey, request.MetadataUserID, keyID)

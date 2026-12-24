@@ -14,6 +14,7 @@ type Version = {
   observed_at: number;
   entry_count: number;
   reviewed_at?: number;
+  effective_at?: number;
   review_reason?: string;
 };
 type Source = {
@@ -32,8 +33,8 @@ type Entry = {
   before?: Price;
   after?: Price;
 };
-type Risk = { route_id: string; model_id: string; change: string; assessment: string };
-type Preview = { version: Version; entries: Entry[]; total: number; offset: number; selectors?: ReferenceSelector[]; risk?: Risk[]; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
+type Risk = { route_id: string; model_id: string; change: string; assessment: string; dispatch_paused?: boolean };
+type Preview = { version: Version; entries: Entry[]; total: number; offset: number; selectors?: ReferenceSelector[]; risk?: Risk[]; discovery_conflicts?: Entry["key"][]; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
 
 const path = "/api/v1/admin/price-reference";
 const statusKeys: Record<Status, AdminMessageKey> = {
@@ -64,6 +65,7 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
   const [changed, setChanged] = useState(false);
   const [offset, setOffset] = useState(0);
   const [reason, setReason] = useState("");
+  const [sourceEffectiveAt, setSourceEffectiveAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -120,6 +122,7 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
     setPreview(null);
     setPreviewError("");
     setReason("");
+    setSourceEffectiveAt("");
     setOffset(0);
   }
 
@@ -173,7 +176,14 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
             <Badge tone={selected.version.reviewed_at ? "healthy" : "neutral"}>{ta(selected.version.reviewed_at ? "priceReferenceVerified" : source?.official ? "priceReferenceCandidate" : "priceReferenceDiscovery")}</Badge>
           </p>
           {selected.version.review_reason ? <p className="break-words text-sm">{selected.version.review_reason}</p> : null}
+          {selected.version.effective_at ? <p className="text-sm text-fg-2">{ta("referenceSourceEffectiveAt")} · <time>{date(selected.version.effective_at)}</time></p> : null}
           {selected.summary.coverage_changed ? <p role="status" className="text-sm text-negative-fg">{ta("priceReferenceCoverage")}</p> : null}
+          {selected.discovery_conflicts?.length ? <details className="rounded-md border border-border p-2 text-sm">
+            <summary className="cursor-pointer">{ta("referenceDiscoveryConflict")} · {selected.discovery_conflicts.length}</summary>
+            <ul className="mt-2 space-y-2">
+              {selected.discovery_conflicts.map((key) => <li key={JSON.stringify(key)}>{key.model} · {meterKeys[key.meter] ? ta(meterKeys[key.meter]) : key.meter}</li>)}
+            </ul>
+          </details> : null}
           <div className="flex flex-wrap gap-2" aria-live="polite">
             {(["raised", "removed", "lowered", "added", "changed"] as const).map((status) => selected.summary[status] > 0 ? (
               <Badge key={status} tone={status === "raised" || status === "removed" ? "warning" : "neutral"}>{ta(statusKeys[status])} {selected.summary[status]}</Badge>
@@ -186,6 +196,7 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
                 {row.model_id} · {row.route_id} · {ta(row.change === "increase" ? "priceReferenceRaised" :
                   row.change === "decrease" ? "priceReferenceLowered" : "priceReferenceChanged")} ·
                 {" "}{ta(riskKeys[row.assessment] ?? "referenceRiskReview")}
+                {row.dispatch_paused ? <Badge tone="warning">{ta("referenceDispatchPaused")}</Badge> : null}
               </li>)}
             </ul>
           </details> : null}
@@ -199,7 +210,8 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
             event.preventDefault();
             void mutate(async () => {
               await apiRequest(`${path}/versions/${selected.version.id}/verify`, {
-                method: "POST", body: { digest: selected.version.digest, reason },
+                method: "POST", body: { digest: selected.version.digest, reason,
+                  effective_at: sourceEffectiveAt ? Math.floor(new Date(sourceEffectiveAt).getTime() / 1000) : 0 },
               });
               setReason("");
             });
@@ -207,6 +219,10 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
             <label className="min-w-48 flex-1 space-y-1 text-sm">
               <span>{ta("priceReferenceReason")}</span>
               <Input value={reason} maxLength={256} onChange={(event) => setReason(event.target.value)} required />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span>{ta("referenceSourceEffectiveAt")}</span>
+              <Input type="datetime-local" value={sourceEffectiveAt} onChange={(event) => setSourceEffectiveAt(event.target.value)} />
             </label>
             <Button type="submit" variant="primary" disabled={busy || !reason.trim()}>{ta("priceReferenceVerify")}</Button>
           </form> : null}

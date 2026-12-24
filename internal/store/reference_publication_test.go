@@ -54,7 +54,7 @@ func exerciseReferencePublication(t *testing.T, st *Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.VerifyReferenceVersion(ctx, actor, source.LatestID, digest, "verified source", oldest); err != nil {
+		if err := st.VerifyReferenceEffective(ctx, actor, source.LatestID, digest, "verified source", oldest, now.Unix()); err != nil {
 			t.Fatal(err)
 		}
 		return source.LatestID
@@ -66,7 +66,7 @@ func exerciseReferencePublication(t *testing.T, st *Store) {
 		Selector: key.Selector(), VersionID: first}
 	submit := func(at time.Time, items ...domain.ReferencePublication) (domain.ReferenceBatch, error) {
 		return st.SubmitReferenceBatch(ctx, actor, domain.ReferenceBatch{Reason: "publishing test reference", EffectiveAt: at.Unix(),
-			Items: items}, now, oldest)
+			Items: items}, now, oldest, nil)
 	}
 	typo := cost
 	typo.Selector.Model = route.UpstreamModel
@@ -105,7 +105,7 @@ func exerciseReferencePublication(t *testing.T, st *Store) {
 	}
 	assertActive(cost, cb.ID, first)
 	third := seed(strings.Repeat("c", 64), 10_000_000)
-	if err := st.ActivateReferenceBatch(ctx, scheduled.ID, now.Add(time.Minute), oldest); err != nil {
+	if err := st.ActivateReferenceBatch(ctx, scheduled.ID, now.Add(time.Minute), oldest, nil); err != nil {
 		t.Fatal(err)
 	}
 	record, err := st.ReferenceBatch(ctx, scheduled.ID)

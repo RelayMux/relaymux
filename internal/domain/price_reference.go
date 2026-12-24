@@ -40,6 +40,7 @@ type ReferenceVersion struct {
 	EntryCount    int    `json:"entry_count"`
 	PreviousID    string `json:"previous_id,omitempty"`
 	ReviewedAt    int64  `json:"reviewed_at,omitempty"`
+	EffectiveAt   int64  `json:"effective_at,omitempty"`
 	ReviewReason  string `json:"review_reason,omitempty"`
 }
 
@@ -86,6 +87,7 @@ type ReferencePublication struct {
 	VersionID      string            `json:"version_id"`
 	Selector       ReferenceSelector `json:"selector"`
 	Locked         bool              `json:"locked"`
+	FollowOfficial bool              `json:"follow_official,omitempty"`
 	Unlock         bool              `json:"unlock,omitempty"`
 	RestoreID      string            `json:"restore_batch_id,omitempty"`
 }

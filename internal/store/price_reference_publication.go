@@ -74,7 +74,7 @@ func (s *Store) ActiveReferences(ctx context.Context, purpose domain.ReferencePu
 	return out, rows.Err()
 }
 
-func (s *Store) SubmitReferenceBatch(ctx context.Context, actor domain.Actor, b domain.ReferenceBatch, now, oldest time.Time) (domain.ReferenceBatch, error) {
+func (s *Store) SubmitReferenceBatch(ctx context.Context, actor domain.Actor, b domain.ReferenceBatch, now, oldest time.Time, validate ReferencePublicationCheck) (domain.ReferenceBatch, error) {
 	b = domain.ReferenceBatch{ID: newID("prb"), Reason: strings.TrimSpace(b.Reason), Items: b.Items,
 		EffectiveAt: max(now.Unix(), b.EffectiveAt)}
 	if b.Reason == "" || len(b.Reason) > 1024 || len(b.Items) == 0 || len(b.Items) > 100 {
@@ -93,7 +93,7 @@ func (s *Store) SubmitReferenceBatch(ctx context.Context, actor domain.Actor, b 
 	if _, err = tx.ExecContext(ctx, q, b.ID, actor.UserID, b.Reason, b.EffectiveAt, string(raw)); err != nil {
 		return b, err
 	}
-	if err = s.checkReferenceBatch(ctx, tx, b, oldest.Unix()); err != nil {
+	if err = s.checkReferenceBatch(ctx, tx, b, now, oldest.Unix(), validate); err != nil {
 		return b, err
 	}
 	if b.EffectiveAt == now.Unix() {
@@ -106,7 +106,7 @@ func (s *Store) SubmitReferenceBatch(ctx context.Context, actor domain.Actor, b 
 	return b, tx.Commit()
 }
 
-func (s *Store) checkReferenceBatch(ctx context.Context, tx *sql.Tx, b domain.ReferenceBatch, oldest int64) error {
+func (s *Store) checkReferenceBatch(ctx context.Context, tx *sql.Tx, b domain.ReferenceBatch, now time.Time, oldest int64, validate ReferencePublicationCheck) error {
 	// Serialize publication with refresh and review across all replicas. The
 	// exact binding and catalog revision are checked again at activation time.
 	q := s.rebind(`UPDATE price_reference_sources SET enabled = enabled
@@ -142,8 +142,19 @@ func (s *Store) checkReferenceBatch(ctx context.Context, tx *sql.Tx, b domain.Re
 		if version.SourceID != domain.PriceSourceOpenAIStandard || version.ReviewedAt == 0 {
 			return fmt.Errorf("%w: official reference needs review", domain.ErrConflict)
 		}
+		if version.EffectiveAt > b.EffectiveAt {
+			return fmt.Errorf("%w: official price is not effective by the publication time", domain.ErrConflict)
+		}
 		if _, err := domain.SelectReference(prices, item.Selector); err != nil {
 			return err
+		}
+		if item.FollowOfficial {
+			if item.Purpose != domain.ReferenceProcurement || item.Locked || validate == nil {
+				return fmt.Errorf("%w: following official prices requires an unlocked procurement reference and a dispatch price check", domain.ErrInvalidConfig)
+			}
+			if err := s.checkFollowingReference(ctx, tx, item, prices, now, validate); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -170,6 +181,9 @@ func (s *Store) checkReferenceTarget(ctx context.Context, tx *sql.Tx, item domai
 	if active.BatchID != item.PreviousID || active.Locked && !item.Unlock &&
 		(!item.Locked || active.VersionID != item.VersionID || active.Selector != item.Selector) {
 		return fmt.Errorf("%w: active binding changed or is locked", domain.ErrConflict)
+	}
+	if active.FollowOfficial && !item.FollowOfficial && !item.Unlock {
+		return fmt.Errorf("%w: disabling official price tracking requires an explicit release", domain.ErrConflict)
 	}
 	return nil
 }
@@ -229,7 +243,7 @@ func (s *Store) DueReferenceBatches(ctx context.Context, now time.Time) ([]strin
 	return ids, rows.Err()
 }
 
-func (s *Store) ActivateReferenceBatch(ctx context.Context, id string, now, oldest time.Time) error {
+func (s *Store) ActivateReferenceBatch(ctx context.Context, id string, now, oldest time.Time, validate ReferencePublicationCheck) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -245,8 +259,8 @@ func (s *Store) ActivateReferenceBatch(ctx context.Context, id string, now, olde
 	if err != nil {
 		return err
 	}
-	if err := s.checkReferenceBatch(ctx, tx, b, oldest.Unix()); err != nil {
-		if !errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidConfig) {
+	if err := s.checkReferenceBatch(ctx, tx, b, now, oldest.Unix(), validate); err != nil {
+		if !errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrInvalidConfig) && !errors.Is(err, domain.ErrMarginInversion) {
 			return err
 		}
 		b.Failure = err.Error()

@@ -15,7 +15,7 @@ type Target = {
   id: string;
   label: string;
   revision: number;
-  active?: { batch_id: string; version_id: string; locked: boolean; selector: ReferenceSelector };
+  active?: { batch_id: string; version_id: string; locked: boolean; follow_official?: boolean; selector: ReferenceSelector };
 };
 type Batch = { id: string; published_at?: number; effective_at: number; failure?: string };
 type Purpose = "retail" | "procurement";
@@ -38,12 +38,15 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
   const [reason, setReason] = useState("");
   const [effectiveAt, setEffectiveAt] = useState("");
   const [locked, setLocked] = useState(false);
+  const [follows, setFollows] = useState(false);
   const [unlock, setUnlock] = useState(false);
   const [batch, setBatch] = useState<Batch | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const target = targets.find((row) => row.id === targetID);
   const selector = selectors.find((row) => selectorLabel(row) === identity);
+  const pendingBatch = batch && !batch.published_at && !batch.failure ? batch.id : "";
+  const publishedAt = batch?.published_at;
 
   useEffect(() => {
     let active = true;
@@ -51,7 +54,18 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
       if (active) setTargets(data);
     }).catch((err: Error) => { if (active) setError(err.message); });
     return () => { active = false; };
-  }, [purpose, batch]);
+  }, [purpose, publishedAt]);
+
+  useEffect(() => {
+    if (!pendingBatch) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void apiRequest<Batch>(`${path}/batches/${encodeURIComponent(pendingBatch)}`)
+        .then((current) => { if (active) setBatch(current); })
+        .catch((err: Error) => { if (active) setError(err.message); });
+    }, 15_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pendingBatch]);
 
   async function publish() {
     if (!target || !selector) return;
@@ -64,7 +78,7 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
           reason,
           effective_at: effectiveAt ? Math.floor(new Date(effectiveAt).getTime() / 1000) : 0,
           items: [{ purpose, target_id: target.id, target_revision: target.revision, previous_id: target.active?.batch_id ?? "",
-            selector, version_id: version, locked, unlock }],
+            selector, version_id: version, locked, unlock, follow_official: purpose === "procurement" && !locked && follows }],
         },
       }));
       setReason("");
@@ -84,7 +98,7 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
       <h3 className="font-semibold">{ta("priceReferencePublish")}</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <Select aria-label={ta("priceReferencePurpose")} value={purpose} onChange={(value) => {
-          setTargetID(""); setTargets([]); setUnlock(false); setError(""); setPurpose(value === "retail" ? "retail" : "procurement");
+          setTargetID(""); setTargets([]); setUnlock(false); setFollows(false); setError(""); setPurpose(value === "retail" ? "retail" : "procurement");
         }}>
           <SelectOption value="retail">{ta("priceReferenceRetail")}</SelectOption>
           <SelectOption value="procurement">{ta("priceReferenceProcurement")}</SelectOption>
@@ -93,7 +107,9 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
           const value = event.target.value;
           setTargetID(value);
           setUnlock(false);
-          setLocked(!!targets.find((row) => row.id === value)?.active?.locked);
+          const active = targets.find((row) => row.id === value)?.active;
+          setLocked(!!active?.locked);
+          setFollows(!!active?.follow_official);
         }}>
           <option value="" disabled>{ta("priceReferenceTarget")}</option>
           {targets.map((row) => <option key={row.id} value={row.id}>{row.label === row.id ? row.id : `${row.label} · ${row.id}`}</option>)}
@@ -122,16 +138,21 @@ export function ReferencePublicationForm({ version, selectors, ta }: {
           <input type="checkbox" checked={locked} onChange={(event) => setLocked(event.target.checked)} />
           {ta("priceReferenceLock")}
         </label>
-        {target?.active?.locked ? <label className="flex items-center gap-2">
+        {purpose === "procurement" && !locked ? <label className="flex items-center gap-2">
+          <input type="checkbox" checked={follows} onChange={(event) => setFollows(event.target.checked)} />
+          {ta("referenceTrackOfficial")}
+        </label> : null}
+        {target?.active?.locked || target?.active?.follow_official && (!follows || locked) ? <label className="flex items-center gap-2">
           <input type="checkbox" checked={unlock} onChange={(event) => setUnlock(event.target.checked)} />
-          {ta("priceReferenceUnlock")}
+          {ta(target.active.locked ? "priceReferenceUnlock" : "referenceStopTracking")}
         </label> : null}
       </div>
       <Button type="submit" variant="primary" disabled={!target || !selector || !reason.trim() || busy}>
         {ta(effectiveAt ? "priceReferenceSchedule" : "priceReferencePublish")}
       </Button>
       {batch ? <p role="status" className="break-words text-sm">
-        {ta(batch.published_at ? "priceReferencePublished" : "priceReferenceScheduled")} · {batch.id}
+        {ta(batch.failure ? "referenceActivationRejected" : batch.published_at ? "priceReferencePublished" : "priceReferenceScheduled")} · {batch.id}
+        {batch.failure ? ` · ${batch.failure}` : null}
       </p> : null}
       {error ? <p role="alert" className="break-words text-sm text-negative-fg">{error}</p> : null}
     </form>

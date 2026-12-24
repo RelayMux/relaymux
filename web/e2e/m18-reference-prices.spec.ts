@@ -69,7 +69,7 @@ for (const theme of ["light", "dark"]) {
 
     const version = {
       id: "fixture-version", digest: "a".repeat(64), parser_version: 1, entry_count: 1,
-      observed_at: 1_798_099_200, reviewed_at: 0, review_reason: "",
+      observed_at: 1_798_099_200, reviewed_at: 0, effective_at: 0, review_reason: "",
     };
     await page.route(`**${path}/sources`, (route) => route.fulfill({ json: {
       data: data.map((src: { official: boolean; state: object }) => src.official ? {
@@ -84,8 +84,9 @@ for (const theme of ["light", "dark"]) {
     } }));
     await page.route(`**${path}/versions/${version.id}/verify`, async (route) => {
       expect(route.request().method()).toBe("POST");
-      expect(route.request().postDataJSON()).toEqual({ digest: version.digest, reason: "Compared with standard price table" });
+      expect(route.request().postDataJSON()).toEqual({ digest: version.digest, reason: "Compared with standard price table", effective_at: 0 });
       version.reviewed_at = version.observed_at;
+      version.effective_at = version.observed_at;
       version.review_reason = "Compared with standard price table";
       await route.fulfill({ status: 204 });
     });
@@ -101,6 +102,7 @@ for (const theme of ["light", "dark"]) {
     await drawer.getByRole("textbox", { name: "Review reason" }).fill("Compared with standard price table");
     await verify.click();
     await expect(drawer.getByText("Verified", { exact: true })).toBeVisible();
+    await expect(drawer.getByText("Official price effective time", { exact: false })).toBeVisible();
     await chooseSelectOption(page, drawer.getByRole("combobox", { name: "Source document" }), "LiteLLM · discovery");
     await expect(drawer.getByText("Awaiting the first successful check")).toBeVisible();
     await expect(verify).toHaveCount(0);

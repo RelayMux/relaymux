@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/pricingsync"
 )
 
@@ -81,9 +82,9 @@ func (s *Server) handleReferenceSubmitBatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	now := time.Now().UTC()
-	b, err := s.fullStore.SubmitReferenceBatch(r.Context(), adminActor(r), b, now, now.Add(-pricingsync.ReferenceMaxAge))
+	b, err := s.fullStore.SubmitReferenceBatch(r.Context(), adminActor(r), b, now, now.Add(-pricingsync.ReferenceMaxAge), pricing.ValidateReferencePublication)
 	if err != nil {
-		writeDomainError(w, "", err, "")
+		priceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, b)
@@ -107,7 +108,7 @@ func (s *Server) activateDueReferenceBatches(ctx context.Context, now time.Time)
 		return
 	}
 	for _, id := range ids {
-		if err := s.fullStore.ActivateReferenceBatch(ctx, id, now, now.Add(-pricingsync.ReferenceMaxAge)); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		if err := s.fullStore.ActivateReferenceBatch(ctx, id, now, now.Add(-pricingsync.ReferenceMaxAge), pricing.ValidateReferencePublication); err != nil && !errors.Is(err, domain.ErrNotFound) {
 			s.logger.Error("activate reference batch", "batch_id", id, "error", err)
 		}
 	}

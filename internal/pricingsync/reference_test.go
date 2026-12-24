@@ -1,6 +1,7 @@
 package pricingsync
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -123,16 +124,27 @@ func TestReferenceRefreshKeepsCandidateAndCustomerPrices(t *testing.T) {
 	svc := NewService(st, nil)
 	logger := slog.New(slog.DiscardHandler)
 	status, body, etag, wantCondition := http.StatusOK, standardFixture, `"one"`, ""
+	offline := false
+	raises := 0
+	observe := func(_ context.Context, source string) {
+		if source != src.ID {
+			t.Fatalf("unexpected increase source %s", source)
+		}
+		raises++
+	}
 	client := referenceClientFunc(func(r *http.Request, opts egress.RequestOptions) (*http.Response, error) {
 		if r.URL.String() != src.URL || r.Header.Get("If-None-Match") != wantCondition || r.Header.Get("Authorization") != "" ||
 			r.Header.Get("Cookie") != "" || !opts.NoRedirect || opts.Mode != domain.EgressDirect {
 			t.Fatal("unexpected public reference request")
 		}
+		if offline {
+			return nil, errors.New("fixture network is disconnected")
+		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Etag": []string{etag}}}, nil
 	})
 	refresh := func(want error) domain.ReferenceSourceState {
 		t.Helper()
-		if err := svc.refreshReference(ctx, client, src, true, logger); !errors.Is(err, want) {
+		if err := svc.refreshReference(ctx, client, src, true, logger, observe); !errors.Is(err, want) {
 			t.Fatalf("refresh error: got %v, want %v", err, want)
 		}
 		state, err := st.ReferenceSource(ctx, src.ID)
@@ -149,6 +161,11 @@ func TestReferenceRefreshKeepsCandidateAndCustomerPrices(t *testing.T) {
 	if repeated := refresh(nil); repeated.LatestID != first.LatestID || repeated.PreviousID != "" {
 		t.Fatal(repeated)
 	}
+	offline = true
+	if failed := refresh(domain.ErrUpstreamUnavailable); failed.LatestID != first.LatestID || failed.LastSuccess != first.LastSuccess || failed.LastError == "" {
+		t.Fatal(failed)
+	}
+	offline = false
 	status, body = http.StatusOK, "redesigned page"
 	if failed := refresh(domain.ErrUpstreamUnavailable); failed.LatestID != first.LatestID || failed.LastError == "" {
 		t.Fatal(failed)
@@ -174,6 +191,9 @@ func TestReferenceRefreshKeepsCandidateAndCustomerPrices(t *testing.T) {
 	if state := refresh(nil); state.LatestID != updated.LatestID || state.PreviousID != first.LatestID {
 		t.Fatalf("duplicate version: %+v", state)
 	}
+	if raises != 1 {
+		t.Fatalf("wanted one immediate risk assessment after deduplication, got %d", raises)
+	}
 	if err := st.VerifyReferenceVersion(ctx, actor, v.ID, v.Digest, "Compared with source", time.Now().Add(-ReferenceMaxAge)); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +216,7 @@ func TestLivePriceReferenceSources(t *testing.T) {
 	for _, src := range ReferenceSources() {
 		t.Run(src.ID, func(t *testing.T) {
 			ctx := t.Context()
-			if err := svc.RefreshReference(ctx, src.ID, logger); err != nil {
+			if err := svc.RefreshReference(ctx, src.ID, logger, nil); err != nil {
 				t.Fatalf("public feed check: %v", err)
 			}
 			state, err := st.ReferenceSource(ctx, src.ID)

@@ -121,11 +121,11 @@ func (s *Store) insertReferenceVersion(ctx context.Context, tx *sql.Tx, source, 
 }
 
 const referenceVersionColumns = `v.id, v.source_id, v.digest, v.source_digest, v.parser_version, v.observed_at,
-	v.entry_count, COALESCE(v.previous_id, ''), COALESCE(r.reviewed_at, 0), COALESCE(r.reason, '')`
+	v.entry_count, COALESCE(v.previous_id, ''), COALESCE(r.reviewed_at, 0), COALESCE(r.effective_at, 0), COALESCE(r.reason, '')`
 
 func referenceVersionFields(v *domain.ReferenceVersion) []any {
 	return []any{&v.ID, &v.SourceID, &v.Digest, &v.SourceDigest, &v.ParserVersion, &v.ObservedAt,
-		&v.EntryCount, &v.PreviousID, &v.ReviewedAt, &v.ReviewReason}
+		&v.EntryCount, &v.PreviousID, &v.ReviewedAt, &v.EffectiveAt, &v.ReviewReason}
 }
 
 func (s *Store) ReferenceVersions(ctx context.Context, source string) ([]domain.ReferenceVersion, error) {
@@ -171,9 +171,17 @@ func (s *Store) referenceVersionFrom(ctx context.Context, db rowReader, id strin
 }
 
 func (s *Store) VerifyReferenceVersion(ctx context.Context, actor domain.Actor, id, digest, reason string, since time.Time) error {
+	return s.VerifyReferenceEffective(ctx, actor, id, digest, reason, since, 0)
+}
+
+func (s *Store) VerifyReferenceEffective(ctx context.Context, actor domain.Actor, id, digest, reason string, since time.Time, effectiveAt int64) error {
 	reason = strings.TrimSpace(reason)
-	if reason == "" || len(reason) > 1024 || len(digest) != 64 {
+	if reason == "" || len(reason) > 1024 || len(digest) != 64 || effectiveAt < 0 {
 		return fmt.Errorf("%w: review needs the version digest and a reason", domain.ErrInvalidConfig)
+	}
+	now := time.Now().UTC().Unix()
+	if effectiveAt == 0 {
+		effectiveAt = now
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -187,13 +195,13 @@ func (s *Store) VerifyReferenceVersion(ctx context.Context, actor domain.Actor, 
 	if err := referenceAffected(res, err, domain.ErrConflict); err != nil {
 		return err
 	}
-	q = s.rebind(`INSERT INTO price_reference_reviews (version_id, actor_id, reason, reviewed_at)
-		VALUES (?, ?, ?, ?) ON CONFLICT (version_id) DO NOTHING`)
-	res, err = tx.ExecContext(ctx, q, id, actor.UserID, reason, time.Now().UTC().Unix())
+	q = s.rebind(`INSERT INTO price_reference_reviews (version_id, actor_id, reason, reviewed_at, effective_at)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT (version_id) DO NOTHING`)
+	res, err = tx.ExecContext(ctx, q, id, actor.UserID, reason, now, effectiveAt)
 	if err := referenceAffected(res, err, domain.ErrConflict); err != nil {
 		return err
 	}
-	if err := s.audit(ctx, tx, actor, "price_reference.verify", id, map[string]string{"digest": digest, "reason": reason}); err != nil {
+	if err := s.audit(ctx, tx, actor, "price_reference.verify", id, map[string]any{"digest": digest, "reason": reason, "effective_at": effectiveAt}); err != nil {
 		return err
 	}
 	return tx.Commit()

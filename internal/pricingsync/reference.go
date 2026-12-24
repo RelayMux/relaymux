@@ -52,19 +52,23 @@ type referenceHTTP interface {
 	Do(*http.Request, egress.RequestOptions) (*http.Response, error)
 }
 
-func (s *Service) RefreshReference(ctx context.Context, id string, logger *slog.Logger) error {
+// ReferenceIncreaseObserver receives an official source ID once a new
+// candidate with a price increase is stored.
+type ReferenceIncreaseObserver func(context.Context, string)
+
+func (s *Service) RefreshReference(ctx context.Context, id string, logger *slog.Logger, observe ReferenceIncreaseObserver) error {
 	src, err := FindReferenceSource(id)
 	if err != nil {
 		return err
 	}
-	err = s.refreshReference(ctx, s.egress, src, true, logger)
+	err = s.refreshReference(ctx, s.egress, src, true, logger, observe)
 	if errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("%w: pricing source refresh already running", domain.ErrConflict)
 	}
 	return err
 }
 
-func (s *Service) RunReferences(ctx context.Context, logger *slog.Logger) {
+func (s *Service) RunReferences(ctx context.Context, logger *slog.Logger, observe ReferenceIncreaseObserver) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -73,7 +77,7 @@ func (s *Service) RunReferences(ctx context.Context, logger *slog.Logger) {
 			return
 		case <-timer.C:
 			for _, src := range referenceSources {
-				err := s.refreshReference(ctx, s.egress, src, false, logger)
+				err := s.refreshReference(ctx, s.egress, src, false, logger, observe)
 				if err != nil && !errors.Is(err, domain.ErrNotFound) && ctx.Err() == nil {
 					logger.Warn("price reference refresh failed", "source", src.ID, "error", err)
 				}
@@ -83,7 +87,7 @@ func (s *Service) RunReferences(ctx context.Context, logger *slog.Logger) {
 	}
 }
 
-func (s *Service) refreshReference(ctx context.Context, client referenceHTTP, src ReferenceSource, manual bool, logger *slog.Logger) error {
+func (s *Service) refreshReference(ctx context.Context, client referenceHTTP, src ReferenceSource, manual bool, logger *slog.Logger, observe ReferenceIncreaseObserver) error {
 	state, token, err := s.store.ClaimReferenceSource(ctx, src.ID, time.Now().UTC(), 90*time.Second, manual)
 	if err != nil {
 		return err
@@ -110,6 +114,9 @@ func (s *Service) refreshReference(ctx context.Context, client referenceHTTP, sr
 	if (src.Official && change.Raised > 0) || change.Removed > 0 || change.CoverageChanged {
 		logger.Warn("price reference changes need review", "source", src.ID, "digest", check.Version.Digest,
 			"raised", change.Raised, "removed", change.Removed, "coverage_changed", change.CoverageChanged)
+	}
+	if src.Official && change.Raised > 0 && observe != nil {
+		observe(saveCtx, src.ID)
 	}
 	return fetchErr
 }

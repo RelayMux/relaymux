@@ -1,12 +1,12 @@
 # M18 开发与验收清单
 
-基线 `c7c623d`。验收口径以[实施与验收附录第 8 节](m18-usd-pricing-implementation.md#8-分阶段交付与通过标准)为准。完整验收 **0/8**。
+基线 `c7c623d`。验收口径以[实施与验收附录第 8 节](m18-usd-pricing-implementation.md#8-分阶段交付与通过标准)为准。非生产阶段验收 **1/8**。
 
 | 阶段 | 开发与验收 | 当前证据 |
 | --- | --- | --- |
 | Phase 0 | 核对原有改动、规则和分批提交范围 | `c7c623d`，21 个未提交文件，`git diff --check` 通过，`git ls-files -u` 无结果 |
 | 基线回归 | 通过 | 在 `7bce9c4` 上补齐 CNY 旧报价和历史接口测试。本位币锁、支付直接入账和 M17 双库及浏览器回归通过 |
-| M18-A | 来源抓取、精确映射、独立发布、变价毛利保护 | 一手来源及发现流实抓通过。采购与零售基准绑定、锁版、排期复核、重发旧版通过双库测试。可预览涨价影响与毛利，运行时保护及生效复核待验收 |
+| M18-A | 通过 | 双库验证采购与零售独立发布、锁版、重发旧版、官方涨价暂停及恢复分发、排期生效复核。已实抓一手来源和发现流，并验证断网、去重、错位单位、错误别名、删除与冲突 |
 | M18-B | 合同、倍率、零售、报价快照、毛利、历史回放 | 合同草稿保留版本。USD 试算、倍率继承覆盖、独立原币计算、历史请求抽样回放和 v2 快照可用。待接模型零售和路由倍率的持久化发布、预扣结算快照及完整历史回放 |
 | M18-C1 | 显示币种、接口兼容、代次写入、历史报表 | 有显式币种与字符串微单位的用量接口、实收及到账分币种报表、部分页面的显示切换。仍需全站覆盖、代次校验、迁移后旧读投影和历史包月成本 |
 | M18-C2 | 锁价、独立支付收件、幂等结算、既有权益 | 独立验签收件、已锁定到账结算、过期与错币处理、提交后重放已验证。双库验证已付套餐自动排队。待接多币种新下单、回调与迁移前后切换的整场演练及旧兑换码迁移 |
@@ -41,6 +41,9 @@
 ## 非生产验证记录
 
 - 基线回归：`TestM18CNYQuoteAndLegacyUsageBaseline` 验证 3 微元扣费、保存在预扣记录的 v1 报价、旧记录的 72,000 微元和 `/v1/usage` 原数字字段。`TestCommerceUpgrade` 在 SQLite 与 PostgreSQL 16 均拒绝普通设置换币。`TestOrdersWebhookReplayMismatchAndDebtRepay` 验证 CNY 旧支付直接入账、重复通知及先抵欠款。M17 Go 回归矩阵和 `playwright test m17-session.spec.ts` 的桌面、移动及深浅色共 4 项通过。
+- M18-A：`TestLivePriceReferenceSources` 重新实抓 OpenAI 标准价 177 条及 LiteLLM 发现流 15,366 条。`TestReferenceRefreshKeepsCandidateAndCustomerPrices` 验证断网保留候选、去重和涨价触发一次风险评估。`TestOpenAIStandardReferenceDimensions` 拒绝错位列与计量单位，`TestReferencePublicationParity` 在双库拒绝错误别名并验证独立绑定、排期校验、锁版及重发旧版。
+- M18-A：`TestM18OfficialIncreaseRequiresMatchingProcurementPublication` 在 SQLite 与 PostgreSQL 16 发出真实回环推理请求。验证未核实与未生效时可分发、第三方冲突仅进入审核、核实涨价后已明确订阅联动的路由停止分发、手工锁定路由可继续用、旧成本不能记新单、毛利变化拒绝排期、独立采购发布后恢复、删项及降价保留现价。恢复前后用户均扣 3 微元 CNY，采购成本分别记 1 与 2 微元 CNY，既有快照未重算。
+- M18-A：`RELAYMUX_TEST_LIVE_PRICE_REFERENCES=1 pnpm exec playwright test m18-reference-prices.spec.ts` 在 Chromium 桌面与移动通过 6 项，覆盖深浅色审核、实抓与独立零售绑定。前端类型、lint、i18n 及构建通过。双库迁移序号、Go 架构与文件行数检查通过。
 - `go test -count=1 -timeout 5m ./...`、Windows/Linux amd64 `CGO_ENABLED=0 go vet ./...`、规范换行源码的 `gofmt -l .` 在 `0779dc7` 通过。
 - Linux 非 root 容器 `CGO_ENABLED=1 go test -p 3 -race -count=1 -timeout 20m ./...` 在 `a811dbb` 通过。对 `0779dc7` 的 `./cmd/server ./internal/store ./internal/payment` 追加 Linux 竞态复验通过。
 - SQLite 与本地 PostgreSQL 16 在 `0779dc7` 运行 `go test -count=1 -timeout 5m ./internal/store/... ./internal/ops/... ./internal/media/... ./internal/multimodal/...` 通过。两笔原币实收分别为 ¥72 和 $10，套餐收入合计 $20，后缴费的套餐按上一份权益的到期时间排队。

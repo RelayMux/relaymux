@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/pricing"
@@ -18,8 +19,12 @@ func (s *Server) prices(ctx context.Context, m domain.Model) (priceContext, erro
 	return pricing.LoadPriceContext(ctx, s.fullStore, m)
 }
 
-func (s *Server) evaluator(p priceContext) router.MarginEvaluator {
+func (s *Server) evaluator(ctx context.Context, p priceContext) router.MarginEvaluator {
 	return func(_ domain.Model, c domain.RouteWithProvider) router.MarginDecision {
+		if err := s.fullStore.CheckReferenceDispatch(ctx, c.Route, time.Now()); err != nil {
+			s.logger.Warn("route blocked by supplier price review", "route_id", c.Route.ID, "error", err)
+			return router.MarginDecision{Blocked: true}
+		}
 		if c.Route.CostSpecJSON == "{}" {
 			s.logger.Warn("legacy route has unknown cost", "route_id", c.Route.ID)
 			return router.MarginDecision{}

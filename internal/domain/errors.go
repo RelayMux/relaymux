@@ -38,6 +38,7 @@ var (
 	ErrMediaUnavailable     = errors.New("media storage unavailable")
 	ErrInvalidSignature     = errors.New("invalid or expired signature")
 	ErrRouteDraining        = errors.New("route is draining and cannot admit new tasks")
+	ErrReferenceIncrease    = errors.New("verified supplier price increase awaiting procurement publication")
 	ErrComputeDisabled      = errors.New("managed compute control plane is disabled")
 	ErrUnsupportedAction    = errors.New("unsupported compute driver action")
 	ErrDeploymentNotHealthy = errors.New("deployment has not passed health verification")
