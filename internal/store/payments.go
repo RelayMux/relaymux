@@ -148,7 +148,7 @@ func (s *Store) createPaymentOrder(ctx context.Context, o domain.PaymentOrder, q
 		return domain.PaymentOrder{}, classifyDBErr(err)
 	}
 	if quote != nil {
-		if err := s.writePaymentQuote(ctx, tx, o.ID, *quote); err != nil {
+		if err := s.writePaymentQuote(ctx, tx, o, *quote); err != nil {
 			return domain.PaymentOrder{}, err
 		}
 	}

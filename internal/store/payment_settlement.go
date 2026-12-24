@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -60,12 +61,42 @@ func (s *Store) recordPaymentSettlement(ctx context.Context, tx *sql.Tx, order s
 	return err
 }
 
-func (s *Store) writePaymentQuote(ctx context.Context, tx *sql.Tx, id string, q domain.PaymentSettlementQuote) error {
+func (s *Store) writePaymentQuote(ctx context.Context, tx *sql.Tx, order domain.PaymentOrder, q domain.PaymentSettlementQuote) error {
 	if !q.Currency.Valid() || q.Generation <= 0 || q.Amount <= 0 {
 		return fmt.Errorf("%w: invalid payment settlement quote", domain.ErrInvalidConfig)
 	}
-	_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO payment_order_settlement_quotes
+	state, err := readLedgerMaintenance(ctx, tx)
+	if err != nil {
+		return err
+	}
+	cfg, err := loadCommerce(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if q.Generation != state.Generation || cfg.BaseCurrency != q.Currency {
+		return fmt.Errorf("%w: payment quote denomination or ledger generation changed", domain.ErrConflict)
+	}
+	if !validOrderEquivalent(order, q) {
+		return fmt.Errorf("%w: wallet credit does not match the locked receipt and FX", domain.ErrInvalidConfig)
+	}
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO payment_order_settlement_quotes
 		(order_id, ledger_generation, currency, amount_micro, rate_ppm, rate_source, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-		id, q.Generation, q.Currency, q.Amount, q.RatePPM, q.RateSource, q.ExpiresAt)
+		order.ID, q.Generation, q.Currency, q.Amount, q.RatePPM, q.RateSource, q.ExpiresAt)
 	return err
+}
+
+func validOrderEquivalent(order domain.PaymentOrder, q domain.PaymentSettlementQuote) bool {
+	if q.Currency == order.Currency {
+		return q.RatePPM == 0 && q.Amount == order.AmountMicro
+	}
+	if q.RatePPM < domain.FXMinPPM || q.RatePPM > domain.FXMaxPPM || q.RateSource == "" {
+		return false
+	}
+	num, den := q.RatePPM, domain.FXScale
+	if order.Currency == domain.CNY {
+		num, den = den, num
+	}
+	amount := new(big.Int).Mul(big.NewInt(order.AmountMicro), big.NewInt(num))
+	amount.Quo(amount, big.NewInt(den))
+	return amount.IsInt64() && amount.Int64() == q.Amount
 }

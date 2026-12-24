@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -21,6 +22,14 @@ func exercisePaymentReport(t *testing.T, st *Store) {
 	if _, err := st.SaveCommerceSettings(ctx, actor, domain.CommerceSettings{BaseCurrency: domain.USD}); err != nil {
 		t.Fatal(err)
 	}
+	badOrder := domain.PaymentOrder{ID: "stale-generation", UserID: "m1", Kind: "topup", Currency: domain.USD, AmountMicro: 10_000_000}
+	if _, err := st.CreateQuotedPaymentOrder(ctx, badOrder, domain.PaymentSettlementQuote{Generation: 2,
+		Currency: domain.USD, Amount: 10_000_000}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("future generation was accepted: %v", err)
+	}
+	if _, err := st.GetPaymentOrder(ctx, badOrder.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("stale quote left an order behind: %v", err)
+	}
 	quota := int64(10_000_000)
 	plan, err := st.CreatePlan(ctx, actor, domain.SubscriptionPlan{Name: "Fixture", Enabled: true, PriceMicro: 10_000_000,
 		DurationDays: 30, Quota5hMicro: &quota, ModelScope: []string{"*"}})
@@ -38,7 +47,7 @@ func exercisePaymentReport(t *testing.T, st *Store) {
 		order, err := st.CreateQuotedPaymentOrder(ctx,
 			domain.PaymentOrder{UserID: "m1", Kind: "plan", PlanID: &plan.ID, PlanRevision: &plan.Revision,
 				Currency: input.currency, AmountMicro: input.amount},
-			domain.PaymentSettlementQuote{Generation: 1, Currency: domain.USD, Amount: 10_000_000, RatePPM: input.rate})
+			domain.PaymentSettlementQuote{Generation: 1, Currency: domain.USD, Amount: 10_000_000, RatePPM: input.rate, RateSource: "fixture"})
 		if err != nil {
 			t.Fatal(err)
 		}

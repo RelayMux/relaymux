@@ -11,14 +11,19 @@ test("M18 live source review and independent retail binding", async ({ page, bas
   const id = "m18-e2e-" + randomUUID().slice(0, 8);
   const created = await page.request.post("/api/v1/admin/models", { headers, data: {
     id, display_name: id, modality: "llm", billing_mode: "per_token", input_micro_per_1m: 4_800_000,
-    access_mode: "public", enabled: true, visible_in_storefront: true,
+    access_mode: "public", enabled: true, visible_in_storefront: false,
   } });
   expect(created.ok(), await created.text()).toBeTruthy();
   await page.goto("/admin/models");
   await page.getByRole("button", { name: "Reference prices" }).click();
   const drawer = page.getByRole("dialog", { name: "Reference prices" });
   await expect(drawer.getByRole("button", { name: "Refresh now" })).toBeVisible();
+  const refreshed = page.waitForResponse((response) =>
+    response.url().endsWith(`${path}/sources/openai-standard/refresh`) && response.request().method() === "POST",
+  );
   await drawer.getByRole("button", { name: "Refresh now" }).click();
+  const refreshResponse = await refreshed;
+  expect(refreshResponse.status(), await refreshResponse.text()).toBe(204);
   await expect.poll(async () => {
     const { data: sources } = await (await page.request.get(`${path}/sources`, { headers })).json();
     return sources.find((item: { official: boolean }) => item.official)?.state.latest_id;
@@ -68,7 +73,7 @@ for (const theme of ["light", "dark"]) {
     };
     await page.route(`**${path}/sources`, (route) => route.fulfill({ json: {
       data: data.map((src: { official: boolean; state: object }) => src.official ? {
-        ...src, stale: false, state: { ...src.state, latest_id: version.id, last_success: version.observed_at }, versions: [version],
+        ...src, stale: false, state: { ...src.state, latest_id: version.id, last_success: version.observed_at, last_error: "" }, versions: [version],
       } : src),
     } }));
     await page.route(`**${path}/versions/${version.id}?*`, (route) => route.fulfill({ json: {
