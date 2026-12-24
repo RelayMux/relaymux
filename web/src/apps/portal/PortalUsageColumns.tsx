@@ -123,7 +123,7 @@ export function buildPortalUsageColumns({
       align: "right",
       cell: (r) => (
         <span className="whitespace-nowrap font-medium tabular-nums text-fg">
-          {formatMicroAmount(r.charge_micro, currency, 4)}
+          {formatMicroAmount(r.charge_micro_exact ?? r.charge_micro, r.currency || currency, 4)}
         </span>
       ),
     },

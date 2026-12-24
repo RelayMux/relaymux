@@ -37,6 +37,21 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 
 	now := time.Now().UTC()
 	since := now.AddDate(0, 0, -(days - 1)).Truncate(24 * time.Hour)
+	epoch, err := s.fullStore.LedgerCurrency(ctx)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	monthly, err := s.fullStore.MonthlyCharges(ctx, since, now)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	linked, err := s.fullStore.MonthlyContractRoutes(ctx)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 
 	usageRows, err := s.fullStore.ListAnalyticsUsage(ctx, since)
 	if err != nil {
@@ -105,7 +120,25 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 		marginBlockCount int64
 	)
 
+	totals := map[domain.Currency]*domain.CurrencyMargin{}
+	bucket := func(currency domain.Currency) *domain.CurrencyMargin {
+		if totals[currency] == nil {
+			totals[currency] = &domain.CurrencyMargin{Currency: currency}
+		}
+		return totals[currency]
+	}
 	for _, u := range usageRows {
+		currency, err := epoch.EventCurrency(u.LedgerGeneration)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		if u.FundingSource != "subscription" {
+			bucket(currency).Revenue += u.WalletDebitMicro + u.DebtMicro
+		}
+		if u.LedgerGeneration != epoch.Generation {
+			continue
+		}
 		if u.ErrorCode == "margin_guard_blocked" {
 			marginBlockCount++
 		}
@@ -137,6 +170,7 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	for _, po := range planOrders {
+		bucket(po.Currency).Revenue += po.AmountMicro
 		if po.Currency != planCurrency {
 			continue
 		}
@@ -147,6 +181,20 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 	}
 
 	for _, a := range attemptRows {
+		currency, err := epoch.EventCurrency(a.LedgerGeneration)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		if a.Status == "settled" {
+			bucket(currency).Cost += a.CostMicro
+		}
+		if a.Status == "unknown" {
+			bucket(currency).Unknown++
+		}
+		if a.LedgerGeneration != epoch.Generation {
+			continue
+		}
 		pa := getProv(a.ProviderID)
 		switch a.Status {
 		case "settled":
@@ -163,6 +211,20 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 
 	// Inspect routes once for monthly contract fixed fees, cost mix modes, and margin alerts.
 	mixBuckets := map[string]int64{}
+	for _, charge := range monthly {
+		bucket(charge.Currency).Cost += charge.AmountMicro
+		if charge.Currency != epoch.Currency {
+			continue
+		}
+		pa := getProv(charge.ProviderID)
+		pa.costMode, pa.hasMonthly = "Fixed Monthly", true
+		pa.monthlyFeeMicro += charge.AmountMicro
+		monthlyCost += charge.AmountMicro
+		mixBuckets["Fixed Monthly"] += charge.AmountMicro
+		if idx, ok := dailyIdx[charge.At.Format(time.DateOnly)]; ok {
+			daily[idx].CostMicro += charge.AmountMicro
+		}
+	}
 	alerts := []domain.MarginRouteAlert{}
 	for _, m := range models {
 		retail, retailErr := pricing.Retail(m)
@@ -193,13 +255,10 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 				case purchase.MonthlyMicro > 0:
 					pa.costMode = "Fixed Monthly"
 					pa.hasMonthly = true
-					feeBase, fErr := purchase.MonthlyFeeBase()
-					if fErr == nil && feeBase > 0 {
-						// Account fixed monthly fee once per 30-day contract period (prorated when days != 30).
-						periodFee := scalePeriod(feeBase, int64(days), 30)
-						pa.monthlyFeeMicro += periodFee
-						monthlyCost += periodFee
-						mixBuckets["Fixed Monthly"] += periodFee
+					if !linked[r.ID] {
+						pa.unknownCount++
+						alerts = append(alerts, domain.MarginRouteAlert{ModelID: m.ID, RouteID: r.ID,
+							ProviderName: rp.Provider.Name, Status: "cost_unknown"})
 					}
 				case purchase.BundlePoints > 0:
 					pa.costMode = "Supplier Points"
@@ -280,7 +339,15 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 	totalCost := meteredCost + monthlyCost
 	mix := buildCostMix(mixBuckets, totalCost)
 
+	byCurrency := []domain.CurrencyMargin{}
+	for _, currency := range []domain.Currency{domain.CNY, domain.USD} {
+		if total := totals[currency]; total != nil {
+			total.Profit = total.Revenue - total.Cost
+			byCurrency = append(byCurrency, *total)
+		}
+	}
 	writeJSON(w, http.StatusOK, domain.MarginAnalytics{
+		ByCurrency:               byCurrency,
 		Days:                     days,
 		BaseCurrency:             cfg.BaseCurrency,
 		MarginFloorBPS:           cfg.MarginFloorBPS,
@@ -299,15 +366,6 @@ func (s *Server) handleAdminMarginAnalytics(w http.ResponseWriter, r *http.Reque
 		CostMix:                  mix,
 		Alerts:                   alerts,
 	})
-}
-
-func scalePeriod(amount, num, den int64) int64 {
-	if amount <= 0 || num <= 0 || den <= 0 {
-		return 0
-	}
-	v := new(big.Int).Mul(big.NewInt(amount), big.NewInt(num))
-	v.Quo(v, big.NewInt(den))
-	return v.Int64()
 }
 
 func computeMarginBPS(revenue, cost int64) int64 {

@@ -1,3 +1,4 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { Check, Copy, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -18,7 +19,7 @@ import {
 import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import { parseAllowedIPsInput } from "@/lib/ip-allowlist";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
 import { PortalMintedKeyDialog } from "./PortalMintedKeyDialog";
@@ -37,6 +38,7 @@ export function PortalKeysSection({
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const { pushToast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
@@ -285,10 +287,10 @@ export function PortalKeysSection({
       align: "right",
       cell: (r) => (
         <span className="whitespace-nowrap">
-          <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
+          <span className="tabular-mono">{referenceMoney(r.spent_micro, currency)}</span>
           <span className="text-fg-3"> / </span>
           {r.budget_micro !== null ? (
-            <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
+            <span className="tabular-mono">{referenceMoney(r.budget_micro, currency)}</span>
           ) : (
             <span>{t("portal.unlimited")}</span>
           )}

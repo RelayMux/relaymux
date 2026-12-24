@@ -14,7 +14,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { BillingPlanDrawer } from "./BillingPlanDrawer";
 import { BillingRedeemPanel } from "./BillingRedeemPanel";
@@ -24,6 +25,7 @@ import type { AdminPlan, AdminSettingsPayload, AdminUser } from "./types";
 
 export function BillingOpsView() {
   const ta = useCommerceText();
+  const referenceMoney = useReferenceMoney();
   const [plans, setPlans] = useState<AdminPlan[]>([]);
   const [plansEnabled, setPlansEnabled] = useState(true);
   const [defaultTab, setDefaultTab] = useState<"plans" | "redeem" | null>(null);
@@ -155,7 +157,7 @@ export function BillingOpsView() {
       align: "right",
       sortable: true,
       sortValue: (r) => r.price_micro,
-      cell: (r) => formatMicroAmount(r.price_micro, currency),
+      cell: (r) => referenceMoney(r.price_micro, currency),
     },
     {
       key: "q5",
@@ -163,7 +165,7 @@ export function BillingOpsView() {
       mono: true,
       align: "right",
       cell: (r) =>
-        `${r.quota_5h_micro ? formatMicroAmount(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? formatMicroAmount(r.quota_7d_micro, currency) : "--"}`,
+        `${r.quota_5h_micro ? referenceMoney(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? referenceMoney(r.quota_7d_micro, currency) : "--"}`,
     },
     {
       key: "status",

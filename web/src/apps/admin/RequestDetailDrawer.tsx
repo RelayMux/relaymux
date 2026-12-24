@@ -98,11 +98,11 @@ export function RequestDetailDrawer({
           <MetricStrip
             compact
             items={[
-              { label: ta("revenueLabel"), value: formatMicroAmount(detail.revenue_micro, currency) },
-              { label: ta("detailSettledCost"), value: formatMicroAmount(detail.settled_cost_micro, currency) },
+              { label: ta("revenueLabel"), value: formatMicroAmount(detail.revenue_micro, record.currency || currency) },
+              { label: ta("detailSettledCost"), value: formatMicroAmount(detail.settled_cost_micro, record.currency || currency) },
               {
                 label: ta("detailProfit"),
-                value: formatMicroAmount(detail.profit_micro, currency),
+                value: formatMicroAmount(detail.profit_micro, record.currency || currency),
                 tone: detail.profit_micro >= 0 ? "healthy" : "danger",
               },
               {
@@ -139,17 +139,17 @@ export function RequestDetailDrawer({
               <MetaRow label={ta("detailCacheRead")} value={formatCount(record.cached_input_tokens)} />
               <MetaRow label={ta("detailCacheWrite")} value={formatCount(record.cache_write_tokens)} />
               <MetaRow label={ta("detailReasoningTokens")} value={formatCount(record.reasoning_tokens)} />
-              <MetaRow label={ta("logsCharge")} value={formatMicroAmount(record.charge_micro, currency)} />
+              <MetaRow label={ta("logsCharge")} value={formatMicroAmount(record.charge_micro_exact ?? record.charge_micro, record.currency || currency)} />
               <MetaRow label={ta("detailFundingSource")} value={record.funding_source || "--"} mono={false} />
-              <MetaRow label={ta("detailWalletDebit")} value={formatMicroAmount(record.wallet_debit_micro, currency)} />
-              <MetaRow label={ta("debtLabel")} value={formatMicroAmount(record.debt_micro, currency)} />
-              <MetaRow label={ta("detailAllowance")} value={formatMicroAmount(record.allowance_micro, currency)} />
+              <MetaRow label={ta("detailWalletDebit")} value={formatMicroAmount(record.wallet_debit_micro, record.currency || currency)} />
+              <MetaRow label={ta("debtLabel")} value={formatMicroAmount(record.debt_micro, record.currency || currency)} />
+              <MetaRow label={ta("detailAllowance")} value={formatMicroAmount(record.allowance_micro, record.currency || currency)} />
               <MetaRow label={ta("detailTtft")} value={formatLogDuration(record.ttft_ms)} />
               <MetaRow label={ta("detailDuration")} value={formatLogDuration(record.duration_ms)} />
               <MetaRow label={ta("detailOutputSpeed")} value={formatLogOutputTps(record)} />
               <MetaRow label={ta("detailHttpStatus")} value={record.status_code} />
               <MetaRow label={ta("logsErrorCode")} value={record.error_code || "--"} />
-              <MetaRow label={ta("detailSettledCostProfit")} value={`${formatMicroAmount(record.settled_cost_micro, currency)} / ${formatMicroAmount(record.profit_micro, currency)}`} />
+              <MetaRow label={ta("detailSettledCostProfit")} value={`${formatMicroAmount(record.settled_cost_micro, record.currency || currency)} / ${formatMicroAmount(record.profit_micro, record.currency || currency)}`} />
             </dl>
           </Panel>
 
@@ -184,7 +184,7 @@ export function RequestDetailDrawer({
                         </span>
                         <span className="min-w-0 break-all">
                           <span className="font-mono tabular-nums text-fg">{formatMicroAmount(att.original_micro, att.currency)}</span> →{" "}
-                          <span className="font-mono tabular-nums text-fg">{formatMicroAmount(att.cost_micro, att.currency)}</span>
+                          <span className="font-mono tabular-nums text-fg">{formatMicroAmount(att.cost_micro, record.currency || currency)}</span>
                         </span>
                         <span>
                           {ta("currencyLabel")}: <span className="font-mono tabular-nums text-fg">{att.currency}</span>

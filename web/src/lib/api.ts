@@ -186,10 +186,17 @@ export function currencySymbol(currency?: string): string {
   return "";
 }
 
-export function formatMicroAmount(micro: number, currency?: string, digits?: number): string {
+export function formatMicroAmount(micro: number | string, currency?: string, digits?: number): string {
+  if (typeof micro === "string") {
+    if (!/^-?[0-9]+$/.test(micro)) return "—";
+    const exact = BigInt(micro);
+    const abs = exact < 0n ? -exact : exact;
+    const fraction = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+    return (exact < 0n ? "-" : "") + currencySymbol(currency) + (abs / 1_000_000n).toLocaleString("en-US") + (fraction ? "." + fraction : "");
+  }
   const units = micro / 1_000_000;
   const sym = currencySymbol(currency);
-  const precision = digits ?? (units !== 0 && Math.abs(units) < 0.10 ? 4 : 2);
+  const precision = units !== 0 && Math.abs(units) < 0.00005 ? Math.max(6, digits ?? 0) : digits ?? (units !== 0 && Math.abs(units) < 0.10 ? 4 : 2);
   const abs = Math.abs(units).toLocaleString("en-US", {
     minimumFractionDigits: precision,
     maximumFractionDigits: precision,

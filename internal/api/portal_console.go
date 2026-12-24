@@ -177,6 +177,7 @@ func (s *Server) handlePortalUsage(w http.ResponseWriter, r *http.Request) {
 
 func portalUsageFromRecord(rec domain.UsageRecord) portalUsageView {
 	return portalUsageView{
+		Currency: rec.AccountingCurrency, ChargeExact: rec.ChargeExact,
 		RequestID:         rec.RequestID,
 		APIKeyID:          rec.APIKeyID,
 		ModelID:           rec.ModelID,

@@ -1,3 +1,4 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { CreditCard, ExternalLink, Ticket } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import {
@@ -41,6 +42,7 @@ export function PortalBillingSection({
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const redeemInput = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
@@ -302,11 +304,11 @@ export function PortalBillingSection({
                   <h3 className="text-base font-semibold">{plan.name}</h3>
                   <Badge tone="accent">{tx("surface.planDays").replace("{days}", String(plan.duration_days))}</Badge>
                 </div>
-                <p className="text-xl font-semibold tabular-mono">{formatMicroAmount(plan.price_micro, currency)}</p>
+                <p className="text-xl font-semibold tabular-mono">{referenceMoney(plan.price_micro, currency)}</p>
                 <dl className="space-y-1 text-sm text-fg-2">
                   {([[t("docs.planWindow5h"), plan.quota_5h_micro], [t("docs.planWindow7d"), plan.quota_7d_micro]] as const).map(([label, value]) => (
                     <div key={label} className="flex flex-wrap justify-between gap-x-3">
-                      <dt>{label}</dt><dd className="text-fg tabular-mono">{value ? formatMicroAmount(value, currency) : "--"}</dd>
+                      <dt>{label}</dt><dd className="text-fg tabular-mono">{value ? referenceMoney(value, currency) : "--"}</dd>
                     </div>
                   ))}
                 </dl>

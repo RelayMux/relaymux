@@ -71,9 +71,33 @@ func exercisePaymentReport(t *testing.T, st *Store) {
 	if err != nil || next == nil || next.Subscription.ID != queued.ID {
 		t.Fatalf("queued entitlement did not become effective: %+v %v", next, err)
 	}
+	before, err := st.GetUserByID(ctx, "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SQLDB().ExecContext(ctx, "INSERT INTO user_debts(user_id,debt_micro) VALUES ('m1',2000000)"); err != nil {
+		t.Fatal(err)
+	}
+	order, err := st.CreateQuotedPaymentOrder(ctx, domain.PaymentOrder{UserID: "m1", Kind: "topup", Currency: domain.CNY, AmountMicro: 72000000}, domain.PaymentSettlementQuote{Generation: 1, Currency: domain.USD, Amount: 10000000, RatePPM: 7200000, RateSource: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := domain.PaymentWebhookPayload{EventID: "c", OrderID: order.ID, Status: "paid", Currency: domain.CNY, AmountMicro: 72000000}
+	for range 2 {
+		if _, err = st.ApplyReceivedPaymentWebhook(ctx, event, event.EventID, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := st.GetUserByID(ctx, "m1")
+	if err != nil || after.BalanceMicro-before.BalanceMicro != 8000000 {
+		t.Fatalf("net wallet credit: %+v %v", after, err)
+	}
+	if debt, err := st.GetUserDebt(ctx, "m1"); err != nil || debt != 0 {
+		t.Fatalf("remaining debt: %v %v", debt, err)
+	}
 	totals, err := st.PaymentCurrencyTotals(ctx, now.Add(-time.Hour))
-	if err != nil || totals.Receipts[domain.CNY] != "72000000" || totals.Receipts[domain.USD] != "10000000" ||
-		totals.PlanRevenue[domain.USD] != "20000000" || len(totals.TopupAmount) != 0 {
+	if err != nil || totals.Receipts[domain.CNY] != "144000000" || totals.Receipts[domain.USD] != "10000000" ||
+		totals.PlanRevenue[domain.USD] != "20000000" || totals.TopupAmount[domain.USD] != "10000000" || totals.DebtRepaid[domain.USD] != "2000000" || totals.WalletCredit[domain.USD] != "8000000" {
 		t.Fatalf("settlement report: %+v %v", totals, err)
 	}
 	dashboard, err := st.dashboardWindow(ctx, now.Add(-time.Hour))

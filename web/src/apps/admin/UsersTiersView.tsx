@@ -15,7 +15,8 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
 import { useCommerceText } from "./commerceI18n";
@@ -25,6 +26,7 @@ import type { AdminAccessTier, AdminApiKey, AdminModel, AdminUser } from "./type
 
 export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
   const ta = useCommerceText();
+  const referenceMoney = useReferenceMoney();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [tiers, setTiers] = useState<AdminAccessTier[]>([]);
   const [keys, setKeys] = useState<AdminApiKey[]>([]);
@@ -165,14 +167,14 @@ export function UsersTiersView({ currentUserId }: { currentUserId: string }) {
       align: "right",
       sortable: true,
       sortValue: (r) => r.balance_micro,
-      cell: (r) => formatMicroAmount(r.balance_micro, currency),
+      cell: (r) => referenceMoney(r.balance_micro, currency),
     },
     {
       key: "held",
       header: ta("heldLabel"),
       mono: true,
       align: "right",
-      cell: (r) => formatMicroAmount(r.held_micro, currency),
+      cell: (r) => referenceMoney(r.held_micro, currency),
     },
     {
       key: "totp",

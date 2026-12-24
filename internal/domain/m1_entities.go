@@ -219,6 +219,7 @@ const (
 )
 
 type ModelRoute struct {
+	MonthlyContractID  string          `json:"monthly_contract_id,omitempty"`
 	ID                 string          `json:"id"`
 	ModelID            string          `json:"model_id"`
 	ProviderID         string          `json:"provider_id"`
@@ -282,34 +283,36 @@ type UserDebt struct {
 }
 
 type UsageRecord struct {
-	LedgerGeneration  int64           `json:"-"`
-	SessionSource     string          `json:"-"`
-	ReplayUsage       json.RawMessage `json:"-"`
-	RequestID         string          `json:"request_id"`
-	UserID            string          `json:"user_id"`
-	APIKeyID          string          `json:"api_key_id"`
-	ModelID           string          `json:"model_id"`
-	ProviderID        string          `json:"provider_id"`
-	RouteID           string          `json:"route_id"`
-	UpstreamModel     string          `json:"upstream_model"`
-	Protocol          ProtocolType    `json:"protocol"`
-	Endpoint          string          `json:"endpoint"`
-	IsStream          bool            `json:"is_stream"`
-	InputTokens       int64           `json:"input_tokens"`
-	OutputTokens      int64           `json:"output_tokens"`
-	CachedInputTokens int64           `json:"cached_input_tokens"`
-	CacheWriteTokens  int64           `json:"cache_write_tokens"`
-	ReasoningTokens   int64           `json:"reasoning_tokens"`
-	ChargeMicro       int64           `json:"charge_micro"`
-	FundingSource     string          `json:"funding_source,omitempty"`
-	WalletDebitMicro  int64           `json:"wallet_debit_micro"`
-	DebtMicro         int64           `json:"debt_micro"`
-	AllowanceMicro    int64           `json:"allowance_micro"`
-	LineItems         json.RawMessage `json:"line_items,omitempty"`
-	EstimatedFields   []string        `json:"estimated_fields,omitempty"`
-	TTFTMs            int             `json:"ttft_ms"`
-	DurationMs        int             `json:"duration_ms"`
-	StatusCode        int             `json:"status_code"`
-	ErrorCode         string          `json:"error_code"`
-	CreatedAt         time.Time       `json:"created_at"`
+	LedgerGeneration   int64           `json:"-"`
+	AccountingCurrency Currency        `json:"currency,omitempty"`
+	ChargeExact        string          `json:"charge_micro_exact,omitempty"`
+	SessionSource      string          `json:"-"`
+	ReplayUsage        json.RawMessage `json:"-"`
+	RequestID          string          `json:"request_id"`
+	UserID             string          `json:"user_id"`
+	APIKeyID           string          `json:"api_key_id"`
+	ModelID            string          `json:"model_id"`
+	ProviderID         string          `json:"provider_id"`
+	RouteID            string          `json:"route_id"`
+	UpstreamModel      string          `json:"upstream_model"`
+	Protocol           ProtocolType    `json:"protocol"`
+	Endpoint           string          `json:"endpoint"`
+	IsStream           bool            `json:"is_stream"`
+	InputTokens        int64           `json:"input_tokens"`
+	OutputTokens       int64           `json:"output_tokens"`
+	CachedInputTokens  int64           `json:"cached_input_tokens"`
+	CacheWriteTokens   int64           `json:"cache_write_tokens"`
+	ReasoningTokens    int64           `json:"reasoning_tokens"`
+	ChargeMicro        int64           `json:"charge_micro"`
+	FundingSource      string          `json:"funding_source,omitempty"`
+	WalletDebitMicro   int64           `json:"wallet_debit_micro"`
+	DebtMicro          int64           `json:"debt_micro"`
+	AllowanceMicro     int64           `json:"allowance_micro"`
+	LineItems          json.RawMessage `json:"line_items,omitempty"`
+	EstimatedFields    []string        `json:"estimated_fields,omitempty"`
+	TTFTMs             int             `json:"ttft_ms"`
+	DurationMs         int             `json:"duration_ms"`
+	StatusCode         int             `json:"status_code"`
+	ErrorCode          string          `json:"error_code"`
+	CreatedAt          time.Time       `json:"created_at"`
 }

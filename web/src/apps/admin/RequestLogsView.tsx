@@ -7,7 +7,8 @@ import {
   Progress,
   SkeletonBar,
 } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { formatUsageDuration } from "@/lib/usage-trend";
 import { useStableAdminText } from "./adminStableText";
 import { sourceLabels } from "./requestLogFormat";
@@ -25,6 +26,7 @@ import type { AdminUsageResponse } from "./types";
 
 export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = {}) {
   const ta = useStableAdminText();
+  const referenceMoney = useReferenceMoney();
   const requestSeq = useRef(0);
   const [range, setRange] = useState<LogsRangeState>(() => initialLogsRange(preset));
   const [userId, setUserId] = useState(preset?.userId ?? "");
@@ -206,7 +208,7 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
               },
               {
                 label: ta("logsCharge"),
-                value: formatMicroAmount(summary?.charge_micro ?? 0, currency),
+                value: referenceMoney(summary?.charge_micro ?? 0, currency),
               },
               {
                 label: ta("logsAvgTotalDuration"),

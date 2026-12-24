@@ -32,14 +32,20 @@ func (s *Store) LedgerCurrency(ctx context.Context) (LedgerCurrency, error) {
 
 func (s *Store) ledgerCurrencyFrom(ctx context.Context, db rowReader) (LedgerCurrency, error) {
 	var out LedgerCurrency
-	var currency domain.Currency
+	var currency, source domain.Currency
+	var data string
+	var revision int64
 	q := `SELECT m.generation, COALESCE(e.currency,''), COALESCE(e.batch_id,''),
-		COALESCE(e.rate_ppm,0), COALESCE(e.rate_source,'') FROM ledger_maintenance m
+		COALESCE(e.rate_ppm,0), COALESCE(e.rate_source,''), COALESCE(first_epoch.currency,''), COALESCE(c.value_json,''), COALESCE(c.revision,0) FROM ledger_maintenance m
+ LEFT JOIN settings c ON c.key='commerce' LEFT JOIN ledger_currency_epochs first_epoch ON first_epoch.generation=1
 		LEFT JOIN ledger_currency_epochs e ON e.generation=m.generation WHERE m.id=1`
-	if err := db.QueryRowContext(ctx, q).Scan(&out.Generation, &currency, &out.BatchID, &out.RatePPM, &out.RateSource); err != nil {
+	if err := db.QueryRowContext(ctx, q).Scan(&out.Generation, &currency, &out.BatchID, &out.RatePPM, &out.RateSource, &source, &data, &revision); err != nil {
 		return out, err
 	}
-	cfg, err := loadCommerce(ctx, db)
+	if data == "" && out.Generation == 1 && currency == "" {
+		return out, nil
+	}
+	cfg, err := decodeCommerce(data, revision)
 	if err != nil {
 		return out, err
 	}
@@ -50,14 +56,8 @@ func (s *Store) ledgerCurrencyFrom(ctx context.Context, db rowReader) (LedgerCur
 	if currency != out.Currency || !currency.Valid() || out.Generation > 2 {
 		return out, fmt.Errorf("%w: inconsistent ledger currency and generation", domain.ErrConflict)
 	}
-	if out.Generation == 2 {
-		var source domain.Currency
-		if err := db.QueryRowContext(ctx, "SELECT currency FROM ledger_currency_epochs WHERE generation=1").Scan(&source); err != nil {
-			return out, err
-		}
-		if source != domain.CNY {
-			return out, domain.ErrConflict
-		}
+	if out.Generation == 2 && source != domain.CNY {
+		return out, domain.ErrConflict
 	}
 	return out, nil
 }

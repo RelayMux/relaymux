@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, Button, Drawer, Input, MetricStrip, SkeletonBar } from "@/components/ui";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableAdminText } from "./adminStableText";
 import { UserDetailActivityLists } from "./UserDetailActivityLists";
@@ -23,6 +24,7 @@ export function UserDetailDrawer({
   onChanged: () => Promise<void>;
 }) {
   const ta = useStableAdminText();
+  const referenceMoney = useReferenceMoney();
   const [detail, setDetail] = useState<AdminUserDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -164,11 +166,11 @@ export function UserDetailDrawer({
           <MetricStrip
             compact
             items={[
-              { label: ta("balanceLabel"), value: formatMicroAmount(detail.balance.balance_micro, currency), tone: "accent" },
-              { label: ta("heldLabel"), value: formatMicroAmount(detail.balance.held_micro, currency) },
+              { label: ta("balanceLabel"), value: referenceMoney(detail.balance.balance_micro, currency), tone: "accent" },
+              { label: ta("heldLabel"), value: referenceMoney(detail.balance.held_micro, currency) },
               {
                 label: ta("debtLabel"),
-                value: formatMicroAmount(detail.balance.debt_micro, currency),
+                value: referenceMoney(detail.balance.debt_micro, currency),
                 tone: detail.balance.debt_micro > 0 ? "danger" : "default",
               },
             ]}

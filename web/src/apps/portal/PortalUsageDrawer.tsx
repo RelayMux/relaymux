@@ -82,10 +82,10 @@ export function PortalUsageDrawer({
               <span className="shrink-0 text-fg-2">{t("portal.usageFunding")}</span>
               <Badge className="text-[12px]">{fundingLabel(row.funding_source || "wallet", tx)}</Badge>
             </div>
-            <MetaRow label={t("portal.usageCharge")} value={formatMicroAmount(row.charge_micro, currency, 4)} mono />
-            <MetaRow label={t("portal.usageWalletDebit")} value={formatMicroAmount(row.wallet_debit_micro ?? 0, currency, 4)} mono />
-            <MetaRow label={t("portal.usageAllowance")} value={formatMicroAmount(row.allowance_micro ?? 0, currency, 4)} mono />
-            <MetaRow label={t("portal.usageDebt")} value={formatMicroAmount(row.debt_micro ?? 0, currency, 4)} mono />
+            <MetaRow label={t("portal.usageCharge")} value={formatMicroAmount(row.charge_micro_exact ?? row.charge_micro, row.currency || currency, 4)} mono />
+            <MetaRow label={t("portal.usageWalletDebit")} value={formatMicroAmount(row.wallet_debit_micro ?? 0, row.currency || currency, 4)} mono />
+            <MetaRow label={t("portal.usageAllowance")} value={formatMicroAmount(row.allowance_micro ?? 0, row.currency || currency, 4)} mono />
+            <MetaRow label={t("portal.usageDebt")} value={formatMicroAmount(row.debt_micro ?? 0, row.currency || currency, 4)} mono />
           </div>
         </div>
       ) : null}

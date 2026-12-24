@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -26,6 +27,8 @@ type publicModelView struct {
 }
 
 type portalUsageView struct {
+	Currency          domain.Currency     `json:"currency,omitempty"`
+	ChargeExact       string              `json:"charge_micro_exact"`
 	RequestID         string              `json:"request_id"`
 	APIKeyID          string              `json:"api_key_id"`
 	ModelID           string              `json:"model_id"`
@@ -108,7 +111,11 @@ func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	cfg, _ := s.fullStore.CommerceSettings(ctx)
+	epoch, err := s.fullStore.LedgerCurrency(ctx)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	activeSub, err := s.subscription.ActiveSummary(ctx, u.ID)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -139,6 +146,9 @@ func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {
 	todayKey := now.Format(time.DateOnly)
 	var todaySpend, sevenDaySpend int64
 	for _, rec := range records {
+		if rec.LedgerGeneration != epoch.Generation {
+			continue
+		}
 		spend := rec.ChargeMicro
 		sevenDaySpend += spend
 		dayKey := rec.CreatedAt.UTC().Format(time.DateOnly)
@@ -179,7 +189,9 @@ func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {
 			"role":         u.Role,
 			"totp_enabled": u.TOTPEnabled,
 		},
-		"base_currency":         cfg.BaseCurrency,
+		"base_currency":         epoch.Currency,
+		"generation":            fmt.Sprint(epoch.Generation),
+		"balance_micro_exact":   fmt.Sprint(bal.BalanceMicro),
 		"balance_micro":         bal.BalanceMicro,
 		"held_micro":            bal.HeldMicro,
 		"debt_micro":            bal.DebtMicro,

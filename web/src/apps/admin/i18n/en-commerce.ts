@@ -62,6 +62,7 @@ export const adminEnCommerce = {
   referencePlanStage: "Save proposal",
   referencePlanStaged: "Saved proposal revision",
   referenceRetailDefault: "Default USD retail multiplier",
+  monthlyContractID: "Shared monthly contract ID (optional)",
   priceReferenceSource: "Source document",
   priceReferenceOpenAI: "OpenAI Standard · official",
   priceReferenceLiteLLM: "LiteLLM · discovery",

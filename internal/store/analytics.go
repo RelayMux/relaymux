@@ -9,6 +9,7 @@ import (
 
 // AnalyticsUsageRow captures settled usage facts for margin & settlement aggregation.
 type AnalyticsUsageRow struct {
+	LedgerGeneration int64
 	ProviderID       string
 	FundingSource    string
 	ChargeMicro      int64
@@ -20,11 +21,12 @@ type AnalyticsUsageRow struct {
 
 // AnalyticsAttemptRow captures supplier attempt settlement facts.
 type AnalyticsAttemptRow struct {
-	ProviderID string
-	RouteID    string
-	CostMicro  int64
-	Status     string
-	CreatedAt  time.Time
+	LedgerGeneration int64
+	ProviderID       string
+	RouteID          string
+	CostMicro        int64
+	Status           string
+	CreatedAt        time.Time
 }
 
 // AnalyticsPlanOrderRow captures paid subscription plan order revenue.
@@ -40,7 +42,7 @@ func (s *Store) ListAnalyticsUsage(ctx context.Context, since time.Time) ([]Anal
 	q := s.rebind(`
 		SELECT provider_id, funding_source, charge_micro,
 		       COALESCE(wallet_debit_micro, charge_micro), COALESCE(debt_micro, 0),
-		       error_code, created_at
+		       error_code, created_at, ledger_generation
 		FROM usage_records
 		WHERE ` + cond + `
 		ORDER BY created_at ASC
@@ -54,7 +56,7 @@ func (s *Store) ListAnalyticsUsage(ctx context.Context, since time.Time) ([]Anal
 	for rows.Next() {
 		var r AnalyticsUsageRow
 		var ca any
-		if err := rows.Scan(&r.ProviderID, &r.FundingSource, &r.ChargeMicro, &r.WalletDebitMicro, &r.DebtMicro, &r.ErrorCode, &ca); err != nil {
+		if err := rows.Scan(&r.ProviderID, &r.FundingSource, &r.ChargeMicro, &r.WalletDebitMicro, &r.DebtMicro, &r.ErrorCode, &ca, &r.LedgerGeneration); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = parseSQLTime(ca)
@@ -66,7 +68,7 @@ func (s *Store) ListAnalyticsUsage(ctx context.Context, since time.Time) ([]Anal
 // ListAnalyticsAttempts returns supplier attempts since the cutoff timestamp.
 func (s *Store) ListAnalyticsAttempts(ctx context.Context, since time.Time) ([]AnalyticsAttemptRow, error) {
 	q := s.rebind(`
-		SELECT provider_id, route_id, COALESCE(cost_micro, 0), status, created_at
+		SELECT provider_id, route_id, COALESCE(cost_micro, 0), status, created_at, ledger_generation
 		FROM supplier_attempts
 		WHERE created_at >= ?
 		ORDER BY created_at ASC
@@ -80,7 +82,7 @@ func (s *Store) ListAnalyticsAttempts(ctx context.Context, since time.Time) ([]A
 	for rows.Next() {
 		var r AnalyticsAttemptRow
 		var ca any
-		if err := rows.Scan(&r.ProviderID, &r.RouteID, &r.CostMicro, &r.Status, &ca); err != nil {
+		if err := rows.Scan(&r.ProviderID, &r.RouteID, &r.CostMicro, &r.Status, &ca, &r.LedgerGeneration); err != nil {
 			return nil, err
 		}
 		r.CreatedAt = parseSQLTime(ca)

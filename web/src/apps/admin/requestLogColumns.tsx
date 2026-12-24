@@ -183,7 +183,7 @@ export function buildRequestLogColumns({
       sortValue: (r) => r.charge_micro,
       cell: (r) => (
         <span className="whitespace-nowrap font-medium tabular-nums text-fg">
-          {formatMicroAmount(r.charge_micro, currency)}
+          {formatMicroAmount(r.charge_micro_exact ?? r.charge_micro, r.currency || currency)}
         </span>
       ),
     },

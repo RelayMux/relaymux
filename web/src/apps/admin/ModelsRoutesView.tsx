@@ -14,6 +14,7 @@ import {
   SelectOption,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel, MARGIN_FILTERS } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
@@ -273,8 +274,9 @@ export function ModelsRoutesView({
     }
   }
 
-  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel);
-  const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta) : "";
+  const referenceMoney = useReferenceMoney();
+  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel, referenceMoney);
+  const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta, referenceMoney) : "";
 
   return (
     <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">

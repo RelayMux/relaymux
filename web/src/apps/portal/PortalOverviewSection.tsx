@@ -12,7 +12,7 @@ import {
 import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount } from "@/lib/api";
+
 import { useReferenceMoney } from "@/lib/display-currency-context";
 import type { BrandConfig } from "@/lib/brand";
 import { PortalModelShare } from "./PortalModelShare";
@@ -108,12 +108,12 @@ export function PortalOverviewSection({
       cell: (r) =>
         r.budget_micro !== null ? (
           <span className="whitespace-nowrap">
-            <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
+            <span className="tabular-mono">{referenceMoney(r.spent_micro, currency)}</span>
             <span className="text-fg-3"> / </span>
-            <span className="tabular-mono">{formatMicroAmount(r.budget_micro, currency)}</span>
+            <span className="tabular-mono">{referenceMoney(r.budget_micro, currency)}</span>
           </span>
         ) : (
-          <span className="tabular-mono">{formatMicroAmount(r.spent_micro, currency)}</span>
+          <span className="tabular-mono">{referenceMoney(r.spent_micro, currency)}</span>
         ),
     },
     {
@@ -146,7 +146,7 @@ export function PortalOverviewSection({
           label={t("portal.walletBalance")}
           value={
             <span data-testid="portal-wallet-balance">
-              {referenceMoney(overview?.balance_micro ?? 0, currency)}
+              {referenceMoney(overview?.balance_micro_exact ?? overview?.balance_micro ?? 0, currency)}
             </span>
           }
           meta={

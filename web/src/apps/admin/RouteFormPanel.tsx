@@ -83,6 +83,7 @@ export function RouteFormPanel({
   const [priority, setPriority] = useState("10");
   const [weight, setWeight] = useState("100");
   const [zone, setZone] = useState("");
+  const [monthlyContract, setMonthlyContract] = useState("");
   const [pluginId, setPluginId] = useState("");
   const [pluginConfig, setPluginConfig] = useState("{}");
   const [cost, setCost] = useState(() =>
@@ -99,6 +100,7 @@ export function RouteFormPanel({
     if (!open) return;
     const initial = parseCostSpecJSON(editing?.cost_spec_json ?? "", model.modality, baseCurrency, model);
     setCost(initial);
+    setMonthlyContract(editing?.monthly_contract_id ?? "");
     setAdvancedOnOpen(initial.isAdvanced);
     if (editing) {
       setProviderId(editing.provider_id);
@@ -174,6 +176,7 @@ export function RouteFormPanel({
             plugin_id: pluginId.trim(),
             plugin_config_json: pluginConfig.trim() || "{}",
             cost_spec_json: costSpec,
+            monthly_contract_id: cost.mode === "monthly" ? monthlyContract.trim() : "",
             allow_lossy_failover: allowLossy,
             enabled,
           },
@@ -190,6 +193,7 @@ export function RouteFormPanel({
             plugin_id: pluginId.trim(),
             plugin_config_json: pluginConfig.trim() || "{}",
             cost_spec_json: costSpec,
+            monthly_contract_id: cost.mode === "monthly" ? monthlyContract.trim() : "",
             allow_lossy_failover: allowLossy,
             enabled,
           },
@@ -348,6 +352,7 @@ export function RouteFormPanel({
               </Select>
 
               {cost.mode === "monthly" ? (
+                <>
                 <Input
                   id="cost-builder-monthly"
                   label={`${ta("analyticsMonthlyFee")} (${cost.currency})`}
@@ -356,6 +361,9 @@ export function RouteFormPanel({
                   onChange={(e) => updateCost({ monthlyFee: e.target.value })}
                   className="tabular-mono"
                 />
+                <Input label={ta("monthlyContractID")} value={monthlyContract} maxLength={128}
+                  onChange={(e) => setMonthlyContract(e.target.value)} />
+                </>
               ) : cost.retailSpecs && cost.mode === "metered" ? (
                 <div className="space-y-2 sm:col-span-2">
                   <p className="text-[12px] text-fg-2">{ta("routeSpecCostHint")}</p>

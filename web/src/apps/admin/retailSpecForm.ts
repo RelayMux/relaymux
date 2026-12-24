@@ -441,10 +441,11 @@ export function formatRetailSpecSummary(
   retailSpecJSON: string,
   currency: string,
   labels: RetailSummaryLabels,
+  money = formatMicroAmount,
 ): { summary: string; tooltip?: string } | null {
   const flat = extractSimpleRetailUnit({ billing_mode: "items", retail_spec_json: retailSpecJSON });
   if (flat) {
-    const amount = formatMicroAmount(flat.priceMicro, currency);
+    const amount = money(flat.priceMicro, currency);
     return { summary: unitTemplate(flat.meter, labels).replace("{amount}", amount) };
   }
   const specs = extractSimpleRetailSpecs({ billing_mode: "items", retail_spec_json: retailSpecJSON });
@@ -455,13 +456,13 @@ export function formatRetailSpecSummary(
   const maxP = Math.max(...prices);
   const amount =
     minP === maxP
-      ? formatMicroAmount(minP, currency)
-      : `${formatMicroAmount(minP, currency)}–${formatMicroAmount(maxP, currency)}`;
+      ? money(minP, currency)
+      : `${money(minP, currency)}–${money(maxP, currency)}`;
   const suffix = specs.tiers.length > 1
     ? labels.tierCountSuffix.replace("{count}", String(specs.tiers.length))
     : "";
   const tooltip = specs.tiers
-    .map((t) => `${t.value} ${tmpl.replace("{amount}", formatMicroAmount(t.priceMicro, currency))}`)
+    .map((t) => `${t.value} ${tmpl.replace("{amount}", money(t.priceMicro, currency))}`)
     .join(" · ");
   return { summary: `${tmpl.replace("{amount}", amount)}${suffix}`, tooltip };
 }

@@ -64,6 +64,7 @@ export const adminZhCommerce: Record<AdminCommerceKey, string> = {
   referencePlanStage: "保存方案",
   referencePlanStaged: "已保存方案版本",
   referenceRetailDefault: "美元零售默认倍率",
+  monthlyContractID: "共享月费合同编号（选填）",
   priceReferenceSource: "来源文件",
   priceReferenceOpenAI: "OpenAI 标准档 · 官方",
   priceReferenceLiteLLM: "LiteLLM · 批量发现",

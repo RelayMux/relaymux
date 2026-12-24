@@ -78,7 +78,11 @@ func (p PriceContext) Purchase(r domain.ModelRoute) (Purchase, error) {
 		}
 		return quote, err
 	}
-	return Procurement(r.CostSpecJSON, p.Cfg.BaseCurrency, p.FX)
+	quote, err := Procurement(r.CostSpecJSON, p.Cfg.BaseCurrency, p.FX)
+	if err == nil && quote.FXID != "" {
+		err = requireQuoteFX(quote, p.FX, 0, time.Now().UTC())
+	}
+	return quote, err
 }
 
 func (p PriceContext) HasPurchase(r domain.ModelRoute) bool {

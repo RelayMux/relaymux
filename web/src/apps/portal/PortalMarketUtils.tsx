@@ -91,8 +91,9 @@ export function parseRetailLines(
   retailSpecJSON: string | undefined,
   currency: string,
   labels: RetailSpecBasisLabels,
+  formatPrice = formatPriceMicro,
 ): string[] {
-  return parseRetailSpec(retailSpecJSON ?? "", currency, labels, formatPriceMicro);
+  return parseRetailSpec(retailSpecJSON ?? "", currency, labels, formatPrice);
 }
 
 function finiteNumber(value: number | null | undefined): value is number {

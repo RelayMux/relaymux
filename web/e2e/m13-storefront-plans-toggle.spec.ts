@@ -343,10 +343,31 @@ test("M13 live plans toggle, wallet and voucher, footer links, and shared announ
     await expect(customer.getByTestId("portal-topup-submit")).toBeVisible();
     await expect(customer.getByTestId("portal-plan-card")).toHaveCount(0);
     await expect(customer.getByText("Subscription History", { exact: true })).toHaveCount(0);
+    const baseCurrency = settings.base_currency || "CNY";
+    const wallet = async () => (await (await customer.request.get("/api/v1/portal/overview")).json()).balance_micro_exact;
+    const originalBalance = await wallet();
+    await customer.route("**/api/v1/public/display-currency", async (route) => {
+      const response = await route.fetch();
+      const identity = await response.json();
+      await route.fulfill({ response, json: { ...identity, fx: {
+        rate_ppm: "7200000", quoted_at: "2025-01-01T00:00:00Z", source: "fixture", stale: true,
+      } } });
+    });
+    await customer.reload();
+    const toggle = customer.getByRole("button", { name: "Switch display currency" });
+    await expect(toggle).toHaveAttribute("title", /fixture.*Stale exchange rate/);
     await customer.locator("#portal-topup-input").fill("12");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", new RegExp(baseCurrency === "CNY" ? "^USD" : "^CNY"));
+    await expect(customer.locator("#portal-topup-input")).toHaveValue("12");
+    await expect(customer.getByTestId("portal-online-topup")).toContainText(baseCurrency);
+    expect(await wallet()).toEqual(originalBalance);
     await customer.getByTestId("portal-topup-submit").click();
     await expect(customer.getByTestId("portal-billing-status")).toContainText("Order created");
-    expect(checkout.requests).toMatchObject([{ amount_micro: 12_000_000, subject: "Account Wallet Top-up" }]);
+    expect(checkout.requests).toMatchObject([{ currency: baseCurrency, amount_micro: 12_000_000, subject: "Account Wallet Top-up" }]);
+    expect(await wallet()).toEqual(originalBalance);
+    await toggle.click();
+    await customer.unroute("**/api/v1/public/display-currency");
     await customer.locator("#portal-redeem-input").fill(voucher.codes[0]);
     await customer.getByTestId("portal-redeem-btn").click();
     await expect(customer.getByTestId("portal-billing-status")).toContainText("Redeemed into wallet");

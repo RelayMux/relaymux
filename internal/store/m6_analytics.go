@@ -27,7 +27,7 @@ const analyticsAggColumns = `
 	COALESCE(SUM(u.cache_write_tokens), 0),
 	COALESCE(SUM(u.output_tokens), 0),
 	COALESCE(SUM(u.reasoning_tokens), 0),
-	COALESCE(SUM(u.charge_micro), 0),
+	COALESCE(SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), 0),
 	COALESCE(SUM(u.duration_ms), 0),
 	COALESCE(SUM(CASE WHEN u.ttft_ms > 0 THEN u.ttft_ms ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN u.ttft_ms > 0 THEN 1 ELSE 0 END), 0)`
@@ -191,7 +191,7 @@ func (s *Store) analyticsTopModels(ctx context.Context, qr sqlQueryer, q domain.
 		SELECT u.model_id, `+analyticsAggColumns+`
 		FROM usage_records u`+where+`
 		GROUP BY u.model_id
-		ORDER BY COUNT(*) DESC, COALESCE(SUM(u.charge_micro), 0) DESC, u.model_id ASC
+		ORDER BY COUNT(*) DESC, COALESCE(SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), 0) DESC, u.model_id ASC
 		LIMIT ?
 	`), append(append([]any{}, args...), limit)...)
 	if err != nil {
@@ -225,11 +225,11 @@ func (s *Store) analyticsTopUsers(ctx context.Context, qr sqlQueryer, q domain.M
 		SELECT u.user_id, COALESCE(usr.email, ''), COUNT(*),
 		       COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.cached_input_tokens), 0),
 		       COALESCE(SUM(u.cache_write_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
-		       COALESCE(SUM(u.reasoning_tokens), 0), COALESCE(SUM(u.charge_micro), 0)
+		       COALESCE(SUM(u.reasoning_tokens), 0), COALESCE(SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), 0)
 		FROM usage_records u
 		LEFT JOIN users usr ON usr.id = u.user_id`+where+`
 		GROUP BY u.user_id, usr.email
-		ORDER BY COUNT(*) DESC, COALESCE(SUM(u.charge_micro), 0) DESC, u.user_id ASC
+		ORDER BY COUNT(*) DESC, COALESCE(SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), 0) DESC, u.user_id ASC
 		LIMIT ?
 	`), append(append([]any{}, args...), limit)...)
 	if err != nil {
@@ -276,7 +276,7 @@ func (s *Store) PortalModelAnalytics(ctx context.Context, q domain.ModelAnalytic
 		FROM usage_records u
 		LEFT JOIN models m ON m.id = u.model_id`+where+`
 		GROUP BY u.model_id, m.input_micro_per_1m, m.cache_read_micro_per_1m, m.cache_write_micro_per_1m
-		ORDER BY COUNT(*) DESC, COALESCE(SUM(u.charge_micro), 0) DESC,
+		ORDER BY COUNT(*) DESC, COALESCE(SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), 0) DESC,
 		         (COALESCE(SUM(u.input_tokens), 0) + COALESCE(SUM(u.cached_input_tokens), 0) +
 		          COALESCE(SUM(u.cache_write_tokens), 0) + COALESCE(SUM(u.output_tokens), 0) +
 		          COALESCE(SUM(u.reasoning_tokens), 0)) DESC,

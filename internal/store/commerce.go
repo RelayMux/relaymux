@@ -26,7 +26,12 @@ func loadCommerce(ctx context.Context, db rowReader) (domain.CommerceSettings, e
 	if err != nil {
 		return cfg, err
 	}
-	if err = json.Unmarshal([]byte(data), &cfg); err != nil {
+	return decodeCommerce(data, revision)
+}
+
+func decodeCommerce(data string, revision int64) (domain.CommerceSettings, error) {
+	var cfg domain.CommerceSettings
+	if err := json.Unmarshal([]byte(data), &cfg); err != nil {
 		return cfg, fmt.Errorf("decode commerce settings: %w", err)
 	}
 	cfg.Revision = revision

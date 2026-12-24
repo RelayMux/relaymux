@@ -10,7 +10,8 @@ import { CommandPalette, Drawer, StatusDot, type CommandPaletteItem } from "@/co
 import { catalogModalities } from "@/components/ui/model-catalog-data";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
-import { fetchSession, formatMicroAmount, type SessionState } from "@/lib/api";
+import { fetchSession, type SessionState } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import type { BrandConfig, ThemeMode } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import type { DocsRoute } from "@/lib/router";
@@ -38,6 +39,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
   onThemeChange: (theme: ThemeMode) => void;
 }) {
   const { t, locale, setLocale } = useI18n();
+  const referenceMoney = useReferenceMoney();
   const ts = useStorefrontText();
   const { setTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useCommandPalette();
@@ -153,7 +155,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
     ...models.map((model) => {
       const modality = modalityName(model.modality);
       const rate = model.catalog.rate;
-      const price = rate ? `${formatMicroAmount(rate.micro, currency)} / ${rate.basis === "tokens" ? "1M" : ts("sfPerCall")}` : ts("sfPerUnit");
+      const price = rate ? `${referenceMoney(rate.micro, currency)} / ${rate.basis === "tokens" ? "1M" : ts("sfPerCall")}` : ts("sfPerUnit");
       return {
         id: `model-${model.id}`, label: model.displayName, hint: `${modality} · ${price}`,
         group: ts("sfModels"), keywords: [model.id, modality, model.modality, price], onSelect: () => onOpenModel(model.id),

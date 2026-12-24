@@ -1,3 +1,4 @@
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
@@ -31,6 +32,7 @@ function WindowMini({
   w?: AdminWindowUsage;
   currency: string;
 }) {
+  const referenceMoney = useReferenceMoney();
   if (!w) return null;
   const used = w.used_micro + w.held_micro;
   const pct = w.limit_micro > 0 ? Math.min(100, Math.round((used * 1000) / w.limit_micro) / 10) : 0;
@@ -39,7 +41,7 @@ function WindowMini({
       <div className="flex justify-between gap-2 text-[12px] text-fg-2 tabular-mono">
         <span>{label} {pct.toFixed(1)}%</span>
         <span className="text-fg-2">
-          {formatMicroAmount(used, currency)} / {formatMicroAmount(w.limit_micro, currency)}
+          {referenceMoney(used, currency)} / {referenceMoney(w.limit_micro, currency)}
         </span>
       </div>
       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-xl bg-selected">

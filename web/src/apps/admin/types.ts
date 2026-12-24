@@ -90,6 +90,7 @@ export interface AdminRouteWithProvider extends ProviderOwnership {
     zone: string;
     cost_revision: number;
     cost_spec_json: string;
+    monthly_contract_id?: string;
     plugin_id: string;
     plugin_config_json: string;
     allow_lossy_failover: boolean;

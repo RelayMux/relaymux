@@ -1,3 +1,5 @@
+import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney, useDisplayCurrency } from "@/lib/display-currency-context";
 import { Download, PiggyBank, Receipt, TrendingUp, Wallet } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -17,7 +19,7 @@ import {
   StatusDot,
   type ColumnDef,
 } from "@/components/ui";
-import { apiRequest, formatMicroAmount } from "@/lib/api";
+import { apiRequest } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
@@ -41,6 +43,7 @@ function SplitPanel({
   currency: string;
 }) {
   const ta = useAdminText();
+  const referenceMoney = useReferenceMoney();
   const slices: DonutSlice[] = rows
     .filter((row) => row.amountMicro > 0)
     .map((row, index) => ({
@@ -55,7 +58,7 @@ function SplitPanel({
       <div className="p-4 md:p-5">
         <DonutShareChart
           slices={slices}
-          formatValue={(value) => formatMicroAmount(value, currency)}
+          formatValue={(value) => referenceMoney(value, currency)}
           emptyMessage={ta("telemetryEmptyData")}
         />
       </div>
@@ -85,6 +88,7 @@ export function MarginAnalyticsView({
   onExportHandled?: () => void;
 }) {
   const ta = useAdminText();
+  const referenceMoney = useReferenceMoney();
   const [days, setDays] = useState(30);
   const [data, setData] = useState<MarginAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -109,14 +113,17 @@ export function MarginAnalyticsView({
   const runExport = useCallback(() => {
     if (!data) return;
     const header =
-      "provider,cost_mode,requests,revenue_micro,metered_cost_micro,monthly_fee_micro,total_cost_micro,unknown_cost_count,margin_bps,roi_bps,status\n";
+      "currency,provider,cost_mode,requests,revenue_micro,metered_cost_micro,monthly_fee_micro,total_cost_micro,unknown_cost_count,margin_bps,roi_bps,status\n";
     const body = (data.providers ?? [])
       .map(
         (r) =>
-          `${r.provider_name},${r.cost_mode},${r.requests},${r.revenue_micro},${r.metered_cost_micro},${r.monthly_fee_micro},${r.total_cost_micro},${r.unknown_cost_count},${r.margin_bps},${r.roi_bps ?? ""},${r.status}`,
+          `${data.base_currency},${r.provider_name},${r.cost_mode},${r.requests},${r.revenue_micro},${r.metered_cost_micro},${r.monthly_fee_micro},${r.total_cost_micro},${r.unknown_cost_count},${r.margin_bps},${r.roi_bps ?? ""},${r.status}`,
       )
       .join("\n");
-    const blob = new Blob([header + body], { type: "text/csv;charset=utf-8" });
+    const totals = (data.by_currency ?? []).map((row) =>
+      [row.currency, row.revenue_micro, row.cost_micro, row.profit_micro, row.unknown_cost_count].join(","));
+    const summary = ["currency,revenue_micro,cost_micro,profit_micro,unknown_cost_count", ...totals].join("\n");
+    const blob = new Blob([summary + "\n\n" + header + body], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -158,18 +165,19 @@ export function MarginAnalyticsView({
     id: item.label,
     label: item.label,
     value: item.cost_micro,
-    formattedValue: formatMicroAmount(item.cost_micro, currency),
+    formattedValue: referenceMoney(item.cost_micro, currency),
     meta: <span className="w-full text-right font-mono tabular-nums">{item.pct}%</span>,
   }));
-  const cur = currency || ta("currencyBase");
+  const { fx, selected } = useDisplayCurrency();
+  const cur = (fx && selected) || currency || ta("currencyBase");
   const settlementColumns: ColumnDef<MarginAnalyticsResponse["providers"][number]>[] = [
     { key: "provider", header: ta("providerLabel"), cell: (r) => <span className="font-medium text-fg">{r.provider_name}</span> },
     { key: "costMode", header: ta("analyticsColCostMode"), cell: (r) => <span className="text-fg-2">{adminEnumLabel(ta, r.cost_mode)}</span> },
     { key: "requests", header: ta("logsRequests"), mono: true, align: "right", cell: (r) => r.requests.toLocaleString() },
-    { key: "revenue", header: `${ta("revenueLabel")} (${cur})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.revenue_micro, currency) },
-    { key: "metered", header: ta("analyticsMetered"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.metered_cost_micro, currency) },
-    { key: "monthly", header: ta("analyticsMonthlyFee"), mono: true, align: "right", cell: (r) => formatMicroAmount(r.monthly_fee_micro, currency) },
-    { key: "cost", header: `${ta("analyticsUpstreamCost")} (${cur})`, mono: true, align: "right", cell: (r) => formatMicroAmount(r.total_cost_micro, currency) },
+    { key: "revenue", header: `${ta("revenueLabel")} (${cur})`, mono: true, align: "right", cell: (r) => referenceMoney(r.revenue_micro, currency) },
+    { key: "metered", header: ta("analyticsMetered"), mono: true, align: "right", cell: (r) => referenceMoney(r.metered_cost_micro, currency) },
+    { key: "monthly", header: ta("analyticsMonthlyFee"), mono: true, align: "right", cell: (r) => referenceMoney(r.monthly_fee_micro, currency) },
+    { key: "cost", header: `${ta("analyticsUpstreamCost")} (${cur})`, mono: true, align: "right", cell: (r) => referenceMoney(r.total_cost_micro, currency) },
     { key: "unknown", header: ta("analyticsColUnknown"), mono: true, align: "right", cell: (r) => String(r.unknown_cost_count) },
     {
       key: "margin",
@@ -295,19 +303,19 @@ export function MarginAnalyticsView({
               icon={<Wallet className="h-4 w-4" />}
               iconTone="accent"
               label={ta("analyticsGrossRevenue")}
-              value={formatMicroAmount(data?.gross_revenue_micro ?? 0, currency)}
+              value={referenceMoney(data?.gross_revenue_micro ?? 0, currency)}
             />
             <KpiCard surface="card"
               icon={<Receipt className="h-4 w-4" />}
               iconTone="neutral"
               label={ta("analyticsUpstreamCost")}
-              value={formatMicroAmount(data?.upstream_cost_micro ?? 0, currency)}
+              value={referenceMoney(data?.upstream_cost_micro ?? 0, currency)}
             />
             <KpiCard surface="card"
               icon={<PiggyBank className="h-4 w-4" />}
               iconTone={(data?.net_profit_micro ?? 0) >= 0 ? "healthy" : "danger"}
               label={ta("analyticsNetProfit")}
-              value={formatMicroAmount(data?.net_profit_micro ?? 0, currency)}
+              value={referenceMoney(data?.net_profit_micro ?? 0, currency)}
             />
             <KpiCard surface="card"
               icon={<TrendingUp className="h-4 w-4" />}
@@ -319,6 +327,14 @@ export function MarginAnalyticsView({
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {(data?.by_currency ?? []).filter((row) => row.currency !== currency).map((row) => (
+              <div key={row.currency} className="col-span-full flex flex-wrap gap-4 tabular-mono">
+                <span>{row.currency}</span>
+                <span>{ta("revenueLabel")} {formatMicroAmount(row.revenue_micro, row.currency)}</span>
+                <span>{ta("analyticsUpstreamCost")} {formatMicroAmount(row.cost_micro, row.currency)}</span>
+                <span>{ta("analyticsNetProfit")} {formatMicroAmount(row.profit_micro, row.currency)}</span>
+              </div>
+            ))}
             <SplitPanel title={ta("analyticsRevenueSplit")} rows={revenueRows} currency={currency} />
             <SplitPanel title={ta("analyticsCostSplit")} rows={costRows} currency={currency} />
           </div>

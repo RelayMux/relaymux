@@ -32,6 +32,7 @@ var expectedMigrationVersions = []string{
 	"0024_m18_reference_replay_usage.sql",
 	"0025_m18_reference_price_plans.sql",
 	"0026_m18_currency_epochs.sql",
+	"0027_m18_monthly_contract_periods.sql",
 }
 
 func TestForDialect(t *testing.T) {

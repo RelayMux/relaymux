@@ -15,6 +15,7 @@ export interface MarginRouteAlert {
 }
 
 export interface MarginAnalyticsResponse {
+  by_currency: Array<{ currency: string; revenue_micro: string; cost_micro: string; profit_micro: string; unknown_cost_count: number }>;
   days: number;
   base_currency: string;
   margin_floor_bps: number;
@@ -92,6 +93,8 @@ export interface SessionUsageSummary {
 }
 
 export interface AdminUsageItem {
+  currency?: string;
+  charge_micro_exact?: string;
   session_source?: SessionSource;
   request_id: string;
   user_id: string;
@@ -219,6 +222,9 @@ export interface AdminUserDetailResponse {
     entry_type: string;
     amount_micro: number;
     balance_after_micro: number;
+    currency?: string;
+    amount_micro_exact?: string;
+    balance_after_micro_exact?: string;
     note: string;
     created_at: string;
   }>;

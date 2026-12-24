@@ -100,6 +100,24 @@ func exerciseLedgerCompatibility(t *testing.T, srv *Server, st *store.Store) {
 	if !strings.Contains(v2, `"micro":"10000","currency":"CNY"`) || !strings.Contains(v2, `"micro":"10000","currency":"USD"`) || !strings.Contains(v2, `"micro":"9980000","currency":"USD"`) {
 		t.Fatalf("original currencies: %s", v2)
 	}
+	portal, summary, _, err := st.ListPortalUsage(ctx, user, domain.PortalUsageFilter{})
+	if err != nil || summary.ChargeMicro != 10000 || len(portal) != 2 || portal[0].AccountingCurrency != domain.USD || portal[1].AccountingCurrency != domain.CNY {
+		t.Fatalf("portal: %+v %+v %v", portal, summary, err)
+	}
+	admin, adminSummary, _, err := st.ListAdminUsage(ctx, domain.UsageFilter{UserID: user})
+	if err != nil || adminSummary.ChargeMicro != 10000 || len(admin) != 2 || admin[0].AccountingCurrency != domain.USD || admin[1].AccountingCurrency != domain.CNY {
+		t.Fatalf("admin: %+v %+v %v", admin, adminSummary, err)
+	}
+	report := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/v1/admin/analytics/margin?days=30", nil)
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	srv.ServeHTTP(report, req)
+	var margin domain.MarginAnalytics
+	if err := json.Unmarshal(report.Body.Bytes(), &margin); err != nil || report.Code != 200 || len(margin.ByCurrency) != 2 || margin.ByCurrency[0].Currency != domain.CNY || margin.ByCurrency[1].Currency != domain.USD || margin.ByCurrency[0].Revenue != 10000 || margin.ByCurrency[1].Revenue != 10000 || margin.GrossRevenueMicro != 10000 {
+		t.Fatalf("margin report: %s %v", report.Body, err)
+	}
 	journal := read("/v2/ledger").Body.String()
 	if !strings.Contains(journal, `"generation":"1"`) || !strings.Contains(journal, `"generation":"2"`) || !strings.Contains(journal, `"currency":"CNY"`) || !strings.Contains(journal, `"currency":"USD"`) {
 		t.Fatal(journal)

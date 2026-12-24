@@ -115,7 +115,16 @@ type MarginRouteAlert struct {
 	AllowLossyFailover bool   `json:"allow_lossy_failover"`
 }
 
+type CurrencyMargin struct {
+	Currency Currency `json:"currency"`
+	Revenue  int64    `json:"revenue_micro,string"`
+	Cost     int64    `json:"cost_micro,string"`
+	Profit   int64    `json:"profit_micro,string"`
+	Unknown  int64    `json:"unknown_cost_count"`
+}
+
 type MarginAnalytics struct {
+	ByCurrency               []CurrencyMargin        `json:"by_currency"`
 	Days                     int                     `json:"days"`
 	BaseCurrency             Currency                `json:"base_currency"`
 	MarginFloorBPS           int64                   `json:"margin_floor_bps"`

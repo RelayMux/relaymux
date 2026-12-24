@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
@@ -186,4 +187,20 @@ func FuzzProcurement(f *testing.F) {
 			t.Fatal("negative cost")
 		}
 	})
+}
+
+func TestM18ExpiredFXOnlyBlocksNewDynamicPurchases(t *testing.T) {
+	ctx := PriceContext{Cfg: domain.CommerceSettings{BaseCurrency: domain.USD}, FX: domain.FXQuote{ID: "fixture", RatePPM: 7200000, QuotedAt: time.Now().Add(-49 * time.Hour)}}
+	route := domain.ModelRoute{CostSpecJSON: `{"v":1,"currency":"CNY","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":7200000}]}]}`}
+	if _, err := ctx.Purchase(route); err == nil {
+		t.Fatal("expired dynamic rate accepted")
+	}
+	route.CostSpecJSON = `{"v":1,"currency":"CNY","fixed_rate_ppm":7200000,"monthly_fee_micro":7200000}`
+	if _, err := ctx.Purchase(route); err != nil {
+		t.Fatal(err)
+	}
+	route.CostSpecJSON = `{"v":1,"currency":"USD","monthly_fee_micro":1000000}`
+	if _, err := ctx.Purchase(route); err != nil {
+		t.Fatal(err)
+	}
 }

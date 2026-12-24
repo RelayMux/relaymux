@@ -17,7 +17,7 @@ const portalUsageSelect = `
 	       u.cache_write_tokens, u.reasoning_tokens, u.charge_micro, u.ttft_ms, u.duration_ms,
 	       u.status_code, u.error_code, u.created_at, u.funding_source,
 	       COALESCE(u.wallet_debit_micro, u.charge_micro), COALESCE(u.debt_micro, 0), COALESCE(u.allowance_micro, 0),
-	       COALESCE(u.estimated_fields_json, '[]'), COALESCE(u.line_items_json, '')
+	       COALESCE(u.estimated_fields_json, '[]'), COALESCE(u.line_items_json, ''), u.ledger_generation, COALESCE((SELECT currency FROM ledger_currency_epochs WHERE generation=u.ledger_generation),'')
 	FROM usage_records u`
 
 func scanPortalUsage(sc rowScanner) (domain.UsageRecord, error) {
@@ -31,7 +31,7 @@ func scanPortalUsage(sc rowScanner) (domain.UsageRecord, error) {
 		&proto, &r.Endpoint, &r.IsStream, &r.InputTokens, &r.OutputTokens, &r.CachedInputTokens,
 		&r.CacheWriteTokens, &r.ReasoningTokens, &r.ChargeMicro, &r.TTFTMs, &r.DurationMs,
 		&r.StatusCode, &r.ErrorCode, &created, &r.FundingSource,
-		&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines,
+		&r.WalletDebitMicro, &r.DebtMicro, &r.AllowanceMicro, &fields, &lines, &r.LedgerGeneration, &r.AccountingCurrency,
 	)
 	if err != nil {
 		return domain.UsageRecord{}, err
@@ -45,6 +45,7 @@ func scanPortalUsage(sc rowScanner) (domain.UsageRecord, error) {
 		}
 		r.LineItems = json.RawMessage(lines)
 	}
+	r.ChargeExact = fmt.Sprint(r.ChargeMicro)
 	r.Protocol = domain.ProtocolType(proto)
 	r.CreatedAt = parseSQLTime(created)
 	return r, nil
@@ -89,7 +90,7 @@ func (s *Store) ListPortalUsage(ctx context.Context, userID string, f domain.Por
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN u.status_code >= 400 OR u.error_code <> '' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
-		       COALESCE(SUM(u.charge_micro), 0)
+		       COALESCE(SUM(CASE WHEN u.ledger_generation=(SELECT generation FROM ledger_maintenance WHERE id=1) THEN u.charge_micro ELSE 0 END), 0)
 		FROM usage_records u`+where), args...).Scan(
 		&summary.Requests, &summary.Errors, &summary.InputTokens, &summary.OutputTokens, &summary.ChargeMicro,
 	); err != nil {

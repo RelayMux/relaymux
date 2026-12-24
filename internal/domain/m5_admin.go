@@ -100,6 +100,9 @@ type AdminSupplierAttemptView struct {
 }
 
 type LedgerEntryView struct {
+	Currency          Currency  `json:"currency,omitempty"`
+	AmountExact       string    `json:"amount_micro_exact"`
+	BalanceExact      string    `json:"balance_after_micro_exact"`
 	ID                string    `json:"id"`
 	EntryType         string    `json:"entry_type"`
 	AmountMicro       int64     `json:"amount_micro"`
