@@ -102,6 +102,7 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 			newExecID := strings.Repeat("e", 64)
 			name := "/" + u.name
 			oldName := name
+			probePolls := 0
 			oldStopped, newStarted, oldRestarted, oldDeleted, newDeleted := false, false, false, false, false
 			var config map[string]json.RawMessage
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,12 +146,18 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 					newStarted = true
 					w.WriteHeader(204)
 				case "POST /containers/" + newID + "/exec":
+					probePolls = 0
 					_ = json.NewEncoder(w).Encode(map[string]string{"Id": newExecID})
 				case "POST /containers/" + oldID + "/exec":
 					_ = json.NewEncoder(w).Encode(map[string]string{"Id": oldExecID})
 				case "POST /exec/" + newExecID + "/start", "POST /exec/" + oldExecID + "/start":
 					w.WriteHeader(200)
 				case "GET /exec/" + newExecID + "/json":
+					probePolls++
+					if probePolls == 1 {
+						_ = json.NewEncoder(w).Encode(map[string]any{"Running": true, "ExitCode": nil})
+						return
+					}
 					code := 0
 					if failHealth {
 						code = 1

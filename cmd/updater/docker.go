@@ -9,7 +9,32 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
+
+// Docker can acknowledge exec start before the probe exits. Inspect that
+// same process until its exit code is final before starting another probe.
+func (u *updater) probeSucceeded(ctx context.Context, id string) bool {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var state struct {
+			Running  bool
+			ExitCode *int
+		}
+		if u.call(ctx, "GET", "/exec/"+id+"/json", nil, &state) != nil {
+			return false
+		}
+		if !state.Running && state.ExitCode != nil {
+			return *state.ExitCode == 0
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
 
 func (u *updater) call(ctx context.Context, method, path string, payload, result any) error {
 	var body io.Reader

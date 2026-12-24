@@ -347,14 +347,9 @@ func (u *updater) waitHealthy(ctx context.Context, id string) error {
 		cmd := map[string]any{"Cmd": []string{"/usr/local/bin/relaymux", "healthcheck", "--timeout", "2s"}}
 		if u.call(ctx, "POST", "/containers/"+id+"/exec", cmd, &check) == nil &&
 			idPattern.MatchString(check.ID) &&
-			u.call(ctx, "POST", "/exec/"+check.ID+"/start", map[string]bool{"Detach": false, "Tty": false}, nil) == nil {
-			var state struct {
-				Running  bool
-				ExitCode int
-			}
-			if u.call(ctx, "GET", "/exec/"+check.ID+"/json", nil, &state) == nil && !state.Running && state.ExitCode == 0 {
-				return nil
-			}
+			u.call(ctx, "POST", "/exec/"+check.ID+"/start", map[string]bool{"Detach": true}, nil) == nil &&
+			u.probeSucceeded(ctx, check.ID) {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
