@@ -47,7 +47,16 @@ export interface ProviderOutboundProfile {
   vertex?: { project?: string; location?: string; publisher?: string; scope?: string };
 }
 
-export interface AdminProvider {
+export interface ProviderOwnership {
+  compute_connection_id?: string | null;
+  compute_connection_name?: string;
+  compute_connection_namespace?: string;
+  proxy_name?: string;
+  is_orphan_modal?: boolean;
+  provider_host?: string;
+}
+
+export interface AdminProvider extends ProviderOwnership {
   id: string;
   name: string;
   protocol_type: string;
@@ -66,7 +75,8 @@ export interface AdminProvider {
   enabled: boolean;
 }
 
-export interface AdminRouteWithProvider {
+export interface AdminRouteWithProvider extends ProviderOwnership {
+  provider_name?: string;
   route: {
     id: string;
     model_id: string;

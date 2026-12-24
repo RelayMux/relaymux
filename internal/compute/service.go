@@ -167,15 +167,7 @@ func (s *Service) VerifyConnection(ctx context.Context, actor domain.Actor, conn
 		return finalJob, vErr
 	}
 
-	now := s.nowFn()
-	resBytes, _ := json.Marshal(map[string]any{
-		"summary":   scrubLog(res.Summary, dctx.Secrets...),
-		"egress_ip": res.EgressIP,
-		"details":   res.Details,
-	})
-	_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, "", cleanLog, string(resBytes), "")
-	_ = s.store.RecordComputeConnectionStatus(ctx, actor, conn.ID, "verified", "", &now)
-	return s.store.GetComputeJob(ctx, job.ID)
+	return s.finishVerified(ctx, actor, conn, job, res, cleanLog, dctx.Secrets)
 }
 
 // Deploy submits an idempotent deployment job. It refuses blind retries whenever unconfirmed

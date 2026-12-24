@@ -3,10 +3,12 @@ import { Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
+import { connectionOptionLabel, isManagedComputeHost } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import { ProviderProfileFields } from "./ProviderProfileFields";
 import { PROVIDER_PRESETS, readJsonObject } from "./providerProfiles";
 import type { AdminProvider, AdminProxy, ProviderOutboundProfile } from "./types";
+import type { ComputeConnection } from "./types-compute";
 
 function headersToText(headers?: Record<string, string> | null): string {
   return Object.entries(headers ?? {})
@@ -54,6 +56,8 @@ export function ProviderFormDrawer({
   const [authConfig, setAuthConfig] = useState("");
   const [egressMode, setEgressMode] = useState("direct");
   const [proxyId, setProxyId] = useState("");
+  const [connections, setConnections] = useState<ComputeConnection[]>([]);
+  const [connectionId, setConnectionId] = useState("");
   const [timeoutMs, setTimeoutMs] = useState("120000");
   const [maxConc, setMaxConc] = useState("20");
   const [extraHeaders, setExtraHeaders] = useState("");
@@ -95,6 +99,22 @@ export function ProviderFormDrawer({
     setPricingSyncJSON('{"currency":"USD"}');
     setEnabled(true);
   }, [open, editing]);
+
+  useEffect(() => {
+    if (!open) return;
+    setConnectionId(editing?.compute_connection_id ?? "");
+    let live = true;
+    apiRequest<{ data: ComputeConnection[] }>("/api/v1/admin/compute/connections")
+      .then((res) => { if (live) setConnections(res.data ?? []); })
+      .catch(() => { if (live) setConnections([]); });
+    return () => { live = false; };
+  }, [open, editing]);
+
+  const boundConn = connections.find((c) => c.id === connectionId);
+  const locked = Boolean(connectionId);
+  const effectiveEgress = boundConn ? boundConn.egress_mode || "direct" : egressMode;
+  const effectiveProxy = boundConn ? boundConn.proxy_id ?? "" : proxyId;
+  const connectionChanged = connectionId !== (editing?.compute_connection_id ?? "");
 
   function choosePreset(id: string) {
     const previousPreset = PROVIDER_PRESETS.find((item) => item.id === presetId);
@@ -151,8 +171,9 @@ export function ProviderFormDrawer({
         protocol_type: proto,
         base_url: baseUrl.trim(),
         extra_headers: extraHeadersMap,
-        egress_mode: egressMode,
-        proxy_id: proxyId ? proxyId : null,
+        egress_mode: effectiveEgress,
+        proxy_id: effectiveProxy ? effectiveProxy : null,
+        ...(connectionChanged ? { compute_connection_id: connectionId } : {}),
         timeout_ms: Number(timeoutMs || 120000),
         max_concurrency: Number(maxConc || 20),
         pricing_sync_json: pricingSyncJSON.trim() || "{}",
@@ -230,6 +251,22 @@ export function ProviderFormDrawer({
           className="tabular-mono"
           containerClassName="sm:col-span-2"
         />
+        <div className="space-y-1 sm:col-span-2">
+          <Select id="provider-compute-connection" data-testid="provider-compute-connection"
+            label={ta("m16ComputeConnectionOptional")} value={connectionId} onChange={setConnectionId}>
+            <SelectOption value="">{ta("m16NotBound")}</SelectOption>
+            {connections.map((c) => (
+              <SelectOption key={c.id} value={c.id}>{connectionOptionLabel(c, ta("m16Direct"))}</SelectOption>
+            ))}
+            {connectionId && !boundConn ? (
+              <SelectOption value={connectionId}>{editing?.compute_connection_name || connectionId}</SelectOption>
+            ) : null}
+          </Select>
+          {locked ? <p className="text-[12px] text-fg-2">{ta("m16ConnectionLocked")}</p> : null}
+          {!locked && isManagedComputeHost(baseUrl) ? (
+            <p className="text-[12px] text-warning-fg" data-testid="provider-modal-host-hint">{ta("m16ModalHostHint")}</p>
+          ) : null}
+        </div>
         {!profile.cloud_provider ? (
           <Input
             id="provider-api-key"
@@ -254,7 +291,7 @@ export function ProviderFormDrawer({
           onOperationPaths={setOperationPaths}
           onAuthConfig={setAuthConfig}
         />
-        <Select id="provider-egress-mode" label={ta("egressModeLabel")} value={egressMode} onChange={setEgressMode}>
+        <Select id="provider-egress-mode" label={ta("egressModeLabel")} value={effectiveEgress} onChange={setEgressMode} disabled={locked}>
           <SelectOption value="direct">{ta("egressDirectOption")}</SelectOption>
           <SelectOption value="proxy_required">{ta("egressProxyOption")}</SelectOption>
         </Select>
@@ -262,8 +299,9 @@ export function ProviderFormDrawer({
           <Select
             id="provider-bound-proxy"
             label={ta("boundProxyLabel")}
-            value={proxyId}
+            value={effectiveProxy}
             onChange={setProxyId}
+            disabled={locked}
           >
             <SelectOption value="">{ta("noneDirectOption")}</SelectOption>
             {proxies.map((x) => (

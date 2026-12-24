@@ -57,15 +57,6 @@ func (s *Server) handleAdminComputeStatus(w http.ResponseWriter, _ *http.Request
 	})
 }
 
-func (s *Server) handleAdminListComputeConnections(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListComputeConnections(r.Context())
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items})
-}
-
 func (s *Server) handleAdminCreateComputeConnection(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name           string                   `json:"name"`
@@ -75,6 +66,8 @@ func (s *Server) handleAdminCreateComputeConnection(w http.ResponseWriter, r *ht
 		ProxyID        *string                  `json:"proxy_id"`
 		MetadataJSON   string                   `json:"metadata_json"`
 		Enabled        *bool                    `json:"enabled"`
+		Hostname       string                   `json:"synthetic_hostname"`
+		Namespace      string                   `json:"namespace_prefix"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid compute connection payload", "")
@@ -89,13 +82,15 @@ func (s *Server) handleAdminCreateComputeConnection(w http.ResponseWriter, r *ht
 		enabled = *body.Enabled
 	}
 	created, err := s.fullStore.CreateComputeConnection(r.Context(), adminActor(r), domain.ComputeConnection{
-		Name:           body.Name,
-		Driver:         body.Driver,
-		CredentialJSON: body.CredentialJSON,
-		EgressMode:     body.EgressMode,
-		ProxyID:        body.ProxyID,
-		MetadataJSON:   body.MetadataJSON,
-		Enabled:        enabled,
+		Name:              body.Name,
+		Driver:            body.Driver,
+		CredentialJSON:    body.CredentialJSON,
+		EgressMode:        body.EgressMode,
+		ProxyID:           body.ProxyID,
+		MetadataJSON:      body.MetadataJSON,
+		Enabled:           enabled,
+		SyntheticHostname: body.Hostname,
+		NamespacePrefix:   body.Namespace,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -106,12 +101,14 @@ func (s *Server) handleAdminCreateComputeConnection(w http.ResponseWriter, r *ht
 
 func (s *Server) handleAdminUpdateComputeConnection(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name           string            `json:"name"`
-		CredentialJSON string            `json:"credential_json"`
-		EgressMode     domain.EgressMode `json:"egress_mode"`
-		ProxyID        *string           `json:"proxy_id"`
-		MetadataJSON   string            `json:"metadata_json"`
-		Enabled        *bool             `json:"enabled"`
+		Name           string                 `json:"name"`
+		CredentialJSON string                 `json:"credential_json"`
+		EgressMode     domain.EgressMode      `json:"egress_mode"`
+		ProxyID        optionalNullableString `json:"proxy_id"`
+		MetadataJSON   string                 `json:"metadata_json"`
+		Enabled        *bool                  `json:"enabled"`
+		Hostname       string                 `json:"synthetic_hostname"`
+		Namespace      string                 `json:"namespace_prefix"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid compute connection payload", "")
@@ -127,18 +124,20 @@ func (s *Server) handleAdminUpdateComputeConnection(w http.ResponseWriter, r *ht
 		enabled = *body.Enabled
 	}
 	proxyID := prev.ProxyID
-	if body.ProxyID != nil {
-		proxyID = body.ProxyID
+	if body.ProxyID.Set {
+		proxyID = body.ProxyID.Value
 	}
 	updated, err := s.fullStore.UpdateComputeConnection(r.Context(), adminActor(r), domain.ComputeConnection{
-		ID:             prev.ID,
-		Name:           body.Name,
-		Driver:         prev.Driver,
-		CredentialJSON: body.CredentialJSON,
-		EgressMode:     body.EgressMode,
-		ProxyID:        proxyID,
-		MetadataJSON:   body.MetadataJSON,
-		Enabled:        enabled,
+		ID:                prev.ID,
+		Name:              body.Name,
+		Driver:            prev.Driver,
+		CredentialJSON:    body.CredentialJSON,
+		EgressMode:        body.EgressMode,
+		ProxyID:           proxyID,
+		MetadataJSON:      body.MetadataJSON,
+		Enabled:           enabled,
+		SyntheticHostname: body.Hostname,
+		NamespacePrefix:   body.Namespace,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")

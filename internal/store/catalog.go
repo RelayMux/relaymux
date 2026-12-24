@@ -35,6 +35,14 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 	if strings.TrimSpace(p.PricingSyncJSON) == "" {
 		p.PricingSyncJSON = "{}"
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Provider{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.bindProviderOwnership(ctx, tx, &p); err != nil {
+		return domain.Provider{}, err
+	}
 	profile, auth, err := s.encodeProviderOutbound(p)
 	if err != nil {
 		return domain.Provider{}, err
@@ -48,15 +56,18 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 		INSERT INTO providers (
 			id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 			egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
-			circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, COALESCE(?, ''))
+			circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc, compute_connection_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, COALESCE(?, ''), ?)
 	`)
-	if _, err := s.db.ExecContext(ctx, q,
+	if _, err := tx.ExecContext(ctx, q,
 		p.ID, p.Name, string(p.ProtocolType), p.BaseURL, encKey, marshalStringMap(p.ExtraHeaders),
 		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, p.HealthStatus,
-		p.PricingSyncJSON, p.Enabled, s.nowParam(now), s.nowParam(now), profile, auth,
+		p.PricingSyncJSON, p.Enabled, s.nowParam(now), s.nowParam(now), profile, auth, nullableString(p.ComputeConnectionID),
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Provider{}, err
 	}
 	s.invalidateHot(hotProvider, hotRoutes)
 	return s.GetProvider(ctx, p.ID, false)
@@ -99,6 +110,17 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	if pricingSync == "" {
 		pricingSync = "{}"
 	}
+	if p.ComputeConnectionID == nil {
+		p.ComputeConnectionID = existing.ComputeConnectionID
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.Provider{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.bindProviderOwnership(ctx, tx, &p); err != nil {
+		return domain.Provider{}, err
+	}
 	profile, auth, err := s.encodeProviderOutbound(p)
 	if err != nil {
 		return domain.Provider{}, err
@@ -112,14 +134,18 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 		UPDATE providers
 		SET name = ?, protocol_type = ?, base_url = ?, api_key_enc = ?, extra_headers_json = ?,
 		    egress_mode = ?, proxy_id = ?, timeout_ms = ?, max_concurrency = ?, pricing_sync_json = ?, enabled = ?, updated_at = ?,
-		    outbound_profile_json = ?, auth_config_enc = COALESCE(?, auth_config_enc)
+		    outbound_profile_json = ?, auth_config_enc = COALESCE(?, auth_config_enc), compute_connection_id = ?
 		WHERE id = ?
 	`)
-	if _, err := s.db.ExecContext(ctx, q,
+	if _, err := tx.ExecContext(ctx, q,
 		p.Name, string(p.ProtocolType), p.BaseURL, encKey, marshalStringMap(p.ExtraHeaders),
-		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, pricingSync, p.Enabled, s.nowParam(now), profile, auth, p.ID,
+		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, pricingSync, p.Enabled, s.nowParam(now), profile, auth,
+		nullableString(p.ComputeConnectionID), p.ID,
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Provider{}, err
 	}
 	s.invalidateHot(hotProvider, hotRoutes)
 	return s.GetProvider(ctx, p.ID, false)
@@ -149,7 +175,8 @@ func (s *Store) getProvider(ctx context.Context, id string, includeSecret bool) 
 	q := s.rebind(`
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
-		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc
+		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc,
+		       ` + providerGateSQL("providers") + `
 		FROM providers WHERE id = ?
 	`)
 	return s.scanProvider(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)), includeSecret)
@@ -159,7 +186,8 @@ func (s *Store) ListProviders(ctx context.Context, includeSecret bool) ([]domain
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
 		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
-		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc
+		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc,
+		       `+providerGateSQL("providers")+`
 		FROM providers ORDER BY name ASC
 	`)
 	if err != nil {
@@ -211,12 +239,13 @@ func (s *Store) scanProvider(sc rowScanner, includeSecret bool) (domain.Provider
 		proxyID       sql.NullString
 		cu, ca, ua    any
 		profile, auth string
+		gate          providerGateScan
 	)
-	err := sc.Scan(
+	err := sc.Scan(append([]any{
 		&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
 		&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
 		&cu, &p.LastError, &p.PricingSyncJSON, &p.Enabled, &ca, &ua, &profile, &auth,
-	)
+	}, gate.targets()...)...)
 	if err == sql.ErrNoRows {
 		return domain.Provider{}, domain.ErrNotFound
 	}
@@ -241,6 +270,7 @@ func (s *Store) scanProvider(sc rowScanner, includeSecret bool) (domain.Provider
 	p.CircuitOpenUntil = parseNullableSQLTime(cu)
 	p.CreatedAt = parseSQLTime(ca)
 	p.UpdatedAt = parseSQLTime(ua)
+	gate.apply(&p)
 	if err := s.decodeProviderOutbound(&p, profile, auth, includeSecret); err != nil {
 		return domain.Provider{}, err
 	}

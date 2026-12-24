@@ -28,6 +28,8 @@ export function ComputeConnectionDrawer({
   const [hfToken, setHfToken] = useState("");
   const [egressMode, setEgressMode] = useState("direct");
   const [proxyId, setProxyId] = useState("");
+  const [namespacePrefix, setNamespacePrefix] = useState("");
+  const [syntheticHostname, setSyntheticHostname] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
@@ -44,6 +46,8 @@ export function ComputeConnectionDrawer({
       setHfToken("");
       setEgressMode(editing.egress_mode || "direct");
       setProxyId(editing.proxy_id ?? "");
+      setNamespacePrefix(editing.namespace_prefix ?? "");
+      setSyntheticHostname(editing.synthetic_hostname ?? "");
       setEnabled(editing.enabled);
       return;
     }
@@ -54,8 +58,19 @@ export function ComputeConnectionDrawer({
     setHfToken("");
     setEgressMode("direct");
     setProxyId("");
+    setNamespacePrefix("");
+    setSyntheticHostname("");
     setEnabled(true);
   }, [open, editing]);
+
+  function proxyBlockReason(p: AdminProxy): string {
+    if (driver !== "modal") return "";
+    if (p.bound_connection_id && p.bound_connection_id !== editing?.id) {
+      return ta("m16ProxyUsedBy").replace("{name}", p.bound_connection_name || p.bound_connection_id);
+    }
+    return p.protocol === "https" ? ta("m16ProxyHttpsUnsupported") : "";
+  }
+  const conflicts = proxyId === (editing?.proxy_id ?? "") ? editing?.proxy_conflict_with ?? [] : [];
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -80,6 +95,9 @@ export function ComputeConnectionDrawer({
         egress_mode: egressMode,
         proxy_id: proxyId ? proxyId : null,
         enabled,
+        ...(driver === "modal"
+          ? { namespace_prefix: namespacePrefix.trim(), synthetic_hostname: syntheticHostname.trim() }
+          : {}),
       };
       if (editing) {
         await apiRequest(`/api/v1/admin/compute/connections/${encodeURIComponent(editing.id)}`, {
@@ -207,16 +225,54 @@ export function ComputeConnectionDrawer({
             id="compute-conn-proxy"
             label={ta("boundProxyLabel")}
             value={proxyId}
-            onChange={setProxyId}
+            onChange={(next) => {
+              setProxyId(next);
+              setEgressMode(next ? "proxy_required" : "direct");
+            }}
           >
             <SelectOption value="">{ta("noneDirectOption")}</SelectOption>
-            {proxies.map((p) => (
-              <SelectOption key={p.id} value={p.id}>
-                {p.name} ({p.protocol})
-              </SelectOption>
-            ))}
+            {proxies.map((p) => {
+              const reason = proxyBlockReason(p);
+              return (
+                <SelectOption key={p.id} value={p.id} disabled={Boolean(reason) && p.id !== proxyId}>
+                  {p.name} ({p.protocol}){reason ? ` · ${reason}` : ""}
+                </SelectOption>
+              );
+            })}
           </Select>
         </div>
+
+        {conflicts.length ? (
+          <div role="alert" className="rounded-md bg-warning-bg px-3 py-2 text-[12px] text-warning-fg">
+            {ta("m16ProxyConflict").replace("{accounts}", conflicts.map((a) => a.name).join(", "))}
+          </div>
+        ) : null}
+
+        {driver === "modal" ? (
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                id="compute-conn-namespace"
+                label={ta("m16NamespacePrefix")}
+                value={namespacePrefix}
+                onChange={(e) => setNamespacePrefix(e.target.value.toLowerCase())}
+                placeholder={ta("m16AutoGenerate")}
+                pattern="[a-z0-9][a-z0-9\-]{2,62}"
+                className="tabular-mono"
+              />
+              <Input
+                id="compute-conn-hostname"
+                label={ta("m16SyntheticHostname")}
+                value={syntheticHostname}
+                onChange={(e) => setSyntheticHostname(e.target.value.toLowerCase())}
+                placeholder={ta("m16AutoGenerate")}
+                pattern="[a-z0-9][a-z0-9\-]{2,62}"
+                className="tabular-mono"
+              />
+            </div>
+            <p className="text-[12px] text-fg-2">{ta("m16IsolationHint")}</p>
+          </div>
+        ) : null}
 
         <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
           {ta("enabledLabel")}

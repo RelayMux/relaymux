@@ -15,8 +15,22 @@ export interface ComputeStatusResponse {
   capabilities: ComputeCapability[];
 }
 
+export interface ComputeAccountRef {
+  id: string;
+  name: string;
+}
+
 export interface ComputeConnection {
   id: string;
+  synthetic_hostname?: string;
+  namespace_prefix?: string;
+  last_egress_ip?: string;
+  proxy_name?: string;
+  proxy_protocol?: string;
+  deployment_count?: number;
+  provider_count?: number;
+  ip_collision_accounts?: ComputeAccountRef[];
+  proxy_conflict_with?: ComputeAccountRef[];
   name: string;
   driver: string;
   has_credentials: boolean;
@@ -103,6 +117,11 @@ export interface ComputeArtifact {
 
 export interface ComputeDeployment {
   lease_id?: string;
+  resource_namespace?: string;
+  connection_name?: string;
+  connection_namespace?: string;
+  connection_egress_mode?: string;
+  proxy_name?: string;
   id: string;
   slug: string;
   connection_id: string;

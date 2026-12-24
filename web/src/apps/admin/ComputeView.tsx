@@ -1,19 +1,6 @@
-import {
-  Activity,
-  FileText,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  ShieldCheck,
-  Square,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
-  Badge,
   Button,
   DataTable,
   EmptyState,
@@ -25,18 +12,20 @@ import {
   TabsList,
   TabsTrigger,
   type ColumnDef,
-  type SignalTone,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { ComputeArtifactsPanel } from "./ComputeArtifactsPanel";
 import { ComputeConnectionDrawer } from "./ComputeConnectionDrawer";
+import { ComputeConnectionsTable } from "./ComputeConnectionsTable";
 import {
   ComputeCreateDeploymentDrawer,
   ComputePublishDrawer,
 } from "./ComputeDeployDrawer";
+import { ComputeDeploymentsTable, type DeploymentJobAction } from "./ComputeDeploymentsTable";
 import { ComputeWorkloads, TrialDrawer } from "./ComputeWorkloads";
 import { ComputeJobDrawer } from "./ComputeJobDrawer";
+import { ipCollision, lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import type { AdminProxy } from "./types";
 import type {
@@ -48,27 +37,6 @@ import type {
   ComputeStatusResponse,
   WorkloadInventory,
 } from "./types-compute";
-
-function lifecycleTone(state: string): SignalTone {
-  switch (state) {
-    case "published":
-    case "healthy":
-    case "succeeded":
-    case "verified":
-      return "healthy";
-    case "deploying":
-    case "deployed":
-    case "draining":
-    case "running":
-    case "needs_reconcile":
-      return "warning";
-    case "failed":
-    case "error":
-      return "danger";
-    default:
-      return "neutral";
-  }
-}
 
 export function ComputeView() {
   const ta = useAdminText();
@@ -91,6 +59,7 @@ export function ComputeView() {
   const [busyId, setBusyId] = useState("");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
+  const [warnMsg, setWarnMsg] = useState("");
 
   const loadAll = useCallback(async () => {
     try {
@@ -123,6 +92,7 @@ export function ComputeView() {
     setBusyId(id);
     setErrMsg("");
     setMsg("");
+    setWarnMsg("");
     try {
       const detail = await fn();
       setMsg(ta("computeActionSucceeded").replace("{detail}", detail));
@@ -135,7 +105,7 @@ export function ComputeView() {
     }
   }
 
-  function runJob(row: ComputeDeployment, action: "deploy" | "drain-stop" | "reconcile", label: string) {
+  function runJob(row: ComputeDeployment, action: DeploymentJobAction, label: string) {
     return runAction(row.id, async () => {
       const path = `/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/${action}`;
       const { job } = await apiRequest<{ job: ComputeJob }>(path, {
@@ -165,187 +135,19 @@ export function ComputeView() {
     }
   }
 
-  const deploymentColumns: ColumnDef<ComputeDeployment>[] = [
-    {
-      key: "slug",
-      header: ta("slugLabel"),
-      cell: (row) => (
-        <div>
-          <div className="font-medium text-fg">{row.slug}</div>
-          <div className="tabular-mono text-[12px] text-fg-2">
-            {row.app_name} · r{row.revision}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "lifecycle",
-      header: ta("computeColLifecycle"),
-      cell: (row) => <StatusDot tone={lifecycleTone(row.lifecycle_state)} label={row.lifecycle_state} />,
-    },
-    {
-      key: "health",
-      header: ta("colHealth"),
-      cell: (row) => <Badge>{row.health_status}</Badge>,
-    },
-    {
-      key: "published",
-      header: ta("computeColPublished"),
-      cell: (row) => (
-        <span className="tabular-mono text-[12px] text-fg-2">
-          {row.published_model_id || "—"}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: ta("actionsCol"),
-      cell: (row) => {
-        const busy = busyId === row.id;
-        return (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy || !status.enabled || !["draft", "failed"].includes(row.lifecycle_state)}
-              onClick={() => runJob(row, "deploy", ta("computeDeployBtn"))}
-            >
-              <Play className="mr-1 h-3.5 w-3.5" />
-              {ta("computeDeployBtn")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy || !status.enabled}
-              onClick={() => runJob(row, "reconcile", ta("computeReconcileBtn"))}
-            >
-              <RotateCcw className="mr-1 h-3.5 w-3.5" />
-              {ta("computeReconcileBtn")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy || !status.enabled || !row.base_url}
-              onClick={() =>
-                runAction(row.id, async () => {
-                  await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/health`, {
-                    method: "POST",
-                    body: {},
-                  });
-                  return ta("computeHealthBtn");
-                })
-              }
-            >
-              <Activity className="mr-1 h-3.5 w-3.5" />
-              {ta("computeHealthBtn")}
-            </Button>
-            {inventory?.builds[row.artifact_id] && (
-              <Button size="sm" disabled={busy || !status.enabled || (row.lifecycle_state!=="healthy" && row.health_status!=="control_ready")} onClick={()=>setTrial(row)}>{ta("wlTrial")}</Button>
-            )}
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy || !status.enabled || row.health_status !== "healthy" || !["healthy", "published"].includes(row.lifecycle_state)}
-              onClick={() => setPublishTarget(row)}
-            >
-              <Upload className="mr-1 h-3.5 w-3.5" />
-              {ta("computePublishBtn")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy || !status.enabled || (!row.remote_app_id && !row.lease_id) || row.lifecycle_state === "stopped"}
-              onClick={() => runJob(row, "drain-stop", ta("computeDrainStopBtn"))}
-            >
-              <Square className="mr-1 h-3.5 w-3.5" />
-              {ta("computeDrainStopBtn")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => void openInspect(row)}>
-              <FileText className="mr-1 h-3.5 w-3.5" />
-              {ta("computeInspectBtn")}
-            </Button>
-          </div>
-        );
-      },
-    },
-  ];
-
-  const connectionColumns: ColumnDef<ComputeConnection>[] = [
-    {
-      key: "name",
-      header: ta("nameLabel"),
-      cell: (row) => (
-        <div>
-          <div className="font-medium text-fg">{row.name}</div>
-          <div className="tabular-mono text-[12px] text-fg-2">{row.id}</div>
-        </div>
-      ),
-    },
-    {
-      key: "driver",
-      header: ta("computeColDriver"),
-      cell: (row) => <Badge>{row.driver}</Badge>,
-    },
-    {
-      key: "egress",
-      header: ta("computeColEgress"),
-      cell: (row) => <span className="tabular-mono text-[12px]">{row.egress_mode}</span>,
-    },
-    {
-      key: "status",
-      header: ta("statusCol"),
-      cell: (row) => <StatusDot tone={lifecycleTone(row.status)} label={row.status} />,
-    },
-    {
-      key: "actions",
-      header: ta("actionsCol"),
-      cell: (row) => (
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busyId === row.id || !status.enabled}
-            onClick={() =>
-              runAction(row.id, async () => {
-                await apiRequest(`/api/v1/admin/compute/connections/${encodeURIComponent(row.id)}/verify`, {
-                  method: "POST",
-                  body: {},
-                });
-                return ta("computeConnectionVerified");
-              })
-            }
-          >
-            <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-            {busyId === row.id ? ta("computeVerifying") : ta("computeVerifyBtn")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setEditingConn(row);
-              setConnDrawerOpen(true);
-            }}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              runAction(row.id, async () => {
-                await apiRequest(`/api/v1/admin/compute/connections/${encodeURIComponent(row.id)}`, {
-                  method: "DELETE",
-                });
-                return ta("computeConnectionDeleted");
-              })
-            }
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      ),
-    },
-  ];
+  function verifyConnection(row: ComputeConnection) {
+    return runAction(row.id, async () => {
+      const { job } = await apiRequest<{ job: ComputeJob }>(
+        `/api/v1/admin/compute/connections/${encodeURIComponent(row.id)}/verify`,
+        { method: "POST", body: {} },
+      );
+      const hit = ipCollision(job);
+      if (hit) {
+        setWarnMsg(ta("m16IpCollision").replace("{ip}", hit.egress_ip).replace("{accounts}", hit.accounts.map((a) => a.name).join(", ")));
+      }
+      return ta("computeConnectionVerified");
+    });
+  }
 
   const jobColumns: ColumnDef<ComputeJob>[] = [
     {
@@ -397,7 +199,7 @@ export function ComputeView() {
           >
             {ta("computeNewConnection")}
           </Button>
-          <Button variant="primary" onClick={() => setCreateArtifactId(artifacts[0]?.id ?? "")}>
+          <Button variant="primary" onClick={() => setCreateArtifactId("")}>
             <Plus className="h-3.5 w-3.5" />
             <span>{ta("computeNewDeployment")}</span>
           </Button>
@@ -421,6 +223,12 @@ export function ComputeView() {
         </div>
       ) : null}
 
+      {warnMsg ? (
+        <div role="alert" data-testid="compute-ip-collision" className="rounded-md bg-warning-bg px-3 py-2 text-[13px] text-warning-fg">
+          {warnMsg}
+        </div>
+      ) : null}
+
       <Tabs defaultValue="deployments">
         <TabsList aria-label={ta("managedCompute")}>
           <TabsTrigger value="deployments">{ta("computeTabDeployments")}</TabsTrigger>
@@ -434,14 +242,50 @@ export function ComputeView() {
         </TabsContent>
         <TabsContent value="deployments">
           {deployments.length ? (
-            <DataTable columns={deploymentColumns} rows={deployments} rowKey={(r) => r.id} />
+            <ComputeDeploymentsTable
+              deployments={deployments}
+              connections={connections}
+              inventory={inventory}
+              busyId={busyId}
+              enabled={status.enabled}
+              onRunJob={(row, action, label) => void runJob(row, action, label)}
+              onHealth={(row) =>
+                void runAction(row.id, async () => {
+                  await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/health`, {
+                    method: "POST",
+                    body: {},
+                  });
+                  return ta("computeHealthBtn");
+                })
+              }
+              onTrial={setTrial}
+              onPublish={setPublishTarget}
+              onInspect={(row) => void openInspect(row)}
+            />
           ) : (
             <EmptyState className="py-10" title={ta("computeNoDeployments")} />
           )}
         </TabsContent>
         <TabsContent value="connections">
           {connections.length ? (
-            <DataTable columns={connectionColumns} rows={connections} rowKey={(r) => r.id} />
+            <ComputeConnectionsTable
+              connections={connections}
+              busyId={busyId}
+              enabled={status.enabled}
+              onVerify={(row) => void verifyConnection(row)}
+              onEdit={(row) => {
+                setEditingConn(row);
+                setConnDrawerOpen(true);
+              }}
+              onDelete={(row) =>
+                void runAction(row.id, async () => {
+                  await apiRequest(`/api/v1/admin/compute/connections/${encodeURIComponent(row.id)}`, {
+                    method: "DELETE",
+                  });
+                  return ta("computeConnectionDeleted");
+                })
+              }
+            />
           ) : (
             <EmptyState className="py-10" title={ta("computeNoConnections")} />
           )}

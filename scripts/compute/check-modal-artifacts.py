@@ -20,7 +20,7 @@ SCORE = "X:1\nM:4/4\nL:1/4\nK:C\nCDEF|GABc|"
 REF = "data:audio/wav;base64," + base64.b64encode(b"probe").decode()
 
 
-def load_app(entry, scratch):
+def load_app(entry, scratch, expected_volume="relaymux-shared-models"):
     runtime = entry["runtime"]
     file = scratch / runtime["artifact_file"]
     sections = sorted((ROOT / file.stem).glob("*.py"))
@@ -31,11 +31,11 @@ def load_app(entry, scratch):
     module = importlib.util.module_from_spec(spec)
     sys.modules[file.stem] = module
     spec.loader.exec_module(module)
-    assert module.APP_NAME == "rm-" + entry["slug"]
+    assert module.APP_NAME == os.environ["RELAYMUX_APP_NAME"]
     assert module.GPU_SPEC == runtime["gpu"]
     assert module.SCALEDOWN_WINDOW == runtime["scaledown_window_sec"]
     assert module.ENABLE_GPU_SNAPSHOT == runtime["gpu_snapshot"]
-    assert module.PROXY_AUTH and module.VOLUME_NAME == "relaymux-shared-models"
+    assert module.PROXY_AUTH and module.VOLUME_NAME == expected_volume, (module.VOLUME_NAME, expected_volume)
     assert callable(module.download_weights.remote)
     if "minimax-h3" in entry["slug"]:
         assert module.PUBLIC_MODEL_ID == runtime["model_id"]
@@ -313,11 +313,16 @@ def main():
     warnings.filterwarnings("ignore", message="The .*function is executing locally.*")
     with tempfile.TemporaryDirectory() as tmp, patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")):
         for entry in CATALOG:
-            env = {"RELAYMUX_APP_NAME": "rm-" + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "rm-test",
+            is_v2 = str(entry.get("artifact_id", "")).endswith("-v2")
+            env = {"RELAYMUX_APP_NAME": ("m16iso-" if is_v2 else "rm-") + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "m16iso-auth",
                    "RELAYMUX_PROXY_AUTH": "true", **entry["runtime"].get("deploy_env", {})}
+            expected_vol = "relaymux-shared-models"
+            if is_v2:
+                expected_vol = "m16iso-models"
+                env["RELAYMUX_SHARED_VOLUME"] = expected_vol
             with patch.dict(os.environ, env):
-                probe(entry, load_app(entry, Path(tmp)), Path(tmp))
-                print("ok", entry["slug"])
+                probe(entry, load_app(entry, Path(tmp), expected_vol), Path(tmp))
+                print("ok", entry.get("artifact_id") or entry["slug"])
 
 
 if __name__ == "__main__":

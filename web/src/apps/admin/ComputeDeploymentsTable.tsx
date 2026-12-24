@@ -1,0 +1,144 @@
+import { Activity, FileText, Play, RotateCcw, Square, Upload } from "lucide-react";
+import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
+import { lifecycleTone } from "./computeOwnership";
+import { useAdminText } from "./i18n";
+import type { ComputeConnection, ComputeDeployment, WorkloadInventory } from "./types-compute";
+
+export type DeploymentJobAction = "deploy" | "drain-stop" | "reconcile";
+
+export function ComputeDeploymentsTable({
+  deployments,
+  connections,
+  inventory,
+  busyId,
+  enabled,
+  onRunJob,
+  onHealth,
+  onTrial,
+  onPublish,
+  onInspect,
+}: {
+  deployments: ComputeDeployment[];
+  connections: ComputeConnection[];
+  inventory?: WorkloadInventory;
+  busyId: string;
+  enabled: boolean;
+  onRunJob: (row: ComputeDeployment, action: DeploymentJobAction, label: string) => void;
+  onHealth: (row: ComputeDeployment) => void;
+  onTrial: (row: ComputeDeployment) => void;
+  onPublish: (row: ComputeDeployment) => void;
+  onInspect: (row: ComputeDeployment) => void;
+}) {
+  const ta = useAdminText();
+
+  const columns: ColumnDef<ComputeDeployment>[] = [
+    {
+      key: "slug",
+      header: ta("slugLabel"),
+      cell: (row) => (
+        <div>
+          <div className="font-medium text-fg">{row.slug}</div>
+          <div className="tabular-mono text-[12px] text-fg-2">
+            {row.app_name} · r{row.revision}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "account",
+      header: ta("m16Account"),
+      cell: (row) => {
+        const conn = connections.find((c) => c.id === row.connection_id);
+        const ns = row.connection_namespace ?? conn?.namespace_prefix;
+        const egress = row.connection_egress_mode ?? conn?.egress_mode;
+        return (
+          <div className="flex flex-col items-start gap-0.5" data-testid={`compute-dep-account-${row.id}`}>
+            <span className="font-medium text-fg">{row.connection_name || conn?.name || row.connection_id}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              {ns ? <Badge className="tabular-mono">{ns}</Badge> : null}
+              {egress ? <Badge tone={egress === "proxy_required" ? "accent" : "neutral"}>{egress}</Badge> : null}
+              {row.driver === "modal" && row.resource_namespace === "" ? <Badge tone="warning">{ta("m16LegacyNaming")}</Badge> : null}
+            </div>
+            {row.proxy_name ? <span className="tabular-mono text-[12px] text-fg-2">{row.proxy_name}</span> : null}
+          </div>
+        );
+      },
+    },
+    {
+      key: "lifecycle",
+      header: ta("computeColLifecycle"),
+      cell: (row) => <StatusDot tone={lifecycleTone(row.lifecycle_state)} label={row.lifecycle_state} />,
+    },
+    { key: "health", header: ta("colHealth"), cell: (row) => <Badge>{row.health_status}</Badge> },
+    {
+      key: "published",
+      header: ta("computeColPublished"),
+      cell: (row) => (
+        <span className="tabular-mono text-[12px] text-fg-2">
+          {row.published_model_id || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: ta("actionsCol"),
+      cell: (row) => {
+        const busy = busyId === row.id || !enabled;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || !["draft", "failed"].includes(row.lifecycle_state)}
+              onClick={() => onRunJob(row, "deploy", ta("computeDeployBtn"))}
+            >
+              <Play className="mr-1 h-3.5 w-3.5" />
+              {ta("computeDeployBtn")}
+            </Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => onRunJob(row, "reconcile", ta("computeReconcileBtn"))}>
+              <RotateCcw className="mr-1 h-3.5 w-3.5" />
+              {ta("computeReconcileBtn")}
+            </Button>
+            <Button size="sm" variant="secondary" disabled={busy || !row.base_url} onClick={() => onHealth(row)}>
+              <Activity className="mr-1 h-3.5 w-3.5" />
+              {ta("computeHealthBtn")}
+            </Button>
+            {inventory?.builds[row.artifact_id] && (
+              <Button
+                size="sm"
+                disabled={busy || (row.lifecycle_state !== "healthy" && row.health_status !== "control_ready")}
+                onClick={() => onTrial(row)}
+              >
+                {ta("wlTrial")}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy || row.health_status !== "healthy" || !["healthy", "published"].includes(row.lifecycle_state)}
+              onClick={() => onPublish(row)}
+            >
+              <Upload className="mr-1 h-3.5 w-3.5" />
+              {ta("computePublishBtn")}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || (!row.remote_app_id && !row.lease_id) || row.lifecycle_state === "stopped"}
+              onClick={() => onRunJob(row, "drain-stop", ta("computeDrainStopBtn"))}
+            >
+              <Square className="mr-1 h-3.5 w-3.5" />
+              {ta("computeDrainStopBtn")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onInspect(row)}>
+              <FileText className="mr-1 h-3.5 w-3.5" />
+              {ta("computeInspectBtn")}
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  return <DataTable columns={columns} rows={deployments} rowKey={(r) => r.id} />;
+}

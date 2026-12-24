@@ -66,6 +66,7 @@ func assembleModalSource(filename string, modality domain.Modality) []byte {
 func loadModalBundles() []modalBundle {
 	var catalog []struct {
 		Slug, Name, Version, Plugin string
+		ArtifactID                  string `json:"artifact_id"`
 		Modality                    domain.Modality
 		Runtime                     json.RawMessage
 	}
@@ -90,8 +91,13 @@ func loadModalBundles() []modalBundle {
 		if err != nil {
 			panic(err)
 		}
+		// Released ids are immutable; entries without an explicit id are the original M8 v1 releases.
+		id := entry.ArtifactID
+		if id == "" {
+			id = "art-modal-" + entry.Slug + "-v1"
+		}
 		artifact := domain.ComputeArtifact{
-			ID: "art-modal-" + entry.Slug + "-v1", Name: entry.Name, Version: entry.Version,
+			ID: id, Name: entry.Name, Version: entry.Version,
 			Driver: domain.ComputeDriverModal, Modality: entry.Modality, ProtocolPluginID: entry.Plugin,
 			ArtifactSHA256: hex.EncodeToString(sum[:]), RuntimeSpecJSON: string(compact), Enabled: true,
 		}

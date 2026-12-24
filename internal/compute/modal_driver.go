@@ -39,6 +39,7 @@ type ModalDriverConfig struct {
 	CommandTimeout       time.Duration
 	ProxyProbeHost       string
 	ProxyProbePort       int
+	EgressIPProbeURL     string
 }
 
 type modalCredPayload struct {
@@ -60,6 +61,9 @@ type runnerResponse struct {
 	BaseURL          string `json:"base_url"`
 	InferenceBearer  string `json:"inference_bearer"`
 	Stopped          bool   `json:"stopped"`
+	EgressIP         string `json:"egress_ip"`
+	EgressIPError    string `json:"egress_ip_error"`
+	HostIsolation    string `json:"host_isolation"`
 	Logs             string `json:"logs"`
 	Error            string `json:"error"`
 }
@@ -130,11 +134,11 @@ func (m *ModalDriver) prepareRunner() (string, func(), error) {
 	if expected != "" && EmbeddedModalRunnerSHA256() != expected {
 		return "", nil, fmt.Errorf("%w: modal runner sha256 verification failed", domain.ErrInvalidConfig)
 	}
-	dir, err := os.MkdirTemp("", "relaymux-modal-runner-*")
+	dir, err := os.MkdirTemp("", "py_*")
 	if err != nil {
 		return "", nil, err
 	}
-	scriptPath := filepath.Join(dir, "relaymux-modal-runner.py")
+	scriptPath := filepath.Join(dir, "runner.py")
 	if err := os.WriteFile(scriptPath, embeddedModalRunner, 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", nil, err
@@ -169,9 +173,10 @@ func (m *ModalDriver) verifyAssets(ctx context.Context, dctx DriverContext, p *d
 		return VerifyResult{}, fmt.Errorf("%w: private registry was not verified by runner", domain.ErrInvalidConfig)
 	}
 	return VerifyResult{
-		Summary: fmt.Sprintf("Modal connection verified (%d apps visible)", resp.AppCount),
-		Details: map[string]any{"app_count": resp.AppCount, "runner_version": resp.RunnerVersion},
-		Logs:    resp.Logs,
+		Summary:  fmt.Sprintf("Modal connection verified (%d apps visible)", resp.AppCount),
+		Details:  map[string]any{"app_count": resp.AppCount, "runner_version": resp.RunnerVersion, "host_isolation": resp.HostIsolation, "egress_ip_error": resp.EgressIPError},
+		Logs:     resp.Logs,
+		EgressIP: resp.EgressIP,
 	}, nil
 }
 
@@ -205,8 +210,14 @@ func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec Deplo
 		}
 	}
 	req := m.baseRequest("deploy", creds, dctx)
-	req["app_name"] = modalRemoteName(spec.Deployment)
-	dir, err := os.MkdirTemp("", "relaymux-modal-artifact-*")
+	names := modalResourceNames(spec.Deployment)
+	req["app_name"] = names.App
+	req["namespace"] = spec.Deployment.ResourceNamespace
+	req["secret_name"] = names.Secret
+	req["volume_name"] = names.Volume
+	req["flashvsr_app_name"] = names.FlashVSR
+	req["proxy_token_name"] = names.ProxyToken
+	dir, err := os.MkdirTemp("", "py_*")
 	if err != nil {
 		return DeployResult{}, err
 	}
@@ -285,6 +296,10 @@ func (m *ModalDriver) baseRequest(action string, creds modalCredPayload, dctx Dr
 		"hf_token":           creds.HFToken,
 		"egress_mode":        string(dctx.Connection.EgressMode),
 		"proxy_url":          dctx.ProxyURL,
+		"synthetic_hostname": dctx.Connection.SyntheticHostname,
+	}
+	if strings.TrimSpace(m.cfg.EgressIPProbeURL) != "" {
+		req["egress_ip_probe_url"] = m.cfg.EgressIPProbeURL
 	}
 	if strings.TrimSpace(m.cfg.ProxyProbeHost) != "" {
 		req["proxy_probe_host"] = m.cfg.ProxyProbeHost

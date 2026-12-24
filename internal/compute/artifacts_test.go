@@ -18,13 +18,17 @@ func TestModalCatalogContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := strings.Fields("ace-step-1-5 lokarts-cv-onnx yue2 sheetsage2 minimax-music-3 flashvsr-video minimax-h3-lite minimax-h3-highspeed minimax-h3 seedvr2-upscale ming-image-design-layer qwen-image-layered comfyui-workflow-starter vllm-serverless-llm")
-	arts := BuiltinArtifacts()
-	if len(arts) != len(expected) {
-		t.Fatalf("got %d artifacts", len(arts))
+	expectedV1 := strings.Fields("ace-step-1-5 lokarts-cv-onnx yue2 sheetsage2 minimax-music-3 flashvsr-video minimax-h3-lite minimax-h3-highspeed minimax-h3 seedvr2-upscale ming-image-design-layer qwen-image-layered comfyui-workflow-starter vllm-serverless-llm")
+	expectedIDs := make([]string, 0, len(expectedV1)+2)
+	for _, slug := range expectedV1 {
+		expectedIDs = append(expectedIDs, "art-modal-"+slug+"-v1")
 	}
-	for _, slug := range expected {
-		id := "art-modal-" + slug + "-v1"
+	expectedIDs = append(expectedIDs, "art-modal-comfyui-workflow-starter-v2", "art-modal-vllm-serverless-llm-v2")
+	arts := BuiltinArtifacts()
+	if len(arts) != len(expectedIDs) {
+		t.Fatalf("got %d artifacts, want %d", len(arts), len(expectedIDs))
+	}
+	for _, id := range expectedIDs {
 		i := slices.IndexFunc(arts, func(a domain.ComputeArtifact) bool { return a.ID == id })
 		if i < 0 {
 			t.Fatalf("missing %s", id)
@@ -34,7 +38,7 @@ func TestModalCatalogContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slug == "ace-step-1-5" && a.ArtifactSHA256 != "f084e37e6fe02e04c157fa473a515e7553b20c578d3e176a3356dbe830f76252" {
+		if id == "art-modal-ace-step-1-5-v1" && a.ArtifactSHA256 != "f084e37e6fe02e04c157fa473a515e7553b20c578d3e176a3356dbe830f76252" {
 			t.Errorf("unexpected ACE-Step digest %s", a.ArtifactSHA256)
 		}
 		if a.Modality == domain.ModalityLLM {

@@ -200,7 +200,8 @@ func (s *Store) listRoutesForModel(ctx context.Context, modelID string, includeS
 		       r.cost_spec_json, r.plugin_id, r.plugin_config_json, r.allow_lossy_failover, r.drain_state, r.enabled, r.created_at, r.updated_at, r.cost_revision,
 		       p.id, p.name, p.protocol_type, p.base_url, p.api_key_enc, p.extra_headers_json,
 		       p.egress_mode, p.proxy_id, p.timeout_ms, p.max_concurrency, p.health_status,
-		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at, p.outbound_profile_json, p.auth_config_enc
+		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at, p.outbound_profile_json, p.auth_config_enc,
+		       ` + providerGateSQL("p") + `
 		FROM model_routes r
 		JOIN providers p ON p.id = r.provider_id
 		WHERE r.model_id = ?
@@ -226,16 +227,18 @@ func (s *Store) listRoutesForModel(ctx context.Context, modelID string, includeS
 			proxyID       sql.NullString
 			pcu, pca, pua any
 			profile, auth string
+			gate          providerGateScan
 		)
-		if err := rows.Scan(
+		if err := rows.Scan(append([]any{
 			&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
 			&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &rca, &rua, &r.CostRevision,
 			&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
 			&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
 			&pcu, &p.LastError, &p.Enabled, &pca, &pua, &profile, &auth,
-		); err != nil {
+		}, gate.targets()...)...); err != nil {
 			return nil, err
 		}
+		gate.apply(&p)
 		r.DrainState = domain.RouteDrainState(drainState)
 		if r.DrainState == "" {
 			r.DrainState = domain.RouteDrainActive

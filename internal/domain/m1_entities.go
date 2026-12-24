@@ -178,8 +178,11 @@ type Provider struct {
 	LastError        string            `json:"last_error"`
 	PricingSyncJSON  string            `json:"pricing_sync_json"`
 	Enabled          bool              `json:"enabled"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
+	// ComputeConnectionID binds the provider to the compute account that owns its egress policy.
+	ComputeConnectionID *string                 `json:"compute_connection_id"`
+	ConnectionGate      *ProviderConnectionGate `json:"-"`
+	CreatedAt           time.Time               `json:"created_at"`
+	UpdatedAt           time.Time               `json:"updated_at"`
 }
 
 type Model struct {

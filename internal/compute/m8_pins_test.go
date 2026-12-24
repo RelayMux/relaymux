@@ -25,8 +25,13 @@ func TestM9PreserveM8Release(t *testing.T) {
 	if len(pins) != 13 {
 		t.Fatal("incomplete baseline")
 	}
+	postM8Artifacts := map[string]bool{
+		"art-modal-sheetsage2-v1":               true,
+		"art-modal-comfyui-workflow-starter-v2": true,
+		"art-modal-vllm-serverless-llm-v2":      true,
+	}
 	for _, a := range BuiltinArtifacts() {
-		if a.ID == "art-modal-sheetsage2-v1" {
+		if postM8Artifacts[a.ID] {
 			continue
 		}
 		p, ok := pins[a.ID]
@@ -80,6 +85,33 @@ func TestM15SheetSage2ModalArtifact(t *testing.T) {
 	} {
 		if !strings.Contains(src, required) {
 			t.Errorf("sheetsage2 assembled source missing %q", required)
+		}
+	}
+}
+
+func TestM16ModalV2VolumeIsolationArtifacts(t *testing.T) {
+	for _, id := range []string{"art-modal-comfyui-workflow-starter-v2", "art-modal-vllm-serverless-llm-v2"} {
+		var found *modalBundle
+		for i := range modalBundles {
+			if modalBundles[i].artifact.ID == id {
+				found = &modalBundles[i]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("missing %s in modalBundles", id)
+		}
+		if found.artifact.Version != "1.1.0" || !found.artifact.Enabled {
+			t.Fatalf("unexpected v2 artifact metadata for %s: %+v", id, found.artifact)
+		}
+		src := string(found.source)
+		for _, want := range []string{
+			`VOLUME_NAME = os.environ.get("RELAYMUX_SHARED_VOLUME", "relaymux-shared-models")`,
+			`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s source missing %q", id, want)
+			}
 		}
 	}
 }

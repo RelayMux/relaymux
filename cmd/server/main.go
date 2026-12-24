@@ -284,6 +284,7 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 				ModalBin:             cfg.ComputeModalBin,
 				PythonBin:            cfg.ComputePythonBin,
 				ExpectedRunnerSHA256: cfg.ComputeRunnerSHA256,
+				EgressIPProbeURL:     os.Getenv("RELAYMUX_COMPUTE_EGRESS_IP_PROBE_URL"),
 			})),
 		))
 	}

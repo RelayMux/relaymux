@@ -465,6 +465,8 @@ export interface AdminProxy {
   username: string;
   has_password: boolean;
   enabled: boolean;
+  bound_connection_id?: string;
+  bound_connection_name?: string;
 }
 
 export interface PriceSimulationResponse {

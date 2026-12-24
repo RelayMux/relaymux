@@ -1,7 +1,9 @@
 import { Pencil, Trash2 } from "lucide-react";
 import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
 import type { AdminMessageKey } from "./i18n";
-import type { AdminRouteWithProvider, RouteMarginInfo } from "./types";
+import { routeOwnership } from "./computeOwnership";
+import { ProviderOwnershipBadge } from "./ProviderOwnershipBadge";
+import type { AdminRouteWithProvider, ProviderOwnership, RouteMarginInfo } from "./types";
 
 interface RouteRow {
   id: string;
@@ -9,6 +11,7 @@ interface RouteRow {
   priority: string;
   weight: string;
   providerName: string;
+  owner: ProviderOwnership;
   upstreamModel: string;
   zone: string;
   marginStatus: string;
@@ -36,7 +39,8 @@ export function ModelRoutesTable({
       rawRoute: rp.route,
       priority: `P${rp.route.priority}`,
       weight: `${rp.route.weight}`,
-      providerName: rp.provider.name,
+      providerName: rp.provider_name || rp.provider.name,
+      owner: routeOwnership(rp),
       upstreamModel: rp.route.upstream_model,
       zone: rp.route.zone || ta("routeZoneGlobal"),
       marginStatus: mg?.status ?? "ok",
@@ -79,6 +83,11 @@ export function ModelRoutesTable({
           <div className="truncate text-[12px] text-fg-2 tabular-mono">{r.upstreamModel}</div>
         </div>
       ),
+    },
+    {
+      key: "ownership",
+      header: ta("m16AccountProxy"),
+      cell: (r) => <ProviderOwnershipBadge owner={r.owner} testId={`route-ownership-${r.id}`} />,
     },
     {
       key: "zone",

@@ -75,8 +75,12 @@ type ComputeConnection struct {
 	LastVerifiedAt *time.Time        `json:"last_verified_at"`
 	LastError      string            `json:"last_error"`
 	Enabled        bool              `json:"enabled"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
+	// SyntheticHostname and NamespacePrefix are per-account anti-correlation identities (Modal only).
+	SyntheticHostname string    `json:"synthetic_hostname"`
+	NamespacePrefix   string    `json:"namespace_prefix"`
+	LastEgressIP      string    `json:"last_egress_ip"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // ComputeArtifact describes a versioned, trusted deployment template/artifact.
@@ -117,8 +121,10 @@ type ComputeDeployment struct {
 	PublishedModelID    *string                `json:"published_model_id"`
 	PublishedRouteID    *string                `json:"published_route_id"`
 	LastError           string                 `json:"last_error"`
-	CreatedAt           time.Time              `json:"created_at"`
-	UpdatedAt           time.Time              `json:"updated_at"`
+	// ResourceNamespace snapshots the connection namespace at creation; empty means legacy remote names.
+	ResourceNamespace string    `json:"resource_namespace"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // ComputeRevision captures an immutable revision record so draining tasks retain provider/route bindings.

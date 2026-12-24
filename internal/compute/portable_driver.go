@@ -26,6 +26,9 @@ var portableModal = bytes.ReplaceAll(bytes.Join([][]byte{modalSource, activation
 // the same revision-specific name as deploy. Keep legacy Modal names unchanged.
 func modalRemoteName(dep domain.ComputeDeployment) string {
 	if strings.HasPrefix(dep.ArtifactID, "build-") {
+		if dep.ResourceNamespace != "" {
+			return dep.ResourceNamespace + "-" + sourceHash([]byte(dep.ID))[:20]
+		}
 		return "rm-" + sourceHash([]byte(dep.ID))[:24]
 	}
 	return dep.AppName

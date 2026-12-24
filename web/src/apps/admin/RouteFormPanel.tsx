@@ -4,6 +4,7 @@ import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-c
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { marginPresentation } from "./adminEnums";
 import { useAdminCatalogText } from "./catalogText";
+import { providerOptionLabel } from "./computeOwnership";
 import {
   buildCostSpecJSON,
   costMeters,
@@ -252,7 +253,7 @@ export function RouteFormPanel({
             >
               {providers.map((p) => (
                 <SelectOption key={p.id} value={p.id}>
-                  {p.name}
+                  {providerOptionLabel(p)}
                 </SelectOption>
               ))}
             </Select>

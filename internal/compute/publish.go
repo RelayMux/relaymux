@@ -315,7 +315,7 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 	if profile.Endpoint == "/v1/chat/completions" {
 		timeoutMs = max(timeoutMs, profile.TimeoutSec*1000)
 	}
-	provName := fmt.Sprintf("managed-%s-r%d", dep.Slug, dep.Revision)
+	provName := managedProviderName(conn, dep)
 	if dep.PublishedProviderID != nil && strings.TrimSpace(*dep.PublishedProviderID) != "" {
 		prev, err := s.store.GetProvider(ctx, *dep.PublishedProviderID, true)
 		if err != nil {
@@ -328,15 +328,16 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 		return prev, nil
 	}
 	return s.store.CreateProvider(ctx, domain.Provider{
-		Name:           provName,
-		ProtocolType:   domain.ProtocolOpenAIChat,
-		BaseURL:        dep.BaseURL,
-		APIKey:         dep.InferenceSecret,
-		EgressMode:     conn.EgressMode,
-		ProxyID:        conn.ProxyID,
-		TimeoutMs:      timeoutMs,
-		MaxConcurrency: 10,
-		Enabled:        true,
+		Name:                provName,
+		ProtocolType:        domain.ProtocolOpenAIChat,
+		BaseURL:             dep.BaseURL,
+		APIKey:              dep.InferenceSecret,
+		EgressMode:          conn.EgressMode,
+		ProxyID:             conn.ProxyID,
+		ComputeConnectionID: &conn.ID,
+		TimeoutMs:           timeoutMs,
+		MaxConcurrency:      10,
+		Enabled:             true,
 	})
 }
 

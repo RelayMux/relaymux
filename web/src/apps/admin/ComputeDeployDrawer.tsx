@@ -1,8 +1,9 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { artifactSpec, deploymentSlug } from "./computeArtifact";
+import { connectionOptionLabel, deploymentAppName, groupArtifactVersions, uniqueDeploymentSlug } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import type { ComputeArtifact, ComputeConnection, ComputeDeployment, WorkloadInventory } from "./types-compute";
 
@@ -21,6 +22,10 @@ const DEFAULT_MUSIC_TRANSCRIPTION_CAPABILITIES_JSON = JSON.stringify({
     default_output_formats: ["beats", "melody", "chords", "key", "structure", "abc", "midi", "events"],
   },
 });
+
+function defaultConnectionId(artifact: ComputeArtifact | undefined, connections: ComputeConnection[]) {
+  return artifact?.build?.Target.ConnectionID ?? connections.find((c) => c.driver === artifact?.driver)?.id ?? "";
+}
 
 export function ComputeCreateDeploymentDrawer({
   open,
@@ -45,35 +50,58 @@ export function ComputeCreateDeploymentDrawer({
   const [appName, setAppName] = useState("");
   const [connectionId, setConnectionId] = useState("");
   const [artifactId, setArtifactId] = useState("");
+  const [showLegacy, setShowLegacy] = useState(false);
   const [previous, setPrevious] = useState("");
   const [lease, setLease] = useState("");
-  const target = artifacts.find((a) => a.id === artifactId)?.build?.Target;
+  const groups = useMemo(() => groupArtifactVersions(artifacts), [artifacts]);
+  const artifact = artifacts.find((a) => a.id === artifactId);
+  const target = artifact?.build?.Target;
   const dedicated = target?.Mode === "dedicated";
+  const matching = connections.filter((c) => c.driver === artifact?.driver);
+  const conn = connections.find((c) => c.id === connectionId);
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+
+  function applySelection(nextArtifact: ComputeArtifact | undefined, nextConnectionId: string) {
+    const nextConn = connections.find((c) => c.id === nextConnectionId);
+    const nextSlug = uniqueDeploymentSlug(deploymentSlug(nextArtifact), nextConn, deployments);
+    setArtifactId(nextArtifact?.id ?? "");
+    setConnectionId(nextConnectionId);
+    setSlug(nextSlug);
+    setAppName(nextSlug ? deploymentAppName(nextConn, nextSlug) : "");
+  }
 
   useEffect(() => {
     if (!open) return;
     setErrMsg("");
-    const artifact = artifacts.find((a) => a.id === initialArtifactId) ?? artifacts[0];
-    const initialSlug = deploymentSlug(artifact);
-    setSlug(initialSlug);
-    setAppName(initialSlug ? "rm-" + initialSlug : "");
+    const initial = artifacts.find((a) => a.id === initialArtifactId) ?? groups.latest[0] ?? artifacts[0];
+    const initialConn = defaultConnectionId(initial, connections);
+    const nextSlug = uniqueDeploymentSlug(deploymentSlug(initial), connections.find((c) => c.id === initialConn), deployments);
+    setShowLegacy(Boolean(initial && groups.supersededBy.has(initial.id)));
+    setSlug(nextSlug);
+    setAppName(nextSlug ? deploymentAppName(connections.find((c) => c.id === initialConn), nextSlug) : "");
     setLease("");
     setPrevious("");
-    setConnectionId(artifact?.build?.Target.ConnectionID ?? connections.find(c => c.driver === artifact?.driver)?.id ?? "");
-    setArtifactId(artifact?.id ?? "");
-  }, [open, connections, artifacts, initialArtifactId]);
+    setConnectionId(initialConn);
+    setArtifactId(initial?.id ?? "");
+  }, [open, connections, artifacts, deployments, groups, initialArtifactId]);
 
   function changeArtifact(id: string) {
-    const previous = deploymentSlug(artifacts.find((a) => a.id === artifactId));
-    const next = deploymentSlug(artifacts.find((a) => a.id === id));
-    if (!slug || slug === previous) setSlug(next);
-    if (!appName || appName === "rm-" + previous) setAppName("rm-" + next);
-    const a = artifacts.find((item) => item.id === id);
-    setConnectionId(a?.build?.Target.ConnectionID ?? connections.find(c => c.driver === a?.driver)?.id ?? "");
+    const next = artifacts.find((item) => item.id === id);
     setLease("");
-    setArtifactId(id);
+    applySelection(next, defaultConnectionId(next, connections));
+  }
+
+  function toggleLegacy(next: boolean) {
+    setShowLegacy(next);
+    if (next || !artifact || !groups.supersededBy.has(artifact.id)) return;
+    const latest = groups.latest.find((a) => a.name === artifact.name);
+    if (latest) changeArtifact(latest.id);
+  }
+
+  function changeSlug(next: string) {
+    if (appName === deploymentAppName(conn, slug)) setAppName(deploymentAppName(conn, next));
+    setSlug(next);
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -100,6 +128,8 @@ export function ComputeCreateDeploymentDrawer({
       setBusy(false);
     }
   }
+
+  const visibleArtifacts = showLegacy ? artifacts : groups.latest;
 
   return (
     <Drawer
@@ -135,24 +165,62 @@ export function ComputeCreateDeploymentDrawer({
       ) : null}
 
       <form id="compute-create-dep-form" className="space-y-4" onSubmit={handleSubmit}>
-        <Select
-          id="compute-dep-art"
-          label={ta("computeArtifactLabel")}
-          value={artifactId}
-          onChange={changeArtifact}
-        >
-          {artifacts.map((a) => (
-            <SelectOption key={a.id} value={a.id}>
-              {a.name} v{a.version} ({a.driver})
-            </SelectOption>
-          ))}
-        </Select>
+        <section className="space-y-2 rounded-md border border-border bg-surface p-3">
+          {matching.length || target ? (
+            <Select
+              id="compute-dep-conn"
+              data-testid="compute-deploy-connection"
+              label={ta("m16TargetAccount")}
+              value={connectionId}
+              disabled={Boolean(target)}
+              onChange={(id) => { setLease(""); applySelection(artifact, id); }}
+            >
+              {(target ? connections.filter((c) => c.id === connectionId) : matching).map((c) => (
+                <SelectOption key={c.id} value={c.id}>
+                  {connectionOptionLabel(c, ta("m16Direct"))}
+                </SelectOption>
+              ))}
+            </Select>
+          ) : (
+            <>
+              <div className="text-sm font-medium text-fg-2">{ta("m16TargetAccount")}</div>
+              <div role="status" data-testid="compute-deploy-no-connection"
+                className="rounded-md bg-warning-bg px-3 py-2 text-[12px] text-warning-fg">
+                {ta("m16NoMatchingConnection").replace("{driver}", artifact?.driver ?? "")}
+              </div>
+            </>
+          )}
+          <p className="text-[12px] text-fg-2">{ta("m16TargetAccountHint")}</p>
+        </section>
+
+        <div className="space-y-2">
+          <Select
+            id="compute-dep-art"
+            label={ta("computeArtifactLabel")}
+            value={artifactId}
+            onChange={changeArtifact}
+          >
+            {visibleArtifacts.map((a) => {
+              const newer = groups.supersededBy.get(a.id);
+              return (
+                <SelectOption key={a.id} value={a.id}>
+                  {a.name} v{a.version} ({a.driver}){newer ? ` · ${ta("m16SupersededBy").replace("{version}", newer)}` : ""}
+                </SelectOption>
+              );
+            })}
+          </Select>
+          {groups.supersededBy.size ? (
+            <Checkbox checked={showLegacy} data-testid="compute-deploy-show-legacy" onChange={(e) => toggleLegacy(e.target.checked)}>
+              {ta("m16ShowLegacy")}
+            </Checkbox>
+          ) : null}
+        </div>
 
         <Input
           id="compute-dep-slug"
           label={ta("computeSlugLabel")}
           value={slug}
-          onChange={(e) => setSlug(e.target.value)}
+          onChange={(e) => changeSlug(e.target.value)}
           required
         />
 
@@ -161,22 +229,10 @@ export function ComputeCreateDeploymentDrawer({
           label={ta("computeAppNameLabel")}
           value={appName}
           onChange={(e) => setAppName(e.target.value)}
+          pattern="[a-z0-9][a-z0-9\-]{1,62}"
+          className="tabular-mono"
           required
         />
-
-        <Select
-          id="compute-dep-conn"
-          label={ta("computeConnectionLabel")}
-          value={connectionId}
-          disabled={Boolean(target)}
-          onChange={setConnectionId}
-        >
-          {connections.filter(c => c.driver === artifacts.find(a => a.id === artifactId)?.driver).map((c) => (
-            <SelectOption key={c.id} value={c.id}>
-              {c.name} ({c.driver})
-            </SelectOption>
-          ))}
-        </Select>
 
         {dedicated && (
           <Select id="compute-dep-lease" label={ta("wlLease")} value={lease} onChange={setLease}>

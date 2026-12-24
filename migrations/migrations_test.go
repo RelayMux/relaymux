@@ -19,6 +19,7 @@ var expectedMigrationVersions = []string{
 	"0011_provider_outbound_profiles.sql",
 	"0012_auth_security_hardening.sql",
 	"0013_model_capabilities.sql",
+	"0014_m16_modal_isolation.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -94,6 +95,15 @@ func TestDialectMigrationParity(t *testing.T) {
 			if sqliteFiles[i].SQL != postgresFiles[i].SQL ||
 				!strings.Contains(sqliteFiles[i].SQL, "capabilities_json TEXT NOT NULL DEFAULT '{}'") {
 				t.Fatal("model capabilities migration differs across dialects or lacks compatible defaults")
+			}
+		}
+		if want == "0014_m16_modal_isolation.sql" {
+			if sqliteFiles[i].SQL != postgresFiles[i].SQL ||
+				!strings.Contains(sqliteFiles[i].SQL, "synthetic_hostname TEXT NOT NULL DEFAULT ''") ||
+				!strings.Contains(sqliteFiles[i].SQL, "namespace_prefix TEXT NOT NULL DEFAULT ''") ||
+				!strings.Contains(sqliteFiles[i].SQL, "last_egress_ip TEXT NOT NULL DEFAULT ''") ||
+				!strings.Contains(sqliteFiles[i].SQL, "compute_connection_id TEXT REFERENCES compute_connections(id)") {
+				t.Fatal("m16 modal isolation migration differs across dialects or lacks required columns")
 			}
 		}
 		if want == "0008_m8_compute.sql" {

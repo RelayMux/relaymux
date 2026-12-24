@@ -126,6 +126,12 @@ func cloneHotProvider(p domain.Provider) domain.Provider {
 	p.ExtraHeaders = maps.Clone(p.ExtraHeaders)
 	p.ProxyID = cloneHotPtr(p.ProxyID)
 	p.CircuitOpenUntil = cloneHotPtr(p.CircuitOpenUntil)
+	p.ComputeConnectionID = cloneHotPtr(p.ComputeConnectionID)
+	if p.ConnectionGate != nil {
+		gate := *p.ConnectionGate
+		gate.ProxyID = cloneHotPtr(gate.ProxyID)
+		p.ConnectionGate = &gate
+	}
 	profile := &p.OutboundProfile
 	profile.OperationPaths = maps.Clone(profile.OperationPaths)
 	profile.Azure = cloneHotPtr(profile.Azure)

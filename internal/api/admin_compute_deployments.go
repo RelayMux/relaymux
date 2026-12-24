@@ -9,15 +9,6 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
-func (s *Server) handleAdminListComputeDeployments(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListComputeDeployments(r.Context())
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items})
-}
-
 func (s *Server) handleAdminGetComputeDeployment(w http.ResponseWriter, r *http.Request) {
 	dep, err := s.fullStore.GetComputeDeployment(r.Context(), r.PathValue("id"), false)
 	if err != nil {
@@ -74,9 +65,10 @@ func (s *Server) handleAdminCreateComputeDeployment(w http.ResponseWriter, r *ht
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "artifact driver does not match connection driver", "")
 		return
 	}
-	appName := strings.TrimSpace(body.AppName)
-	if appName == "" {
-		appName = "rm-" + strings.ToLower(strings.TrimSpace(body.Slug))
+	appName, ok := defaultModalAppName(conn, body.Slug, body.AppName)
+	if !ok {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "Modal app_name must start with the connection namespace prefix", "")
+		return
 	}
 	series, revision := "", 1
 	if body.PreviousID != "" {

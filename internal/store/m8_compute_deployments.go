@@ -43,13 +43,17 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 
 	// A provider may update an existing service by name. Prevent another
 	// revision from claiming that name while it still serves old requests.
-	var connection string
-	q := "SELECT id FROM compute_connections WHERE id=?"
+	var connection, connDriver, connNS string
+	q := "SELECT id, driver, namespace_prefix FROM compute_connections WHERE id=?"
 	if s.driver == DriverPostgres {
 		q += " FOR UPDATE"
 	}
-	if err = tx.QueryRowContext(ctx, s.rebind(q), d.ConnectionID).Scan(&connection); err != nil {
+	if err = tx.QueryRowContext(ctx, s.rebind(q), d.ConnectionID).Scan(&connection, &connDriver, &connNS); err != nil {
 		return domain.ComputeDeployment{}, err
+	}
+	d.ResourceNamespace = ""
+	if connDriver == string(domain.ComputeDriverModal) {
+		d.ResourceNamespace = connNS
 	}
 	var duplicates int
 	if err = tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE connection_id=? AND app_name=? AND lifecycle_state<>'stopped'`), connection, d.AppName).Scan(&duplicates); err != nil {
@@ -62,10 +66,10 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 		INSERT INTO compute_deployments (
 			id, slug, connection_id, artifact_id, driver, revision, app_name, remote_app_id, base_url,
 			inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
-			published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, '', ?, ?)
+			published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at, resource_namespace
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, '', ?, ?, ?)
 	`), d.ID, d.Slug, d.ConnectionID, d.ArtifactID, string(d.Driver), d.Revision, d.AppName,
-		d.RemoteAppID, d.BaseURL, secEnc, string(d.LifecycleState), d.HealthStatus, nowVal, nowVal); err != nil {
+		d.RemoteAppID, d.BaseURL, secEnc, string(d.LifecycleState), d.HealthStatus, nowVal, nowVal, d.ResourceNamespace); err != nil {
 		return domain.ComputeDeployment{}, classifyDBErr(err)
 	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
@@ -176,7 +180,7 @@ func (s *Store) GetComputeDeployment(ctx context.Context, id string, includeSecr
 		       inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
 		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at,
            (SELECT series FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),
-           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),'')
+           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),''), resource_namespace
 		FROM compute_deployments WHERE id = ?
 	`), strings.TrimSpace(id))
 	return s.scanComputeDeployment(row, includeSecret)
@@ -189,7 +193,7 @@ func (s *Store) ListComputeDeployments(ctx context.Context) ([]domain.ComputeDep
 		       inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
 		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at,
            (SELECT series FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),
-           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),'')
+           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),''), resource_namespace
 		FROM compute_deployments ORDER BY created_at DESC, id ASC
 	`)
 	if err != nil {
@@ -254,7 +258,7 @@ func (s *Store) scanComputeDeployment(sc rowScanner, includeSecret bool) (domain
 	if err := sc.Scan(
 		&d.ID, &d.Slug, &d.ConnectionID, &d.ArtifactID, &drv, &d.Revision, &d.AppName, &d.RemoteAppID, &d.BaseURL,
 		&secEnc, &state, &drainDL, &d.HealthStatus, &lastHealth,
-		&pubProvID, &pubModelID, &pubRouteID, &d.LastError, &ca, &ua, &d.Series, &d.LeaseID,
+		&pubProvID, &pubModelID, &pubRouteID, &d.LastError, &ca, &ua, &d.Series, &d.LeaseID, &d.ResourceNamespace,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ComputeDeployment{}, domain.ErrNotFound

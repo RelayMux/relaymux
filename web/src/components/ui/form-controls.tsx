@@ -36,7 +36,7 @@ export function Select({
   }
 
   return (
-    <Field id={triggerId} label={label} className="inline-flex max-w-full">
+    <Field id={triggerId} label={label} className={label ? "flex w-full" : "inline-flex max-w-full"}>
       <div className="relative min-w-0">
         <RadixSelect.Root value={current === undefined ? "" : `v:${current}`}
           onValueChange={(next) => select(next.slice(2))} disabled={disabled} required={required}>

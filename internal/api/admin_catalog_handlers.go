@@ -9,15 +9,6 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
-func (s *Server) handleAdminListProxies(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListProxies(r.Context())
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items})
-}
-
 func (s *Server) handleAdminCreateProxy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name     string `json:"name"`
@@ -101,15 +92,6 @@ func (s *Server) handleAdminDeleteProxy(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleAdminListProviders(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListProviders(r.Context(), false)
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items})
-}
-
 func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name            string                 `json:"name"`
@@ -125,6 +107,7 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		MaxConcurrency  int                    `json:"max_concurrency"`
 		PricingSyncJSON string                 `json:"pricing_sync_json"`
 		Enabled         *bool                  `json:"enabled"`
+		ComputeConnID   *string                `json:"compute_connection_id"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
@@ -135,19 +118,20 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		enabled = *body.Enabled
 	}
 	created, err := s.fullStore.CreateProvider(r.Context(), domain.Provider{
-		Name:            body.Name,
-		ProtocolType:    domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
-		BaseURL:         body.BaseURL,
-		APIKey:          body.APIKey,
-		OutboundProfile: body.OutboundProfile,
-		AuthConfigJSON:  string(body.AuthConfig),
-		ExtraHeaders:    body.ExtraHeaders,
-		EgressMode:      domain.EgressMode(strings.TrimSpace(body.EgressMode)),
-		ProxyID:         body.ProxyID,
-		TimeoutMs:       body.TimeoutMs,
-		MaxConcurrency:  body.MaxConcurrency,
-		PricingSyncJSON: body.PricingSyncJSON,
-		Enabled:         enabled,
+		ComputeConnectionID: body.ComputeConnID,
+		Name:                body.Name,
+		ProtocolType:        domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
+		BaseURL:             body.BaseURL,
+		APIKey:              body.APIKey,
+		OutboundProfile:     body.OutboundProfile,
+		AuthConfigJSON:      string(body.AuthConfig),
+		ExtraHeaders:        body.ExtraHeaders,
+		EgressMode:          domain.EgressMode(strings.TrimSpace(body.EgressMode)),
+		ProxyID:             body.ProxyID,
+		TimeoutMs:           body.TimeoutMs,
+		MaxConcurrency:      body.MaxConcurrency,
+		PricingSyncJSON:     body.PricingSyncJSON,
+		Enabled:             enabled,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -172,6 +156,7 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		MaxConcurrency  int                     `json:"max_concurrency"`
 		PricingSyncJSON string                  `json:"pricing_sync_json"`
 		Enabled         *bool                   `json:"enabled"`
+		ComputeConnID   optionalNullableString  `json:"compute_connection_id"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid provider payload", "")
@@ -200,21 +185,31 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 			body.OutboundProfile = &existing.OutboundProfile
 		}
 	}
+	var computeConnID *string
+	if body.ComputeConnID.Set {
+		if body.ComputeConnID.Value != nil {
+			computeConnID = body.ComputeConnID.Value
+		} else {
+			empty := ""
+			computeConnID = &empty
+		}
+	}
 	updated, err := s.fullStore.UpdateProvider(r.Context(), domain.Provider{
-		ID:              id,
-		Name:            body.Name,
-		ProtocolType:    domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
-		BaseURL:         body.BaseURL,
-		APIKey:          keyVal,
-		OutboundProfile: *body.OutboundProfile,
-		AuthConfigJSON:  string(body.AuthConfig),
-		ExtraHeaders:    *extraHeaders,
-		EgressMode:      domain.EgressMode(strings.TrimSpace(body.EgressMode)),
-		ProxyID:         body.ProxyID,
-		TimeoutMs:       body.TimeoutMs,
-		MaxConcurrency:  body.MaxConcurrency,
-		PricingSyncJSON: body.PricingSyncJSON,
-		Enabled:         enabled,
+		ID:                  id,
+		ComputeConnectionID: computeConnID,
+		Name:                body.Name,
+		ProtocolType:        domain.ProtocolType(strings.TrimSpace(body.ProtocolType)),
+		BaseURL:             body.BaseURL,
+		APIKey:              keyVal,
+		OutboundProfile:     *body.OutboundProfile,
+		AuthConfigJSON:      string(body.AuthConfig),
+		ExtraHeaders:        *extraHeaders,
+		EgressMode:          domain.EgressMode(strings.TrimSpace(body.EgressMode)),
+		ProxyID:             body.ProxyID,
+		TimeoutMs:           body.TimeoutMs,
+		MaxConcurrency:      body.MaxConcurrency,
+		PricingSyncJSON:     body.PricingSyncJSON,
+		Enabled:             enabled,
 	}, keepKey)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -294,15 +289,6 @@ func (s *Server) handleAdminDeleteModel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleAdminListRoutes(w http.ResponseWriter, r *http.Request) {
-	items, err := s.fullStore.ListRoutesForModel(r.Context(), r.PathValue("id"), false)
-	if err != nil {
-		writeDomainError(w, "", err, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items})
 }
 
 func (s *Server) handleAdminCreateRoute(w http.ResponseWriter, r *http.Request) {

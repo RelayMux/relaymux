@@ -17,6 +17,7 @@ import { adminEnumLabel } from "./adminEnums";
 import { useAdminCatalogText } from "./catalogText";
 import { useAdminText } from "./i18n";
 import { ProviderFormDrawer } from "./ProviderFormDrawer";
+import { ProviderOwnershipBadge } from "./ProviderOwnershipBadge";
 import { ProxiesPanel } from "./ProxiesPanel";
 import type { AdminProvider, AdminProxy, ProbeResult } from "./types";
 
@@ -275,6 +276,13 @@ export function ProvidersView() {
       sortable: true,
       sortValue: (r) => r.egress_mode,
       cell: (r) => <Badge tone={r.egress_mode === "proxy_required" ? "accent" : "neutral"}>{adminEnumLabel(ta, r.egress_mode)}</Badge>,
+    },
+    {
+      key: "ownership",
+      header: ta("m16AccountProxy"),
+      sortable: true,
+      sortValue: (r) => r.compute_connection_name || (r.is_orphan_modal ? "~orphan" : ""),
+      cell: (r) => <ProviderOwnershipBadge owner={r} testId={`provider-ownership-${r.id}`} />,
     },
     {
       key: "url",

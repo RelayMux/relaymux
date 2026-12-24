@@ -57,6 +57,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("commit migration %s: %w", mf.Version, err)
 		}
 	}
+	if err := s.ensureModalIsolationDefaults(ctx); err != nil {
+		return fmt.Errorf("backfill modal isolation identities: %w", err)
+	}
 	return nil
 }
 

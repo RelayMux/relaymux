@@ -44,13 +44,16 @@ func (s *Store) CreateComputeConnection(ctx context.Context, actor domain.Actor,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := s.prepareModalConnection(ctx, tx, &c); err != nil {
+		return domain.ComputeConnection{}, err
+	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO compute_connections (
 			id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
-			status, last_verified_at, last_error, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?)
+			status, last_verified_at, last_error, enabled, created_at, updated_at, synthetic_hostname, namespace_prefix
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?)
 	`), c.ID, c.Name, string(c.Driver), credEnc, string(c.EgressMode), nullableString(c.ProxyID),
-		c.MetadataJSON, c.Status, c.Enabled, nowVal, nowVal); err != nil {
+		c.MetadataJSON, c.Status, c.Enabled, nowVal, nowVal, c.SyntheticHostname, c.NamespacePrefix); err != nil {
 		return domain.ComputeConnection{}, classifyDBErr(err)
 	}
 	if err := s.audit(ctx, tx, actor, "compute.connection.create", c.ID, map[string]any{
@@ -83,6 +86,14 @@ func (s *Store) UpdateComputeConnection(ctx context.Context, actor domain.Actor,
 	if strings.TrimSpace(c.MetadataJSON) == "" {
 		c.MetadataJSON = prev.MetadataJSON
 	}
+	c.Driver = prev.Driver
+	if strings.TrimSpace(c.SyntheticHostname) == "" {
+		c.SyntheticHostname = prev.SyntheticHostname
+	}
+	if strings.TrimSpace(c.NamespacePrefix) == "" {
+		c.NamespacePrefix = prev.NamespacePrefix
+	}
+	egressChanged := c.EgressMode != prev.EgressMode || deref(c.ProxyID) != deref(prev.ProxyID)
 	rawCred := c.CredentialJSON
 	rotated := strings.TrimSpace(rawCred) != ""
 	if !rotated {
@@ -100,21 +111,32 @@ func (s *Store) UpdateComputeConnection(ctx context.Context, actor domain.Actor,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := s.prepareModalConnection(ctx, tx, &c); err != nil {
+		return domain.ComputeConnection{}, err
+	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE compute_connections
-		SET name = ?, credential_enc = ?, egress_mode = ?, proxy_id = ?, metadata_json = ?, enabled = ?, updated_at = ?
+		SET name = ?, credential_enc = ?, egress_mode = ?, proxy_id = ?, metadata_json = ?, enabled = ?, updated_at = ?,
+		    synthetic_hostname = ?, namespace_prefix = ?, last_egress_ip = CASE WHEN ? THEN '' ELSE last_egress_ip END
 		WHERE id = ?
-	`), c.Name, credEnc, string(c.EgressMode), nullableString(c.ProxyID), c.MetadataJSON, c.Enabled, s.nowParam(now), c.ID); err != nil {
+	`), c.Name, credEnc, string(c.EgressMode), nullableString(c.ProxyID), c.MetadataJSON, c.Enabled, s.nowParam(now),
+		c.SyntheticHostname, c.NamespacePrefix, egressChanged, c.ID); err != nil {
 		return domain.ComputeConnection{}, classifyDBErr(err)
 	}
+	if egressChanged {
+		if err := s.cascadeConnectionEgress(ctx, tx, c); err != nil {
+			return domain.ComputeConnection{}, err
+		}
+	}
 	if err := s.audit(ctx, tx, actor, "compute.connection.update", c.ID, map[string]any{
-		"name": c.Name, "egress_mode": c.EgressMode, "credentials_rotated": rotated, "enabled": c.Enabled,
+		"name": c.Name, "egress_mode": c.EgressMode, "credentials_rotated": rotated, "enabled": c.Enabled, "egress_cascaded": egressChanged,
 	}); err != nil {
 		return domain.ComputeConnection{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.ComputeConnection{}, err
 	}
+	s.invalidateHot(hotProvider, hotRoutes)
 	return s.GetComputeConnection(ctx, c.ID, false)
 }
 
@@ -152,7 +174,15 @@ func (s *Store) DeleteComputeConnection(ctx context.Context, actor domain.Actor,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM compute_connections WHERE id = ?`), strings.TrimSpace(id))
+	id = strings.TrimSpace(id)
+	bound, err := s.ownerRefs(ctx, tx, `SELECT id, name FROM providers WHERE compute_connection_id=? ORDER BY name`, id)
+	if err != nil {
+		return err
+	}
+	if len(bound) > 0 {
+		return fmt.Errorf("%w: connection still owns %d provider(s), first %q", domain.ErrConflict, len(bound), bound[0].Name)
+	}
+	res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM compute_connections WHERE id = ?`), id)
 	if err != nil {
 		return classifyDBErr(err)
 	}
@@ -162,14 +192,19 @@ func (s *Store) DeleteComputeConnection(ctx context.Context, actor domain.Actor,
 	if err := s.audit(ctx, tx, actor, "compute.connection.delete", id, map[string]any{}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateHot(hotProvider, hotRoutes)
+	return nil
 }
 
 // GetComputeConnection fetches a connection; plaintext credentials are decrypted only when includeSecret is true.
 func (s *Store) GetComputeConnection(ctx context.Context, id string, includeSecret bool) (domain.ComputeConnection, error) {
 	row := s.db.QueryRowContext(ctx, s.rebind(`
 		SELECT id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
-		       status, last_verified_at, last_error, enabled, created_at, updated_at
+		       status, last_verified_at, last_error, enabled, created_at, updated_at,
+		       synthetic_hostname, namespace_prefix, last_egress_ip
 		FROM compute_connections WHERE id = ?
 	`), strings.TrimSpace(id))
 	return s.scanComputeConnection(row, includeSecret)
@@ -179,7 +214,8 @@ func (s *Store) GetComputeConnection(ctx context.Context, id string, includeSecr
 func (s *Store) ListComputeConnections(ctx context.Context) ([]domain.ComputeConnection, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, driver, credential_enc, egress_mode, proxy_id, metadata_json,
-		       status, last_verified_at, last_error, enabled, created_at, updated_at
+		       status, last_verified_at, last_error, enabled, created_at, updated_at,
+		       synthetic_hostname, namespace_prefix, last_egress_ip
 		FROM compute_connections ORDER BY created_at DESC, id ASC
 	`)
 	if err != nil {
@@ -386,6 +422,7 @@ func (s *Store) scanComputeConnection(sc rowScanner, includeSecret bool) (domain
 	if err := sc.Scan(
 		&c.ID, &c.Name, &drv, &credEnc, &eMode, &proxyID, &c.MetadataJSON,
 		&c.Status, &lastVer, &c.LastError, &c.Enabled, &ca, &ua,
+		&c.SyntheticHostname, &c.NamespacePrefix, &c.LastEgressIP,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ComputeConnection{}, domain.ErrNotFound

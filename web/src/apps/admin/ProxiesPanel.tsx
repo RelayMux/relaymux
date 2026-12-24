@@ -133,6 +133,17 @@ export function ProxiesPanel({
     { key: "auth", header: ta("proxyColAuth"), cell: (r) => <span className="text-fg-2">{r.username || (r.has_password ? ta("authSet") : ta("noneValue"))}</span> },
     { key: "status", header: ta("statusCol"), cell: (r) => <StatusDot tone={r.enabled ? "healthy" : "neutral"} label={r.enabled ? ta("enabledLabel") : ta("disabledLabel")} /> },
     {
+      key: "bound",
+      header: ta("m16BoundAccount"),
+      sortable: true,
+      sortValue: (r) => r.bound_connection_name ?? "",
+      cell: (r) => (
+        <span data-testid={`proxy-bound-account-${r.id}`}>
+          {r.bound_connection_name ? <Badge tone="accent">{r.bound_connection_name}</Badge> : <span className="text-fg-2">—</span>}
+        </span>
+      ),
+    },
+    {
       key: "probe",
       header: ta("proxyColConnectivity"),
       cell: (r) => {

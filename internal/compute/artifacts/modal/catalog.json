@@ -336,5 +336,45 @@
       "weights_repo": "Qwen/Qwen2.5-7B-Instruct",
       "starter": true
     }
+  },
+  {
+    "slug": "comfyui-workflow-starter",
+    "artifact_id": "art-modal-comfyui-workflow-starter-v2",
+    "name": "ComfyUI · SDXL Turbo",
+    "version": "1.1.0",
+    "modality": "image",
+    "plugin": "managed-image",
+    "runtime": {
+      "artifact_file": "comfyui_workflow_v2.py",
+      "model_id": "sdxl-turbo",
+      "gpu": "L40S",
+      "scaledown_window_sec": 30,
+      "gpu_snapshot": true,
+      "timeout_sec": 180,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/images/generations",
+      "weights_repo": "stabilityai/sdxl-turbo",
+      "starter": true
+    }
+  },
+  {
+    "slug": "vllm-serverless-llm",
+    "artifact_id": "art-modal-vllm-serverless-llm-v2",
+    "name": "vLLM · Qwen2.5-7B-Instruct",
+    "version": "1.1.0",
+    "modality": "llm",
+    "plugin": "",
+    "runtime": {
+      "artifact_file": "vllm_serverless_v2.py",
+      "model_id": "qwen2.5-7b-serverless",
+      "gpu": "A10G",
+      "scaledown_window_sec": 45,
+      "gpu_snapshot": false,
+      "timeout_sec": 120,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/chat/completions",
+      "weights_repo": "Qwen/Qwen2.5-7B-Instruct",
+      "starter": true
+    }
   }
 ]

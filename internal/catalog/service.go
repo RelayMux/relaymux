@@ -35,7 +35,18 @@ func NewService(st *store.Store, pool *egress.Pool) *Service {
 }
 
 // ResolveProxy loads the bound proxy record for a provider, failing closed if required or missing.
+// A provider owned by a compute connection never falls back to direct egress when that owner is unusable.
 func (s *Service) ResolveProxy(ctx context.Context, p domain.Provider) (*domain.EgressProxy, error) {
+	if g := p.ConnectionGate; g != nil {
+		switch {
+		case g.Missing || !g.Enabled:
+			return nil, fmt.Errorf("%w: provider %q belongs to an unavailable compute connection", domain.ErrEgressBlocked, p.Name)
+		case g.EgressMode == domain.EgressProxyRequired && (g.ProxyID == nil || strings.TrimSpace(*g.ProxyID) == ""):
+			return nil, fmt.Errorf("%w: provider %q compute connection requires a proxy but none is bound", domain.ErrEgressBlocked, p.Name)
+		case g.EgressMode != p.EgressMode || derefID(g.ProxyID) != derefID(p.ProxyID):
+			return nil, fmt.Errorf("%w: provider %q egress drifted from its compute connection", domain.ErrEgressBlocked, p.Name)
+		}
+	}
 	if p.ProxyID == nil || strings.TrimSpace(*p.ProxyID) == "" {
 		if p.EgressMode == domain.EgressProxyRequired {
 			return nil, fmt.Errorf("%w: provider %q requires a proxy but none is bound", domain.ErrEgressBlocked, p.Name)
@@ -50,6 +61,13 @@ func (s *Service) ResolveProxy(ctx context.Context, p domain.Provider) (*domain.
 		return nil, fmt.Errorf("%w: bound proxy %q is disabled", domain.ErrEgressBlocked, rec.Name)
 	}
 	return &rec, nil
+}
+
+func derefID(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(*p)
 }
 
 // ProbeProvider sends a lightweight, zero-cost HTTP probe to check provider reachability and auth.

@@ -71,6 +71,18 @@ func (s *Store) UpdateProxy(ctx context.Context, p domain.EgressProxy, keepPassw
 		return domain.EgressProxy{}, fmt.Errorf("%w: invalid proxy fields", domain.ErrInvalidConfig)
 	}
 	p.Protocol = proto
+	if existing.Enabled && !p.Enabled {
+		if err := s.proxyInUse(ctx, s.db, p.ID, true); err != nil {
+			return domain.EgressProxy{}, err
+		}
+	}
+	if proto == "https" {
+		if refs, err := s.ownerRefs(ctx, s.db, `SELECT id, name FROM compute_connections WHERE driver='modal' AND proxy_id=?`, p.ID); err != nil {
+			return domain.EgressProxy{}, err
+		} else if len(refs) > 0 {
+			return domain.EgressProxy{}, fmt.Errorf("%w: proxy is bound to Modal connection %q, which supports only http or socks5h", domain.ErrInvalidConfig, refs[0].Name)
+		}
+	}
 	password := p.Password
 	if keepPassword {
 		password = existing.Password
@@ -93,8 +105,12 @@ func (s *Store) UpdateProxy(ctx context.Context, p domain.EgressProxy, keepPassw
 }
 
 func (s *Store) DeleteProxy(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if err := s.proxyInUse(ctx, s.db, id, false); err != nil {
+		return err
+	}
 	q := s.rebind(`DELETE FROM egress_proxies WHERE id = ?`)
-	res, err := s.db.ExecContext(ctx, q, strings.TrimSpace(id))
+	res, err := s.db.ExecContext(ctx, q, id)
 	if err != nil {
 		return classifyDBErr(err)
 	}
