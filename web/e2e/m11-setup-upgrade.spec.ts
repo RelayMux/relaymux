@@ -148,6 +148,9 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Save and continue" }).click();
       await expect(page.getByRole("heading", { name: "Add two-factor authentication" })).toBeVisible();
       await expectNoHorizontalOverflow(page);
+      const initialUpdate = page.waitForResponse((response) =>
+        response.url() === `${baseURL}/api/v1/admin/ops/update/status` && response.ok(),
+      );
       await page.getByRole("button", { name: "Skip and enter dashboard" }).click();
 
       await expect(page).toHaveURL(`${baseURL}/admin/dashboard`);
@@ -157,8 +160,8 @@ for (const theme of ["light", "dark"] as const) {
       expect(settings.settings.base_currency).toBe("CNY");
       const brand = await (await page.request.get(`${baseURL}/api/v1/brand`)).json();
       expect(brand.brandName).toBe("M11 Test Gateway");
-      // Finish the initial release request before navigating away from the dashboard.
-      await expect(page.getByTestId("sidebar-version").getByTestId("update-available-dot")).toBeAttached();
+      // The mobile sidebar only mounts when its menu opens.
+      expect(await (await initialUpdate).json()).toMatchObject({ has_update: true, latest_version: latestVersion });
       await page.goto(`${baseURL}/setup`);
       await expect(page).toHaveURL(`${baseURL}/admin/dashboard`);
 
