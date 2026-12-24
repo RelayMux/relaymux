@@ -11,17 +11,18 @@ import (
 )
 
 type HoldRequest struct {
-	Claim          RequestClaim
-	RequestID      string
-	UserID         string
-	APIKeyID       string
-	ModelID        string
-	Endpoint       string
-	HoldMicro      int64
-	RetailSnapshot string
-	RetailRevision int64
-	ForceWallet    bool
-	Now            time.Time
+	Claim             RequestClaim
+	RequestID         string
+	UserID            string
+	APIKeyID          string
+	ModelID           string
+	Endpoint          string
+	HoldMicro         int64
+	RetailSnapshot    string
+	RetailRevision    int64
+	PricePlanRevision *int64
+	ForceWallet       bool
+	Now               time.Time
 }
 
 type SettleResult struct {
@@ -118,6 +119,11 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 func (s *Store) holdBalanceTx(ctx context.Context, tx *sql.Tx, req HoldRequest, now time.Time) (domain.Hold, error) {
 	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
 		return domain.Hold{}, err
+	}
+	if req.PricePlanRevision != nil {
+		if err := s.checkReferencePlanRevision(ctx, tx, req.ModelID, *req.PricePlanRevision); err != nil {
+			return domain.Hold{}, err
+		}
 	}
 	if err := s.claimRequest(ctx, tx, req.Claim, req.RequestID); err != nil {
 		return domain.Hold{}, err

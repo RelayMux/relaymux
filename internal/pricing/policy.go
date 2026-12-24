@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/store"
@@ -11,13 +12,40 @@ import (
 
 // PriceContext bundles a model's validated retail book with the active base currency and FX quote.
 type PriceContext struct {
-	Cfg    domain.CommerceSettings
-	FX     domain.FXQuote
-	Retail Book
+	Cfg          domain.CommerceSettings
+	FX           domain.FXQuote
+	Retail       Book
+	PlanRevision int64
+	plan         *ReferencePlan
+	at           time.Time
 }
 
 // LoadPriceContext loads the retail book, commerce settings, and latest FX quote for a model.
 func LoadPriceContext(ctx context.Context, st *store.Store, m domain.Model) (PriceContext, error) {
+	p, err := loadLegacyPriceContext(ctx, st, m)
+	if err != nil || p.Cfg.BaseCurrency != domain.USD {
+		return p, err
+	}
+	active, err := st.ActiveReferencePricePlan(ctx, m.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return p, nil
+	}
+	if err != nil {
+		return p, err
+	}
+	if active.ModelRevision != m.RetailRevision {
+		return p, fmt.Errorf("%w: model retail changed since the quote plan was approved", domain.ErrConflict)
+	}
+	p.plan = new(ReferencePlan)
+	if err := decodeSpec(string(active.Content), p.plan); err != nil {
+		return p, err
+	}
+	p.Retail, err = p.plan.RetailBook()
+	p.PlanRevision, p.at = active.Revision, time.Now().UTC()
+	return p, err
+}
+
+func loadLegacyPriceContext(ctx context.Context, st *store.Store, m domain.Model) (PriceContext, error) {
 	var p PriceContext
 	var err error
 	p.Retail, err = Retail(m)
@@ -39,7 +67,29 @@ func LoadPriceContext(ctx context.Context, st *store.Store, m domain.Model) (Pri
 
 // Purchase converts a route's cost spec into the base currency using the loaded FX context.
 func (p PriceContext) Purchase(r domain.ModelRoute) (Purchase, error) {
+	if p.plan != nil {
+		cost, ok := p.plan.Routes[r.ID]
+		if !ok || cost.RouteRevision != r.CostRevision {
+			return Purchase{}, fmt.Errorf("%w: route cost changed since the quote plan was approved", domain.ErrConflict)
+		}
+		quote, err := cost.Quote(p.FX, p.at)
+		if err == nil {
+			quote.reference.PlanRevision = p.PlanRevision
+		}
+		return quote, err
+	}
 	return Procurement(r.CostSpecJSON, p.Cfg.BaseCurrency, p.FX)
+}
+
+func (p PriceContext) HasPurchase(r domain.ModelRoute) bool {
+	return p.plan != nil || (r.CostSpecJSON != "" && r.CostSpecJSON != "{}")
+}
+
+func (p PriceContext) ExpectedPlanRevision() *int64 {
+	if p.Cfg.BaseCurrency != domain.USD {
+		return nil
+	}
+	return &p.PlanRevision
 }
 
 // ValidateRoute checks that a route's procurement cost satisfies the gross margin floor.
@@ -60,7 +110,7 @@ func (p PriceContext) ValidateRoute(r domain.ModelRoute, allowLegacy bool) error
 
 // ValidateRetailModel enforces retail pricing sanity and verifies all enabled routes cover the margin floor.
 func ValidateRetailModel(ctx context.Context, st *store.Store, m domain.Model) error {
-	p, err := LoadPriceContext(ctx, st, m)
+	p, err := loadLegacyPriceContext(ctx, st, m)
 	if err != nil {
 		return err
 	}
@@ -95,7 +145,7 @@ func ValidateRetailModel(ctx context.Context, st *store.Store, m domain.Model) e
 // ValidateRouteForPublish validates both the model retail pricing and the candidate route cost/margin floor.
 // Shared by L5 catalog/admin routes and L4/L5 managed compute publication without reversing the DAG.
 func ValidateRouteForPublish(ctx context.Context, st *store.Store, m domain.Model, r domain.ModelRoute) error {
-	p, err := LoadPriceContext(ctx, st, m)
+	p, err := loadLegacyPriceContext(ctx, st, m)
 	if err != nil {
 		return err
 	}

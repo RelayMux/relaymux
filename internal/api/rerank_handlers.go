@@ -84,13 +84,14 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
-	snapshot, err := json.Marshal(book)
+	snapshot, err := prices.RetailSnapshot(book)
 	if err != nil {
 		fail(err)
 		return
 	}
 	funding, err := s.ledger.Hold(ctx, store.HoldRequest{Claim: claim, RequestID: id, UserID: ac.User.ID, APIKeyID: ac.Key.ID,
-		ModelID: model.ID, Endpoint: rerankEndpoint, HoldMicro: hold, RetailSnapshot: string(snapshot), RetailRevision: model.RetailRevision})
+		ModelID: model.ID, Endpoint: rerankEndpoint, HoldMicro: hold, RetailSnapshot: snapshot, RetailRevision: model.RetailRevision,
+		PricePlanRevision: prices.ExpectedPlanRevision()})
 	if err != nil {
 		fail(err)
 		return
@@ -215,6 +216,10 @@ func (s *Server) settleRerank(id string, ac auth.AuthContext, m domain.Model, c 
 	if err != nil {
 		return err
 	}
+	replay, err := pricing.EncodeReplayUsage(q, d.options)
+	if err != nil {
+		return err
+	}
 	cost, err := d.actualCost(q)
 	if err != nil {
 		s.logger.Error("rerank purchase requires reconciliation", "request_id", id)
@@ -222,7 +227,7 @@ func (s *Server) settleRerank(id string, ac auth.AuthContext, m domain.Model, c 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return s.finishUsage(ctx, domain.UsageRecord{RequestID: id, UserID: ac.User.ID, APIKeyID: ac.Key.ID, ModelID: m.ID, ProviderID: c.Provider.ID, RouteID: c.Route.ID,
-		UpstreamModel: c.Route.UpstreamModel, Protocol: rerankProtocol, Endpoint: rerankEndpoint, LineItems: lines, InputTokens: u.InputTokens,
+		UpstreamModel: c.Route.UpstreamModel, Protocol: rerankProtocol, Endpoint: rerankEndpoint, LineItems: lines, InputTokens: u.InputTokens, ReplayUsage: replay,
 		ChargeMicro: quote.Total, DurationMs: int(time.Since(start).Milliseconds()), StatusCode: 200}, false, cost)
 }
 

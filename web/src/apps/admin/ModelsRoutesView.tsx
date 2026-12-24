@@ -22,6 +22,7 @@ import { ModelFormPanel } from "./ModelFormPanel";
 import { ModelRoutesTable } from "./ModelRoutesTable";
 import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
+import { ReferencePlanEditor } from "./ReferencePlanEditor";
 import { RouteFormPanel } from "./RouteFormPanel";
 import type { AdminModel, AdminProvider, AdminRouteWithProvider, ProbeResult, RouteMarginInfo } from "./types";
 
@@ -472,6 +473,7 @@ export function ModelsRoutesView({
               />
             ) : null}
 
+            <ReferencePlanEditor key={activeModel.id} modelID={activeModel.id} modality={activeModel.modality} routes={routes} />
             <section className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[14px] font-semibold text-fg">

@@ -57,10 +57,11 @@ func (c ConsoleConfig) Validate() error {
 
 // CommerceSettingsPatch merges onto stored commerce settings; nil fields keep stored values.
 type CommerceSettingsPatch struct {
-	Revision       *int64    `json:"revision"`
-	BaseCurrency   *Currency `json:"base_currency"`
-	MarginFloorBPS *int64    `json:"margin_floor_bps"`
-	SyncFX         *bool     `json:"sync_fx"`
+	Revision         *int64    `json:"revision"`
+	BaseCurrency     *Currency `json:"base_currency"`
+	MarginFloorBPS   *int64    `json:"margin_floor_bps"`
+	SyncFX           *bool     `json:"sync_fx"`
+	DefaultRetailPPM *int64    `json:"default_retail_ppm,string,omitempty"`
 }
 
 type GuardrailsSettingsPatch struct {

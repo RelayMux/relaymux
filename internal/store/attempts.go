@@ -17,7 +17,31 @@ func (s *Store) StartAttempt(ctx context.Context, a domain.SupplierAttempt) erro
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, s.rebind(`
+	if err := s.lockReferenceSourceForAttempt(ctx, tx, a.RouteID); err != nil {
+		return err
+	}
+	if err := s.startAttemptTx(ctx, tx, a); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) lockReferenceSourceForAttempt(ctx context.Context, tx *sql.Tx, routeID string) error {
+	if s.driver != DriverPostgres {
+		return nil
+	}
+	q := s.rebind(`SELECT id FROM price_reference_sources WHERE id = ? AND EXISTS (
+		SELECT 1 FROM active_price_references WHERE purpose = 'procurement' AND target_id = ?) FOR SHARE`)
+	var id string
+	err := tx.QueryRowContext(ctx, q, domain.PriceSourceOpenAIStandard, routeID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) startAttemptTx(ctx context.Context, tx *sql.Tx, a domain.SupplierAttempt) error {
+	_, err := tx.ExecContext(ctx, s.rebind(`
   INSERT INTO supplier_attempts(request_id,attempt,route_id,provider_id,cost_revision,
     cost_snapshot_json,currency,fx_id,rate_ppm,status,created_at)
   VALUES(?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,0),'pending',?)`),
@@ -25,21 +49,9 @@ func (s *Store) StartAttempt(ctx context.Context, a domain.SupplierAttempt) erro
 	if err != nil {
 		return err
 	}
-	// SQLite serializes writers on insertion. PostgreSQL shares the source
-	// fence with review and publication, so an affected attempt can only pin
-	// its snapshot on one side of the price change.
-	if s.driver == DriverPostgres {
-		q := s.rebind(`SELECT id FROM price_reference_sources WHERE id = ? AND EXISTS (
-			SELECT 1 FROM active_price_references WHERE purpose = 'procurement' AND target_id = ?) FOR SHARE`)
-		var id string
-		if err := tx.QueryRowContext(ctx, q, domain.PriceSourceOpenAIStandard, a.RouteID).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-	}
-	if err := s.checkReferenceDispatch(ctx, tx, a.RouteID, a.Revision, time.Now().Unix()); err != nil {
-		return err
-	}
-	return tx.Commit()
+	// SQLite takes its writer lock on insertion. PostgreSQL callers acquire
+	// the source lock before taking any route lock.
+	return s.checkReferenceDispatch(ctx, tx, a.RouteID, a.Revision, time.Now().Unix())
 }
 
 func (s *Store) resolveAttempts(ctx context.Context, tx *sql.Tx, rec domain.UsageRecord, cost *domain.SupplierCost) error {

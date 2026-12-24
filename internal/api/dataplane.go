@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -237,7 +236,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
-	snapshot, err := json.Marshal(book)
+	snapshot, err := prices.RetailSnapshot(book)
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
 		return
@@ -248,15 +247,16 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	holdRec, err := s.ledger.Hold(r.Context(), store.HoldRequest{
-		Claim:          claim,
-		RequestID:      reqID,
-		UserID:         ac.User.ID,
-		APIKeyID:       ac.Key.ID,
-		ModelID:        model.ID,
-		Endpoint:       r.URL.Path,
-		HoldMicro:      holdMicro,
-		RetailSnapshot: string(snapshot),
-		RetailRevision: model.RetailRevision,
+		Claim:             claim,
+		RequestID:         reqID,
+		UserID:            ac.User.ID,
+		APIKeyID:          ac.Key.ID,
+		ModelID:           model.ID,
+		Endpoint:          r.URL.Path,
+		HoldMicro:         holdMicro,
+		RetailSnapshot:    snapshot,
+		RetailRevision:    model.RetailRevision,
+		PricePlanRevision: prices.ExpectedPlanRevision(),
 	})
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)

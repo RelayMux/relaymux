@@ -35,6 +35,17 @@ func TestReferenceQuoteReplayAndRounding(t *testing.T) {
 	if err != nil || q.Cost.Total != 4_446 || q.Retail.Total != 16_000 || q.Original.Total != 32_000 || *q.SettledBPS != "7221.250000" {
 		t.Fatalf("bundle quote %+v: %v", q, err)
 	}
+	retail, err := (ReferencePlan{Version: 2, Retail: book, RetailPPM: 100_000}).RetailBook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.GuardReference(retail, 1, scale); !errors.Is(err, domain.ErrMarginInversion) {
+		t.Fatalf("one-token rounding was not protected: %v", err)
+	}
+	q, err = snapshot.Replay(TokenUsage(0, 0, 0, 0, 0), nil, 0)
+	if err != nil || q.Retail.Total != 0 || q.Cost.Total != 0 || q.SettledBPS != nil {
+		t.Fatalf("zero usage: %+v %v", q, err)
+	}
 	q, err = snapshot.Replay(TokenUsage(1, 0, 0, 0, 0), nil, 1)
 	if !errors.Is(err, domain.ErrMarginInversion) || q.Cost.Total != 1 || q.Retail.Total != 1 || *q.SettledBPS != "0.000000" ||
 		*q.TheoreticalBPS != "7222.222222" || q.RetailRounding != "0.200000" || q.CostRounding != "0.777778" {
@@ -56,6 +67,33 @@ func TestReferenceQuoteReplayAndRounding(t *testing.T) {
 	for _, raw := range []string{"0", "-1", "NaN", "1e-1", "0.1234567", "9223372036854.775808"} {
 		if n, err := MultiplierPPM(raw); err == nil {
 			t.Fatalf("invalid multiplier %s accepted as %d", raw, n)
+		}
+	}
+}
+
+func TestReferenceCustomAndMonthlyContracts(t *testing.T) {
+	at := time.Now().UTC()
+	fx := domain.FXQuote{ID: "test-fx", RatePPM: 7_200_000, QuotedAt: at}
+	custom := ReferenceContract{Mode: "custom", Currency: domain.CNY, Custom: `{"v":1,"currency":"CNY","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":7200000}]}]}`}
+	monthly := ReferenceContract{Mode: "monthly", Currency: domain.CNY, Custom: `{"v":1,"currency":"CNY","monthly_fee_micro":7200000}`}
+	for _, contract := range []ReferenceContract{custom, monthly} {
+		p, ppm, err := contract.Purchase(Book{}, "", domain.USD, fx, at)
+		if err != nil || ppm != domain.MicroScale {
+			t.Fatal(p, ppm, err)
+		}
+		if _, _, err := contract.Purchase(Book{}, "0.5", domain.USD, fx, at); err == nil {
+			t.Fatal("accepted a multiplier on fixed cost")
+		}
+		quote, err := p.Cost(Quantities{Calls: 1}, domain.USD)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contract.Mode == "monthly" {
+			if fee, err := p.MonthlyFeeBase(); err != nil || fee != 1_000_000 || quote.Total != 0 {
+				t.Fatal(fee, quote, err)
+			}
+		} else if quote.Total != 1_000_000 {
+			t.Fatal(quote)
 		}
 	}
 }

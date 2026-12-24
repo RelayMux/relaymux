@@ -11,8 +11,9 @@ import (
 )
 
 type pendingUsage struct {
-	// UsageRecord deliberately omits this from public JSON. Preserve it for recovery only.
+	// UsageRecord deliberately omits these fields from public JSON.
 	SessionSource string               `json:"session_source,omitempty"`
+	ReplayUsage   json.RawMessage      `json:"replay_usage,omitempty"`
 	Cost          *domain.SupplierCost `json:"cost,omitempty"`
 	Record        domain.UsageRecord   `json:"record"`
 	Release       bool                 `json:"release"`
@@ -31,7 +32,7 @@ func (s *Store) FinalizePurchase(ctx context.Context, rec domain.UsageRecord, re
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = time.Now().UTC()
 	}
-	pending := pendingUsage{Record: rec, SessionSource: rec.SessionSource, Release: release, Cost: cost}
+	pending := pendingUsage{Record: rec, SessionSource: rec.SessionSource, ReplayUsage: rec.ReplayUsage, Release: release, Cost: cost}
 	raw, err := json.Marshal(pending)
 	if err != nil {
 		return err

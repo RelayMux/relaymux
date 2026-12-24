@@ -282,6 +282,7 @@ type UserDebt struct {
 
 type UsageRecord struct {
 	SessionSource     string          `json:"-"`
+	ReplayUsage       json.RawMessage `json:"-"`
 	RequestID         string          `json:"request_id"`
 	UserID            string          `json:"user_id"`
 	APIKeyID          string          `json:"api_key_id"`

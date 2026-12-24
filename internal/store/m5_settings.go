@@ -45,6 +45,7 @@ func mergeCommercePatch(cur domain.CommerceSettings, p *domain.CommerceSettingsP
 	next := cur
 	copyPatch(&next.BaseCurrency, p.BaseCurrency)
 	copyPatch(&next.MarginFloorBPS, p.MarginFloorBPS)
+	copyPatch(&next.DefaultRetailPPM, p.DefaultRetailPPM)
 	copyPatch(&next.SyncFX, p.SyncFX)
 	return next
 }

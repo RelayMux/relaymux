@@ -1,13 +1,13 @@
 # M18 开发与验收清单
 
-基线 `c7c623d`。验收口径以[实施与验收附录第 8 节](m18-usd-pricing-implementation.md#8-分阶段交付与通过标准)为准。非生产阶段验收 **1/8**。
+基线 `c7c623d`。验收口径以[实施与验收附录第 8 节](m18-usd-pricing-implementation.md#8-分阶段交付与通过标准)为准。非生产阶段验收 **2/8**。
 
 | 阶段 | 开发与验收 | 当前证据 |
 | --- | --- | --- |
 | Phase 0 | 核对原有改动、规则和分批提交范围 | `c7c623d`，21 个未提交文件，`git diff --check` 通过，`git ls-files -u` 无结果 |
 | 基线回归 | 通过 | 在 `7bce9c4` 上补齐 CNY 旧报价和历史接口测试。本位币锁、支付直接入账和 M17 双库及浏览器回归通过 |
 | M18-A | 通过 | 双库验证采购与零售独立发布、锁版、重发旧版、官方涨价暂停及恢复分发、排期生效复核。已实抓一手来源和发现流，并验证断网、去重、错位单位、错误别名、删除与冲突 |
-| M18-B | 合同、倍率、零售、报价快照、毛利、历史回放 | 合同草稿保留版本。USD 试算、倍率继承覆盖、独立原币计算、历史请求抽样回放和 v2 快照可用。待接模型零售和路由倍率的持久化发布、预扣结算快照及完整历史回放 |
+| M18-B | 通过 | 模型报价方案版本、供应商合同和路由倍率、逐行结算、预扣与采购快照、全量历史回放及毛利复核通过。已在隔离账库测试方案生效路径，实际启用进入 D3 独立审批流程 |
 | M18-C1 | 显示币种、接口兼容、代次写入、历史报表 | 有显式币种与字符串微单位的用量接口、实收及到账分币种报表、部分页面的显示切换。仍需全站覆盖、代次校验、迁移后旧读投影和历史包月成本 |
 | M18-C2 | 锁价、独立支付收件、幂等结算、既有权益 | 独立验签收件、已锁定到账结算、过期与错币处理、提交后重放已验证。双库验证已付套餐自动排队。待接多币种新下单、回调与迁移前后切换的整场演练及旧兑换码迁移 |
 | M18-D1 | SQLite/PostgreSQL 迁移、冻结、对账和恢复 | 双库通过精度预检、混币拒绝、活动预扣阻止冻结、旧写入拦截和复验读。双库冻结备份恢复保留 CNY 数字与写入限制。完整原子转换、逐户凭证和首笔 USD 写入后的恢复边界待完成 |
@@ -40,6 +40,9 @@
 
 ## 非生产验证记录
 
+- M18-B：`TestM18PricePlanVersionedSettlementAndReplay` 在 SQLite 和 PostgreSQL 16 通过。回环请求实测 10,000 输入、2,000 输出，继承 0.8× 成本 7,112 微美元，路由覆盖为 0.5× 后成本 4,446 微美元，合同原币 32,000 微元 CNY。0.5× 直付成本 80,000 微美元，触发亏损保护。真实用量回放匹配 1 笔，试算前后流水数相同。保存方案后重复提交旧版本返回 409。隔离数据库显式关联方案后，v1 和 v2 两笔结算分别为 12,000 和 16,000 微美元，脱离价格库重放预扣及采购快照均一致。
+- M18-B：`TestReferenceQuoteReplayAndRounding` 验证 0 和 1 Token，单 Token 两边取整均为 1 微美元，0% 实际毛利触发正底线保护。`TestReferenceBookWholeContextAndUnsupportedRetention` 验证含缓存的 272,000 和 272,001 边界。`TestReferenceCustomAndMonthlyContracts` 验证原币自定义、月费单列及倍率互斥。`TestM14OpenAIImageTierAndTokenSettlement` 验证两笔不同规格的真实图片请求，回放零售 2,400、采购 138 微美元。异步任务、供应商尝试和预扣同事务提交。未完整记录计量维度的旧请求在回放中单列。
+- M18-B：`pnpm exec playwright test m18-price-plan.spec.ts` 在 Chromium 桌面和移动端深浅色共 4 项通过，覆盖供应商合同、固定 USD 零售、试算、方案持久化和现价复核。类型、lint、i18n、构建、Go 定向回归、架构、行数和双库迁移序号通过。
 - 基线回归：`TestM18CNYQuoteAndLegacyUsageBaseline` 验证 3 微元扣费、保存在预扣记录的 v1 报价、旧记录的 72,000 微元和 `/v1/usage` 原数字字段。`TestCommerceUpgrade` 在 SQLite 与 PostgreSQL 16 均拒绝普通设置换币。`TestOrdersWebhookReplayMismatchAndDebtRepay` 验证 CNY 旧支付直接入账、重复通知及先抵欠款。M17 Go 回归矩阵和 `playwright test m17-session.spec.ts` 的桌面、移动及深浅色共 4 项通过。
 - M18-A：`TestLivePriceReferenceSources` 重新实抓 OpenAI 标准价 177 条及 LiteLLM 发现流 15,366 条。`TestReferenceRefreshKeepsCandidateAndCustomerPrices` 验证断网保留候选、去重和涨价触发一次风险评估。`TestOpenAIStandardReferenceDimensions` 拒绝错位列与计量单位，`TestReferencePublicationParity` 在双库拒绝错误别名并验证独立绑定、排期校验、锁版及重发旧版。
 - M18-A：`TestM18OfficialIncreaseRequiresMatchingProcurementPublication` 在 SQLite 与 PostgreSQL 16 发出真实回环推理请求。验证未核实与未生效时可分发、第三方冲突仅进入审核、核实涨价后已明确订阅联动的路由停止分发、手工锁定路由可继续用、旧成本不能记新单、毛利变化拒绝排期、独立采购发布后恢复、删项及降价保留现价。恢复前后用户均扣 3 微元 CNY，采购成本分别记 1 与 2 微元 CNY，既有快照未重算。

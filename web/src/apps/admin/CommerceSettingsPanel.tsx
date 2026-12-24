@@ -12,6 +12,7 @@ export function CommerceSettingsPanel() {
   const [data, setData] = useState<AdminSettingsPayload | null>(null);
   const [currency, setCurrency] = useState("CNY");
   const [floorBps, setFloorBps] = useState("0");
+  const [retailMultiplier, setRetailMultiplier] = useState("");
   const [syncFx, setSyncFx] = useState(false);
   const [pmEnabled, setPmEnabled] = useState(false);
   const [pmEndpoint, setPmEndpoint] = useState("");
@@ -24,6 +25,10 @@ export function CommerceSettingsPanel() {
     setData(sRes);
     setCurrency(sRes.settings?.base_currency || "CNY");
     setFloorBps(String(sRes.settings?.margin_floor_bps ?? 0));
+    const ppm = sRes.settings?.default_retail_ppm;
+    const rate = ppm ? BigInt(ppm) : 0n;
+    const fraction = String(rate % 1_000_000n).padStart(6, "0").replace(/0+$/, "");
+    setRetailMultiplier(rate > 0n ? String(rate / 1_000_000n) + (fraction ? "." + fraction : "") : "");
     setSyncFx(Boolean(sRes.settings?.sync_fx));
     setPmEnabled(Boolean(sRes.paymux?.enabled));
     setPmEndpoint(sRes.paymux?.endpoint || "");
@@ -39,6 +44,13 @@ export function CommerceSettingsPanel() {
     setErrMsg("");
     setMsg("");
     try {
+      const multiplier = retailMultiplier.trim();
+      if (multiplier && !/^(?:0|[1-9][0-9]{0,12})(?:\.[0-9]{1,6})?$/.test(multiplier)) {
+        throw new Error(ta("commerceSaveFailed"));
+      }
+      const [whole, fractional = ""] = multiplier.split(".");
+      const ppm = BigInt(whole || "0") * 1_000_000n + BigInt(fractional.padEnd(6, "0"));
+      if (multiplier && ppm <= 0n) throw new Error(ta("commerceSaveFailed"));
       await apiRequest("/api/v1/admin/settings", {
         method: "PUT",
         body: {
@@ -46,6 +58,7 @@ export function CommerceSettingsPanel() {
             revision: data.settings.revision,
             base_currency: currency,
             margin_floor_bps: Number(floorBps ?? 0),
+            default_retail_ppm: String(ppm),
             sync_fx: syncFx,
           },
           paymux: {
@@ -134,6 +147,7 @@ export function CommerceSettingsPanel() {
                 {ta("syncFxCheckboxLabel")}
               </Checkbox>
             </div>
+            <Input label={ta("referenceRetailDefault")} inputMode="decimal" value={retailMultiplier} onChange={(e) => setRetailMultiplier(e.target.value)} />
             <div className="flex items-end pb-1.5">
               <Checkbox checked={pmEnabled} onChange={(e) => setPmEnabled(e.target.checked)}>
                 {ta("paymuxEnabledLabel")}

@@ -11,6 +11,8 @@ import (
 func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/simulate", s.requireAdmin(s.handlePricePreview))
 	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/reference-simulation", s.requireAdmin(s.handleReferenceSimulation))
+	s.mux.HandleFunc("GET /api/v1/admin/models/{id}/reference-plans", s.requireAdmin(s.handleReferencePlan))
+	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/reference-plans", s.requireAdmin(s.handleReferencePlan))
 	s.mux.HandleFunc("GET /api/v1/admin/providers/{id}/reference-contract", s.requireAdmin(s.handleReferenceContractDraft))
 	s.mux.HandleFunc("PUT /api/v1/admin/providers/{id}/reference-contract", s.requireAdmin(s.handleReferenceContractDraft))
 	s.mux.HandleFunc("GET /api/v1/admin/models/{id}/margin", s.requireAdmin(s.handlePricePreview))

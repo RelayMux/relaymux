@@ -63,6 +63,9 @@ func (c ReferenceContract) Purchase(book Book, override string, base domain.Curr
 		if err != nil {
 			return p, 0, err
 		}
+		if c.Currency != p.Currency {
+			return p, 0, invalid("custom contract currency and price schedule disagree")
+		}
 		if (p.MonthlyMicro > 0) != (c.Mode == "monthly") {
 			return p, 0, invalid("custom contract does not match the settlement mode")
 		}
@@ -138,6 +141,7 @@ type ReferenceSimulation struct {
 	DeltaBPS       *string `json:"margin_delta_bps"`
 	RetailRounding string  `json:"retail_rounding_micro"`
 	CostRounding   string  `json:"cost_rounding_micro"`
+	NominalPoints  string  `json:"nominal_points,omitempty"`
 }
 
 func (q QuoteSnapshot) Replay(u Quantities, opts Options, floor int64) (ReferenceSimulation, error) {
@@ -181,6 +185,10 @@ func (q QuoteSnapshot) Replay(u Quantities, opts Options, floor int64) (Referenc
 	}
 	result.Simulation = Simulation{Retail: sale, Cost: cost, ProfitMicro: sale.Total - cost.Total, Allowed: covers(sale.Total, cost.Total, floor)}
 	result.Original = orig
+	if q.Purchase.BundlePoints > 0 {
+		nominal := exactQuoteTotal(cost, fxRatio{num: 1, den: 1, multiplierPPM: q.CostPPM})
+		result.NominalPoints = nominal.Quo(nominal, big.NewRat(domain.MicroScale, 1)).FloatString(12)
+	}
 	exactSale, exactCost := exactQuoteTotal(sale, saleFX), exactQuoteTotal(cost, costFX)
 	roundedSale, roundedCost := big.NewRat(sale.Total, 1), big.NewRat(cost.Total, 1)
 	exactMargin, settledMargin := quoteMargin(exactSale, exactCost), quoteMargin(roundedSale, roundedCost)

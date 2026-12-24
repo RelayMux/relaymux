@@ -21,14 +21,15 @@ func (c Currency) Valid() bool { return c == USD || c == CNY }
 
 // Revision zero describes an installation awaiting its initial denomination.
 type CommerceSettings struct {
-	Revision       int64    `json:"revision"`
-	BaseCurrency   Currency `json:"base_currency"`
-	MarginFloorBPS int64    `json:"margin_floor_bps"`
-	SyncFX         bool     `json:"sync_fx"`
+	Revision         int64    `json:"revision"`
+	BaseCurrency     Currency `json:"base_currency"`
+	MarginFloorBPS   int64    `json:"margin_floor_bps"`
+	SyncFX           bool     `json:"sync_fx"`
+	DefaultRetailPPM int64    `json:"default_retail_ppm,string,omitempty"`
 }
 
 func (cfg CommerceSettings) Validate() error {
-	if !cfg.BaseCurrency.Valid() || cfg.Revision < 0 || cfg.MarginFloorBPS < 0 || cfg.MarginFloorBPS > 10_000 {
+	if !cfg.BaseCurrency.Valid() || cfg.Revision < 0 || cfg.MarginFloorBPS < 0 || cfg.MarginFloorBPS > 10_000 || cfg.DefaultRetailPPM < 0 {
 		return fmt.Errorf("%w: require CNY or USD, nonnegative revision and margin floor between 0 and 10000 bps", ErrInvalidConfig)
 	}
 	return nil

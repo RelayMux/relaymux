@@ -25,7 +25,7 @@ func (s *Server) evaluator(ctx context.Context, p priceContext) router.MarginEva
 			s.logger.Warn("route blocked by supplier price review", "route_id", c.Route.ID, "error", err)
 			return router.MarginDecision{Blocked: true}
 		}
-		if c.Route.CostSpecJSON == "{}" {
+		if !p.HasPurchase(c.Route) {
 			s.logger.Warn("legacy route has unknown cost", "route_id", c.Route.ID)
 			return router.MarginDecision{}
 		}
@@ -176,22 +176,10 @@ type dispatchPrice struct {
 }
 
 func (s *Server) startAttempt(ctx context.Context, reqID string, attempt int, r domain.ModelRoute, p priceContext, selectedBook pricing.Book, opts pricing.Options) (dispatchPrice, error) {
-	d := dispatchPrice{book: selectedBook, options: opts, attempt: attempt}
-	a := domain.SupplierAttempt{RequestID: reqID, Attempt: attempt, RouteID: r.ID, ProviderID: r.ProviderID, Revision: r.CostRevision, Snapshot: r.CostSpecJSON}
-	if r.CostSpecJSON != "{}" {
-		cost, err := p.Purchase(r)
-		if err != nil {
-			return d, err
-		}
-		snapshot, err := json.Marshal(cost)
-		if err != nil {
-			return d, err
-		}
-		a.Snapshot = string(snapshot)
-		a.Currency = cost.Currency
-		a.RatePPM = cost.Rate
-		a.FXID = cost.FXID
-		d.purchase = &cost
+	a, purchase, err := p.SupplierAttempt(reqID, attempt, r)
+	d := dispatchPrice{book: selectedBook, options: opts, attempt: attempt, purchase: purchase}
+	if err != nil {
+		return d, err
 	}
 	return d, s.fullStore.StartAttempt(ctx, a)
 }

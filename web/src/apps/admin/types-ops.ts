@@ -318,6 +318,7 @@ export interface AdminSettingsPayload {
     revision: number;
     base_currency: string;
     margin_floor_bps: number;
+    default_retail_ppm?: string;
     sync_fx: boolean;
   };
   guardrails: AdminGuardrailsSettings;

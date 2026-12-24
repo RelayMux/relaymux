@@ -175,8 +175,14 @@ func (s *Server) settleInference(
 		s.logger.Error("encode price lines", "request_id", reqID, "error", err)
 		return false
 	}
+	replay, err := pricing.EncodeReplayUsage(quantities, dispatch.options)
+	if err != nil {
+		s.logger.Error("encode replay quantities", "request_id", reqID, "error", err)
+		return false
+	}
 	record := domain.UsageRecord{
 		SessionSource:     cand.SessionSource,
+		ReplayUsage:       replay,
 		LineItems:         lines,
 		EstimatedFields:   finalUsage.EstimatedFields(),
 		RequestID:         reqID,
