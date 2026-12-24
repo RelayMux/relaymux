@@ -57,6 +57,8 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("GET /api/v1/portal/usage/trend", s.requirePortalModule("usage", s.handlePortalUsageTrend))
 	s.mux.HandleFunc("PUT /api/v1/portal/subscription/wallet-opt-in", s.requirePortalModule("billing", s.handlePortalWalletOptIn))
 	s.mux.HandleFunc("POST /api/v1/portal/redeem", s.requirePortalModule("billing", s.handlePortalRedeem))
+	s.mux.HandleFunc("GET /api/v1/portal/orders/channels", s.requirePortalModule("billing", s.handleCheckoutChannels))
+	s.mux.HandleFunc("POST /api/v1/portal/orders/quote", s.requirePortalModule("billing", s.handlePortalCreateOrder))
 	s.mux.HandleFunc("POST /api/v1/portal/orders", s.requirePortalModule("billing", s.handlePortalCreateOrder))
 	s.mux.HandleFunc("GET /api/v1/portal/orders", s.requirePortalModule("billing", s.handlePortalListOrders))
 	s.mux.HandleFunc("POST /api/v1/payments/paymux/webhook", s.handlePaymuxWebhook)

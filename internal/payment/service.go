@@ -149,10 +149,13 @@ func VerifySignature(secret, timestampHeader, sigHeader string, rawBody []byte, 
 
 // CreateOrderInput specifies a portal topup or plan checkout request.
 type CreateOrderInput struct {
-	Kind        string `json:"kind"`
-	AmountMicro int64  `json:"amount_micro,omitempty"`
-	PlanID      string `json:"plan_id,omitempty"`
-	ReturnURL   string `json:"return_url,omitempty"`
+	QuoteID     string          `json:"quote_id,omitempty"`
+	Currency    domain.Currency `json:"currency,omitempty"`
+	AmountExact string          `json:"amount_micro_exact,omitempty"`
+	Kind        string          `json:"kind"`
+	AmountMicro int64           `json:"amount_micro,omitempty"`
+	PlanID      string          `json:"plan_id,omitempty"`
+	ReturnURL   string          `json:"return_url,omitempty"`
 }
 
 // Service coordinates order creation and signed paymux webhook ingestion.
@@ -167,6 +170,12 @@ func NewService(st *store.Store, adapter Adapter) *Service {
 }
 
 func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrderInput) (domain.PaymentOrder, error) {
+	if in.QuoteID != "" {
+		return s.confirmOrder(ctx, userID, in)
+	}
+	if in.Currency != "" || in.AmountExact != "" {
+		return domain.PaymentOrder{}, domain.ErrInvalidConfig
+	}
 	commerceCfg, err := s.store.CommerceSettings(ctx)
 	if err != nil {
 		return domain.PaymentOrder{}, err
@@ -182,6 +191,13 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 		return domain.PaymentOrder{}, fmt.Errorf("%w: online payments are currently disabled", domain.ErrInvalidConfig)
 	}
 
+	epoch, err := s.store.LedgerCurrency(ctx)
+	if err != nil {
+		return domain.PaymentOrder{}, err
+	}
+	if epoch.Generation > 1 || len(payCfg.CurrencyUnits) > 0 {
+		return domain.PaymentOrder{}, domain.ErrConflict
+	}
 	order := domain.PaymentOrder{
 		UserID:   userID,
 		Kind:     strings.TrimSpace(in.Kind),
@@ -217,12 +233,16 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 	if err != nil {
 		return domain.PaymentOrder{}, err
 	}
+	return s.checkout(ctx, payCfg, created, subject, in.ReturnURL)
+}
+
+func (s *Service) checkout(ctx context.Context, payCfg domain.PaymuxSettings, created domain.PaymentOrder, subject, returnURL string) (domain.PaymentOrder, error) {
 	chk, err := s.adapter.CreateCheckout(ctx, payCfg, CheckoutRequest{
 		OrderID:     created.ID,
 		AmountMicro: created.AmountMicro,
 		Currency:    created.Currency,
 		Subject:     subject,
-		ReturnURL:   strings.TrimSpace(in.ReturnURL),
+		ReturnURL:   strings.TrimSpace(returnURL),
 	})
 	if err != nil {
 		return domain.PaymentOrder{}, err

@@ -16,7 +16,7 @@ import (
 func TestInboxDelayedSettlementAndCommitReplay(t *testing.T) {
 	ctx := t.Context()
 	ledger := openPayStore(t)
-	if _, err := ledger.SaveCommerceSettings(ctx, domain.Actor{UserID: "tester"}, domain.CommerceSettings{BaseCurrency: domain.USD}); err != nil {
+	if _, err := ledger.SaveCommerceSettings(ctx, domain.Actor{UserID: "tester"}, domain.CommerceSettings{BaseCurrency: domain.CNY}); err != nil {
 		t.Fatal(err)
 	}
 	user, err := ledger.CreateUser(ctx, domain.User{Email: "inbox@example.test", PasswordHash: "fixture", Role: domain.RoleUser, BalanceMicro: 1_000_000})
@@ -30,12 +30,11 @@ func TestInboxDelayedSettlementAndCommitReplay(t *testing.T) {
 	if _, err := ledger.HoldBalance(ctx, store.HoldRequest{RequestID: "debt", UserID: user.ID, APIKeyID: key.ID, ModelID: "text", HoldMicro: 1_000_000}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ledger.SettleHold(ctx, "debt", 3_000_000, "fixture"); err != nil {
+	if _, err := ledger.SettleHold(ctx, "debt", 15_400_000, "fixture"); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	quote := domain.PaymentSettlementQuote{Generation: 1, Currency: domain.USD, Amount: 10_000_000, RatePPM: 7_200_000,
-		RateSource: "fixture migration rate", ExpiresAt: now.Add(10 * time.Minute).Unix()}
+	quote := domain.PaymentSettlementQuote{Generation: 1, Currency: domain.CNY, Amount: 72_000_000, ExpiresAt: now.Add(10 * time.Minute).Unix()}
 	order := domain.PaymentOrder{UserID: user.ID, Kind: "topup", Currency: domain.CNY, AmountMicro: 72_000_000}
 	create := func() domain.PaymentOrder {
 		t.Helper()
@@ -46,6 +45,19 @@ func TestInboxDelayedSettlementAndCommitReplay(t *testing.T) {
 		return row
 	}
 	first, bad, late := create(), create(), create()
+	actor := domain.Actor{UserID: "tester"}
+	transition := func(to string) {
+		t.Helper()
+		state, err := ledger.LedgerMaintenance(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ledger.SetLedgerMaintenance(ctx, actor, state, to, "window-test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transition("draining")
+	transition("frozen")
 	inboxFile := filepath.Join(t.TempDir(), "paymux-inbox.sqlite")
 	webhookSecret, receiptSecret := rand.Text(), rand.Text()+rand.Text()
 	connect := func() (*store.PaymentInbox, *Inbox) {
@@ -117,6 +129,32 @@ func TestInboxDelayedSettlementAndCommitReplay(t *testing.T) {
 	pending, err := inboxStore.PendingReceipts(ctx, 100)
 	if err != nil || len(pending) != 4 || pending[0].EventID != ev.EventID {
 		t.Fatalf("durable receipts %+v %v", pending, err)
+	}
+	if n, err := inbox.Drain(ctx, ledger); n != 0 || !errors.Is(err, domain.ErrLedgerMaintenance) {
+		t.Fatalf("frozen drain: %d %v", n, err)
+	}
+	transition("normal")
+	// Seed the target epoch and the confirmed CNY order mappings in this
+	// isolated ledger. The inbox has remained independent throughout.
+	tx, err := ledger.SQLDB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		`INSERT INTO ledger_currency_epochs(generation,currency,opened_at) VALUES (1,'CNY',100)`,
+		`INSERT INTO ledger_currency_epochs(generation,currency,opened_at,batch_id,rate_ppm,rate_source) VALUES (2,'USD',200,'window-test',7200000,'fixture')`,
+		`UPDATE settings SET value_json='{"base_currency":"USD"}',revision=2 WHERE key='commerce'`,
+		`UPDATE user_debts SET debt_micro=2000000`,
+		`UPDATE ledger_maintenance SET generation=2 WHERE id=1`,
+		`INSERT INTO migrated_payments(order_id,ledger_generation,amount_micro) SELECT id,2,10000000 FROM payment_orders WHERE status='pending'`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	// Commit on the ledger and lose the consumer acknowledgement.
 	if code, review, err := inbox.settleReceipt(ctx, ledger, pending[0]); err != nil || review || code != "paid" {

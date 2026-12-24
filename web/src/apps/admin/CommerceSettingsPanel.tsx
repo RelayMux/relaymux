@@ -16,6 +16,7 @@ export function CommerceSettingsPanel() {
   const [syncFx, setSyncFx] = useState(false);
   const [pmEnabled, setPmEnabled] = useState(false);
   const [pmEndpoint, setPmEndpoint] = useState("");
+  const [units, setUnits] = useState<Record<string, string>>({});
   const [pmSecret, setPmSecret] = useState("");
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
@@ -32,6 +33,7 @@ export function CommerceSettingsPanel() {
     setSyncFx(Boolean(sRes.settings?.sync_fx));
     setPmEnabled(Boolean(sRes.paymux?.enabled));
     setPmEndpoint(sRes.paymux?.endpoint || "");
+    setUnits(Object.fromEntries(Object.entries(sRes.paymux.currency_units ?? {}).map(([code, unit]) => [code, String(unit)])));
   }, []);
 
   useEffect(() => {
@@ -63,6 +65,7 @@ export function CommerceSettingsPanel() {
           },
           paymux: {
             enabled: pmEnabled,
+            currency_units: Object.fromEntries(Object.entries(units).filter(([, value]) => value !== "").map(([code, value]) => [code, Number(value)])),
             endpoint: pmEndpoint.trim(),
             ...(pmSecret.trim() ? { secret: pmSecret.trim() } : {}),
           },
@@ -162,6 +165,10 @@ export function CommerceSettingsPanel() {
               className="tabular-mono"
               containerClassName="md:col-span-2"
             />
+            {["CNY", "USD"].map((code) => (
+              <Input key={code} label={code + " · " + ta("checkoutUnit")} inputMode="numeric" pattern="[0-9]*"
+                value={units[code] ?? ""} onChange={(e) => setUnits({ ...units, [code]: e.target.value })} />
+            ))}
             <Input
               id="commerce-paymux-secret"
               label={

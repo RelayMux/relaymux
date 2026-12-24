@@ -16,7 +16,7 @@ func ledgerMutation(r *http.Request) bool {
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	switch path {
-	case "portal/orders", "portal/redeem", "portal/keys", "admin/keys", "admin/models", "admin/plans", "admin/redeem-batches":
+	case "portal/orders/quote", "portal/orders", "portal/redeem", "portal/keys", "admin/keys", "admin/models", "admin/plans", "admin/redeem-batches":
 		return true
 	}
 	if strings.HasSuffix(path, "/adjust") && strings.HasPrefix(path, "admin/users/") {

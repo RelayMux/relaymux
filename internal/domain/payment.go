@@ -97,13 +97,19 @@ func (g GuardrailsSettings) Validate() error {
 }
 
 type PaymuxSettings struct {
-	Enabled   bool   `json:"enabled"`
-	Endpoint  string `json:"endpoint"`
-	Secret    string `json:"-"`
-	HasSecret bool   `json:"has_secret"`
+	CurrencyUnits map[Currency]int64 `json:"currency_units,omitempty"`
+	Enabled       bool               `json:"enabled"`
+	Endpoint      string             `json:"endpoint"`
+	Secret        string             `json:"-"`
+	HasSecret     bool               `json:"has_secret"`
 }
 
 func (p PaymuxSettings) Validate() error {
+	for currency, unit := range p.CurrencyUnits {
+		if !currency.Valid() || unit <= 0 || unit > 1000000 || 1000000%unit != 0 {
+			return ErrInvalidConfig
+		}
+	}
 	ep := strings.TrimSpace(p.Endpoint)
 	if !p.Enabled && ep == "" {
 		return nil

@@ -47,6 +47,16 @@ func toPortalOrderView(o domain.PaymentOrder) portalOrderView {
 	}
 }
 
+func (s *Server) handleCheckoutChannels(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.fullStore.PaymuxSettings(r.Context(), false)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"currency_units": cfg.CurrencyUnits})
+}
+
 func (s *Server) handlePortalCreateOrder(w http.ResponseWriter, r *http.Request) {
 	var in payment.CreateOrderInput
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
@@ -67,6 +77,16 @@ func (s *Server) handlePortalCreateOrder(w http.ResponseWriter, r *http.Request)
 			writeProtocolError(w, "", http.StatusForbidden, "plans_disabled", "subscription plan purchases are disabled", "")
 			return
 		}
+	}
+	if strings.HasSuffix(r.URL.Path, "/quote") {
+		quote, err := s.payment.QuoteOrder(ctx, sessionUser(ctx).ID, in)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, quote)
+		return
 	}
 	order, err := s.payment.CreateOrder(ctx, sessionUser(ctx).ID, in)
 	if err != nil {

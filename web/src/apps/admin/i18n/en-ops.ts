@@ -403,6 +403,7 @@ export const adminEnOps = {
   marginFloorLabel: "Margin Floor (bps)",
   syncFxCheckboxLabel: "Auto-poll bank FX every 6h",
   paymuxEnabledLabel: "Enable external paymux checkouts",
+  checkoutUnit: "Channel unit in micro-units (blank to omit)",
   paymuxEndpointLabel: "Paymux Endpoint",
   webhookSecretLabel: "Webhook Secret",
   saveConfigBtn: "Save Configuration",

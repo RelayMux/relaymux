@@ -328,7 +328,7 @@ export interface AdminSettingsPayload {
     sync_fx: boolean;
   };
   guardrails: AdminGuardrailsSettings;
-  paymux: { enabled: boolean; endpoint: string; has_secret: boolean };
+  paymux: { enabled: boolean; endpoint: string; has_secret: boolean; currency_units?: Record<string, number> };
   media_s3?: AdminS3Config;
   backup_s3?: AdminS3Config;
   console_config?: AdminConsoleConfig;

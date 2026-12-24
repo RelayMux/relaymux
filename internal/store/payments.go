@@ -13,9 +13,10 @@ import (
 )
 
 type storedPaymuxSettings struct {
-	Enabled   bool   `json:"enabled"`
-	Endpoint  string `json:"endpoint"`
-	SecretEnc string `json:"secret_enc"`
+	CurrencyUnits map[domain.Currency]int64 `json:"currency_units,omitempty"`
+	Enabled       bool                      `json:"enabled"`
+	Endpoint      string                    `json:"endpoint"`
+	SecretEnc     string                    `json:"secret_enc"`
 }
 
 func (s *Store) PaymuxSettings(ctx context.Context, includeSecret bool) (domain.PaymuxSettings, error) {
@@ -36,9 +37,10 @@ func (s *Store) loadPaymuxSettingFrom(ctx context.Context, db rowReader, include
 		return domain.PaymuxSettings{}, fmt.Errorf("decode paymux settings: %w", err)
 	}
 	out := domain.PaymuxSettings{
-		Enabled:   st.Enabled,
-		Endpoint:  st.Endpoint,
-		HasSecret: st.SecretEnc != "",
+		CurrencyUnits: st.CurrencyUnits,
+		Enabled:       st.Enabled,
+		Endpoint:      st.Endpoint,
+		HasSecret:     st.SecretEnc != "",
 	}
 	if includeSecret && st.SecretEnc != "" {
 		plain, err := s.decryptSecret(st.SecretEnc)
@@ -67,9 +69,10 @@ func (s *Store) SavePaymuxSettings(ctx context.Context, actor domain.Actor, cfg 
 		return domain.PaymuxSettings{}, err
 	}
 	payload, err := json.Marshal(storedPaymuxSettings{
-		Enabled:   cfg.Enabled,
-		Endpoint:  cfg.Endpoint,
-		SecretEnc: enc,
+		CurrencyUnits: cfg.CurrencyUnits,
+		Enabled:       cfg.Enabled,
+		Endpoint:      cfg.Endpoint,
+		SecretEnc:     enc,
 	})
 	if err != nil {
 		return domain.PaymuxSettings{}, err
@@ -113,14 +116,14 @@ func (s *Store) SaveGuardrailsSettings(ctx context.Context, actor domain.Actor, 
 }
 
 func (s *Store) CreatePaymentOrder(ctx context.Context, o domain.PaymentOrder) (domain.PaymentOrder, error) {
-	return s.createPaymentOrder(ctx, o, nil)
+	return s.createPaymentOrder(ctx, o, nil, nil)
 }
 
 func (s *Store) CreateQuotedPaymentOrder(ctx context.Context, o domain.PaymentOrder, quote domain.PaymentSettlementQuote) (domain.PaymentOrder, error) {
-	return s.createPaymentOrder(ctx, o, &quote)
+	return s.createPaymentOrder(ctx, o, &quote, nil)
 }
 
-func (s *Store) createPaymentOrder(ctx context.Context, o domain.PaymentOrder, quote *domain.PaymentSettlementQuote) (domain.PaymentOrder, error) {
+func (s *Store) createPaymentOrder(ctx context.Context, o domain.PaymentOrder, quote *domain.PaymentSettlementQuote, checkout *domain.CheckoutQuote) (domain.PaymentOrder, error) {
 	if o.UserID == "" || !o.Currency.Valid() || o.AmountMicro <= 0 {
 		return domain.PaymentOrder{}, fmt.Errorf("%w: invalid payment order", domain.ErrInvalidConfig)
 	}
@@ -140,6 +143,11 @@ func (s *Store) createPaymentOrder(ctx context.Context, o domain.PaymentOrder, q
 	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
 		return domain.PaymentOrder{}, err
 	}
+	if checkout != nil {
+		if err := s.claimCheckout(ctx, tx, *checkout, o.CreatedAt); err != nil {
+			return domain.PaymentOrder{}, err
+		}
+	}
 	_, err = tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO payment_orders (id, user_id, kind, plan_id, plan_revision, amount_micro, currency, status, provider_ref, checkout_url, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)
@@ -148,7 +156,7 @@ func (s *Store) createPaymentOrder(ctx context.Context, o domain.PaymentOrder, q
 		return domain.PaymentOrder{}, classifyDBErr(err)
 	}
 	if quote != nil {
-		if err := s.writePaymentQuote(ctx, tx, o, *quote); err != nil {
+		if err := s.writePaymentQuote(ctx, tx, o, *quote, checkout); err != nil {
 			return domain.PaymentOrder{}, err
 		}
 	}
@@ -392,7 +400,12 @@ func (s *Store) applyPaymentWebhook(ctx context.Context, ev domain.PaymentWebhoo
 				return WebhookResult{}, err
 			}
 		} else {
-			subID, err := s.fulfilPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "payment", orderID, paidAt, !received.IsZero())
+			if quote.Generation > 1 && cur == string(domain.CNY) {
+				if err := tx.QueryRowContext(ctx, s.rebind("SELECT COALESCE((SELECT plan_revision FROM migrated_payments WHERE order_id=? AND ledger_generation=?), (SELECT plan_revision FROM payment_orders WHERE id=?))"), orderID, quote.Generation, orderID).Scan(&planRev.Int64); err != nil {
+					return WebhookResult{}, err
+				}
+			}
+			subID, err := s.fulfilPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "payment", orderID, paidAt, !received.IsZero() || quote.ExpiresAt > 0)
 			if err != nil {
 				return WebhookResult{}, err
 			}

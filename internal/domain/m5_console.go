@@ -83,9 +83,10 @@ type GuardrailsSettingsPatch struct {
 }
 
 type PaymuxSettingsPatch struct {
-	Enabled  *bool   `json:"enabled"`
-	Endpoint *string `json:"endpoint"`
-	Secret   *string `json:"secret"`
+	CurrencyUnits *map[Currency]int64 `json:"currency_units"`
+	Enabled       *bool               `json:"enabled"`
+	Endpoint      *string             `json:"endpoint"`
+	Secret        *string             `json:"secret"`
 }
 
 type S3SettingsPatch struct {

@@ -405,6 +405,7 @@ export const adminZhOps: Record<AdminOpsKey, string> = {
   marginFloorLabel: "毛利底线（bps）",
   syncFxCheckboxLabel: "每 6 小时自动拉取银行汇率",
   paymuxEnabledLabel: "启用外部 Paymux 结账",
+  checkoutUnit: "收款最小单位（微单位，留空不选）",
   paymuxEndpointLabel: "Paymux 端点",
   webhookSecretLabel: "Webhook 密钥",
   saveConfigBtn: "保存配置",

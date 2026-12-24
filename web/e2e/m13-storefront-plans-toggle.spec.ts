@@ -212,7 +212,7 @@ for (const theme of ["dark", "light"] as const) {
 }
 
 async function startCheckout() {
-  const requests: Array<{ amount_micro: number; subject: string }> = [];
+  const requests: Array<{ order_id: string; amount_micro: number; subject: string }> = [];
   let endpoint = "";
   const server = createServer((req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/checkouts") {
@@ -368,15 +368,33 @@ test("M13 live plans toggle, wallet and voucher, footer links, and shared announ
     expect(await wallet()).toEqual(originalBalance);
     await toggle.click();
     await customer.unroute("**/api/v1/public/display-currency");
+    await api(base, admin, "PUT", settingsPath, 200, { paymux: { currency_units: { [baseCurrency]: 10_000 } } });
+    await customer.reload();
+    await expect(customer.getByRole("button", { name: baseCurrency, exact: true })).toBeVisible();
+    await customer.locator("#portal-topup-input").fill("12.34");
+    await customer.getByTestId("portal-topup-submit").click();
+    const confirmation = customer.getByRole("dialog");
+    await expect(confirmation).toContainText("12.34");
+    await expect(confirmation).toContainText("Wallet credit");
+    await expect(confirmation).toContainText("Quote expires");
+    expect(checkout.requests).toHaveLength(1);
+    await confirmation.getByRole("button", { name: "Confirm payment" }).click();
+    await expect(customer.getByTestId("portal-billing-status")).toContainText("Order created");
+    expect(checkout.requests[1]).toMatchObject({ currency: baseCurrency, amount_micro: 12_340_000 });
+    expect(await wallet()).toEqual(originalBalance);
     await customer.locator("#portal-redeem-input").fill(voucher.codes[0]);
     await customer.getByTestId("portal-redeem-btn").click();
     await expect(customer.getByTestId("portal-billing-status")).toContainText("Redeemed into wallet");
 
     const orderHistory = customer.getByTestId("portal-order-history");
-    await expect(orderHistory.getByRole("link", { name: "Open Checkout" })).toBeVisible();
+    await expect(orderHistory.getByRole("link", { name: "Open Checkout" })).toHaveCount(2);
+    for (const entry of checkout.requests) {
+      const link = orderHistory.getByRole("link", { name: "Open Checkout" }).and(customer.locator('a[href$="/' + entry.order_id + '"]'));
+      await expect(link).toBeVisible();
+    }
     await api(base, admin, "PUT", settingsPath, 200, { paymux: { enabled: false } });
     await customer.reload();
-    await expect(orderHistory.getByRole("row").filter({ hasText: "Top-up" })).toBeVisible();
+    await expect(orderHistory.getByRole("row").filter({ hasText: "Top-up" })).toHaveCount(2);
     await expect(orderHistory.getByRole("link", { name: "Open Checkout" })).toHaveCount(0);
     await expect(customer.getByTestId("portal-online-topup")).toHaveCount(0);
 
@@ -427,7 +445,7 @@ test("M13 live plans toggle, wallet and voucher, footer links, and shared announ
       restoreConsoleConfig(base, snapshot),
       ...(announcementId ? [deleteAnnouncement(base, announcementId)] : []),
       ...(paymuxChanged ? [api(base, admin, "PUT", settingsPath, 200, {
-        paymux: { enabled: paymux.enabled, endpoint: paymux.endpoint, secret: "" },
+        paymux: { enabled: paymux.enabled, endpoint: paymux.endpoint, secret: "", currency_units: {} },
       })] : []),
       ...(planId ? [api(base, admin, "PUT", "/api/v1/admin/plans/" + planId, 200, {
         ...plan, revision: 1, enabled: false,
