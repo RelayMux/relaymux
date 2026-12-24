@@ -89,6 +89,7 @@ var ledgerPreflightChecks = []ledgerPreflightCheck{
 	{"ledger_entries", `SELECT COUNT(*) FROM ledger_entries`},
 	{"usage_records", `SELECT COUNT(*) FROM usage_records`},
 	{"payment_orders", `SELECT COUNT(*) FROM payment_orders`},
+	{"incorrect_source_generation", `SELECT (SELECT COUNT(*) FROM ledger_entries WHERE ledger_generation<>1)+(SELECT COUNT(*) FROM usage_records WHERE ledger_generation<>1)+(SELECT COUNT(*) FROM holds WHERE ledger_generation<>1)+(SELECT COUNT(*) FROM supplier_attempts WHERE ledger_generation<>1)+(SELECT COUNT(*) FROM redeem_batches WHERE ledger_generation<>1)`},
 	{"non_cny_orders", `SELECT COUNT(*) FROM payment_orders WHERE currency <> 'CNY'`},
 	{"wallet_and_debt", `SELECT COUNT(*) FROM users u JOIN user_debts d ON d.user_id = u.id WHERE u.balance_micro > 0 AND d.debt_micro > 0`},
 	{"plans", `SELECT COUNT(*) FROM subscription_plans`},
@@ -108,13 +109,24 @@ type ledgerPreflightAmount struct {
 var ledgerPreflightAmounts = []ledgerPreflightAmount{
 	{"wallet", `SELECT id, balance_micro FROM users ORDER BY id`, true},
 	{"debt", `SELECT user_id, debt_micro FROM user_debts ORDER BY user_id`, false},
+	{"unused_wallet_code", `SELECT c.code_hash,b.amount_micro FROM redeem_codes c JOIN redeem_batches b ON c.batch_id=b.id WHERE c.status='unused' AND b.kind='wallet' ORDER BY c.code_hash`, true},
 	{"pending_topup", `SELECT id, amount_micro FROM payment_orders WHERE status = 'pending' AND currency = 'CNY' AND kind = 'topup' ORDER BY id`, true},
 	{"key_budget", `SELECT id, budget_micro FROM api_keys WHERE budget_micro IS NOT NULL ORDER BY id`, false},
 }
 
 func (s *Store) ledgerPreflight(ctx context.Context, rate int64, source string) (LedgerPreflight, error) {
-	report := LedgerPreflight{RatePPM: rate, RateSource: source, Disposition: "inventory_only", Checks: map[string]int64{}, Totals: map[string]LedgerPreflightTotal{}}
+	var report LedgerPreflight
 	err := s.withReadSnapshot(ctx, func(db sqlQueryer) error {
+		var err error
+		report, err = s.preflightSnapshot(ctx, db, rate, source)
+		return err
+	})
+	return report, err
+}
+
+func (s *Store) preflightSnapshot(ctx context.Context, db sqlQueryer, rate int64, source string) (LedgerPreflight, error) {
+	report := LedgerPreflight{RatePPM: rate, RateSource: source, Disposition: "inventory_only", Checks: map[string]int64{}, Totals: map[string]LedgerPreflightTotal{}}
+	err := func() error {
 		cfg, err := loadCommerce(ctx, db)
 		if err != nil {
 			return err
@@ -144,9 +156,11 @@ func (s *Store) ledgerPreflight(ctx context.Context, rate int64, source string) 
 		switch {
 		case cfg.BaseCurrency == domain.USD:
 			report.Disposition = "already_usd"
+		case cfg.BaseCurrency == "" && report.Totals["wallet"].Count == 0 && report.Checks["ledger_entries"] == 0 && report.Checks["payment_orders"] == 0 && report.Checks["plans"] == 0 && report.Checks["redeem_batches"] == 0 && report.Checks["usage_records"] == 0:
+			report.Disposition = "empty_installation"
 		case cfg.BaseCurrency != domain.CNY:
 			report.Disposition = "unclassified_currency"
-		case report.Checks["non_cny_orders"] > 0:
+		case report.Checks["non_cny_orders"] > 0 || report.Checks["incorrect_source_generation"] > 0:
 			report.Disposition = "mixed_currency"
 		case report.Checks["wallet_and_debt"] > 0:
 			report.Disposition = "wallet_and_debt_review"
@@ -161,9 +175,12 @@ func (s *Store) ledgerPreflight(ctx context.Context, rate int64, source string) 
 		if err := encode.Encode(report); err != nil {
 			return err
 		}
+		if err := ledgerManifest(ctx, db, encode); err != nil {
+			return err
+		}
 		report.SourceDigest = hex.EncodeToString(hash.Sum(nil))
 		return nil
-	})
+	}()
 	return report, err
 }
 

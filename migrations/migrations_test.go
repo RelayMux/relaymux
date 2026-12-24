@@ -34,6 +34,7 @@ var expectedMigrationVersions = []string{
 	"0026_m18_currency_epochs.sql",
 	"0027_m18_monthly_contract_periods.sql",
 	"0028_m18_checkout_entitlements.sql",
+	"0029_m18_ledger_cutover.sql",
 }
 
 func TestForDialect(t *testing.T) {

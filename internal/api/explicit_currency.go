@@ -79,6 +79,16 @@ func (s *Server) handleDataUsageV2(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleConversionReceipts(w http.ResponseWriter, r *http.Request) {
+	epoch, receipts, err := s.fullStore.UserConversionReceipts(r.Context(), sessionUser(r.Context()).ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"ledger": epoch, "receipts": receipts})
+}
+
 func (s *Server) handleDisplayCurrency(w http.ResponseWriter, r *http.Request) {
 	epoch, err := s.fullStore.LedgerCurrency(r.Context())
 	if err != nil {

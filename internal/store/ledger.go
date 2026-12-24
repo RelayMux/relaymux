@@ -21,6 +21,7 @@ type HoldRequest struct {
 	RetailSnapshot    string
 	RetailRevision    int64
 	PricePlanRevision *int64
+	LedgerGeneration  int64
 	ForceWallet       bool
 	Now               time.Time
 }
@@ -119,6 +120,16 @@ func (s *Store) HoldBalance(ctx context.Context, req HoldRequest) (domain.Hold, 
 func (s *Store) holdBalanceTx(ctx context.Context, tx *sql.Tx, req HoldRequest, now time.Time) (domain.Hold, error) {
 	if err := s.allowLedgerAdmission(ctx, tx); err != nil {
 		return domain.Hold{}, err
+	}
+	if req.LedgerGeneration != 0 {
+		var actual, revision int64
+		stmt := s.rebind("SELECT generation,COALESCE((SELECT retail_revision FROM models WHERE id=?),-1) FROM ledger_maintenance WHERE id=1")
+		if err := tx.QueryRowContext(ctx, stmt, req.ModelID).Scan(&actual, &revision); err != nil {
+			return domain.Hold{}, err
+		}
+		if actual != req.LedgerGeneration || revision != req.RetailRevision {
+			return domain.Hold{}, domain.ErrConflict
+		}
 	}
 	if req.PricePlanRevision != nil {
 		if err := s.checkReferencePlanRevision(ctx, tx, req.ModelID, *req.PricePlanRevision); err != nil {

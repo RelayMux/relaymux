@@ -271,16 +271,16 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	holdRec, err := s.ledger.Hold(r.Context(), store.HoldRequest{
-		Claim:             claim,
-		RequestID:         reqID,
-		UserID:            ac.User.ID,
-		APIKeyID:          ac.Key.ID,
-		ModelID:           model.ID,
-		Endpoint:          r.URL.Path,
-		HoldMicro:         holdMicro,
-		RetailSnapshot:    snapshot,
-		RetailRevision:    model.RetailRevision,
-		PricePlanRevision: prices.ExpectedPlanRevision(),
+		Claim:            claim,
+		RequestID:        reqID,
+		UserID:           ac.User.ID,
+		APIKeyID:         ac.Key.ID,
+		ModelID:          model.ID,
+		Endpoint:         r.URL.Path,
+		HoldMicro:        holdMicro,
+		RetailSnapshot:   snapshot,
+		RetailRevision:   model.RetailRevision,
+		LedgerGeneration: prices.LedgerGeneration, PricePlanRevision: prices.ExpectedPlanRevision(),
 	})
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)

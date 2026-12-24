@@ -47,6 +47,7 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("GET /api/v1/public/display-currency", s.handleDisplayCurrency)
 
 	// Portal customer workspace endpoints (user session + CSRF + module flags).
+	s.mux.HandleFunc("GET /api/v1/portal/conversion-receipts", s.requirePortalModule("overview", s.handleConversionReceipts))
 	s.mux.HandleFunc("GET /api/v1/portal/overview", s.requirePortalModule("overview", s.handlePortalOverview))
 	s.mux.HandleFunc("GET /api/v1/portal/analytics/models", s.requirePortalModule("overview", s.handlePortalModelAnalytics))
 	s.mux.HandleFunc("GET /api/v1/portal/keys", s.requirePortalModule("keys", s.handlePortalListKeys))

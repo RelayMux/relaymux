@@ -91,7 +91,7 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 	}
 	funding, err := s.ledger.Hold(ctx, store.HoldRequest{Claim: claim, RequestID: id, UserID: ac.User.ID, APIKeyID: ac.Key.ID,
 		ModelID: model.ID, Endpoint: rerankEndpoint, HoldMicro: hold, RetailSnapshot: snapshot, RetailRevision: model.RetailRevision,
-		PricePlanRevision: prices.ExpectedPlanRevision()})
+		LedgerGeneration: prices.LedgerGeneration, PricePlanRevision: prices.ExpectedPlanRevision()})
 	if err != nil {
 		fail(err)
 		return

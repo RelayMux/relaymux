@@ -49,6 +49,36 @@ func exerciseLedgerPreflight(t *testing.T, st *Store) {
 	}
 }
 
+func TestM18PreflightBoundaries(t *testing.T) {
+	check := func(t *testing.T, st *Store) {
+		ctx := t.Context()
+		if _, err := st.db.ExecContext(ctx, "DELETE FROM ledger_entries"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.ExecContext(ctx, "DELETE FROM users"); err != nil {
+			t.Fatal(err)
+		}
+		report, err := st.ledgerPreflight(ctx, 7200000, "fixture")
+		if err != nil || report.Disposition != "empty_installation" {
+			t.Fatal(report, err)
+		}
+		if _, err := st.SaveCommerceSettings(ctx, domain.Actor{UserID: "fixture"}, domain.CommerceSettings{BaseCurrency: domain.USD}); err != nil {
+			t.Fatal(err)
+		}
+		report, err = st.ledgerPreflight(ctx, 7200000, "fixture")
+		if err != nil || report.Disposition != "already_usd" {
+			t.Fatal(report, err)
+		}
+		if _, err := convertLedgerAllowance(&[]int64{math.MaxInt64}[0], math.MaxInt64, 1, true); err == nil {
+			t.Fatal("overflow accepted")
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, upgradeCommerce(t, DriverSQLite, ":memory:")) })
+	if dsn := os.Getenv("RELAYMUX_TEST_POSTGRES_DSN"); dsn != "" {
+		t.Run("postgres", func(t *testing.T) { check(t, upgradeCommerce(t, DriverPostgres, dsn)) })
+	}
+}
+
 func TestLedgerConversionRemainder(t *testing.T) {
 	for _, tc := range []struct {
 		base, want, remainder int64

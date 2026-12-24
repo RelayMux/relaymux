@@ -12,12 +12,13 @@ import (
 
 // PriceContext bundles a model's validated retail book with the active base currency and FX quote.
 type PriceContext struct {
-	Cfg          domain.CommerceSettings
-	FX           domain.FXQuote
-	Retail       Book
-	PlanRevision int64
-	plan         *ReferencePlan
-	at           time.Time
+	Cfg              domain.CommerceSettings
+	FX               domain.FXQuote
+	Retail           Book
+	PlanRevision     int64
+	LedgerGeneration int64
+	plan             *ReferencePlan
+	at               time.Time
 }
 
 // LoadPriceContext loads the retail book, commerce settings, and latest FX quote for a model.
@@ -56,6 +57,14 @@ func loadLegacyPriceContext(ctx context.Context, st *store.Store, m domain.Model
 	if err != nil {
 		return p, err
 	}
+	epoch, err := st.LedgerCurrency(ctx)
+	if err != nil {
+		return p, err
+	}
+	if epoch.Currency != p.Cfg.BaseCurrency {
+		return p, domain.ErrConflict
+	}
+	p.LedgerGeneration = epoch.Generation
 	if p.Cfg.Revision != 0 {
 		p.FX, err = st.LatestFX(ctx)
 		if errors.Is(err, domain.ErrNotFound) {

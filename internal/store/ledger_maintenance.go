@@ -27,7 +27,7 @@ func readLedgerMaintenance(ctx context.Context, db rowReader) (LedgerMaintenance
 // SetLedgerMaintenance coordinates a reversible maintenance window. It leaves
 // the ledger generation intact and has no operation that changes currency.
 func (s *Store) SetLedgerMaintenance(ctx context.Context, actor domain.Actor, from LedgerMaintenance, to, batch string) error {
-	if from.Generation <= 0 || !validMaintenanceTransition(from.Mode, to) || len(batch) == 0 || len(batch) > 128 ||
+	if from.Generation != 1 || !validMaintenanceTransition(from.Mode, to) || len(batch) == 0 || len(batch) > 128 ||
 		(from.Mode != "normal" && batch != from.BatchID) {
 		return domain.ErrInvalidConfig
 	}
@@ -72,7 +72,7 @@ func validMaintenanceTransition(from, to string) bool {
 	return false
 }
 
-func checkLedgerQuiescent(ctx context.Context, tx *sql.Tx) error {
+func checkLedgerQuiescent(ctx context.Context, tx sqlQueryer) error {
 	queries := map[string]string{
 		"wallet holds":  `SELECT EXISTS(SELECT 1 FROM users WHERE held_micro <> 0)`,
 		"key holds":     `SELECT EXISTS(SELECT 1 FROM api_keys WHERE held_micro <> 0)`,

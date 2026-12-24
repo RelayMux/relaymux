@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"encoding/json"
 	"math/big"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -37,6 +38,18 @@ func PreserveCNYRetail(source domain.Model, migrationRate int64) (MigratedRetail
 	}
 	out.MinHoldUSD, err = ratio.amount(1, source.MinHoldMicro, 1)
 	return out, err
+}
+
+func ConvertLedgerRetail(source domain.Model, rate int64) (string, int64, error) {
+	preserved, err := PreserveCNYRetail(source, rate)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := preserved.USD.Validate(); err != nil {
+		return "", 0, err
+	}
+	raw, err := json.Marshal(preserved.USD)
+	return string(raw), preserved.MinHoldUSD, err
 }
 
 func preserveRetailItem(item Item, ratio fxRatio) (Item, error) {

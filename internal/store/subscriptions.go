@@ -183,7 +183,7 @@ func (s *Store) AdminGrantSubscription(ctx context.Context, actor domain.Actor, 
 	if !plan.Enabled {
 		return domain.UserSubscription{}, fmt.Errorf("%w: plan is disabled", domain.ErrInvalidConfig)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.UserSubscription{}, err
 	}

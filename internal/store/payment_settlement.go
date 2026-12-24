@@ -72,6 +72,9 @@ func (s *Store) paymentSettlementQuote(ctx context.Context, tx *sql.Tx, order st
 			return q, err
 		}
 		converted, _, err := convertLedgerMicro(amount, epoch.RatePPM, kind == "topup")
+		if kind == "plan" {
+			converted, err = nearestLedgerMicro(amount, epoch.RatePPM)
+		}
 		if err != nil || converted != q.Amount {
 			return q, domain.ErrPaymentReview
 		}

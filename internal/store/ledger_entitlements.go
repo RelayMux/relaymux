@@ -61,6 +61,9 @@ func (s *Store) mapLegacyEntitlements(ctx context.Context, tx *sql.Tx, epoch Led
 			}
 			if payment || item.kind == "wallet" {
 				value, _, err := convertLedgerMicro(item.amount, epoch.RatePPM, item.kind != "plan")
+				if item.kind == "plan" {
+					value, err = nearestLedgerMicro(item.amount, epoch.RatePPM)
+				}
 				if err != nil || value <= 0 {
 					return fmt.Errorf("%w: invalid entitlement value", domain.ErrInvalidConfig)
 				}
