@@ -20,6 +20,9 @@ func (s *Server) registerPriceReferenceRoutes() {
 	s.mux.HandleFunc("POST "+referenceAdminPath+"/sources/{id}/refresh", s.requireAdmin(s.handleReferenceRefresh))
 	s.mux.HandleFunc("GET "+referenceAdminPath+"/versions/{id}", s.requireAdmin(s.handleReferencePreview))
 	s.mux.HandleFunc("POST "+referenceAdminPath+"/versions/{id}/verify", s.requireAdmin(s.handleReferenceVerify))
+	s.mux.HandleFunc("GET "+referenceAdminPath+"/bindings", s.requireAdmin(s.handleReferenceBindings))
+	s.mux.HandleFunc("POST "+referenceAdminPath+"/batches", s.requireAdmin(s.handleReferenceSubmitBatch))
+	s.mux.HandleFunc("GET "+referenceAdminPath+"/batches/{id}", s.requireAdmin(s.handleReferenceGetBatch))
 }
 
 type adminReferenceSource struct {
@@ -120,7 +123,7 @@ func (s *Server) handleReferencePreview(w http.ResponseWriter, r *http.Request) 
 	offset = min(max(0, offset), len(matches))
 	end := min(offset+50, len(matches))
 	writeJSON(w, http.StatusOK, map[string]any{"version": version, "against": against, "summary": summary,
-		"entries": matches[offset:end], "total": len(matches), "offset": offset})
+		"entries": matches[offset:end], "total": len(matches), "offset": offset, "selectors": referenceSelectors(prices)})
 }
 
 func (s *Server) handleReferenceVerify(w http.ResponseWriter, r *http.Request) {

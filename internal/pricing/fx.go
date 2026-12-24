@@ -54,7 +54,7 @@ func ConvertLine(quantity, priceMicro, basis int64, source, base domain.Currency
 	return ratio.amount(quantity, priceMicro, basis)
 }
 
-type fxRatio struct{ num, den, points, bundle int64 }
+type fxRatio struct{ num, den, points, bundle, multiplierPPM int64 }
 
 func (r fxRatio) scale(num, den *big.Int) {
 	if r.num != r.den {
@@ -64,6 +64,10 @@ func (r fxRatio) scale(num, den *big.Int) {
 	if r.points != 0 {
 		num.Mul(num, big.NewInt(r.bundle))
 		den.Mul(den, big.NewInt(r.points))
+		den.Mul(den, big.NewInt(domain.MicroScale))
+	}
+	if r.multiplierPPM != 0 && r.multiplierPPM != domain.MicroScale {
+		num.Mul(num, big.NewInt(r.multiplierPPM))
 		den.Mul(den, big.NewInt(domain.MicroScale))
 	}
 }

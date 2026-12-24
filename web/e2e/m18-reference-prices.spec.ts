@@ -1,8 +1,53 @@
 import { expect, test } from "@playwright/test";
 import { useAdminSession } from "./m6-developer-fixtures";
 import { chooseSelectOption } from "./select";
+import { randomUUID } from "node:crypto";
 
 const path = "/api/v1/admin/price-reference";
+
+test("M18 live source review and independent retail binding", async ({ page, baseURL }) => {
+  test.skip(process.env.RELAYMUX_TEST_LIVE_PRICE_REFERENCES !== "1", "live pricing feed is opt-in");
+  const headers = await useAdminSession(page, baseURL!);
+  const id = "m18-e2e-" + randomUUID().slice(0, 8);
+  const created = await page.request.post("/api/v1/admin/models", { headers, data: {
+    id, display_name: id, modality: "llm", billing_mode: "per_token", input_micro_per_1m: 4_800_000,
+    access_mode: "public", enabled: true, visible_in_storefront: true,
+  } });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  await page.goto("/admin/models");
+  await page.getByRole("button", { name: "Reference prices" }).click();
+  const drawer = page.getByRole("dialog", { name: "Reference prices" });
+  await expect(drawer.getByRole("button", { name: "Refresh now" })).toBeVisible();
+  await drawer.getByRole("button", { name: "Refresh now" }).click();
+  const state = await (await page.request.get(`${path}/sources`, { headers })).json();
+  const data = state.data.find((item: { official: boolean }) => item.official);
+  await expect.poll(async () => {
+    const { data: sources } = await (await page.request.get(`${path}/sources`, { headers })).json();
+    return sources.find((item: { official: boolean }) => item.official)?.state.latest_id;
+  }).toBeTruthy();
+  const verify = drawer.getByRole("button", { name: "Verify reference version" });
+  const published = drawer.getByRole("heading", { name: "Publish reference binding" });
+  await expect(verify.or(published)).toBeVisible();
+  if (await verify.isVisible()) {
+    await drawer.getByRole("textbox", { name: "Review reason" }).fill("Checked the live standard table");
+    await verify.click();
+  }
+  await expect(published).toBeVisible();
+  await chooseSelectOption(page, drawer.getByRole("combobox", { name: "Choose catalog entry" }), `${id} · ${id}`);
+  const choices = drawer.getByRole("combobox", { name: "Choose exact billing model" });
+  await choices.click();
+  await page.getByRole("option", { name: /openai · gpt-6\.3-astra · global · standard · text · USD/ }).click();
+  const form = drawer.locator("form").filter({ has: published });
+  await form.getByRole("textbox", { name: "Review reason" }).fill("Non-production publication");
+  await form.getByRole("button", { name: "Publish reference binding" }).click();
+  await expect(form.getByRole("status")).toContainText("Reference binding published");
+  const bindings = await (await page.request.get(`${path}/bindings?purpose=retail`, { headers })).json();
+  const binding = bindings.data.find((item: { id: string }) => item.id === id);
+  expect(binding.active.selector.model).toBe("gpt-6.3-astra");
+  if (data?.state.latest_id) expect(binding.active.version_id).toBeTruthy();
+  const publicResponse = await (await page.request.get("/api/v1/public/models")).text();
+  expect(publicResponse).not.toContain(binding.active.version_id);
+});
 
 for (const theme of ["light", "dark"]) {
   test(`M18 reference price review · ${theme}`, async ({ page, baseURL }) => {

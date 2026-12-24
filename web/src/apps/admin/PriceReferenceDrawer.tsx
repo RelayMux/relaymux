@@ -3,6 +3,7 @@ import { Badge, Button, Drawer, Input, Select, SelectOption } from "@/components
 import { useI18n } from "@/i18n";
 import { apiRequest } from "@/lib/api";
 import type { AdminMessageKey } from "./i18n";
+import { ReferencePublicationForm, type ReferenceSelector } from "./ReferencePublicationForm";
 
 type Translate = (key: AdminMessageKey) => string;
 type Version = {
@@ -31,7 +32,7 @@ type Entry = {
   before?: Price;
   after?: Price;
 };
-type Preview = { version: Version; entries: Entry[]; total: number; offset: number; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
+type Preview = { version: Version; entries: Entry[]; total: number; offset: number; selectors?: ReferenceSelector[]; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
 
 const path = "/api/v1/admin/price-reference";
 const statusKeys: Record<Status, AdminMessageKey> = {
@@ -192,6 +193,9 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
             </label>
             <Button type="submit" variant="primary" disabled={busy || !reason.trim()}>{ta("priceReferenceVerify")}</Button>
           </form> : null}
+          {source?.official && selected.version.reviewed_at && selected.selectors?.length ? (
+            <ReferencePublicationForm key={selected.version.id} version={selected.version.id} selectors={selected.selectors} ta={ta} />
+          ) : null}
         </> : null}
       </div>
     </Drawer>

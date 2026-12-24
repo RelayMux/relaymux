@@ -150,11 +150,15 @@ func (s *Store) ReferenceVersions(ctx context.Context, source string) ([]domain.
 }
 
 func (s *Store) ReferenceVersion(ctx context.Context, id string) (domain.ReferenceVersion, []domain.ReferencePrice, error) {
+	return s.referenceVersionFrom(ctx, s.db, id)
+}
+
+func (s *Store) referenceVersionFrom(ctx context.Context, db rowReader, id string) (domain.ReferenceVersion, []domain.ReferencePrice, error) {
 	var v domain.ReferenceVersion
 	var raw string
 	q := s.rebind(`SELECT ` + referenceVersionColumns + `, v.rows_json FROM price_reference_versions v
 		LEFT JOIN price_reference_reviews r ON r.version_id = v.id WHERE v.id = ?`)
-	err := s.db.QueryRowContext(ctx, q, id).Scan(append(referenceVersionFields(&v), &raw)...)
+	err := db.QueryRowContext(ctx, q, id).Scan(append(referenceVersionFields(&v), &raw)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = domain.ErrNotFound
 	}

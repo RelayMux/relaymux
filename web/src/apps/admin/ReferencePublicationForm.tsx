@@ -1,0 +1,135 @@
+import { useEffect, useState } from "react";
+import { Button, Input, Select, SelectOption } from "@/components/ui";
+import { apiRequest } from "@/lib/api";
+import type { AdminMessageKey } from "./i18n";
+
+export type ReferenceSelector = {
+  vendor: string;
+  model: string;
+  region: string;
+  service_tier: string;
+  modality: string;
+  currency: string;
+};
+type Target = {
+  id: string;
+  label: string;
+  revision: number;
+  active?: { batch_id: string; version_id: string; locked: boolean; selector: ReferenceSelector };
+};
+type Batch = { id: string; published_at?: number; effective_at: number; failure?: string };
+type Purpose = "retail" | "procurement";
+
+const path = "/api/v1/admin/price-reference";
+
+function selectorLabel(item: ReferenceSelector) {
+  return [item.vendor, item.model, item.region, item.service_tier, item.modality, item.currency].join(" · ");
+}
+
+export function ReferencePublicationForm({ version, selectors, ta }: {
+  version: string;
+  selectors: ReferenceSelector[];
+  ta: (key: AdminMessageKey) => string;
+}) {
+  const [purpose, setPurpose] = useState<Purpose>("retail");
+  const [targets, setTargets] = useState<Target[]>([]);
+  const [targetID, setTargetID] = useState("");
+  const [identity, setIdentity] = useState("");
+  const [reason, setReason] = useState("");
+  const [effectiveAt, setEffectiveAt] = useState("");
+  const [locked, setLocked] = useState(false);
+  const [unlock, setUnlock] = useState(false);
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const target = targets.find((row) => row.id === targetID);
+  const selector = selectors.find((row) => selectorLabel(row) === identity);
+
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ data: Target[] }>(`${path}/bindings?purpose=${purpose}`).then(({ data }) => {
+      if (active) setTargets(data);
+    }).catch((err: Error) => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [purpose, batch]);
+
+  async function publish() {
+    if (!target || !selector) return;
+    setError("");
+    setBusy(true);
+    try {
+      setBatch(await apiRequest<Batch>(`${path}/batches`, {
+        method: "POST",
+        body: {
+          reason,
+          effective_at: effectiveAt ? Math.floor(new Date(effectiveAt).getTime() / 1000) : 0,
+          items: [{ purpose, target_id: target.id, target_revision: target.revision, previous_id: target.active?.batch_id ?? "",
+            selector, version_id: version, locked, unlock }],
+        },
+      }));
+      setReason("");
+      setUnlock(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ta("commerceLoadFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="space-y-3 border-t border-border pt-4" aria-busy={busy} onSubmit={(event) => {
+      event.preventDefault();
+      void publish();
+    }}>
+      <h3 className="font-semibold">{ta("priceReferencePublish")}</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Select aria-label={ta("priceReferencePurpose")} value={purpose} onChange={(value) => {
+          setTargetID(""); setTargets([]); setUnlock(false); setError(""); setPurpose(value === "retail" ? "retail" : "procurement");
+        }}>
+          <SelectOption value="retail">{ta("priceReferenceRetail")}</SelectOption>
+          <SelectOption value="procurement">{ta("priceReferenceProcurement")}</SelectOption>
+        </Select>
+        <Select aria-label={ta("priceReferenceTarget")} placeholder={ta("priceReferenceTarget")} value={targetID} onChange={(value) => {
+          setTargetID(value);
+          setUnlock(false);
+          setLocked(!!targets.find((row) => row.id === value)?.active?.locked);
+        }}>
+          {targets.map((row) => <SelectOption key={row.id} value={row.id}>{row.label} · {row.id}</SelectOption>)}
+        </Select>
+      </div>
+      <Select aria-label={ta("priceReferenceIdentity")} placeholder={ta("priceReferenceIdentity")} value={identity} onChange={setIdentity}>
+        {selectors.map((row) => <SelectOption key={selectorLabel(row)} value={selectorLabel(row)}>{selectorLabel(row)}</SelectOption>)}
+      </Select>
+      {target?.active ? <p className="break-words text-sm text-fg-2">
+        {ta("priceReferenceActive")} {selectorLabel(target.active.selector)} · {target.active.version_id}
+      </p> : null}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-sm">
+          <span>{ta("priceReferenceReason")}</span>
+          <Input value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={256} />
+        </label>
+        <label className="space-y-1 text-sm">
+          <span>{ta("priceReferenceEffectiveAt")}</span>
+          <Input type="datetime-local" value={effectiveAt} onChange={(event) => setEffectiveAt(event.target.value)} />
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-4 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={locked} onChange={(event) => setLocked(event.target.checked)} />
+          {ta("priceReferenceLock")}
+        </label>
+        {target?.active?.locked ? <label className="flex items-center gap-2">
+          <input type="checkbox" checked={unlock} onChange={(event) => setUnlock(event.target.checked)} />
+          {ta("priceReferenceUnlock")}
+        </label> : null}
+      </div>
+      <Button type="submit" variant="primary" disabled={!target || !selector || !reason.trim() || busy}>
+        {ta(effectiveAt ? "priceReferenceSchedule" : "priceReferencePublish")}
+      </Button>
+      {batch ? <p role="status" className="break-words text-sm">
+        {ta(batch.published_at ? "priceReferencePublished" : "priceReferenceScheduled")} · {batch.id}
+      </p> : null}
+      {error ? <p role="alert" className="break-words text-sm text-negative-fg">{error}</p> : null}
+    </form>
+  );
+}

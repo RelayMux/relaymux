@@ -55,3 +55,51 @@ type ReferenceSourceState struct {
 	LastModified  string `json:"-"`
 	ParserVersion int    `json:"-"`
 }
+
+// ReferenceSelector identifies the billing schedule before its meter, context,
+// specification and retention rows are chosen. All fields match literally.
+type ReferenceSelector struct {
+	Vendor      string   `json:"vendor"`
+	Model       string   `json:"model"`
+	Region      string   `json:"region"`
+	ServiceTier string   `json:"service_tier"`
+	Modality    string   `json:"modality"`
+	Currency    Currency `json:"currency"`
+}
+
+func (k ReferenceKey) Selector() ReferenceSelector {
+	return ReferenceSelector{k.Vendor, k.Model, k.Region, k.ServiceTier, k.Modality, k.Currency}
+}
+
+type ReferencePurpose string
+
+const (
+	ReferenceProcurement ReferencePurpose = "procurement"
+	ReferenceRetail      ReferencePurpose = "retail"
+)
+
+type ReferencePublication struct {
+	Purpose        ReferencePurpose  `json:"purpose"`
+	TargetID       string            `json:"target_id"`
+	TargetRevision int64             `json:"target_revision"`
+	PreviousID     string            `json:"previous_id"`
+	VersionID      string            `json:"version_id"`
+	Selector       ReferenceSelector `json:"selector"`
+	Locked         bool              `json:"locked"`
+	Unlock         bool              `json:"unlock,omitempty"`
+	RestoreID      string            `json:"restore_batch_id,omitempty"`
+}
+
+type ReferenceBatch struct {
+	ID          string                 `json:"id"`
+	Reason      string                 `json:"reason"`
+	EffectiveAt int64                  `json:"effective_at"`
+	PublishedAt int64                  `json:"published_at,omitempty"`
+	Failure     string                 `json:"failure,omitempty"`
+	Items       []ReferencePublication `json:"items"`
+}
+
+type ActiveReference struct {
+	BatchID string `json:"batch_id"`
+	ReferencePublication
+}

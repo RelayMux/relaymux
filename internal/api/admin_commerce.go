@@ -10,6 +10,7 @@ import (
 
 func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/simulate", s.requireAdmin(s.handlePricePreview))
+	s.mux.HandleFunc("POST /api/v1/admin/models/{id}/reference-simulation", s.requireAdmin(s.handleReferenceSimulation))
 	s.mux.HandleFunc("GET /api/v1/admin/models/{id}/margin", s.requireAdmin(s.handlePricePreview))
 	s.mux.HandleFunc("GET /api/v1/admin/analytics/margin", s.requireAdmin(s.handleAdminMarginAnalytics))
 	s.mux.HandleFunc("GET /api/v1/admin/analytics/models", s.requireAdmin(s.handleAdminModelTelemetry))
@@ -94,6 +95,7 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+			s.activateDueReferenceBatches(ctx, time.Now().UTC())
 			retry, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err := s.fullStore.RecoverUsage(retry)
 			cancel()
