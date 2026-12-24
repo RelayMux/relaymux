@@ -1,0 +1,98 @@
+{
+  "driver": "sqlite",
+  "notice": "Non-production rehearsal-GJ3X4YTR6G6W2SKOUCSPBBP5OF. Scheduled wallet maintenance for up to 15 minutes. CNY 7.20 = USD 1. Balances round up, debts round down. Opening receipts are available under /api/v1/portal/conversion-receipts. Contact the test operator for reconciliation.",
+  "users": 1000,
+  "started_at": "2026-12-24T09:25:52.2733897Z",
+  "cutover": {
+    "approval": {
+      "batch_id": "rehearsal-GJ3X4YTR6G6W2SKOUCSPBBP5OF",
+      "source_digest": "74e1fccf18573a0cfee1c91e20e1845a980207b2ab152be51ca1c116652cbc07",
+      "rate_ppm": "7200000",
+      "rate_source": "non-production fixed rate",
+      "rate_at": "2026-12-24T09:25:52.2733897Z",
+      "operator": "fixture-operator",
+      "reviewer": "fixture-reviewer",
+      "backup_id": "03104ace91253ed5f4b4939fdd4be0adfdf4ebda76d838124c99ca6d89dae42d",
+      "allow_tiny_budgets": false
+    },
+    "generation": "2",
+    "source": {
+      "base_currency": "CNY",
+      "rate_ppm": "7200000",
+      "rate_source": "non-production fixed rate",
+      "disposition": "inventory_only",
+      "source_digest": "74e1fccf18573a0cfee1c91e20e1845a980207b2ab152be51ca1c116652cbc07",
+      "checks": {
+        "active_holds": 0,
+        "active_tasks": 0,
+        "custom_retail": 0,
+        "held_keys": 0,
+        "held_wallets": 0,
+        "held_windows": 0,
+        "incorrect_source_generation": 0,
+        "key_budget_positive_remainder_below_one_micro": 0,
+        "keys_with_budget": 1,
+        "ledger_entries": 2,
+        "non_cny_orders": 0,
+        "payment_orders": 1,
+        "pending_attempts": 0,
+        "pending_usage": 0,
+        "plans": 0,
+        "redeem_batches": 1,
+        "subscriptions": 0,
+        "unknown_attempts": 0,
+        "unused_codes": 1,
+        "usage_records": 1,
+        "wallet_and_debt": 0
+      },
+      "totals": {
+        "debt": {
+          "count": 0,
+          "cny_micro": "0",
+          "usd_micro": "0",
+          "remainder_numerator": "0"
+        },
+        "key_budget": {
+          "count": 0,
+          "cny_micro": "0",
+          "usd_micro": "0",
+          "remainder_numerator": "0"
+        },
+        "pending_topup": {
+          "count": 1,
+          "cny_micro": "72000000",
+          "usd_micro": "10000000",
+          "remainder_numerator": "0"
+        },
+        "unused_wallet_code": {
+          "count": 1,
+          "cny_micro": "72000000",
+          "usd_micro": "10000000",
+          "remainder_numerator": "0"
+        },
+        "wallet": {
+          "count": 1000,
+          "cny_micro": "72000403500",
+          "usd_micro": "10000056528",
+          "remainder_numerator": "-3501600000"
+        }
+      }
+    },
+    "target_digest": "93dc2c2f09ca921a1c7d32cc898153800468eec31baed48c37deb007b9c62450",
+    "verified_at": 1798104352
+  },
+  "backup_bytes": 1253376,
+  "journal_bytes": 1590320,
+  "lock_ms": 101,
+  "restore_ms": 8,
+  "freeze_ms": 278,
+  "pending_events": 1,
+  "processed_events": 1,
+  "receipts": 2000,
+  "migration_entries": 2000,
+  "replay_lines": 2,
+  "replay_delta_numerator": 4800000,
+  "recovery_cny_micro": "143904000",
+  "restored_cny_micro": "71904000",
+  "final_usd_micro": "29986667"
+}

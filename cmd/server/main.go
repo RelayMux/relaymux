@@ -200,6 +200,8 @@ func runWithIO(ctx context.Context, args []string, stdout io.Writer, logger *slo
 		return runPaymentInbox(ctx, args[1:], logger, onListening)
 	case "status-fallback":
 		return runStatusFallback(ctx, args[1:], onListening)
+	case "ledger-rehearsal":
+		return runLedgerRehearsal(ctx, args[1:], stdout)
 	case "ledger-preflight":
 		return runLedgerPreflight(ctx, args[1:], stdout)
 	case "ledger-retail-preview":
