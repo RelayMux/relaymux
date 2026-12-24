@@ -91,7 +91,7 @@ RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3
 RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
 ```
 
-Leave `RELAYMUX_COMPUTE_MODAL_RUNNER` and `RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256` empty to use the embedded Runner (or set both only when overriding with a custom external script). Apply image updates via `docker compose pull relaymux && docker compose up -d --no-build relaymux`. Keep the `updater` profile and `RELAYMUX_UPDATER_SECRET` disabled for Compute deployments so in-app upgrades cannot replace the Compute image with the base gateway.
+Leave `RELAYMUX_COMPUTE_MODAL_RUNNER` and `RELAYMUX_COMPUTE_MODAL_RUNNER_SHA256` empty to use the embedded Runner (or set both only when overriding with a custom external script). Apply image updates via `docker compose pull relaymux && docker compose up -d --no-build relaymux`. For dashboard upgrades, use the variant-aware helper described in section 5.3. Helpers shipped through v0.2.0 only support the base gateway.
 
 For a source build, set `RELAYMUX_DOCKER_TARGET=runtime-compute` and a local `RELAYMUX_IMAGE` tag in the checkout's `.env`, then run `docker compose build relaymux` and `docker compose up -d --no-build --pull never relaymux`. Configure Modal deployment credentials in Admin → Compute.
 
@@ -343,18 +343,28 @@ docker compose exec relaymux /usr/local/bin/relaymux version
 docker compose exec relaymux /usr/local/bin/relaymux healthcheck
 ```
 
-To enable **Docker Updater** for the base gateway image, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. The standalone Compose file pulls the helper from GHCR. Set `RELAYMUX_UPDATER_IMAGE=ghcr.io/relaymux/relaymux:0.1.1-updater` to pin the helper to the matching release. If you use a custom project name, keep `COMPOSE_PROJECT_NAME` consistent so the helper can identify its gateway.
+To enable **Docker Updater** for the base or Compute gateway, generate a separate random secret with `openssl rand -hex 32` and set `RELAYMUX_UPDATER_SECRET` in the protected `.env`. Keep the default internal endpoint `http://updater:8090`. The standalone Compose file pulls the helper from GHCR. Pin `RELAYMUX_UPDATER_IMAGE` to a tested helper. Compute requires a helper whose internal `/health` returns `"preserves_compute":true`. This helper accepts update requests from existing gateways, including v0.1.3. If you use a custom project name, keep `COMPOSE_PROJECT_NAME` consistent so the helper can identify its gateway.
 
 ```bash
-docker compose --profile updater pull relaymux updater
-docker compose --profile updater up -d --no-build relaymux updater
+docker compose --profile updater pull updater
+docker compose --profile updater up -d --no-build --no-deps relaymux updater
 ```
+
+For a persistent image selection, use the supplied updater service's `./updater-state:/state` mount and `RELAYMUX_UPDATER_PIN_DIR=/state`. Create `updater-state/gateway-image.yml` once, using the exact current gateway image. For example, an existing v0.1.3 Compute installation starts with:
+
+```yaml
+services:
+  relaymux:
+    image: ghcr.io/relaymux/relaymux:0.1.3-compute
+```
+
+On Linux, append `:updater-state/gateway-image.yml` to the project's `COMPOSE_FILE` in its protected `.env` (for example, `COMPOSE_FILE=docker-compose.prod.yml:updater-state/gateway-image.yml`). Use that same file list for future Compose commands. Include `updater` in the project's enabled profiles alongside existing profiles. The helper reads the running image's build defaults, pulls the matching versioned image, and replaces the override atomically after the replacement passes its health check. A failed health check preserves the previous pin and restores the previous container. Reboot and Compose recreation use the recorded version.
 
 With the repository's source Compose file, run `docker compose --profile updater build updater` to build the helper locally before starting it.
 
 The helper listens on the Compose network without a published host port. It authenticates gateway requests and limits image changes to the RelayMux image and its own project's gateway container. The gateway keeps the read-only root filesystem, UID/GID `65532`, and `no-new-privileges`. The helper alone mounts the Docker socket, which grants it Docker Engine control. If the replacement fails the helper's 30-second health check, the helper restores the previous container.
 
-After either Docker upgrade path, verify that `/health` reports the target version with `status: "ok"` and persist the new image tag or digest in `.env` so later Compose actions keep that version. Check the Portal and Admin, and confirm a keyless call to `/v1/chat/completions` returns `401` on the initialized gateway. Plan for a brief interruption on a single-node deployment and keep a single gateway writer per SQLite database.
+After either Docker upgrade path, verify that `/health` reports the target version with `status: "ok"` and confirm the image selected by `docker compose config --images`. For installations using manual updates without the managed override, persist the new image tag or digest in `.env`. Check the Portal and Admin, and confirm a keyless call to `/v1/chat/completions` returns `401` on the initialized gateway. Plan for a brief interruption on a single-node deployment and keep a single gateway writer per SQLite database.
 
 ### 5.4 Operator Rollback and Data Restore
 

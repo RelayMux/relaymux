@@ -40,6 +40,7 @@ type updater struct {
 	docker        *http.Client
 	secret        []byte
 	project, name string
+	pinDir        string
 	probeTimeout  time.Duration
 	mu            sync.Mutex
 	seen          map[[32]byte]time.Time
@@ -56,7 +57,7 @@ func main() {
 		return dialer.DialContext(ctx, "unix", "/var/run/docker.sock")
 	}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	u := &updater{docker: client, secret: []byte(secret), project: project, name: project + "-relaymux-1",
-		probeTimeout: 30 * time.Second, seen: make(map[[32]byte]time.Time)}
+		pinDir: os.Getenv("RELAYMUX_UPDATER_PIN_DIR"), probeTimeout: 30 * time.Second, seen: make(map[[32]byte]time.Time)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if err := u.call(r.Context(), http.MethodGet, "/_ping", nil, nil); err != nil {
@@ -64,7 +65,7 @@ func main() {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, "{\"status\":\"ok\"}\n")
+		_, _ = io.WriteString(w, "{\"status\":\"ok\",\"preserves_compute\":true}\n")
 	})
 	mux.HandleFunc("POST /update", u.handle)
 	mux.HandleFunc("GET /job", u.handle)
@@ -122,7 +123,7 @@ func (u *updater) handle(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF ||
-		!imagePattern.MatchString(in.Image) || len(in.Image) > 160 || !jobPattern.MatchString(in.ID) {
+		!gatewayRelease(in.Image) || !jobPattern.MatchString(in.ID) {
 		http.Error(w, "invalid update request", http.StatusBadRequest)
 		return
 	}
@@ -155,6 +156,7 @@ func (u *updater) stage(value string) {
 
 type container struct {
 	ID                 string `json:"Id"`
+	Image              string
 	Name               string
 	Config, HostConfig map[string]json.RawMessage
 	Mounts             []struct {
@@ -232,7 +234,7 @@ func (old container) keepAnonymousVolumes() error {
 }
 
 func (u *updater) update(ctx context.Context, image string) error {
-	if !imagePattern.MatchString(image) {
+	if !gatewayRelease(image) {
 		return errors.New("image outside release allowlist")
 	}
 	old, err := u.target(ctx)
@@ -242,17 +244,29 @@ func (u *updater) update(ctx context.Context, image string) error {
 	if err := old.keepAnonymousVolumes(); err != nil {
 		return err
 	}
+	current, err := u.inspectImage(ctx, old.Image)
+	if err != nil {
+		return err
+	}
+	if current.compute() {
+		image += "-compute"
+	}
 	if err := u.call(ctx, "POST", "/images/create?fromImage="+url.QueryEscape(image), nil, nil); err != nil {
 		return err
 	}
-	var pinned struct {
-		ID string `json:"Id"`
-	}
-	if err := u.call(ctx, "GET", "/images/"+image+"/json", nil, &pinned); err != nil {
+	pinned, err := u.inspectImage(ctx, image)
+	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(pinned.ID, "sha256:") || !idPattern.MatchString(strings.TrimPrefix(pinned.ID, "sha256:")) {
-		return errors.New("pulled release has no valid content digest")
+	if pinned.compute() != current.compute() {
+		return errors.New("release image does not match the running gateway variant")
+	}
+	pin, err := stageComposeImage(u.pinDir, image)
+	if err != nil {
+		return err
+	}
+	if pin != "" {
+		defer os.Remove(pin)
 	}
 
 	body := make(map[string]any, len(old.Config)+2)
@@ -260,6 +274,9 @@ func (u *updater) update(ctx context.Context, image string) error {
 		body[key] = val
 	}
 	body["Image"] = pinned.ID
+	labels := configValue[map[string]string](old.Config, "Labels")
+	labels["com.docker.compose.image"] = pinned.ID
+	body["Labels"] = labels
 	body["HostConfig"] = old.HostConfig
 	body["NetworkingConfig"] = map[string]any{"EndpointsConfig": old.NetworkSettings.Networks}
 	u.stage("swapping")
@@ -286,6 +303,9 @@ func (u *updater) update(ctx context.Context, image string) error {
 		return restore(err)
 	}
 	if err := u.waitHealthy(ctx, replacement.ID); err != nil {
+		return restore(err)
+	}
+	if err := commitComposeImage(pin); err != nil {
 		return restore(err)
 	}
 	return u.call(ctx, "DELETE", base, nil, nil)
@@ -342,54 +362,4 @@ func (u *updater) waitHealthy(ctx context.Context, id string) error {
 		case <-ticker.C:
 		}
 	}
-}
-
-func (u *updater) call(ctx context.Context, method, path string, payload, result any) error {
-	var body io.Reader
-	if payload != nil {
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(data)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://docker/v1.44"+path, body)
-	if err != nil {
-		return err
-	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := u.docker.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotModified && (strings.HasSuffix(path, "/start") || strings.HasSuffix(path, "/stop")) {
-		return nil
-	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("Docker %s %s returned %d", method, strings.SplitN(path, "?", 2)[0], res.StatusCode)
-	}
-	if strings.HasPrefix(path, "/images/create?") {
-		dec := json.NewDecoder(res.Body)
-		for {
-			var event struct{ Error string }
-			err := dec.Decode(&event)
-			if err == io.EOF {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if event.Error != "" {
-				return errors.New("Docker release image pull failed")
-			}
-		}
-	}
-	if result == nil {
-		_, err := io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
-		return err
-	}
-	return json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(result)
 }

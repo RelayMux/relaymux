@@ -84,7 +84,9 @@ services:
     environment:
       RELAYMUX_UPDATER_PROJECT: ${COMPOSE_PROJECT_NAME:-relaymux}
       RELAYMUX_UPDATER_SECRET: ${RELAYMUX_UPDATER_SECRET:-}
+      RELAYMUX_UPDATER_PIN_DIR: /state
     volumes:
+      - ./updater-state:/state
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - relaymux_net

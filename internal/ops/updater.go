@@ -47,6 +47,7 @@ type UpdateConfig struct {
 	Version, Commit, Repo, APIBase, ProxyID string
 	UpdaterEndpoint, UpdaterSecret          string
 	AllowSelfUpdate                         bool
+	computeImage                            bool
 	AllowLoopbackHTTP                       bool
 	execPath, dataDir                       string
 	releaseTimeout                          time.Duration
@@ -60,6 +61,7 @@ func UpdateConfigFromEnv(version, commit string) UpdateConfig {
 		ProxyID:         strings.TrimSpace(os.Getenv("RELAYMUX_UPDATE_PROXY_ID")),
 		UpdaterEndpoint: os.Getenv("RELAYMUX_UPDATER_ENDPOINT"), UpdaterSecret: os.Getenv("RELAYMUX_UPDATER_SECRET"),
 		AllowSelfUpdate: os.Getenv("RELAYMUX_ALLOW_SELF_UPDATE") == "1",
+		computeImage:    os.Getenv("RELAYMUX_IMAGE_VARIANT") == "compute",
 	}
 }
 
@@ -232,8 +234,17 @@ func isLoopback(host string) bool {
 }
 
 func (u *UpdaterService) deployMode(ctx context.Context) string {
-	if u.mode == modeManual && u.sidecar != nil && u.sidecarRequest(ctx, "/health", nil, nil) == nil {
-		return modeDocker
+	if u.mode == modeManual && u.sidecar != nil {
+		if u.cfg.computeImage {
+			var health struct {
+				PreservesCompute bool `json:"preserves_compute"`
+			}
+			if u.sidecarRequest(ctx, "/health", nil, &health) == nil && health.PreservesCompute {
+				return modeDocker
+			}
+		} else if u.sidecarRequest(ctx, "/health", nil, nil) == nil {
+			return modeDocker
+		}
 	}
 	return u.mode
 }
@@ -253,6 +264,9 @@ func (u *UpdaterService) Status(ctx context.Context, refresh bool) UpdateStatus 
 		!strings.Contains(notes, "no migrations") && !strings.Contains(notes, "zero-migration")
 	if mode == modeManual && imageTagPattern.MatchString(status.LatestVersion) {
 		setImage := "RELAYMUX_IMAGE=" + imagePrefix + status.LatestVersion
+		if u.cfg.computeImage {
+			setImage += "-compute"
+		}
 		status.ManualCommand = setImage + " docker compose pull relaymux && " + setImage + " docker compose up -d --no-build relaymux"
 	}
 	if err != nil {

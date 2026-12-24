@@ -67,3 +67,10 @@ This file records rework causes, subtle regressions, and verification gaps disco
 - **Root cause**: The workflow inherited the ten-minute Go package timeout. Successful runs of the expanded API suite took 468–470 seconds, leaving little margin for a slower runner.
 - **Structural fix**: Set the Linux race package timeout to the same 20 minutes used in M18 acceptance. Keep the service and individual test deadlines.
 - **Occurrences**: One [timed-out run](https://github.com/RelayMux/relaymux/actions/runs/51568578166/attempts/2).
+
+### 2026-12-24 — Compute gateway dashboard upgrades
+
+- **Symptom**. A v0.1.3 Compute gateway offered a Compose command for the base image.
+- **Cause**. Both the command and the helper selected the release tag without preserving the deployed image variant.
+- **Fix**. Inspect Docker image defaults at swap time, verify the pulled variant, and persist the healthy image for Compose. The Compute dashboard requires a helper that advertises this capability.
+- **Occurrences**. One production installation. A local v0.1.3 Compute gateway reached v0.2.0 through its authenticated Admin API and retained Modal after Compose recreation.

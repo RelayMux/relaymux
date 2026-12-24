@@ -90,7 +90,8 @@ RUN apt-get update \
     && /opt/relaymux/venv/bin/pip install --no-cache-dir modal==1.7.1 python-dotenv==1.2.4 \
     && chmod -R go-w /opt/relaymux/venv \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-ENV RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
+ENV RELAYMUX_IMAGE_VARIANT=compute \
+    RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
     RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal
 USER 65532:65532
 
