@@ -1,6 +1,6 @@
 # RelayMux Full-Lifecycle Roadmap
 
-Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14`).
+Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+paymux) → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14 → M15 → M16 → M17`).
 
 > **Just-In-Time Spec Rule**: Do NOT pre-author detailed M2–M4 SQL tables or endpoint payloads here. Before writing code for any milestone, draft a compact 1–2 page `docs/subsystems/<milestone>.md` specification and obtain explicit human approval. During M0–M2, unattended auto-merge to `main` is forbidden.
 
@@ -25,6 +25,7 @@ Single source of truth for milestone progression (`M0 → M0.5 → M1 → M2(+pa
 | Complete locally | **M11 · First-Run Setup & One-Click Upgrade** | `Mod 0` first-admin storage and upgrade operations, `Mod 1` first-admin auth, `Mod 7` setup and Admin upgrade UI, `Mod 8` systemd and Compose upgrades | M10 baseline, M11-0 before feature development | [subsystems/m11-setup-and-upgrade.md](subsystems/m11-setup-and-upgrade.md) | [Local verification](subsystems/m11-setup-and-upgrade.md#5-本地验收记录) |
 | Complete locally | **M12 · OpenRouter-Inspired UI Rebuild** | `Mod 7` semantic dark and light themes, SSR branding, accessible shared primitives, and redesigned Docs, Portal, setup, and Admin | M11 | [subsystems/m12-openrouter-ui-rebuild.md](subsystems/m12-openrouter-ui-rebuild.md) | [Local acceptance](subsystems/m12-openrouter-ui-rebuild.md#6-本地验收记录) |
 | Local acceptance complete | **M14 · Wanflux Cutover Readiness** | Redemption-only billing, provider and media contracts, Modal live validation, Linux deployment assets, and first release | M13 storefront and existing M8 controls | [subsystems/m14-wanflux-cutover-readiness.md](subsystems/m14-wanflux-cutover-readiness.md) | [Acceptance and release evidence](subsystems/m14-wanflux-cutover-readiness.md#7-m14-交付验收记录) |
+| `[x]` | **M17 · Session Affinity, Isolation and Cache Metrics** | Routing, protocol translation, usage storage and Admin | M16 schema and approved plan B | [Session contract and local verification](subsystems/m17-session-affinity-isolation.md) | `3a768f5` |
 
 ---
 
@@ -143,3 +144,8 @@ The [M9 implementation record](subsystems/m9-multi-cloud-compute.md) tracks appr
 
 - **Scope.** Paired `0014_m16_modal_isolation.sql` migration, 1:1 Modal proxy exclusivity with transactional provider egress cascade and 409 delete/disable guards, Modal Runner v1.3.0 isolation (`py_` temp dirs, UTS `unshare` / `MODAL_OVERRIDE_HEADERS`, proxied `egress_ip` + collision alerts, per-account namespaced secrets/volumes/proxy-tokens), ComfyUI/vLLM `-v2` artifacts preserving all 13 M8 pins, Fail-Closed `ResolveProxy` and orphan `*.modal.run` guards, Admin API ownership enrichment, and 6 Admin UI ownership surfaces plus `<Select>` vertical-form fix. Spec: [subsystems/m16-modal-multi-account-isolation.md](subsystems/m16-modal-multi-account-isolation.md).
 - **Local acceptance.** Both OS vet targets, full `go test ./...` (including DAG/LOC/boundary ratchets, zero M8 pin drift, managed `output_upload_urls` contract test), offline `check-modal-artifacts.py` (16/16), all 7 frontend gates, and single-binary Playwright E2E with 5-view screenshot inspection passed with `$0.00` cloud spend.
+
+### `[x]` M17 · Session Affinity, Isolation and Cache Metrics
+
+- **Scope.** Resolve the conversation once before routing. Derive isolated upstream IDs per provider and API key, apply the configured body policy and prevent repeated version prefixes. Migration `0015` stores only the source category. Admin shows filtered request details and weighted cache hit rates.
+- **Local acceptance.** Implementation `3a768f5` passed both vet targets, 26 Go packages, SQLite and PostgreSQL 16 migration and aggregate checks, seven frontend checks and 97 Playwright cases with 1 existing desktop-only case skipped on mobile. [Verification and limits](subsystems/m17-session-affinity-isolation.md#5-本地验收记录)
