@@ -1,7 +1,9 @@
 import { GitBranch, Pencil, Trash2 } from "lucide-react";
 import { Badge, Button, StatusDot, type ColumnDef } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
+import type { PriceUnit } from "@/lib/catalog-pricing";
 import { adminEnumLabel, adminModalityLabel, marginPresentation } from "./adminEnums";
+import { AdminModelPriceCell } from "./AdminModelPriceCell";
 import type { AdminMessageKey } from "./i18n";
 import { formatRetailSpecSummary } from "./retailSpecForm";
 import type { AdminModel, ModelMarginSummary } from "./types";
@@ -45,68 +47,57 @@ export function formatRetailPricing(model: AdminModel, currency: string, ta: Adm
     .replace("{output}", money(model.output_micro_per_1m, currency));
 }
 
-function retailPricingTooltip(model: AdminModel, currency: string, ta: AdminText, money: typeof formatMicroAmount): string | undefined {
-  if (model.billing_mode !== "items") return undefined;
-  return formatRetailSpecSummary(model.retail_spec_json, currency, retailSummaryLabels(ta), money)?.tooltip;
-}
-
 export function modelCatalogColumns(
   ta: AdminText,
   currency: string,
+  priceUnit: PriceUnit,
+  openPriceDetails: (id: string) => void,
   openRoutesInspector: (model: AdminModel) => void,
   openEditModel: (model: AdminModel) => void,
   handleDeleteModel: (id: string) => Promise<void>,
-  money = formatMicroAmount,
 ): ColumnDef<AdminModel>[] {
   return [
     {
       key: "model",
       header: ta("catalogColModel"),
+      width: "15%",
       sortable: true,
       sortValue: (r) => r.id,
       cell: (r) => (
         <div className="min-w-0">
-          <div className="truncate font-medium tabular-mono text-fg">{r.id}</div>
+          <div className="truncate font-medium tabular-mono text-fg" title={r.id}>{r.id}</div>
           {r.display_name && r.display_name !== r.id ? (
             <div className="truncate text-[12px] text-fg-2">{r.display_name}</div>
           ) : null}
+          <Button type="button" size="sm" variant="ghost" className="mt-1 h-auto px-1 py-1 whitespace-normal text-xs"
+            onClick={(event) => { event.stopPropagation(); openPriceDetails(r.id); }}>{ta("modelPriceDetails")}</Button>
         </div>
       ),
     },
     {
       key: "modality",
       header: ta("modalityLabel"),
-      cell: (r) => <Badge>{adminModalityLabel(ta, r.modality)}</Badge>,
+      width: "8%",
+      cell: (r) => <Badge className="max-w-full whitespace-normal [overflow-wrap:anywhere]">{adminModalityLabel(ta, r.modality)}</Badge>,
     },
     {
       key: "pricing",
-      header: ta("catalogColRetailPricing"),
-      mono: true,
-      cell: (r) => (
-        <span
-          className="text-[13px] text-fg-2"
-          title={retailPricingTooltip(r, currency, ta, money)}
-        >
-          {formatRetailPricing(r, currency, ta, money)}
-        </span>
-      ),
-    },
-    {
-      key: "primary-cost",
-      header: ta("primaryProcurementCost"),
-      mono: true,
-      cell: (r) => r.margin_summary?.primary_cost_summary || "—",
+      header: ta("modelPriceComparison"),
+      width: "32%",
+      cell: (r) => <AdminModelPriceCell model={r} baseCurrency={currency} unit={priceUnit} ta={ta} />,
     },
     {
       key: "margin-status",
       header: ta("modelMarginStatus"),
+      width: "11%",
       cell: (r) => renderModelMargin(r.margin_summary, ta),
     },
     {
       key: "routing",
       header: ta("catalogColRouting"),
+      width: "9%",
       cell: (r) => (
-        <span className="text-[13px] text-fg-2">
+        <span className="[overflow-wrap:anywhere] text-[13px] text-fg-2">
           {r.sticky_enabled
             ? `${adminEnumLabel(ta, r.routing_strategy)}${ta("routingStickySuffix")}`
             : adminEnumLabel(ta, r.routing_strategy)}
@@ -116,13 +107,14 @@ export function modelCatalogColumns(
     {
       key: "access",
       header: ta("catalogColAccess"),
+      width: "10%",
       cell: (r) => (
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusDot
             tone={r.enabled ? "healthy" : "neutral"}
             label={r.enabled ? ta("enabledLabel") : ta("disabledLabel")}
           />
-          <Badge tone={r.access_mode === "whitelist_only" ? "warning" : "neutral"}>
+          <Badge className="max-w-full whitespace-normal [overflow-wrap:anywhere]" tone={r.access_mode === "whitelist_only" ? "warning" : "neutral"}>
             {adminEnumLabel(ta, r.access_mode)}
           </Badge>
         </div>
@@ -134,7 +126,7 @@ export function modelCatalogColumns(
       align: "right",
       hideable: false,
       cell: (r) => (
-        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+        <div className="flex flex-wrap items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <Button
             type="button"
             size="sm"

@@ -13,14 +13,20 @@ import (
 )
 
 type ModelMarginSummary struct {
-	Status              string          `json:"status"`
-	RouteCount          int             `json:"route_count"`
-	EnabledRouteCount   int             `json:"enabled_route_count"`
-	PrimaryCostCurrency domain.Currency `json:"primary_cost_currency,omitempty"`
-	PrimaryCostSummary  string          `json:"primary_cost_summary,omitempty"`
-	MinMarginBPS        *int64          `json:"min_margin_bps,omitempty"`
-	MaxMarginBPS        *int64          `json:"max_margin_bps,omitempty"`
-	HasLossyOverride    bool            `json:"has_lossy_override"`
+	Status               string          `json:"status"`
+	RouteCount           int             `json:"route_count"`
+	EnabledRouteCount    int             `json:"enabled_route_count"`
+	PrimaryRouteID       string          `json:"primary_route_id,omitempty"`
+	PrimaryProviderID    string          `json:"primary_provider_id,omitempty"`
+	PrimaryProviderName  string          `json:"primary_provider_name,omitempty"`
+	PrimaryUpstreamModel string          `json:"primary_upstream_model,omitempty"`
+	PrimaryPriority      *int            `json:"primary_priority,omitempty"`
+	PrimaryCostSpecJSON  *string         `json:"primary_cost_spec_json,omitempty"`
+	PrimaryCostCurrency  domain.Currency `json:"primary_cost_currency,omitempty"`
+	PrimaryCostSummary   string          `json:"primary_cost_summary,omitempty"`
+	MinMarginBPS         *int64          `json:"min_margin_bps,omitempty"`
+	MaxMarginBPS         *int64          `json:"max_margin_bps,omitempty"`
+	HasLossyOverride     bool            `json:"has_lossy_override"`
 }
 
 type AdminModelResponse struct {
@@ -41,6 +47,14 @@ func (s *Server) adminModelsWithMargins(ctx context.Context) ([]AdminModelRespon
 	if err != nil {
 		return nil, err
 	}
+	providers, err := s.fullStore.ListProviders(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	providerNames := make(map[string]string, len(providers))
+	for _, provider := range providers {
+		providerNames[provider.ID] = provider.Name
+	}
 	cfg, err := s.fullStore.CommerceSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -50,12 +64,14 @@ func (s *Server) adminModelsWithMargins(ctx context.Context) ([]AdminModelRespon
 		return nil, err
 	}
 
+	// ListAllRoutes orders each model's routes by priority, then by ID.
 	byModel := make(map[string][]domain.ModelRoute, len(models))
 	for _, route := range routes {
 		byModel[route.ModelID] = append(byModel[route.ModelID], route)
 	}
 	for _, model := range models {
 		summary := summarizeModelMargin(model, byModel[model.ID], cfg, fx)
+		summary.PrimaryProviderName = providerNames[summary.PrimaryProviderID]
 		out = append(out, AdminModelResponse{Model: model, MarginSummary: &summary})
 	}
 	return out, nil
@@ -72,9 +88,16 @@ func summarizeModelMargin(model domain.Model, routes []domain.ModelRoute, cfg do
 		summary.EnabledRouteCount++
 		summary.HasLossyOverride = summary.HasLossyOverride || route.AllowLossyFailover
 		purchase, err := pricing.Procurement(route.CostSpecJSON, cfg.BaseCurrency, fx)
-		if err == nil && summary.EnabledRouteCount == 1 {
-			summary.PrimaryCostCurrency = purchase.Currency
-			summary.PrimaryCostSummary = primaryRouteCost(model.Modality, purchase)
+		if summary.EnabledRouteCount == 1 {
+			summary.PrimaryRouteID = route.ID
+			summary.PrimaryProviderID = route.ProviderID
+			summary.PrimaryUpstreamModel = route.UpstreamModel
+			summary.PrimaryPriority = &route.Priority
+			summary.PrimaryCostSpecJSON = &route.CostSpecJSON
+			if err == nil {
+				summary.PrimaryCostCurrency = purchase.Currency
+				summary.PrimaryCostSummary = primaryRouteCost(model.Modality, purchase)
+			}
 		}
 		if err != nil || retailErr != nil {
 			unknown = true

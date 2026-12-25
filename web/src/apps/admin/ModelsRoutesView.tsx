@@ -8,18 +8,21 @@ import {
   Input,
   MetricStrip,
   Panel,
+  PriceUnitToggle,
   RadioGroup,
   RadioGroupItem,
   Select,
   SelectOption,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import type { PriceUnit } from "@/lib/catalog-pricing";
 import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel, MARGIN_FILTERS } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
 import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
+import { ModelPriceDetailsDrawer } from "./ModelPriceDetailsDrawer";
 import { ModelRoutesTable } from "./ModelRoutesTable";
 import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
@@ -52,6 +55,8 @@ export function ModelsRoutesView({
   const [fxRatePPM, setFxRatePPM] = useState(0);
   const [marginFloorBPS, setMarginFloorBPS] = useState(0);
   const [modelQuery, setModelQuery] = useState("");
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
+  const [priceDetailsId, setPriceDetailsId] = useState("");
   const [modality, setModality] = useState("All");
   const [accessFilter, setAccessFilter] = useState("all");
   const [marginFilter, setMarginFilter] = useState("all");
@@ -325,7 +330,8 @@ export function ModelsRoutesView({
   }
 
   const referenceMoney = useReferenceMoney();
-  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel, referenceMoney);
+  const modelColumns = modelCatalogColumns(ta, currency, priceUnit, setPriceDetailsId, openRoutesInspector, openEditModel, handleDeleteModel);
+  const priceDetails = models.find((model) => model.id === priceDetailsId);
   const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta, referenceMoney) : "";
 
   return (
@@ -381,6 +387,7 @@ export function ModelsRoutesView({
             </RadioGroup>
 
             <div className="flex flex-wrap items-center gap-2">
+              <PriceUnitToggle unit={priceUnit} onChange={setPriceUnit} label={ta("modelPriceUnit")} testId="admin-model-price-unit" />
               <Input
                 id="models-filter-query"
                 value={modelQuery}
@@ -417,6 +424,7 @@ export function ModelsRoutesView({
           </div>
 
           <DataTable
+            className="lg:[&_table]:min-w-0 lg:[&_table]:table-fixed lg:[&_td]:px-2 lg:[&_th]:px-2"
             columns={modelColumns}
             rows={filteredModels}
             rowKey={(r) => r.id}
@@ -430,6 +438,9 @@ export function ModelsRoutesView({
           />
         </Panel>
       )}
+
+      {priceDetails ? <ModelPriceDetailsDrawer key={priceDetails.id} model={priceDetails} baseCurrency={currency}
+        unit={priceUnit} setUnit={setPriceUnit} onClose={() => setPriceDetailsId("")} ta={ta} /> : null}
 
       <Drawer
         open={inspectorOpen && Boolean(activeModel)}

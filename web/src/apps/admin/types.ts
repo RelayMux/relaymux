@@ -4,6 +4,12 @@ export interface ModelMarginSummary {
   status: ModelMarginStatus;
   route_count: number;
   enabled_route_count: number;
+  primary_route_id?: string;
+  primary_provider_id?: string;
+  primary_provider_name?: string;
+  primary_upstream_model?: string;
+  primary_priority?: number;
+  primary_cost_spec_json?: string;
   primary_cost_currency?: string;
   primary_cost_summary?: string;
   min_margin_bps?: number;
