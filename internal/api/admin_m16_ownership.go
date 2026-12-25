@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/RelayMux/relaymux/internal/compute"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/store"
 )
@@ -54,14 +55,17 @@ type adminRouteView struct {
 type adminConnectionView struct {
 	domain.ComputeConnection
 	store.ConnectionUsage
+	Billing *domain.ComputeBillingPeriodSnapshot `json:"billing,omitempty"`
 }
 
 type adminDeploymentView struct {
 	domain.ComputeDeployment
-	ConnectionName       string            `json:"connection_name"`
-	ConnectionNamespace  string            `json:"connection_namespace"`
-	ConnectionEgressMode domain.EgressMode `json:"connection_egress_mode"`
-	ProxyName            string            `json:"proxy_name"`
+	compute.ScaledownView
+	ConnectionName       string                            `json:"connection_name"`
+	ConnectionNamespace  string                            `json:"connection_namespace"`
+	ConnectionEgressMode domain.EgressMode                 `json:"connection_egress_mode"`
+	ProxyName            string                            `json:"proxy_name"`
+	Billing              *compute.ComputeBillingAllocation `json:"billing,omitempty"`
 }
 
 type adminProxyView struct {
@@ -125,9 +129,19 @@ func (s *Server) handleAdminListComputeConnections(w http.ResponseWriter, r *htt
 		writeDomainError(w, "", err, "")
 		return
 	}
+	bills, err := s.compute.ComputeBillingConnections(r.Context(), computeBillingPeriod(r), items)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	out := make([]adminConnectionView, 0, len(items))
 	for _, c := range items {
-		out = append(out, adminConnectionView{ComputeConnection: c, ConnectionUsage: usage[c.ID]})
+		view := adminConnectionView{ComputeConnection: c, ConnectionUsage: usage[c.ID]}
+		if bill, ok := bills[c.ID]; ok {
+			bill.Resources = nil
+			view.Billing = &bill
+		}
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": out})
 }
@@ -152,13 +166,23 @@ func (s *Server) handleAdminListComputeDeployments(w http.ResponseWriter, r *htt
 	for _, c := range conns {
 		byID[c.ID] = c
 	}
+	bills, err := s.compute.ComputeBillingAllocations(r.Context(), computeBillingPeriod(r), conns, items)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	out := make([]adminDeploymentView, 0, len(items))
 	for _, d := range items {
 		c := byID[d.ConnectionID]
-		out = append(out, adminDeploymentView{
-			ComputeDeployment: d, ConnectionName: c.Name, ConnectionNamespace: c.NamespacePrefix,
+		view := adminDeploymentView{
+			ComputeDeployment: d, ScaledownView: s.compute.DeploymentScaledownView(r.Context(), d),
+			ConnectionName: c.Name, ConnectionNamespace: c.NamespacePrefix,
 			ConnectionEgressMode: c.EgressMode, ProxyName: usage[c.ID].ProxyName,
-		})
+		}
+		if bill, ok := bills.Deployments[d.ID]; ok {
+			view.Billing = &bill
+		}
+		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": out})
 }

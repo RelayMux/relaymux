@@ -1,5 +1,6 @@
 import { Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { Badge, Button, DataTable, StatusDot, Tooltip, type ColumnDef } from "@/components/ui";
+import { billingBasis, billingStatus, billingTotal } from "./computeBilling";
 import { lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import type { ComputeConnection } from "./types-compute";
@@ -9,12 +10,14 @@ export function ComputeConnectionsTable({
   busyId,
   enabled,
   onVerify,
+  onBilling,
   onEdit,
   onDelete,
 }: {
   connections: ComputeConnection[];
   busyId: string;
   enabled: boolean;
+  onBilling: (row: ComputeConnection) => void;
   onVerify: (row: ComputeConnection) => void;
   onEdit: (row: ComputeConnection) => void;
   onDelete: (row: ComputeConnection) => void;
@@ -81,6 +84,19 @@ export function ComputeConnectionsTable({
       align: "right",
       cell: (row) => <span className="tabular-mono text-[12px]">{row.deployment_count ?? 0} / {row.provider_count ?? 0}</span>,
     },
+    {
+      key: "billing",
+      header: ta("billingMonthSpend"),
+      cell: (row) => {
+        const bill = row.billing;
+        if (row.driver !== "modal" && row.driver !== "runpod") return mono();
+        return <div className="space-y-1 text-xs">
+          {bill?.summary && <p className="tabular-mono">{billingTotal(bill.summary)} {bill.summary.currency} · {ta(billingBasis(bill.summary))}</p>}
+          <p>{ta(billingStatus(bill))}</p>
+          {bill?.last_synced_at && <p className="text-fg-2">{ta("billingLastSuccess")} · {new Date(bill.last_synced_at).toLocaleString()}</p>}
+        </div>;
+      },
+    },
     { key: "status", header: ta("statusCol"), cell: (row) => <StatusDot tone={lifecycleTone(row.status)} label={row.status} /> },
     {
       key: "actions",
@@ -91,6 +107,9 @@ export function ComputeConnectionsTable({
             <ShieldCheck className="mr-1 h-3.5 w-3.5" />
             {busyId === row.id ? ta("computeVerifying") : ta("computeVerifyBtn")}
           </Button>
+          {(row.driver === "modal" || row.driver === "runpod") && (
+            <Button size="sm" variant="secondary" onClick={() => onBilling(row)}>{ta("billingView")}</Button>
+          )}
           <Button size="sm" variant="ghost" aria-label={ta("edit")} onClick={() => onEdit(row)}>
             <Pencil className="h-3.5 w-3.5" />
           </Button>

@@ -21,6 +21,7 @@ export interface ComputeAccountRef {
 }
 
 export interface ComputeConnection {
+  billing?: ComputeBillingSnapshot;
   id: string;
   workspace_id?: string;
   environment_name?: string;
@@ -116,7 +117,19 @@ export interface ComputeArtifact {
   updated_at: string;
 }
 
+export type ScaledownSyncStatus = "inherited" | "synced" | "pending" | "mismatch" | "failed";
+
 export interface ComputeDeployment {
+  scaledown_window_override?: number | null;
+  scaledown_window_observed?: number | null;
+  scaledown_sync_status?: ScaledownSyncStatus;
+  scaledown_sync_error?: string;
+  scaledown_synced_at?: string | null;
+  artifact_default_scaledown_window?: number;
+  effective_scaledown_window?: number;
+  scaledown_source?: "inherited" | "override";
+  scaledown_supports_hot_update?: boolean;
+  billing?: ComputeBillingAllocation;
   lease_id?: string;
   resource_namespace?: string;
   connection_name?: string;
@@ -176,4 +189,91 @@ export interface ComputeJob {
   created_at: string;
   updated_at: string;
   completed_at?: string | null;
+}
+
+export interface ModalEnvironment {
+  name: string;
+  bound_connection_id?: string;
+  bound_connection_name?: string;
+}
+
+export interface ModalTargetDiscovery {
+  workspace_id: string;
+  workspace_name: string;
+  environments: ModalEnvironment[];
+}
+
+export type PublishCurrency = "USD" | "CNY";
+
+export interface PublishRetailItem {
+  meter: string;
+  basis: number;
+  when?: Record<string, string>;
+  min?: number;
+  max?: number;
+  step?: number;
+  incremental?: boolean;
+  tiers: { through: string; price_micro: string }[];
+}
+
+export interface PublishRoutePreview {
+  id: string;
+  provider_name: string;
+  priority: number;
+  weight: number;
+  enabled: boolean;
+  drain_state: string;
+  cost_spec_json: string;
+  cost_compatible: boolean;
+}
+
+export interface ComputePublishPreview {
+  match_kind: "deployment_bound" | "artifact_exact" | "incompatible_exact" | "none";
+  target_model_id: string;
+  matched_model: { id: string; display_name: string; modality: string; access_mode: string;
+    billing_mode: string; visible_in_storefront: boolean; enabled: boolean } | null;
+  compatible_models: { id: string; display_name: string }[];
+  existing_routes: PublishRoutePreview[];
+  base_currency: PublishCurrency;
+  fx_rate_ppm: number;
+  margin_floor_bps: number;
+  artifact_policy: { model_id: string; endpoint_protocol: string; access_mode: string;
+    commercial_use_allowed: boolean | null };
+  model_fingerprint: string;
+  retail_items: PublishRetailItem[];
+  retail_specs?: Record<string, string>[];
+  min_hold_micro: string;
+  price_plan_revision: number;
+}
+
+export interface ComputeBillingAllocation {
+  detail_status: "available" | "no_permission" | "unavailable" | "error";
+  metered_micro?: string;
+}
+
+export interface ComputeBillingSnapshot {
+  driver: string;
+  billing_account_id?: string;
+  period: string;
+  is_current_period: boolean;
+  settled: boolean;
+  sync_state: "pending" | "synced" | "failed";
+  detail_status: ComputeBillingAllocation["detail_status"];
+  last_synced_at?: string;
+  last_attempt_at?: string;
+  last_error?: string;
+  summary: {
+    currency: "USD";
+    amount_basis: "metered" | "adjusted";
+    metered_micro: string;
+    adjustments_micro: string;
+    adjusted_micro: string;
+    breakdown_micro?: { kind: string; micro: string }[];
+  } | null;
+  resources?: { resource_kind: string; environment?: string; resource_id?: string; metered_micro: string }[];
+}
+
+export interface ComputeBillingOverview {
+  accounts: ComputeBillingSnapshot[];
+  leases: Record<string, ComputeBillingAllocation>;
 }

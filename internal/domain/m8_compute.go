@@ -98,29 +98,47 @@ type ComputeArtifact struct {
 	UpdatedAt        time.Time         `json:"updated_at"`
 }
 
+type ScaledownSyncStatus string
+
+const (
+	ScaledownInherited ScaledownSyncStatus = "inherited"
+	ScaledownPending   ScaledownSyncStatus = "pending"
+	ScaledownSynced    ScaledownSyncStatus = "synced"
+	ScaledownMismatch  ScaledownSyncStatus = "mismatch"
+	ScaledownFailed    ScaledownSyncStatus = "failed"
+)
+
+func ValidScaledownWindow(seconds int) bool { return seconds >= 2 && seconds <= 3600 }
+
 // ComputeDeployment represents a managed model deployment with stable identity and revisioning.
 type ComputeDeployment struct {
-	Series              string                 `json:"series,omitempty"`
-	LeaseID             string                 `json:"lease_id,omitempty"`
-	ID                  string                 `json:"id"`
-	Slug                string                 `json:"slug"`
-	ConnectionID        string                 `json:"connection_id"`
-	ArtifactID          string                 `json:"artifact_id"`
-	Driver              ComputeDriverType      `json:"driver"`
-	Revision            int                    `json:"revision"`
-	AppName             string                 `json:"app_name"`
-	RemoteAppID         string                 `json:"remote_app_id"`
-	BaseURL             string                 `json:"base_url"`
-	InferenceSecret     string                 `json:"-"`
-	HasInferenceSecret  bool                   `json:"has_inference_secret"`
-	LifecycleState      ComputeDeploymentState `json:"lifecycle_state"`
-	DrainDeadlineAt     *time.Time             `json:"drain_deadline_at"`
-	HealthStatus        string                 `json:"health_status"`
-	LastHealthAt        *time.Time             `json:"last_health_at"`
-	PublishedProviderID *string                `json:"published_provider_id"`
-	PublishedModelID    *string                `json:"published_model_id"`
-	PublishedRouteID    *string                `json:"published_route_id"`
-	LastError           string                 `json:"last_error"`
+	PreviousDeploymentID    string                 `json:"-"`
+	ScaledownWindowOverride *int                   `json:"scaledown_window_override"`
+	ScaledownWindowObserved *int                   `json:"scaledown_window_observed"`
+	ScaledownSyncStatus     ScaledownSyncStatus    `json:"scaledown_sync_status"`
+	ScaledownSyncError      string                 `json:"scaledown_sync_error"`
+	ScaledownSyncedAt       *time.Time             `json:"scaledown_synced_at"`
+	Series                  string                 `json:"series,omitempty"`
+	LeaseID                 string                 `json:"lease_id,omitempty"`
+	ID                      string                 `json:"id"`
+	Slug                    string                 `json:"slug"`
+	ConnectionID            string                 `json:"connection_id"`
+	ArtifactID              string                 `json:"artifact_id"`
+	Driver                  ComputeDriverType      `json:"driver"`
+	Revision                int                    `json:"revision"`
+	AppName                 string                 `json:"app_name"`
+	RemoteAppID             string                 `json:"remote_app_id"`
+	BaseURL                 string                 `json:"base_url"`
+	InferenceSecret         string                 `json:"-"`
+	HasInferenceSecret      bool                   `json:"has_inference_secret"`
+	LifecycleState          ComputeDeploymentState `json:"lifecycle_state"`
+	DrainDeadlineAt         *time.Time             `json:"drain_deadline_at"`
+	HealthStatus            string                 `json:"health_status"`
+	LastHealthAt            *time.Time             `json:"last_health_at"`
+	PublishedProviderID     *string                `json:"published_provider_id"`
+	PublishedModelID        *string                `json:"published_model_id"`
+	PublishedRouteID        *string                `json:"published_route_id"`
+	LastError               string                 `json:"last_error"`
 	// ResourceNamespace snapshots the connection namespace at creation; empty means legacy remote names.
 	ResourceNamespace string    `json:"resource_namespace"`
 	CreatedAt         time.Time `json:"created_at"`

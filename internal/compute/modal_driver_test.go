@@ -421,13 +421,18 @@ else:
 }
 
 func TestEmbeddedModalRunnerMatchesRepoScript(t *testing.T) {
-	raw, err := os.ReadFile(repoRunnerPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	normalized := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
-	if !bytes.Equal(normalized, embeddedModalRunner) {
-		t.Fatal("embedded modal runner drifted from scripts/compute/relaymux-modal-runner.py")
+	script := repoRunnerPath(t)
+	for path, embedded := range map[string][]byte{
+		script: embeddedModalRunner,
+		filepath.Join(filepath.Dir(script), "modal_control_ops.py"): embeddedModalControl,
+	} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(normalizeRunnerSource(raw), embedded) {
+			t.Fatalf("embedded source drifted from %s", path)
+		}
 	}
 }
 

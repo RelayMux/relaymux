@@ -84,6 +84,12 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
     await search.fill("");
     await assertNoHorizontalOverflow(page);
 
+    await page.route("**/compute/modal/readiness", (route) => route.fulfill({ json: { ok: true } }));
+    await page.route("**/compute/modal/discover", (route) => route.fulfill({ json: {
+      workspace_id: "ta-m8-" + Date.now(), workspace_name: "M8 fixture", environments: [{ name: "staging" }],
+    } }));
+    await page.route("**/compute/connections/*/verify", (route) => route.fulfill({ json: { job: { status: "succeeded" } } }));
+
     // Switch to Connections tab and open Add Connection drawer.
     await page.getByRole("tab", { name: "Connections" }).click();
     await page.getByRole("button", { name: "Add Connection" }).click();
@@ -92,10 +98,9 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
     const connName = `e2e-modal-${Date.now()}`;
     await drawer.locator("#compute-conn-name").fill(connName);
     await drawer.locator("#compute-conn-token-id").fill("ak-e2e-ui-secret-id");
-    await drawer.locator("#compute-conn-workspace").fill("ta-" + connName);
-    await drawer.locator("#compute-conn-environment").fill("staging");
     await drawer.locator("#compute-conn-token-secret").fill("as-e2e-ui-secret-val");
-    await drawer.getByRole("button", { name: "Save", exact: true }).click();
+    await drawer.getByRole("button", { name: "Discover workspace and environments" }).click();
+    await drawer.getByRole("button", { name: "Save and verify", exact: true }).click();
     await expect(drawer).toBeHidden({ timeout: 10_000 });
     await expect(page.getByText(connName, { exact: true })).toBeVisible();
 

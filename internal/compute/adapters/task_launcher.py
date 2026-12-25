@@ -17,6 +17,7 @@ import tempfile
 import sys
 from urllib.parse import urlencode
 
+from modal_control_ops import AUTOSCALER_ACTIONS, BILLING_ACTION, DISCOVERY_ACTIONS, ControlError
 from relaymux_modal_runner import ALLOWED_ACTIONS, normalize_proxy
 from task_socket import forward, receive, send
 
@@ -25,7 +26,10 @@ JOBS = Path("/run/relaymux-jobs")
 PYTHON = "/opt/relaymux/venv/bin/python3"
 ENTRY = "/opt/relaymux/tasks/task_entry.py"
 OWNER = "io.relaymux.task.owner"
-RUNNER_HASH = hashlib.sha256(Path(__file__).with_name("relaymux_modal_runner.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+RUNNER_HASH = hashlib.sha256(b"\0".join(
+    Path(__file__).with_name(name).read_bytes().replace(b"\r\n", b"\n")
+    for name in ("relaymux_modal_runner.py", "modal_control_ops.py")
+)).hexdigest()
 PROTOCOL_VERSION = 1
 
 
@@ -176,19 +180,26 @@ class Launcher:
 
     async def dispatch(self, req):
         if req.get("runner_sha256") != RUNNER_HASH:
-            raise ValueError("gateway and launcher runner versions differ")
+            raise ControlError("launcher", "gateway and launcher runner versions differ")
         if req.get("action") not in ALLOWED_ACTIONS or req.get("egress_mode") not in {"direct", "proxy_required"}:
             raise ValueError("invalid job operation or egress mode")
         if req["egress_mode"] == "direct" and req.get("proxy_url"):
             raise ValueError("a bound proxy requires restricted egress")
+        if req["egress_mode"] == "proxy_required":
+            try:
+                normalize_proxy(req.get("proxy_url"))
+            except ValueError:
+                raise ControlError("proxy", "invalid Modal proxy configuration") from None
         for field in ("connection_id", "job_id"):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(req.get(field, ""))):
                 raise ValueError("missing task identity")
-        if req["action"] != "verify_connection" and not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(req.get("deployment_id", ""))):
+        action = req["action"]
+        deployment_action = action not in DISCOVERY_ACTIONS and action not in ("verify_connection", BILLING_ACTION)
+        if deployment_action and not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(req.get("deployment_id", ""))):
             raise ValueError("missing deployment identity")
-        if not all(req.get(k) for k in ("workspace_id", "environment_name")):
-            raise ValueError("configure the workspace ID and target environment")
-        if req["action"] != "verify_connection":
+        if action != "discover_target" and not all(req.get(k) for k in ("workspace_id", "environment_name")):
+            raise ControlError("environment", "configure the workspace ID and target environment")
+        if deployment_action:
             namespace = req.get("namespace", "")
             if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,19}", namespace) or not req.get("app_name", "").startswith(namespace + "-"):
                 raise ValueError("application outside bound namespace")
@@ -198,8 +209,8 @@ class Launcher:
                 raise ValueError("artifact is outside the pinned image catalog")
         req["modal_bin"] = "/opt/relaymux/venv/bin/modal"
         key = (req["connection_id"], req.get("deployment_id") or req["job_id"])
-        receipt_key = (req["connection_id"], req.get("deployment_id"), req["workspace_id"],
-                       req["environment_name"], req.get("app_name"), req["job_id"])
+        receipt_key = (req["connection_id"], req.get("deployment_id"), req.get("workspace_id"),
+                       req.get("environment_name"), req.get("app_name"), req["job_id"])
         if req["action"] == "deploy" and receipt_key in self.receipts:
             return {"ok": False, "uncertain": True, "error": "deployment already submitted; reconcile original job"}
         if key in self.active:
@@ -210,7 +221,8 @@ class Launcher:
                 with tempfile.TemporaryDirectory(prefix="task-", dir=JOBS) as tmp:
                     directory = Path(tmp)
                     directory.chmod(0o755)
-                    async with asyncio.timeout(5700 if req["action"] == "deploy" else 300):
+                    timeout = 5700 if action == "deploy" else 335 if action == BILLING_ACTION else 90 if action in AUTOSCALER_ACTIONS else 300
+                    async with asyncio.timeout(timeout):
                         reply = await self.run_job(req, directory)
                         return self.recovery_result(req, reply)
         finally:
@@ -221,7 +233,7 @@ class Launcher:
         now = time.monotonic()
         while self.receipts and next(iter(self.receipts.values()))[0] <= now:
             self.receipts.popitem(last=False)
-        owner = (req["connection_id"], req.get("deployment_id"), req["workspace_id"], req["environment_name"], req.get("app_name"))
+        owner = (req["connection_id"], req.get("deployment_id"), req.get("workspace_id"), req.get("environment_name"), req.get("app_name"))
         if req["action"] == "deploy" and reply.get("ok"):
             self.receipts[(*owner, req["job_id"])] = (now + 7200, reply["base_url"], reply["inference_bearer"])
             if len(self.receipts) > 256:
@@ -239,12 +251,14 @@ class Launcher:
                 reply = readiness()
             else:
                 reply = await self.dispatch(req)
+        except ControlError as exc:
+            reply = {"ok": False, "error_category": exc.category, "error": str(exc)}
         except ValueError as exc:
             reply = {"ok": False, "error": str(exc)}
         except Exception as exc:
             detail = str(exc) if isinstance(exc, DockerOperationError) else type(exc).__name__
             logging.error("task infrastructure failure (%s)", detail)
-            reply = {"ok": False, "uncertain": True, "error": "isolated task interrupted; reconcile remote state"}
+            reply = {"ok": False, "uncertain": True, "error_category": "launcher", "error": "isolated task interrupted; reconcile remote state"}
         try:
             await send(writer, reply)
         except OSError:

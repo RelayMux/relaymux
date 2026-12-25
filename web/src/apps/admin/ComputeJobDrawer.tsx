@@ -1,4 +1,5 @@
-import { Badge, Drawer } from "@/components/ui";
+import { Badge, Button, Drawer } from "@/components/ui";
+import { ComputeScaledownSummary } from "./ComputeScaledownDrawer";
 import { useAdminText } from "./i18n";
 import type { ComputeDeployment, ComputeJob, ComputeRevision } from "./types-compute";
 
@@ -8,12 +9,14 @@ export function ComputeJobDrawer({
   revisions,
   jobs,
   onClose,
+  onScaledown,
 }: {
   open: boolean;
   deployment: ComputeDeployment | null;
   revisions: ComputeRevision[];
   jobs: ComputeJob[];
   onClose: () => void;
+  onScaledown: (deployment: ComputeDeployment) => void;
 }) {
   const ta = useAdminText();
 
@@ -34,6 +37,15 @@ export function ComputeJobDrawer({
             <div className="break-all tabular-mono text-fg-2">
               {deployment.base_url || deployment.app_name}
             </div>
+            {deployment.scaledown_supports_hot_update && (
+              <div className="pt-2">
+                <div className="mb-1 font-medium">{ta("scaledownTitle")}</div>
+                <ComputeScaledownSummary deployment={deployment} />
+                <Button size="sm" variant="ghost" onClick={() => onScaledown(deployment)}>
+                  {ta("scaledownEdit")}
+                </Button>
+              </div>
+            )}
           </div>
         ) : null}
 

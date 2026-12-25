@@ -12,6 +12,12 @@ import (
 
 func (s *Server) registerM8ComputeRoutes() {
 	s.registerWorkloads()
+	s.mux.HandleFunc("GET /api/v1/admin/compute/billing", s.requireAdmin(s.handleAdminComputeBilling))
+	s.mux.HandleFunc("GET /api/v1/admin/compute/connections/{id}/billing", s.requireAdmin(s.handleAdminConnectionBilling))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/connections/{id}/billing/sync", s.requireAdmin(s.handleAdminSyncConnectionBilling))
+	s.mux.HandleFunc("GET /api/v1/admin/compute/modal/readiness", s.requireAdmin(s.handleModalReadiness))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/modal/discover", s.requireAdmin(s.handleModalDiscovery))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/modal/secrets", s.requireAdmin(s.handleModalSecrets))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/status", s.requireAdmin(s.handleAdminComputeStatus))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/connections", s.requireAdmin(s.handleAdminListComputeConnections))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/connections", s.requireAdmin(s.handleAdminCreateComputeConnection))
@@ -24,9 +30,13 @@ func (s *Server) registerM8ComputeRoutes() {
 	s.mux.HandleFunc("GET /api/v1/admin/compute/deployments", s.requireAdmin(s.handleAdminListComputeDeployments))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments", s.requireAdmin(s.handleAdminCreateComputeDeployment))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/deployments/{id}", s.requireAdmin(s.handleAdminGetComputeDeployment))
+	s.mux.HandleFunc("PUT /api/v1/admin/compute/deployments/{id}/scaledown", s.requireAdmin(s.handleAdminSetScaledown))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/scaledown/sync", s.requireAdmin(s.handleAdminScaledownOperation(false)))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/scaledown/read", s.requireAdmin(s.handleAdminScaledownOperation(true)))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/deploy", s.requireAdmin(s.handleAdminDeployCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/reconcile", s.requireAdmin(s.handleAdminReconcileCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/health", s.requireAdmin(s.handleAdminHealthCompute))
+	s.mux.HandleFunc("GET /api/v1/admin/compute/deployments/{id}/publish-preview", s.requireAdmin(s.handleAdminComputePublishPreview))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/publish", s.requireAdmin(s.handleAdminPublishCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/withdraw", s.requireAdmin(s.handleAdminWithdrawCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/drain-stop", s.requireAdmin(s.handleAdminDrainStopCompute))
@@ -160,7 +170,7 @@ func (s *Server) handleAdminDeleteComputeConnection(w http.ResponseWriter, r *ht
 
 func (s *Server) handleAdminVerifyComputeConnection(w http.ResponseWriter, r *http.Request) {
 	if s.compute == nil || !s.compute.Enabled() {
-		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		writeVerificationRequestError(w, domain.ErrComputeDisabled)
 		return
 	}
 	var body struct {
@@ -174,10 +184,13 @@ func (s *Server) handleAdminVerifyComputeConnection(w http.ResponseWriter, r *ht
 	job, err := s.compute.VerifyConnection(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
 	if err != nil {
 		if job.ID != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "error": job.ErrorMessage})
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"job": job, "error": job.ErrorMessage,
+				"error_category": verificationCategory(compute.ControlErrorCategory(err)),
+			})
 			return
 		}
-		writeDomainError(w, "", err, "")
+		writeVerificationRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})

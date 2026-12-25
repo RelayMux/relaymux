@@ -150,6 +150,13 @@ func (s *Service) VerifyConnection(ctx context.Context, actor domain.Actor, conn
 		Status:         domain.ComputeJobQueued,
 	})
 	if err != nil || !created {
+		if err == nil && job.Status == domain.ComputeJobFailed {
+			var result struct {
+				ErrorCategory string `json:"error_category"`
+			}
+			_ = json.Unmarshal([]byte(job.ResultJSON), &result)
+			err = controlFailure(result.ErrorCategory, errors.New(job.ErrorMessage))
+		}
 		return job, err
 	}
 	claimed, err := s.store.StartComputeJob(ctx, job.ID, s.nowFn().Add(defaultJobLease))
@@ -162,10 +169,11 @@ func (s *Service) VerifyConnection(ctx context.Context, actor domain.Actor, conn
 	cleanLog := scrubLog(res.Logs, dctx.Secrets...)
 	if vErr != nil {
 		cleanErr := scrubLog(vErr.Error(), dctx.Secrets...)
-		_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, "", cleanLog, "{}", cleanErr)
-		_ = s.store.RecordComputeConnectionStatus(ctx, actor, conn.ID, "error", cleanErr, nil)
-		finalJob, _ := s.store.GetComputeJob(ctx, job.ID)
-		return finalJob, vErr
+		result, _ := json.Marshal(map[string]string{"error_category": ControlErrorCategory(vErr)})
+		jobErr := s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, "", cleanLog, string(result), cleanErr)
+		statusErr := s.store.RecordComputeConnectionStatus(ctx, actor, conn.ID, "error", cleanErr, nil)
+		finalJob, readErr := s.store.GetComputeJob(ctx, job.ID)
+		return finalJob, errors.Join(vErr, jobErr, statusErr, readErr)
 	}
 
 	return s.finishVerified(ctx, actor, conn, job, res, cleanLog, dctx.Secrets)
@@ -236,10 +244,12 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 
 	dep.LifecycleState = domain.ComputeStateDeploying
 	dep.LastError = ""
-	if _, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.start", dep); err != nil {
+	started, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.start", dep)
+	if err != nil {
 		return job, dep, err
 	}
 
+	dep.ScaledownWindowOverride = started.ScaledownWindowOverride
 	spec.JobID = job.ID
 	dctx.JobID = job.ID
 	spec.Deployment = dep
@@ -292,6 +302,7 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 	if err = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
 		return job, updatedDep, errors.Join(ErrUncertainOutcome, err)
 	}
+	updatedDep = s.confirmScaledownAfterDeploy(ctx, actor, updatedDep)
 	finalJob, err := s.store.GetComputeJob(ctx, job.ID)
 	return finalJob, updatedDep, err
 }
@@ -434,6 +445,9 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 	if err = s.store.FinishComputeJob(ctx, recJob.ID, domain.ComputeJobSucceeded, updatedDep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
 		return recJob, updatedDep, err
 	}
+	if hasUnconfirmed && unconfirmed.Action == domain.ComputeActionDeploy && obs.State == RemoteStateRunning {
+		updatedDep = s.confirmScaledownAfterDeploy(ctx, actor, updatedDep)
+	}
 	finalJob, err := s.store.GetComputeJob(ctx, recJob.ID)
 	return finalJob, updatedDep, err
 }
@@ -554,23 +568,8 @@ func (s *Service) resolveDriverContext(ctx context.Context, connID string) (doma
 		Connection: conn,
 		Secrets:    extractCredentialSecrets(conn.CredentialJSON),
 	}
-	if conn.ProxyID != nil && strings.TrimSpace(*conn.ProxyID) != "" {
-		proxyRec, pErr := s.store.GetProxy(ctx, *conn.ProxyID, true)
-		if pErr != nil {
-			return domain.ComputeConnection{}, DriverContext{}, nil, fmt.Errorf("%w: bound egress proxy unavailable", domain.ErrEgressBlocked)
-		}
-		if !proxyRec.Enabled {
-			return domain.ComputeConnection{}, DriverContext{}, nil, fmt.Errorf("%w: bound egress proxy is disabled", domain.ErrEgressBlocked)
-		}
-		info, bErr := egress.BuildProxyURL(proxyRec)
-		if bErr != nil {
-			return domain.ComputeConnection{}, DriverContext{}, nil, bErr
-		}
-		dctx.ProxyRecord = &proxyRec
-		dctx.ProxyURL = info.NormalizedURL
-		dctx.Secrets = append(dctx.Secrets, info.Secrets...)
-	} else if conn.EgressMode == domain.EgressProxyRequired {
-		return domain.ComputeConnection{}, DriverContext{}, nil, fmt.Errorf("%w: proxy_required connection has no egress proxy configured", domain.ErrEgressBlocked)
+	if err := s.resolveComputeProxy(ctx, &dctx); err != nil {
+		return domain.ComputeConnection{}, DriverContext{}, nil, err
 	}
 	return conn, dctx, drv, nil
 }

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Button, Drawer, Input, Panel, PanelHeader, StatusDot } from "@/components/ui";
 import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
+import { billingAllocation } from "./computeBilling";
 import { useAdminText } from "./i18n";
 import type {
   ComputeArtifact,
+  ComputeBillingAllocation,
   ComputeConnection,
   ComputeDeployment,
   Flow,
@@ -29,6 +31,7 @@ export function ComputeWorkloads({
   inventory,
   connections,
   deployments,
+  leaseBilling,
   enabled,
   reload,
   create,
@@ -36,6 +39,7 @@ export function ComputeWorkloads({
   inventory: WorkloadInventory;
   connections: ComputeConnection[];
   deployments: ComputeDeployment[];
+  leaseBilling: Record<string, ComputeBillingAllocation>;
   enabled: boolean;
   reload: () => Promise<void>;
   create: (id: string) => void;
@@ -407,6 +411,7 @@ export function ComputeWorkloads({
                       {ta("wlCost")} {l.CostMicro} · {ta("wlUsers")}{" "}
                       {users.map((d) => d.slug).join(", ") || "—"}
                     </p>
+                    <p className="text-sm">{ta("billingMonthSpend")} · {billingAllocation(ta, leaseBilling[l.ID])}</p>
                     <div className="flex flex-wrap gap-2">
                       {l.PendingAction && (
                         <Button size="sm" disabled={busy || !enabled} onClick={() => resource("observe", l.ID)}>

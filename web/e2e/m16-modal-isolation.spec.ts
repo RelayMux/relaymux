@@ -262,14 +262,15 @@ test.describe("RelayMux M16 Multi-Account Modal Isolation & Admin Ownership", ()
       await expect(page.getByText(`m16-hk-${tag} (socks5h)`)).toBeVisible();
       await maybeShot(page, "03-compute-connections-table");
 
+      await page.route("**/compute/modal/readiness", (route) => route.fulfill({ json: { ok: true } }));
       await page.getByRole("button", { name: "Add Connection" }).click();
       const connDialog = page.getByRole("dialog");
       await expect(connDialog).toBeVisible();
       // Verify Driver Select + Token Input vertical stacking and disabled used/https proxies.
       await assertVerticalNoOverlap(
-        connDialog.locator("#compute-conn-name"),
         connDialog.locator("#compute-conn-driver"),
-        "Connection drawer name vs driver",
+        connDialog.locator("#compute-conn-token-id"),
+        "Connection drawer driver vs token",
       );
       await connDialog.locator("#compute-conn-proxy").click();
       await expect(page.getByRole("option", { name: new RegExp(`m16-hk-${tag}.*modal-alpha-${tag}`) })).toHaveAttribute(

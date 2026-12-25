@@ -4,11 +4,11 @@ RelayMux versioned allowlisted Modal CLI Runner (Mod 9 compute).
 
 Security invariants:
 - Pure Python 3 stdlib; reads single JSON request from stdin (zero plaintext request files on disk).
-- Strict action allowlist: verify_connection, deploy, inspect, stop (no arbitrary code or shell).
+- Strict action allowlist for connection checks and deployment operations.
 - Fixed argv execution (shell=False) against an explicit modal CLI binary path.
 - Ephemeral per-job HOME/TMPDIR cleaned up in finally (never shares host ~/.modal.toml).
 - Verify the dispatched artifact bytes before writing a module under the private job HOME.
-- Authenticate the expected workspace and select the bound environment for every action.
+- Authenticate the workspace and select the bound environment for target-specific actions.
 - The launcher supplies a dedicated container and enforces restricted network policy.
 """
 
@@ -31,8 +31,14 @@ import tempfile
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
+from modal_control_ops import (
+    AUTOSCALER_ACTIONS, BILLING_ACTION, DISCOVERY_ACTIONS, ControlError, autoscaler_control, bind_target,
+    deployed_app_id, discover_target,
+    list_inventory, list_secrets, sync_billing, verify_reference,
+)
+
 RUNNER_VERSION = "2.0.0"
-ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"})
+ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop", BILLING_ACTION}) | DISCOVERY_ACTIONS | AUTOSCALER_ACTIONS
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SECRET_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$")
@@ -200,15 +206,6 @@ class ModalCLI:
         kwargs = {"encoding": "utf-8", "errors": "replace"} if text else {}
         return subprocess.run([self.exe, *args], env=env or self.env, capture_output=True, text=text, timeout=timeout, **kwargs)
 
-    def verify_target(self, workspace: str) -> None:
-        # Pinned CLI 1.7.1 prints the immutable workspace ID in parentheses.
-        info = self.run(["token", "info"], 30)
-        if info.returncode:
-            raise ValueError("Modal token identity verification failed")
-        match = re.search(r"^Workspace: [^\r\n]+ \(([A-Za-z0-9_-]+)\)\s*$", info.stdout, re.MULTILINE)
-        if not match or match[1] != workspace:
-            raise ValueError("Modal token workspace does not match the connection")
-
 
 def build_env(modal_bin: Path, token_id: str, token_secret: str, home_dir: Path, proxy: dict[str, Any] | None, extra: dict[str, str] | None) -> dict[str, str]:
     tmp_dir = home_dir / "tmp"
@@ -277,22 +274,6 @@ def materialize_artifact(home: Path, req: dict[str, Any]) -> Path:
     return target
 
 
-def verify_reference(cli: ModalCLI, name: str, kind: str) -> bool:
-    if not name:
-        return False
-    if kind not in ("secret", "volume") or not SECRET_NAME_RE.fullmatch(name):
-        raise ValueError("invalid private resource name")
-    # Do not include the account's secret inventory in returned logs.
-    inventory = cli.run([kind, "list", "--json"], 30, text=False)
-    if inventory.returncode != 0:
-        raise RuntimeError(f"{kind} lookup failed")
-    rows = json.loads(inventory.stdout)
-    if not isinstance(rows, list) or not any(
-            isinstance(row, dict) and row.get("Name", row.get("name")) == name for row in rows):
-        raise ValueError(f"private {kind} unavailable")
-    return True
-
-
 def resolve_resource_names(req: dict[str, Any], app_name: str) -> dict[str, str]:
     """Validates gateway-derived remote names; an empty namespace keeps the pre-M16 legacy names."""
     ns = str(req.get("namespace") or "").strip()
@@ -328,20 +309,31 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
     if egress_mode not in ("direct", "proxy_required"):
         raise ValueError(f"invalid egress_mode: {egress_mode}")
     if not token_id or not token_secret:
-        raise ValueError("modal_token_id and modal_token_secret are required")
+        raise ControlError("auth", "Modal token ID and secret are required")
 
     secrets = [s for s in (token_id, token_secret, hf_token, raw_proxy) if s]
     logs: list[str] = []
 
     proxy_info: dict[str, Any] | None = None
+    check_proxy = None
     if egress_mode == "proxy_required":
         if not raw_proxy:
-            raise RuntimeError("proxy_required mode has no proxy_url; direct connection blocked")
-        proxy_info = normalize_proxy(raw_proxy)
+            raise ControlError("proxy", "proxy_required mode has no proxy_url; direct connection blocked")
+        try:
+            proxy_info = normalize_proxy(raw_proxy)
+        except ValueError:
+            raise ControlError("proxy", "invalid Modal proxy configuration") from None
         secrets.extend(proxy_info["secrets"])
         probe_host = str(req.get("proxy_probe_host") or "api.modal.com").strip()
         probe_port = int(req.get("proxy_probe_port") or 443)
-        verify_proxy_fail_closed(proxy_info, probe_host, probe_port, timeout_sec=5.0)
+
+        def check_proxy():
+            try:
+                verify_proxy_fail_closed(proxy_info, probe_host, probe_port, timeout_sec=5.0)
+            except (OSError, RuntimeError, ValueError):
+                raise ControlError("proxy", "Modal proxy tunnel is unavailable; direct connection blocked") from None
+
+        check_proxy()
         logs.append(f"[runner {RUNNER_VERSION}] verified fail-closed proxy {proxy_info['masked_url']}")
     elif raw_proxy:
         proxy_info = normalize_proxy(raw_proxy)
@@ -352,7 +344,7 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
     if not modal_bin.is_file():
         found = shutil.which(modal_exec)
         if not found:
-            raise RuntimeError(f"modal CLI binary not found: {modal_exec}")
+            raise ControlError("launcher", "Modal CLI binary not found")
         modal_bin = Path(found)
         modal_exec = found
 
@@ -360,35 +352,36 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
     try:
         (job_home / ".config").mkdir(parents=True, exist_ok=True)
         (job_home / ".cache").mkdir(parents=True, exist_ok=True)
-        deploy_env = req.get("deploy_env") if isinstance(req.get("deploy_env"), dict) else None
+        deploy_env = req.get("deploy_env") if action == "deploy" and isinstance(req.get("deploy_env"), dict) else None
         env = build_env(modal_bin, token_id, token_secret, job_home, proxy_info, deploy_env)
+        cli = ModalCLI(modal_exec, env)
+        if action == "discover_target":
+            return discover_target(cli, check_proxy)
         app_name = str(req.get("app_name") or "").strip()
-        if action != "verify_connection" and not APP_NAME_RE.fullmatch(app_name):
+        if action not in ("list_secrets", "verify_connection", BILLING_ACTION) and not APP_NAME_RE.fullmatch(app_name):
             raise ValueError("invalid modal app_name")
         artifact_path = materialize_artifact(job_home, req) if action == "deploy" else None
         workspace = str(req.get("workspace_id") or "")
         environment = str(req.get("environment_name") or "")
-        if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", v) for v in (workspace, environment)):
-            raise ValueError("bind the connection to a workspace ID and environment")
-        env["MODAL_ENVIRONMENT"] = environment
-        cli = ModalCLI(modal_exec, env)
-        cli.verify_target(workspace)
+        bind_target(cli, workspace, environment, check_proxy)
+        if action == BILLING_ACTION:
+            return sync_billing(cli, workspace, str(req.get("period") or ""), check_proxy)
+        if action in AUTOSCALER_ACTIONS:
+            return autoscaler_control(cli, req, app_name, environment, check_proxy)
+        if action == "list_secrets":
+            return list_secrets(cli, check_proxy)
 
         if action in ("verify_connection", "inspect"):
-            inventory = cli.run(["app", "list", "--json"], 30)
-            rc, out = inventory.returncode, inventory.stdout
-            if rc != 0:
-                raise RuntimeError(f"Modal app list failed in the bound environment (rc={rc})")
-            items = json.loads(out)
-            if not isinstance(items, list) or not all(isinstance(row, dict) for row in items):
-                raise ValueError("invalid Modal app list")
+            items = list_inventory(cli, "app", check_proxy)
             if action == "verify_connection":
-                verified = verify_reference(cli, req.get("registry_secret", ""), "secret")
-                volume = verify_reference(cli, req.get("prepared_volume", ""), "volume")
+                verified = verify_reference(cli, req.get("registry_secret", ""), "secret", check_proxy)
+                volume = verify_reference(cli, req.get("prepared_volume", ""), "volume", check_proxy)
                 egress_ip, egress_err = "", ""
                 try:
                     egress_ip = probe_egress_ip(proxy_info, str(req.get("egress_ip_probe_url") or DEFAULT_EGRESS_IP_PROBE_URL))
                 except Exception as exc:
+                    if check_proxy is not None:
+                        check_proxy()
                     egress_err = scrub(f"{type(exc).__name__}: {exc}", secrets)[:200]
                 return {"ok": True, "runner_version": RUNNER_VERSION, "app_count": len(items),
                         "volume_verified": volume, "registry_verified": verified, "egress_ip": egress_ip,
@@ -492,10 +485,16 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
                 base_url = cand.rstrip("/")
                 break
 
+        try:
+            remote_id = deployed_app_id(cli, app_name, check_proxy)
+        except (ControlError, OSError):
+            remote_id = ""
+        if not remote_id:
+            logs.append("No unique Modal App ID was confirmed for billing attribution.")
         return {
             "ok": True,
             "runner_version": RUNNER_VERSION,
-            "remote_app_id": app_name,
+            "remote_app_id": remote_id or app_name,
             "base_url": base_url,
             "inference_bearer": inference_bearer,
             "logs": "\n".join(logs),
@@ -506,10 +505,12 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
 
 def handle(raw: str) -> tuple[dict[str, Any], int]:
     secrets: list[str] = []
+    action = None
     try:
         # The Go driver sends UTF-8 JSON, independent of the host console locale.
         req = json.loads(raw or "{}")
         if isinstance(req, dict):
+            action = str(req.get("action") or "")
             for k in ("modal_token_id", "modal_token_secret", "hf_token", "proxy_url", "inference_bearer"):
                 v = str(req.get(k) or "").strip()
                 if v:
@@ -522,7 +523,9 @@ def handle(raw: str) -> tuple[dict[str, Any], int]:
             "ok": False,
             "uncertain": isinstance(exc, (subprocess.TimeoutExpired, UnconfirmedMutation)),
             "runner_version": RUNNER_VERSION,
-            "error": scrub(str(exc), secrets),
+            "error_category": exc.category if isinstance(exc, ControlError) else "unknown",
+            "error": ("Modal connection check failed" if action in (*DISCOVERY_ACTIONS, "verify_connection", BILLING_ACTION)
+                      and not isinstance(exc, ControlError) else scrub(str(exc), secrets)),
         }
 
     for field in ("logs", "error"):

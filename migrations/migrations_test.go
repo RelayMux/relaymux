@@ -38,6 +38,7 @@ var expectedMigrationVersions = []string{
 	"0030_m18_public_status_sampling.sql",
 	"0031_m18_reference_rollouts.sql",
 	"0032_modal_connection_target.sql",
+	"0033_modal_scaledown_override.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -81,7 +82,7 @@ func TestDialectMigrationParity(t *testing.T) {
 		if strings.TrimSpace(sqliteFiles[i].SQL) == "" || strings.TrimSpace(postgresFiles[i].SQL) == "" {
 			t.Fatalf("migration %q has empty SQL for one dialect", want)
 		}
-		if i >= 16 && want != "0020_m18_ledger_maintenance.sql" && sqliteFiles[i].SQL != postgresFiles[i].SQL {
+		if i >= 16 && want != "0020_m18_ledger_maintenance.sql" && want != "0033_modal_scaledown_override.sql" && sqliteFiles[i].SQL != postgresFiles[i].SQL {
 			t.Fatalf("migration %q differs across dialects", want)
 		}
 		if want == "0006_m5_console.sql" {
@@ -130,6 +131,26 @@ func TestDialectMigrationParity(t *testing.T) {
 				!strings.Contains(sqliteFiles[i].SQL, "last_egress_ip TEXT NOT NULL DEFAULT ''") ||
 				!strings.Contains(sqliteFiles[i].SQL, "compute_connection_id TEXT REFERENCES compute_connections(id)") {
 				t.Fatal("m16 modal isolation migration differs across dialects or lacks required columns")
+			}
+		}
+		if want == "0033_modal_scaledown_override.sql" {
+			sqlite, postgres := sqliteFiles[i].SQL, postgresFiles[i].SQL
+			for _, ddl := range []string{
+				"ALTER TABLE compute_deployments ADD COLUMN scaledown_window_override INTEGER CHECK (scaledown_window_override BETWEEN 2 AND 3600)",
+				"ALTER TABLE compute_deployments ADD COLUMN scaledown_window_observed INTEGER CHECK (scaledown_window_observed BETWEEN 2 AND 3600)",
+				"ALTER TABLE compute_deployments ADD COLUMN scaledown_sync_status TEXT NOT NULL DEFAULT 'inherited'",
+				"CHECK (scaledown_sync_status IN ('inherited', 'synced', 'pending', 'mismatch', 'failed'))",
+				"ALTER TABLE compute_deployments ADD COLUMN scaledown_sync_error TEXT NOT NULL DEFAULT ''",
+				"ALTER TABLE compute_deployments ADD COLUMN scaledown_synced_at ",
+			} {
+				if !strings.Contains(sqlite, ddl) || !strings.Contains(postgres, ddl) {
+					t.Fatalf("migration %q missing %q in one dialect", want, ddl)
+				}
+			}
+			if !strings.Contains(sqlite, "scaledown_synced_at TEXT;") ||
+				!strings.Contains(postgres, "scaledown_synced_at TIMESTAMPTZ;") ||
+				strings.Replace(sqlite, "scaledown_synced_at TEXT", "scaledown_synced_at TIMESTAMPTZ", 1) != postgres {
+				t.Fatal("scaledown override migration differs across dialects beyond synced_at timestamp type")
 			}
 		}
 		if want == "0008_m8_compute.sql" {

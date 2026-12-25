@@ -51,6 +51,18 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 	if err = tx.QueryRowContext(ctx, s.rebind(q), d.ConnectionID).Scan(&connection, &connDriver, &connNS); err != nil {
 		return domain.ComputeDeployment{}, err
 	}
+	if d.PreviousDeploymentID != "" {
+		if err := s.inheritDeploymentRevision(ctx, tx, &d); err != nil {
+			return domain.ComputeDeployment{}, err
+		}
+	}
+	d.ScaledownSyncStatus = domain.ScaledownInherited
+	if d.ScaledownWindowOverride != nil {
+		if connDriver != string(domain.ComputeDriverModal) || !domain.ValidScaledownWindow(*d.ScaledownWindowOverride) {
+			return domain.ComputeDeployment{}, domain.ErrInvalidConfig
+		}
+		d.ScaledownSyncStatus = domain.ScaledownPending
+	}
 	d.ResourceNamespace = ""
 	if connDriver == string(domain.ComputeDriverModal) {
 		d.ResourceNamespace = connNS
@@ -66,10 +78,11 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 		INSERT INTO compute_deployments (
 			id, slug, connection_id, artifact_id, driver, revision, app_name, remote_app_id, base_url,
 			inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
-			published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at, resource_namespace
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, '', ?, ?, ?)
+			published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at, resource_namespace,
+            scaledown_window_override, scaledown_sync_status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, '', ?, ?, ?, ?, ?)
 	`), d.ID, d.Slug, d.ConnectionID, d.ArtifactID, string(d.Driver), d.Revision, d.AppName,
-		d.RemoteAppID, d.BaseURL, secEnc, string(d.LifecycleState), d.HealthStatus, nowVal, nowVal, d.ResourceNamespace); err != nil {
+		d.RemoteAppID, d.BaseURL, secEnc, string(d.LifecycleState), d.HealthStatus, nowVal, nowVal, d.ResourceNamespace, d.ScaledownWindowOverride, string(d.ScaledownSyncStatus)); err != nil {
 		return domain.ComputeDeployment{}, classifyDBErr(err)
 	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`
@@ -135,12 +148,14 @@ func (s *Store) UpdateComputeDeployment(ctx context.Context, actor domain.Actor,
 		SET revision = ?, remote_app_id = ?, base_url = ?, inference_secret_enc = ?,
 		    lifecycle_state = ?, drain_deadline_at = ?, health_status = ?, last_health_at = ?,
 		    published_provider_id = ?, published_model_id = ?, published_route_id = ?,
-		    last_error = ?, updated_at = ?
+		    last_error = ?, updated_at = ?,
+            scaledown_sync_status = CASE WHEN ? = 'deploying' AND scaledown_sync_status <> 'inherited'
+                THEN 'pending' ELSE scaledown_sync_status END
 		WHERE id = ? AND lifecycle_state=? AND COALESCE(published_route_id,'')=COALESCE(?,'')
 	`), d.Revision, d.RemoteAppID, d.BaseURL, secEnc,
 		string(d.LifecycleState), s.nullableTimeParam(d.DrainDeadlineAt), d.HealthStatus, s.nullableTimeParam(d.LastHealthAt),
 		nullableString(d.PublishedProviderID), nullableString(d.PublishedModelID), nullableString(d.PublishedRouteID),
-		d.LastError, nowVal, d.ID, prev.LifecycleState, nullableString(prev.PublishedRouteID))
+		d.LastError, nowVal, string(d.LifecycleState), d.ID, string(prev.LifecycleState), nullableString(prev.PublishedRouteID))
 	if err != nil {
 		return domain.ComputeDeployment{}, classifyDBErr(err)
 	}
@@ -180,7 +195,8 @@ func (s *Store) GetComputeDeployment(ctx context.Context, id string, includeSecr
 		       inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
 		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at,
            (SELECT series FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),
-           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),''), resource_namespace
+           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),''), resource_namespace,
+           scaledown_window_override, scaledown_window_observed, scaledown_sync_status, scaledown_sync_error, scaledown_synced_at
 		FROM compute_deployments WHERE id = ?
 	`), strings.TrimSpace(id))
 	return s.scanComputeDeployment(row, includeSecret)
@@ -193,7 +209,8 @@ func (s *Store) ListComputeDeployments(ctx context.Context) ([]domain.ComputeDep
 		       inference_secret_enc, lifecycle_state, drain_deadline_at, health_status, last_health_at,
 		       published_provider_id, published_model_id, published_route_id, last_error, created_at, updated_at,
            (SELECT series FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),
-           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),''), resource_namespace
+           COALESCE((SELECT lease_id FROM compute_revision_plans WHERE deployment_id=compute_deployments.id),''), resource_namespace,
+           scaledown_window_override, scaledown_window_observed, scaledown_sync_status, scaledown_sync_error, scaledown_synced_at
 		FROM compute_deployments ORDER BY created_at DESC, id ASC
 	`)
 	if err != nil {
@@ -250,15 +267,16 @@ func (s *Store) ListComputeRevisions(ctx context.Context, deploymentID string) (
 
 func (s *Store) scanComputeDeployment(sc rowScanner, includeSecret bool) (domain.ComputeDeployment, error) {
 	var (
-		d                                 domain.ComputeDeployment
-		drv, secEnc, state                string
-		drainDL, lastHealth, ca, ua       any
-		pubProvID, pubModelID, pubRouteID sql.NullString
+		d                                        domain.ComputeDeployment
+		drv, secEnc, state, scaledownStatus      string
+		drainDL, lastHealth, ca, ua, scaledownAt any
+		pubProvID, pubModelID, pubRouteID        sql.NullString
 	)
 	if err := sc.Scan(
 		&d.ID, &d.Slug, &d.ConnectionID, &d.ArtifactID, &drv, &d.Revision, &d.AppName, &d.RemoteAppID, &d.BaseURL,
 		&secEnc, &state, &drainDL, &d.HealthStatus, &lastHealth,
 		&pubProvID, &pubModelID, &pubRouteID, &d.LastError, &ca, &ua, &d.Series, &d.LeaseID, &d.ResourceNamespace,
+		&d.ScaledownWindowOverride, &d.ScaledownWindowObserved, &scaledownStatus, &d.ScaledownSyncError, &scaledownAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ComputeDeployment{}, domain.ErrNotFound
@@ -267,6 +285,7 @@ func (s *Store) scanComputeDeployment(sc rowScanner, includeSecret bool) (domain
 	}
 	d.Driver = domain.ComputeDriverType(drv)
 	d.LifecycleState = domain.ComputeDeploymentState(state)
+	d.ScaledownSyncStatus = domain.ScaledownSyncStatus(scaledownStatus)
 	d.HasInferenceSecret = secEnc != ""
 	if includeSecret && secEnc != "" {
 		plain, err := s.decryptSecret(secEnc)
@@ -277,6 +296,7 @@ func (s *Store) scanComputeDeployment(sc rowScanner, includeSecret bool) (domain
 	}
 	d.DrainDeadlineAt = parseNullableSQLTime(drainDL)
 	d.LastHealthAt = parseNullableSQLTime(lastHealth)
+	d.ScaledownSyncedAt = parseNullableSQLTime(scaledownAt)
 	if pubProvID.Valid && pubProvID.String != "" {
 		v := pubProvID.String
 		d.PublishedProviderID = &v
