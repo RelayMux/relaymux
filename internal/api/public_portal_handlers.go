@@ -12,18 +12,20 @@ import (
 )
 
 type publicModelView struct {
-	ID                   string             `json:"id"`
-	DisplayName          string             `json:"display_name"`
-	Modality             domain.Modality    `json:"modality"`
-	AccessMode           domain.AccessMode  `json:"access_mode"`
-	BillingMode          domain.BillingMode `json:"billing_mode"`
-	InputMicroPer1M      int64              `json:"input_micro_per_1m"`
-	OutputMicroPer1M     int64              `json:"output_micro_per_1m"`
-	CacheReadMicroPer1M  int64              `json:"cache_read_micro_per_1m"`
-	CacheWriteMicroPer1M int64              `json:"cache_write_micro_per_1m"`
-	FixedMicro           int64              `json:"fixed_micro"`
-	RetailSpecJSON       string             `json:"retail_spec_json"`
-	Capabilities         map[string]any     `json:"capabilities,omitempty"`
+	ID                   string                  `json:"id"`
+	DisplayName          string                  `json:"display_name"`
+	Modality             domain.Modality         `json:"modality"`
+	AccessMode           domain.AccessMode       `json:"access_mode"`
+	BillingMode          domain.BillingMode      `json:"billing_mode"`
+	InputMicroPer1M      int64                   `json:"input_micro_per_1m"`
+	OutputMicroPer1M     int64                   `json:"output_micro_per_1m"`
+	CacheReadMicroPer1M  int64                   `json:"cache_read_micro_per_1m"`
+	CacheWriteMicroPer1M int64                   `json:"cache_write_micro_per_1m"`
+	FixedMicro           int64                   `json:"fixed_micro"`
+	RetailSpecJSON       string                  `json:"retail_spec_json"`
+	Capabilities         map[string]any          `json:"capabilities,omitempty"`
+	SitePricing          *catalogPricing         `json:"site_pricing,omitempty"`
+	OfficialReference    *officialPriceReference `json:"official_reference,omitempty"`
 }
 
 type portalUsageView struct {
@@ -65,6 +67,11 @@ func (s *Server) handlePublicModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, _ := s.fullStore.CommerceSettings(r.Context())
+	official, err := s.catalogOfficialPrices(r.Context())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	out := make([]publicModelView, 0, len(models))
 	for _, m := range models {
 		if !m.VisibleInStorefront {
@@ -75,7 +82,10 @@ func (s *Server) handlePublicModels(w http.ResponseWriter, r *http.Request) {
 			writeDomainError(w, "", err, "")
 			return
 		}
+		retail := catalogRetailItems(m)
 		out = append(out, publicModelView{
+			SitePricing:          catalogPriceView(retail, cfg.BaseCurrency),
+			OfficialReference:    official(m, retail),
 			ID:                   m.ID,
 			DisplayName:          m.DisplayName,
 			Modality:             m.Modality,

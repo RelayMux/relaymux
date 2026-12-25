@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
 import type { BrandConfig, ThemeMode } from "@/lib/brand";
+import { CatalogUnitContext } from "@/lib/display-currency-context";
 import { navigateToAnchor, resolveDocsRoute } from "@/lib/router";
 import { DocsCatalogSection } from "./DocsCatalogSection";
 import { DocsHeader } from "./DocsHeader";
@@ -13,6 +14,7 @@ import type { ClientTemplateId } from "./m6-clients";
 import { useDocsData } from "./m6-data";
 import { StorefrontFooter } from "./StorefrontFooter";
 import { StorefrontHome } from "./StorefrontHome";
+import type { PriceUnit } from "./m6-types";
 
 export default function DocsApp({ brand, pathname, search, hash, onNavigate }: {
   brand: BrandConfig;
@@ -30,6 +32,7 @@ export default function DocsApp({ brand, pathname, search, hash, onNavigate }: {
   } = useDocsData();
   const [selectedId, setSelectedId] = useState("");
   const [detailId, setDetailId] = useState("");
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
 
   useEffect(() => {
     if (route !== "plans-redirect" || !configReady) return;
@@ -81,13 +84,16 @@ export default function DocsApp({ brand, pathname, search, hash, onNavigate }: {
         onNavigate={onNavigate} onOpenModel={openSearchModel} onThemeChange={syncTheme} />
       <main className="mx-auto w-full min-w-0 max-w-[1280px] flex-1 space-y-5 px-4 pb-6 md:space-y-7 md:px-6 [&_[id]]:scroll-mt-28">
         {route === "home" ? (
-          <StorefrontHome brand={brand} models={models} metrics={metrics} status={status} currency={currency}
-            loading={loading} faqItems={faqItems} onNavigate={onNavigate} onOpenModel={openModel} />
+          <CatalogUnitContext.Provider value={priceUnit}>
+            <StorefrontHome brand={brand} models={models} metrics={metrics} status={status} currency={currency}
+              loading={loading} faqItems={faqItems} onNavigate={onNavigate} onOpenModel={openModel} />
+          </CatalogUnitContext.Provider>
         ) : null}
         {route === "models" ? (
           <>
             <PageHeader className="pt-6" title={t("docs.modelsNav")} />
             <DocsCatalogSection models={models} loading={loading} currency={currency} selectedId={selectedId}
+              priceUnit={priceUnit} onUnitChange={setPriceUnit}
               emptyDescription={brand.description} metrics={metrics} onSelectModel={openModel}
               search={search} hash={hash} onNavigate={onNavigate} />
           </>
@@ -109,7 +115,7 @@ export default function DocsApp({ brand, pathname, search, hash, onNavigate }: {
       <StorefrontFooter brand={brand} status={status} portalModules={portalModules}
         hasFaq={faqItems.length > 0} footerLinks={footerLinks} onNavigate={onNavigate} onThemeChange={syncTheme} />
       <DocsModelDrawer model={route === "models" || route === "home" ? detailModel : null} metric={detailModel ? metrics[detailModel.id] : undefined}
-        currency={currency} baseUrl={brand.apiBaseUrl} onClose={() => setDetailId("")} />
+        currency={currency} unit={priceUnit} baseUrl={brand.apiBaseUrl} onClose={() => setDetailId("")} />
     </div>
   );
 }

@@ -40,3 +40,5 @@ export { Progress, type ProgressProps } from "./progress";
 export { RadioGroup, RadioGroupItem, Slider, Switch } from "./selection-controls";
 export { TableColumnsMenu } from "./table-columns-menu";
 export { Tooltip } from "./tooltip";
+export { CatalogPriceComparison } from "./catalog-price-comparison";
+export { PriceUnitToggle } from "./price-unit-toggle";

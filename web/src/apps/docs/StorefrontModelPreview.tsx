@@ -1,9 +1,10 @@
 import { ArrowRight, ChevronRight } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Badge, SkeletonBar, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { catalogModalities } from "@/components/ui/model-catalog-data";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
+import { CatalogUnitContext } from "@/lib/display-currency-context";
 import { MODALITY_LABELS, type CatalogRow, type Modality } from "./catalog";
 import { DocsMetricBadges } from "./DocsMetricBadges";
 import { DocsModelPrice } from "./DocsModelPrice";
@@ -74,6 +75,7 @@ export function StorefrontModelPreview({ models, metrics, currency, loading, onN
   onNavigate: (path: string) => void;
   onOpenModel: (id: string) => void;
 }) {
+  const priceUnit = useContext(CatalogUnitContext);
   const { t } = useI18n();
   const ts = useStorefrontText();
   const [chosen, setChosen] = useState<Modality>("LLM");
@@ -128,7 +130,7 @@ export function StorefrontModelPreview({ models, metrics, currency, loading, onN
                   <ChevronRight className="size-4 shrink-0 text-fg-3" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 overflow-hidden text-sm text-fg-2" aria-label={t("docs.price")}>
-                  <DocsModelPrice model={model} currency={currency} unit="1m" />
+                  <DocsModelPrice model={model} currency={currency} unit={priceUnit} />
                 </div>
                 <div className="mt-auto min-h-5">
                   {metrics[model.id] ? <DocsMetricBadges metric={metrics[model.id]} /> :

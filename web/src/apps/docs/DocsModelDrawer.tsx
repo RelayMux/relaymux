@@ -5,37 +5,31 @@ import { ModelExampleTabs } from "@/components/ui/model-example-tabs";
 import { buildModelRequestSnippets } from "@/components/ui/model-request-examples";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { useReferenceMoney } from "@/lib/display-currency-context";
-import { parseRetailSpec } from "@/lib/retail-spec";
 import { MODALITY_LABELS, type CatalogRow } from "./catalog";
 import { useCopyFeedback } from "./m6-copy";
 import { DocsMetricBadges } from "./DocsMetricBadges";
-import type { PublicModelMetric } from "./m6-types";
+import { DocsModelPrice } from "./DocsModelPrice";
+import type { PriceUnit, PublicModelMetric } from "./m6-types";
 
 export function DocsModelDrawer({
   model,
   metric,
   currency,
+  unit,
   baseUrl,
   onClose,
 }: {
   model: CatalogRow | null;
   metric?: PublicModelMetric;
   currency: string;
+  unit: PriceUnit;
   baseUrl: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const { copiedKey, copyText } = useCopyFeedback();
   const copied = model ? copiedKey === `drawer-${model.id}` : false;
-  const details = model
-    ? parseRetailSpec(model.retailSpecJson, currency, {
-        perCall: tx("surface.retailPerCall"),
-        perUnit: tx("surface.retailPerUnit"),
-      }, referenceMoney)
-    : [];
 
   function field(label: string, value: ReactNode) {
     return (
@@ -105,45 +99,7 @@ export function DocsModelDrawer({
             <h2 className="text-base font-semibold text-fg">
               {t("docs.pricing")}
             </h2>
-            {model.billingMode === "per_call" ? (
-              <div className="rounded-md bg-hover p-4 text-[14px]">
-                <span className="tabular-mono">{referenceMoney(model.fixedMicro, currency)}</span>{" "}
-                <span className="text-fg-2">{t("portal.perCall")}</span>
-              </div>
-            ) : details.length > 0 ? (
-              <div className="space-y-1.5 rounded-md bg-hover p-4">
-                {details.map((line, idx) => (
-                  <div key={idx} className="break-words text-[12px] text-fg tabular-mono">
-                    {line}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-2 rounded-md bg-hover p-4 text-[14px]">
-                {(
-                  [
-                    [t("docs.pricingInput"), model.inputMicroPer1m],
-                    [t("docs.pricingOutput"), model.outputMicroPer1m],
-                  ] as const
-                ).map(([label, micro]) => (
-                  <div
-                    key={label}
-                    className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2"
-                  >
-                    <span className="text-fg-2">{label}</span>
-                    <span className="tabular-mono text-fg">
-                      {referenceMoney(micro, currency)}{" "}
-                      <span className="text-fg-3">/</span>{" "}
-                      {t("portal.per1m")}{" "}
-                      <span className="text-fg-3">·</span>{" "}
-                      {referenceMoney(micro, currency, 6, 1000)}{" "}
-                      <span className="text-fg-3">/</span>{" "}
-                      {t("docs.per1k")}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <DocsModelPrice model={model} currency={currency} unit={unit} showSource />
           </section>
 
           <section className="space-y-2">

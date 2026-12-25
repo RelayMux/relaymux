@@ -1,4 +1,5 @@
 import type { PublicModelProfile } from "@/components/ui/model-catalog-data";
+import type { CatalogPriceModel } from "@/lib/catalog-pricing";
 export interface PortalWindowUsage {
   window_kind: string;
   window_start: string;
@@ -157,7 +158,8 @@ export interface PortalOrder {
   paid_at?: string;
 }
 
-export interface PortalPublicModel extends PublicModelProfile {
+export interface PortalPublicModel extends PublicModelProfile, Pick<CatalogPriceModel,
+  "site_pricing" | "official_reference" | "exclusive_pricing"> {
   output_micro_per_1m: number;
   retail_spec_json?: string;
 }

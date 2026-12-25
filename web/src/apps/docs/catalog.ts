@@ -1,6 +1,7 @@
 import { modelCatalogEntry, type CatalogModality, type ModelCatalogEntry, type PublicModelProfile } from "@/components/ui/model-catalog-data";
 import type { MessageKey } from "@/i18n/en";
 import type { SurfaceKey } from "@/i18n/en-surface";
+import type { CatalogPriceModel } from "@/lib/catalog-pricing";
 
 export { parseRetailSpec } from "@/lib/retail-spec";
 
@@ -15,7 +16,8 @@ export const MODALITY_LABELS: Record<Modality, MessageKey> = {
   Rerank: "modelScope.modalityRerank",
 };
 
-export interface PublicModel extends PublicModelProfile {
+export interface PublicModel extends PublicModelProfile, Pick<CatalogPriceModel,
+  "site_pricing" | "official_reference" | "exclusive_pricing"> {
   output_micro_per_1m: number;
   retail_spec_json: string;
 }
@@ -36,6 +38,7 @@ export interface CatalogRow {
   inputMicroPer1m: number;
   outputMicroPer1m: number;
   retailSpecJson: string;
+  pricing: CatalogPriceModel;
   capabilities: SurfaceKey[];
   params: CatalogParam[];
   catalog: ModelCatalogEntry;
@@ -116,6 +119,7 @@ export function toCatalogRow(m: PublicModel): CatalogRow {
     inputMicroPer1m: m.input_micro_per_1m,
     outputMicroPer1m: m.output_micro_per_1m,
     retailSpecJson: m.retail_spec_json || "",
+    pricing: m,
     capabilities: profile.capabilities,
     catalog: { ...profile, searchTerms: [...profile.searchTerms, endpoint] },
     params: paramsForModality(mod),

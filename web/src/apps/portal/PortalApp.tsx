@@ -1,11 +1,12 @@
 import { ArrowUpRight, LogOut } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { AuthGate } from "@/components/shell/auth-gate";
 import { Button, EmptyState, Panel, SkeletonBar, type CommandPaletteItem } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { apiRequest, fetchSession, fetchSetupStatus, logoutSession, type SessionState } from "@/lib/api";
 import type { BrandConfig } from "@/lib/brand";
+import { notifyCatalogSessionChange, watchCatalogSession } from "@/lib/display-currency-context";
 import { buildSurfacePath } from "@/lib/router";
 import { PortalAnnouncementsBanner } from "./PortalAnnouncementsBanner";
 import { usePortalAnnouncements } from "./use-portal-announcements";
@@ -55,6 +56,22 @@ export default function PortalApp({
   const [models, setModels] = useState<PortalPublicModel[]>([]);
   const [optInBusy, setOptInBusy] = useState(false);
   const announcements = usePortalAnnouncements(Boolean(session));
+  const activeUser = useRef<string | undefined>(undefined);
+  const workspaceGeneration = useRef(0);
+
+  const applySession = useCallback((next: SessionState | null) => {
+    if (activeUser.current !== next?.user.id) {
+      activeUser.current = next?.user.id;
+      workspaceGeneration.current++;
+      setOverview(null);
+      setBillingSummary(null);
+      setKeys([]);
+      setOrders([]);
+      setPlans([]);
+      setModels([]);
+    }
+    setSession(next);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -64,14 +81,16 @@ export default function PortalApp({
         onNavigate("/setup", true);
         return;
       }
-      if (auth.status === "fulfilled") setSession(auth.value);
+      if (auth.status === "fulfilled") applySession(auth.value);
       setCheckingAuth(false);
     });
     return () => { active = false; };
-  }, [onNavigate]);
+  }, [onNavigate, applySession]);
 
   const loadWorkspace = useCallback(async () => {
+    const generation = ++workspaceGeneration.current;
     const data = await loadPortalWorkspace(config.portal_modules);
+    if (generation !== workspaceGeneration.current) return;
     setOverview(data.overview);
     setBillingSummary(data.billingSummary);
     setKeys(data.keys);
@@ -85,8 +104,24 @@ export default function PortalApp({
   }, [session, loadedConfig, loadWorkspace]);
 
   const reloadSession = useCallback(async () => {
-    setSession(await fetchSession());
-  }, []);
+    applySession(await fetchSession());
+  }, [applySession]);
+
+  useEffect(() => {
+    let sequence = 0;
+    const stop = watchCatalogSession(() => {
+      const check = ++sequence;
+      void fetchSession().then((next) => {
+        if (check === sequence && activeUser.current !== next?.user.id) applySession(next);
+      }).catch(() => undefined);
+    });
+    return () => { sequence++; stop(); };
+  }, [session?.user.id, applySession]);
+
+  function authenticate(next: SessionState) {
+    applySession(next);
+    notifyCatalogSessionChange();
+  }
 
   const navigateSection = useCallback(
     (id: string) => onNavigate(buildSurfacePath("portal", id, "overview")),
@@ -115,13 +150,8 @@ export default function PortalApp({
     } catch {
       // Sign-out still clears local workspace state.
     } finally {
-      setSession(null);
-      setOverview(null);
-      setBillingSummary(null);
-      setKeys([]);
-      setOrders([]);
-      setPlans([]);
-      setModels([]);
+      applySession(null);
+      notifyCatalogSessionChange();
     }
   }
 
@@ -144,7 +174,7 @@ export default function PortalApp({
         <PortalRegisterView
           brand={brand}
           registrationEnabled={config.registration_enabled}
-          onAuthenticated={(next) => { setSession(next); onNavigate("/portal"); }}
+          onAuthenticated={(next) => { authenticate(next); onNavigate("/portal"); }}
           onBackToSignIn={() => onNavigate("/portal")}
           onNavigate={onNavigate}
         />
@@ -157,7 +187,7 @@ export default function PortalApp({
         subtitle={t("portal.signInSubtitle")}
         registrationEnabled={config.registration_enabled}
         onOpenRegister={() => onNavigate("/portal/register")}
-        onAuthenticated={(next) => setSession(next)}
+        onAuthenticated={authenticate}
         onNavigate={onNavigate}
       />
     );
@@ -269,7 +299,7 @@ export default function PortalApp({
             />
           </>
         ) : section === "models" ? (
-          <PortalModelsSection baseUrl={brand.apiBaseUrl} />
+          <PortalModelsSection key={session.user.id} userId={session.user.id} baseUrl={brand.apiBaseUrl} />
         ) : section === "keys" ? (
           <PortalKeysSection keys={keys} models={models} currency={currency} onReload={loadWorkspace} />
         ) : section === "usage" ? (
