@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   assertNoHorizontalOverflow, getAdminSession, loginForSession, seedUniqueUser, useSession,
 } from "./m6-developer-fixtures";
@@ -32,6 +32,16 @@ async function assertRates(scope: Locator, inputSite: string, inputOfficial: str
   await expect(meter(scope, "output_tokens").getByTestId("catalog-official-amount")).toContainText(outputOfficial);
 }
 
+function mockDisplayFX(page: Page, rate_ppm: string) {
+  return page.route("**/api/v1/public/display-currency", (route) => route.fulfill({
+    json: { currency: "CNY", fx: { rate_ppm, source: "Fixture FX", quoted_at: "2026-12-20", stale: false } },
+  }));
+}
+
+function exactRates(scope: Locator) {
+  return scope.locator('[data-testid="catalog-site-amount"], [data-testid="catalog-official-amount"]');
+}
+
 for (const { theme, lang, site, reference, exclusive, second, switchCurrency, close, compare } of [
   {
     theme: "light", lang: "en", site: "Site price", reference: "Official reference", exclusive: "Your rate", second: "per second",
@@ -56,9 +66,7 @@ for (const { theme, lang, site, reference, exclusive, second, switchCurrency, cl
     await page.route("**/api/v1/public/models", (route) => route.fulfill({
       json: { base_currency: "CNY", data: [featured, partial, audio] },
     }));
-    await page.route("**/api/v1/public/display-currency", (route) => route.fulfill({
-      json: { currency: "CNY", fx: { rate_ppm: "6000000", source: "Fixture FX", quoted_at: "2026-12-20", stale: false } },
-    }));
+    await mockDisplayFX(page, "6000000");
     await page.route("**/api/v1/portal/models", async (route) => {
       const authenticated = await route.fetch();
       if (!authenticated.ok()) {
@@ -111,10 +119,11 @@ for (const { theme, lang, site, reference, exclusive, second, switchCurrency, cl
 
     const currencyButton = page.getByTestId("storefront-topbar").getByRole("button", { name: switchCurrency, exact: true });
     await currencyButton.click();
-    await assertRates(siteRow, "$0.00001", "$0.00002", "$0.00005", "$0.00010");
+    await expect(exactRates(siteRow)).toHaveText(["≈ $0.00001", "$0.00002", "≈ $0.00005", "$0.00010"]);
     await currencyButton.click();
+    await expect(exactRates(siteRow)).toHaveText(["¥0.00006", "≈ ¥0.00012", "¥0.00030", "≈ ¥0.00060"]);
     await page.getByTestId("docs-unit-1m").click();
-    await assertRates(siteRow, "¥0.06", "¥0.12", "¥0.30", "¥0.60");
+    await expect(exactRates(siteRow)).toHaveText(["¥0.06", "≈ ¥0.12", "¥0.30", "≈ ¥0.60"]);
 
     await useSession(page, base, firstSession);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -148,5 +157,33 @@ for (const { theme, lang, site, reference, exclusive, second, switchCurrency, cl
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await assertRates(card, "¥0.06", "¥0.12", "¥0.30", "¥0.60");
     await expect(card.getByText(exclusive, { exact: false })).toHaveCount(0);
+  });
+
+  test(`catalog formats repeating FX rates · ${theme}`, async ({ page }) => {
+    const higher = {
+      ...featured, id: "catalog-higher", display_name: "Catalog Higher", input_micro_per_1m: 12_000_000,
+      site_pricing: { currency: "CNY", items: [input("12000000"), output("300000")] },
+    };
+    await page.route("**/api/v1/public/models", (route) => route.fulfill({
+      json: { base_currency: "CNY", data: [featured, higher] },
+    }));
+    await mockDisplayFX(page, "7200000");
+    await page.addInitScript((locale) => localStorage.setItem("relaymux_locale", locale), lang);
+    await page.goto(`/models?theme=${theme}&view=table`);
+
+    const row = page.getByRole("row").filter({ hasText: featured.id });
+    const higherRow = page.getByRole("row").filter({ hasText: higher.id });
+    const currencyButton = page.getByTestId("storefront-topbar").getByRole("button", { name: switchCurrency, exact: true });
+    await expect(exactRates(row)).toHaveText(["¥0.06", "≈ ¥0.144", "¥0.30", "≈ ¥0.72"]);
+    await currencyButton.click();
+    await expect(exactRates(row)).toHaveText(["≈ $0.00833", "$0.02", "≈ $0.0417", "$0.10"]);
+    await expect(meter(higherRow, "input_tokens").getByTestId("catalog-site-amount")).toHaveText("≈ $1.67");
+    await page.getByTestId("docs-unit-1k").click();
+    await expect(exactRates(row)).toHaveText(["≈ $0.00000833", "$0.00002", "≈ $0.0000417", "$0.00010"]);
+    await currencyButton.click();
+    await expect(exactRates(row)).toHaveText(["¥0.00006", "≈ ¥0.000144", "¥0.00030", "≈ ¥0.00072"]);
+    await page.getByTestId("docs-unit-1m").click();
+    await expect(exactRates(row)).toHaveText(["¥0.06", "≈ ¥0.144", "¥0.30", "≈ ¥0.72"]);
+    await assertNoHorizontalOverflow(page);
   });
 }

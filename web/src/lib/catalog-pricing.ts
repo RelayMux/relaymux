@@ -52,9 +52,27 @@ export function formatCatalogRate(micro: Integer, source: string, selected: stri
   const symbol = currency === "USD" ? "$" : currency === "CNY" ? "¥" : "";
   const sign = amount < 0n ? "-" : "";
 
-  let precision = 12;
-  while (numerator > 0n && numerator * 10n ** BigInt(precision) < denominator) precision += 1;
-  const base = 10n ** BigInt(precision);
+  let precision = Math.max(minimumDigits, convert ? 6 : 12);
+  let base = 10n ** BigInt(precision);
+  if ((numerator * base) % denominator !== 0n) {
+    if (convert) {
+      let firstSig = 0;
+      for (let shifted = numerator; shifted < denominator; shifted *= 10n) firstSig += 1;
+      const compactDigits = firstSig === 0 ? 2 : firstSig <= 2 ? 4 : firstSig + 2;
+      precision = Math.max(minimumDigits, compactDigits);
+      base = 10n ** BigInt(precision);
+    } else {
+      // Preserve finite same-currency rates even when the billing basis needs more decimal places.
+      let otherFactors = denominator;
+      while (otherFactors % 2n === 0n) otherFactors /= 2n;
+      while (otherFactors % 5n === 0n) otherFactors /= 5n;
+      const terminates = numerator % otherFactors === 0n;
+      while (numerator * base < denominator || (terminates && (numerator * base) % denominator !== 0n)) {
+        precision += 1;
+        base *= 10n;
+      }
+    }
+  }
   const scaled = numerator * base;
   const rounded = (scaled + denominator / 2n) / denominator;
   const fraction = (rounded % base).toString().padStart(precision, "0").replace(/0+$/, "").padEnd(minimumDigits, "0");
