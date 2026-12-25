@@ -55,6 +55,7 @@ export const storefrontZh: Record<StorefrontKey, string> = {
   sfHome: "首页",
   sfClientSetup: "客户端配置",
   sfOperations: "API 操作",
+  sfOperationsHint: "文本 / 多媒体",
   sfMcp: "MCP 发现",
   sfMcpServer: "MCP 服务",
   sfDiscovery: "AI 发现",

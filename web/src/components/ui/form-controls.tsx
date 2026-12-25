@@ -66,6 +66,16 @@ export function Select({
   );
 }
 
+export function SelectGroup({ label, children, className, ...props }:
+  ComponentProps<typeof RadixSelect.Group> & { label: string }) {
+  return (
+    <RadixSelect.Group {...props} className={cn("not-first:mt-1 not-first:border-t not-first:border-border not-first:pt-1", className)}>
+      <RadixSelect.Label className="px-2 py-1 text-xs font-medium text-fg-2">{label}</RadixSelect.Label>
+      {children}
+    </RadixSelect.Group>
+  );
+}
+
 export function SelectOption({
   value, children, className, ...props
 }: Omit<ComponentProps<typeof RadixSelect.Item>, "value"> & { value: string | number }) {

@@ -143,7 +143,7 @@ for (const theme of ["light", "dark"]) {
       await expect(examples).toContainText("Accept: application/json");
       await chooseSelectOption(page, examples.getByTestId("docs-api-operation"), "Translate audio");
       await expect(examples).toContainText("file=@recording.wav");
-      await examples.getByRole("tab", { name: "Track B · Native audio", exact: true }).click();
+      await chooseSelectOption(page, examples.getByTestId("docs-api-operation"), "Generate audio");
       await expect(examples).toContainText("POST /v1/audio/generations");
       await expect(examples).toContainText("/v1/tasks/{id}");
       await chooseSelectOption(page, examples.getByTestId("docs-api-operation"), "Generate music");

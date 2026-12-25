@@ -53,6 +53,7 @@ export const storefrontEn = {
   sfHome: "Home",
   sfClientSetup: "Client setup",
   sfOperations: "API operations",
+  sfOperationsHint: "Text / Media",
   sfMcp: "MCP Discovery",
   sfMcpServer: "MCP Server",
   sfDiscovery: "AI discovery",

@@ -1,11 +1,18 @@
 import type { MessageKey } from "@/i18n/en";
 import type { CatalogModality } from "./model-catalog-data";
 
-export type APITrack = "standard" | "native";
+export type OperationGroup = "text" | "image" | "audio" | "video";
+
+export const OPERATION_GROUPS = [
+  { id: "text", labelKey: "docs.apiGroupText" },
+  { id: "image", labelKey: "docs.apiGroupImage" },
+  { id: "audio", labelKey: "docs.apiGroupAudio" },
+  { id: "video", labelKey: "docs.apiGroupVideo" },
+] as const satisfies readonly { id: OperationGroup; labelKey: MessageKey }[];
 
 export interface ExampleSpec {
   id: string;
-  track: APITrack;
+  group: OperationGroup;
   path: string;
   labelKey: MessageKey;
   method?: "GET";
@@ -18,66 +25,69 @@ export interface ExampleSpec {
 
 export const API_EXAMPLES: ExampleSpec[] = [
   {
-    id: "embeddings", track: "standard", path: "/embeddings", labelKey: "docs.apiEmbeddings",
+    id: "embeddings", group: "text", path: "/embeddings", labelKey: "docs.apiEmbeddings",
     model: { modality: "Embedding", placeholder: "YOUR_EMBEDDING_MODEL" },
     json: (model) => ({ model, input: ["Reset a password", "Update an email address"] }),
+    noteKey: "docs.apiEmbeddingsHint",
   },
   {
-    id: "rerank", track: "standard", path: "/rerank", labelKey: "docs.apiRerank",
+    id: "rerank", group: "text", path: "/rerank", labelKey: "docs.apiRerank",
     model: { modality: "Rerank", placeholder: "YOUR_RERANK_MODEL" },
     json: (model) => ({ model, query: "How do I reset my password?", documents: ["Billing FAQ", "Password reset guide"], top_n: 1, return_documents: true }),
+    noteKey: "docs.apiRerankHint",
   },
   {
-    id: "image-create", track: "standard", path: "/images/generations", labelKey: "docs.apiImageCreate",
+    id: "image-create", group: "image", path: "/images/generations", labelKey: "docs.apiImageCreate",
     model: { modality: "Image", placeholder: "YOUR_IMAGE_MODEL" },
     json: (model) => ({ model, prompt: "Architectural wireframe", size: "1024x1024" }),
+    noteKey: "docs.apiImageCreateHint",
   },
   {
-    id: "image-edits", track: "standard", path: "/images/edits", labelKey: "docs.apiImageEdits",
+    id: "image-edits", group: "image", path: "/images/edits", labelKey: "docs.apiImageEdits",
     model: { modality: "Image", placeholder: "YOUR_IMAGE_EDIT_MODEL" },
     upload: { field: "image", filename: "reference.png", mime: "image/png", fields: { prompt: "Make the background brighter" } },
     noteKey: "docs.apiMultipartImageHint",
   },
   {
-    id: "speech", track: "standard", path: "/audio/speech", labelKey: "docs.apiSpeech",
+    id: "speech", group: "audio", path: "/audio/speech", labelKey: "docs.apiSpeech",
     model: { modality: "Audio", placeholder: "YOUR_TTS_MODEL" },
     json: (model) => ({ model, input: "Welcome to the gateway.", voice: "alloy", response_format: "mp3" }),
     download: "speech.mp3", noteKey: "docs.apiSpeechHint",
   },
   {
-    id: "transcriptions", track: "standard", path: "/audio/transcriptions", labelKey: "docs.apiTranscriptions",
+    id: "transcriptions", group: "audio", path: "/audio/transcriptions", labelKey: "docs.apiTranscriptions",
     model: { modality: "Audio", placeholder: "YOUR_TRANSCRIPTION_MODEL" },
     upload: { field: "file", filename: "recording.wav", mime: "audio/wav", fields: { response_format: "verbose_json" } },
     noteKey: "docs.apiTranscriptHint",
   },
   {
-    id: "translations", track: "standard", path: "/audio/translations", labelKey: "docs.apiTranslations",
+    id: "translations", group: "audio", path: "/audio/translations", labelKey: "docs.apiTranslations",
     model: { modality: "Audio", placeholder: "YOUR_TRANSLATION_MODEL" },
     upload: { field: "file", filename: "recording.wav", mime: "audio/wav", fields: { response_format: "json" } },
     noteKey: "docs.apiTranscriptHint",
   },
   {
-    id: "video-create", track: "standard", path: "/videos", labelKey: "docs.apiVideoCreate",
+    id: "video-create", group: "video", path: "/videos", labelKey: "docs.apiVideoCreate",
     model: { modality: "Video", placeholder: "YOUR_VIDEO_MODEL" },
     json: (model) => ({ model, prompt: "Slow camera orbit around a cardboard model", seconds: "5", size: "1280x720" }),
     noteKey: "docs.apiVideoHint",
   },
   {
-    id: "video-status", track: "standard", path: "/videos/VIDEO_ID", labelKey: "docs.apiVideoStatus", method: "GET",
+    id: "video-status", group: "video", path: "/videos/VIDEO_ID", labelKey: "docs.apiVideoStatus", method: "GET",
     noteKey: "docs.apiVideoHint",
   },
   {
-    id: "video-content", track: "standard", path: "/videos/VIDEO_ID/content", labelKey: "docs.apiVideoContent", method: "GET",
+    id: "video-content", group: "video", path: "/videos/VIDEO_ID/content", labelKey: "docs.apiVideoContent", method: "GET",
     download: "video.mp4", noteKey: "docs.apiVideoContentHint",
   },
   {
-    id: "audio-generations", track: "native", path: "/audio/generations", labelKey: "docs.apiAudioGenerations",
+    id: "audio-generations", group: "audio", path: "/audio/generations", labelKey: "docs.apiAudioGenerations",
     model: { modality: "Audio", placeholder: "YOUR_AUDIO_GENERATION_MODEL" },
     json: (model) => ({ model, content: [{ type: "text", text: "Soft rain on a window" }], output_format: "wav" }),
     noteKey: "docs.apiNativeAudioHint",
   },
   {
-    id: "music", track: "native", path: "/audio/music", labelKey: "docs.apiMusic",
+    id: "music", group: "audio", path: "/audio/music", labelKey: "docs.apiMusic",
     model: { modality: "Audio", placeholder: "YOUR_MUSIC_MODEL" },
     json: (model) => ({ model, prompt: "Quiet instrumental piano", is_instrumental: true }),
     noteKey: "docs.apiNativeAudioHint",
@@ -154,7 +164,7 @@ export function buildOperationSnippets(example: ExampleSpec, baseUrl: string, se
 
 export function buildModelRequestSnippets(baseUrl: string, model: { id: string; modality: CatalogModality }) {
   const operation = model.modality === "LLM" ? {
-    id: "chat", track: "standard", path: "/chat/completions", labelKey: "docs.protocolOpenaiChat",
+    id: "chat", group: "text", path: "/chat/completions", labelKey: "docs.protocolOpenaiChat",
     model: { modality: "LLM", placeholder: model.id },
     json: (id: string) => ({ model: id, messages: [{ role: "user", content: "Hello" }] }),
   } satisfies ExampleSpec : API_EXAMPLES.find((entry) =>

@@ -10,7 +10,7 @@ export { DataTable, type ColumnDef, type DataTableSort } from "./data-table";
 export { DateRangePicker, type DateRangePickerProps } from "./date-range-picker";
 export { Drawer, type DrawerProps } from "./drawer";
 export { FilterBar, type FilterOption } from "./filter-bar";
-export { Select, SelectOption, TextArea, Checkbox } from "./form-controls";
+export { Select, SelectGroup, SelectOption, TextArea, Checkbox } from "./form-controls";
 export { Input, type InputProps } from "./input";
 export { KpiCard, MetricStrip, type MetricItem } from "./metric-strip";
 export { Modal } from "./modal";
