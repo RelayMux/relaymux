@@ -96,11 +96,8 @@ func (m *ModalDriver) runnerAvailable() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	body, err := m.exchangeSocket(ctx, []byte(`{"action":"health"}`))
-	var reply struct {
-		Hash string `json:"runner_sha256"`
-	}
-	return err == nil && json.Unmarshal(body, &reply) == nil && reply.Hash == EmbeddedModalRunnerSHA256()
+	_, err := m.LauncherHandshake(ctx, "")
+	return err == nil
 }
 
 func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) (VerifyResult, error) {

@@ -56,6 +56,11 @@ def jobs():
     return docker("ps", "-aq", "--filter", "label=io.relaymux.task.owner=" + OWNER).split()
 
 
+def launcher_failures():
+    logs = subprocess.run(["docker", "logs", PREFIX], capture_output=True, text=True, timeout=10, check=False)
+    return [line for line in (logs.stdout + logs.stderr).splitlines() if "task infrastructure failure" in line]
+
+
 def wait_for(condition, timeout=20):
     until = time.monotonic() + timeout
     while time.monotonic() < until:
@@ -86,6 +91,22 @@ def main():
     start_launcher()
     docker("run", "-d", "--name", PREFIX + "-client", "--network", "none", "--read-only", "--user", "65532:65532",
            "-v", PREFIX + "-ctl:/run/relaymux-runner:ro", "--entrypoint", "sleep", IMAGE, "480")
+    handshake = call({"action": "health"})
+    assert handshake == {
+        "ok": True, "status": "ready", "protocol_version": 1, "runner_sha256": PIN,
+        "launcher_version": docker("exec", PREFIX, "cat", CODE + "/release-version"),
+    }
+    assert not jobs()
+    docker("exec", PREFIX, PY, "-B", "-c", f"""
+import sys
+from unittest.mock import patch
+sys.path.insert(0, {CODE!r})
+import task_launcher
+conflict = task_launcher.DockerOperationError("DELETE", "containers", 409)
+with patch.object(task_launcher, "engine", side_effect=[conflict, None]) as engine:
+    task_launcher.Launcher.remove("fixture")
+    assert engine.call_count == 2
+""")
     with ThreadPoolExecutor(2) as pool:
         futures = [pool.submit(call, request(a, "verify-" + a)) for a in "ab"]
         wait_for(lambda: len(jobs()) == 2)
@@ -98,7 +119,8 @@ def main():
             assert "fixture-" not in json.dumps(spec["Config"]["Env"])
             assert {m["Destination"] for m in spec["Mounts"]} <= {"/run/job", "/tmp", "/data"}
         replies = [f.result() for f in futures]
-        assert [r.get("app_count") for r in replies] == [1, 2], replies
+        if [r.get("app_count") for r in replies] != [1, 2]:
+            raise AssertionError(f"parallel accounts did not return their own app counts: {launcher_failures()}")
     assert not call(request("a", "wrong-version", runner_sha256="0" * 64))["ok"]
     assert "workspace" in call(request("a", "wrong", workspace_id="ta-b"))["error"]
 
@@ -124,7 +146,7 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
         cid = wait_for(lambda: next(iter(jobs()), None))
         spec = json.loads(docker("inspect", cid))[0]
         assert spec["HostConfig"]["NetworkMode"] == "none"
-        assert result.result().get("egress_ip") == "192.0.2.10", result.result()
+        assert result.result().get("egress_ip") == "192.0.2.10", launcher_failures()
     docker("rm", "-fv", proxy)
     assert call(bound)["ok"] is False
 

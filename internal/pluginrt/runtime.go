@@ -111,14 +111,20 @@ func (r *Runtime) Manifest(ctx context.Context, pluginID, sourceJS string) (Mani
 	if m.LongSubmit && !m.Async {
 		return Manifest{}, fmt.Errorf("%w: long_submit requires an async manifest", domain.ErrPluginError)
 	}
-	if m.LongSubmit || len(m.LongSubmitEndpoints) > 0 {
-		if m.SubmitTimeoutSec <= 0 || m.SubmitTimeoutSec > maxSubmitTimeoutSec || m.TimeoutSec <= m.SubmitTimeoutSec {
-			return Manifest{}, fmt.Errorf("%w: invalid long submit timeout", domain.ErrPluginError)
+	fields, _ := raw.(map[string]any)
+	_, explicitBudget := fields["submit_timeout_sec"]
+	longSubmit := m.LongSubmit || len(m.LongSubmitEndpoints) > 0
+	if explicitBudget || longSubmit {
+		if m.SubmitTimeoutSec <= 0 || m.SubmitTimeoutSec > min(m.TimeoutSec, maxSubmitTimeoutSec) ||
+			(longSubmit && m.SubmitTimeoutSec == m.TimeoutSec) {
+			return Manifest{}, fmt.Errorf("%w: invalid submit timeout", domain.ErrPluginError)
 		}
-		for _, endpoint := range m.LongSubmitEndpoints {
-			if endpoint == "" || !slices.Contains(m.Endpoints, endpoint) {
-				return Manifest{}, fmt.Errorf("%w: long submit endpoint missing from manifest", domain.ErrPluginError)
-			}
+	} else {
+		m.SubmitTimeoutSec = legacyImageSubmitBudget(pluginID, m)
+	}
+	for _, endpoint := range m.LongSubmitEndpoints {
+		if endpoint == "" || !slices.Contains(m.Endpoints, endpoint) {
+			return Manifest{}, fmt.Errorf("%w: long submit endpoint missing from manifest", domain.ErrPluginError)
 		}
 	}
 	return m, nil
@@ -450,7 +456,7 @@ func (r *Runtime) callHook(
 	hookName string,
 	arg any,
 	execCtx ExecutionContext,
-) (any, error) {
+) (value any, hookErr error) {
 	prog, _, err := r.Compile(pluginID, sourceJS)
 	if err != nil {
 		return nil, err
@@ -466,6 +472,11 @@ func (r *Runtime) callHook(
 	}
 	ioCtx, cancel := context.WithTimeout(ctx, ioLimit)
 	defer cancel()
+	defer func() {
+		if err := ioCtx.Err(); err != nil {
+			value, hookErr = nil, errors.Join(hookErr, err)
+		}
+	}()
 	stopInterrupt := context.AfterFunc(ioCtx, func() {
 		vm.Interrupt("plugin hook deadline exceeded")
 	})
@@ -474,7 +485,7 @@ func (r *Runtime) callHook(
 	budget.resume()
 	defer budget.pause()
 
-	if err := r.bindHost(vm, ioCtx, &budget, hookName, execCtx); err != nil {
+	if err := r.bindHost(vm, ioCtx, &budget, hookName, observeHTTP(execCtx, r.egress)); err != nil {
 		return nil, err
 	}
 
@@ -563,6 +574,10 @@ func classifyGojaError(err error, provider ProviderConfig) error {
 	var blocked *egress.BlockedError
 	if errors.As(err, &blocked) {
 		return blocked
+	}
+	var stageErr *media.StageError
+	if errors.As(err, &stageErr) {
+		return stageErr
 	}
 	if errors.Is(err, domain.ErrMediaUnavailable) {
 		return domain.ErrMediaUnavailable

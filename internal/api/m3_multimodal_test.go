@@ -3,13 +3,19 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -17,6 +23,186 @@ import (
 	"github.com/RelayMux/relaymux/internal/multimodal"
 	"github.com/RelayMux/relaymux/internal/store"
 )
+
+func TestGeminiImageHostedDimensionsAndBilling(t *testing.T) {
+	for _, tc := range []struct {
+		name, size, nativeRatio, ratio string
+		width, height, status          int
+		errorCode, guarantee           string
+	}{
+		{"exact square", "1024x1024", "", "1:1", 1024, 1024, http.StatusOK, "", "exact_pixels"},
+		{"wide image rejected for square", "1024x1024", "", "1:1", 1376, 768, http.StatusBadGateway, "image_dimensions_mismatch", ""},
+		{"wrong square tier rejected", "1024x1024", "", "1:1", 512, 512, http.StatusBadGateway, "image_dimensions_mismatch", ""},
+		{"wide ratio with rounded pixels", "1344x768", "", "16:9", 1376, 768, http.StatusOK, "", "aspect_ratio"},
+		{"conflict rejected before submission", "1024x1024", "16:9", "", 0, 0, http.StatusBadRequest, "invalid_image_request", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pngBytes bytes.Buffer
+			if tc.width != 0 {
+				if err := png.Encode(&pngBytes, image.NewNRGBA(image.Rect(0, 0, tc.width, tc.height))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var calls atomic.Int64
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var body struct {
+					GenerationConfig struct {
+						ImageConfig map[string]string `json:"imageConfig"`
+					} `json:"generationConfig"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.GenerationConfig.ImageConfig["aspectRatio"] != tc.ratio ||
+					body.GenerationConfig.ImageConfig["imageSize"] != "1K" {
+					t.Error("the serialized upstream request did not contain the expected ratio and tier", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"%s"}}]}}]}`,
+					base64.StdEncoding.EncodeToString(pngBytes.Bytes()))
+			}))
+			defer upstream.Close()
+
+			srv, st, user, token := setupGeminiImageAPI(t, upstream.URL)
+			payload := map[string]string{"model": "square-fixture", "prompt": "still life", "size": tc.size}
+			if tc.nativeRatio != "" {
+				payload["aspect_ratio"] = tc.nativeRatio
+			}
+			body, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("image response status %d, want %d: %s", rec.Code, tc.status, rec.Body)
+			}
+			wantBalance, wantCalls, wantAssets, wantState := int64(10_000_000), int64(1), 0, domain.TaskFailed
+			if tc.status == http.StatusOK {
+				wantBalance, wantAssets, wantState = 9_950_000, 1, domain.TaskCompleted
+				assertGeminiHostedPNG(t, srv, rec, tc.guarantee, tc.width, tc.height)
+			} else if strings.Contains(rec.Body.String(), "/v1/media/") {
+				t.Fatal("failed request included a media delivery URL")
+			}
+			if tc.status == http.StatusBadRequest {
+				wantCalls = 0
+			}
+			if got := calls.Load(); got != wantCalls {
+				t.Fatalf("upstream calls %d, want %d", got, wantCalls)
+			}
+			ctx := t.Context()
+			updated, err := st.GetUserByID(ctx, user.ID)
+			if err != nil || updated.BalanceMicro != wantBalance || updated.HeldMicro != 0 {
+				t.Fatalf("balance or hold mismatch: balance=%d held=%d err=%v", updated.BalanceMicro, updated.HeldMicro, err)
+			}
+			tasks, err := st.ListAsyncTasks(ctx, user.ID, "", 2)
+			if err != nil || len(tasks) != 1 {
+				t.Fatalf("unexpected task state: count=%d err=%v", len(tasks), err)
+			}
+			if tasks[0].Status != wantState || tasks[0].ErrorCode != tc.errorCode {
+				t.Fatalf("unexpected task status/code: %s / %s", tasks[0].Status, tasks[0].ErrorCode)
+			}
+			assets, err := st.ListMediaAssetsByTask(ctx, user.ID, tasks[0].ID, time.Now())
+			if err != nil || len(assets) != wantAssets {
+				t.Fatalf("unexpected deliverable assets: count=%d err=%v", len(assets), err)
+			}
+		})
+	}
+}
+
+func setupGeminiImageAPI(t *testing.T, upstream string) (*Server, *store.Store, domain.User, string) {
+	t.Helper()
+	var mu sync.Mutex
+	objects := make(map[string][]byte)
+	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			objects[r.URL.Path] = data
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			data, ok := objects[r.URL.Path]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(data)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(s3.Close)
+	srv, st := openM5PortalTestServer(t)
+	ctx := t.Context()
+	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+	if _, err := st.SaveCommerceSettings(ctx, actor, domain.CommerceSettings{Revision: 0, BaseCurrency: domain.USD}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveMediaS3Settings(ctx, actor, domain.S3Config{
+		Enabled: true, Endpoint: s3.URL, Region: "auto", Bucket: "img-bucket",
+		AccessKeyID: "fixture-s3-id", SecretAccessKey: "fixture-s3-key", ForcePathStyle: true,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	user, token := p0aUser(t, srv)
+	prov, err := st.CreateProvider(ctx, domain.Provider{
+		Name: "Image fixture", ProtocolType: domain.ProtocolOpenAIChat, BaseURL: upstream, APIKey: "fixture-image-key", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertModel(ctx, domain.Model{
+		ID: "square-fixture", DisplayName: "Image fixture", Modality: domain.ModalityImage, AccessMode: domain.AccessPublic,
+		BillingMode: domain.BillingItems, MinHoldMicro: 100_000, Enabled: true,
+		RetailSpecJSON: `{"v":1,"items":[{"meter":"images","basis":1,"tiers":[{"price_micro":50000}]}]}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateRoute(ctx, domain.ModelRoute{
+		ModelID: "square-fixture", ProviderID: prov.ID, UpstreamModel: "nano-banana-3", PluginID: "gemini-image", Enabled: true,
+		CostSpecJSON: `{"v":1,"currency":"USD","items":[{"meter":"images","basis":1,"tiers":[{"price_micro":20000}]}]}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return srv, st, user, token
+}
+
+func assertGeminiHostedPNG(t *testing.T, srv *Server, rec *httptest.ResponseRecorder, guarantee string, w, h int) {
+	t.Helper()
+	var body struct {
+		Dimensions struct {
+			Guarantee string `json:"guarantee"`
+		} `json:"image_dimensions"`
+		Data []struct {
+			URL    string `json:"url"`
+			Width  int    `json:"width"`
+			Height int    `json:"height"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Dimensions.Guarantee != guarantee || len(body.Data) != 1 {
+		t.Fatal("missing image dimensions contract or delivery", err)
+	}
+	item := body.Data[0]
+	if item.Width != w || item.Height != h || !strings.HasPrefix(item.URL, "/v1/media/") {
+		t.Fatal("missing hosted URL or verified dimensions")
+	}
+	download := httptest.NewRecorder()
+	srv.ServeHTTP(download, httptest.NewRequest(http.MethodGet, item.URL, nil))
+	decoded, err := png.Decode(download.Body)
+	if download.Code != http.StatusOK || err != nil || decoded.Bounds().Dx() != w || decoded.Bounds().Dy() != h {
+		t.Fatalf("downloaded PNG did not decode as %dx%d: HTTP %d, err=%v", w, h, download.Code, err)
+	}
+}
 
 func TestMultimodalEndpointsKeyless401AndSyncImageFlow(t *testing.T) {
 	// Mock SigV4 S3 server.

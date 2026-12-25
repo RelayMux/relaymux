@@ -1,12 +1,16 @@
 package multimodal
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +43,67 @@ type testEnv struct {
 	authCtx auth.AuthContext
 	model   domain.Model
 	prov    domain.Provider
+}
+
+func TestHostedImageDimensionDecoders(t *testing.T) {
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 23, 17)), nil); err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, data []byte) {
+		t.Helper()
+		w, h, err := decodeImageDimensions(bytes.NewReader(data), int64(len(data)))
+		if err != nil || w != 23 || h != 17 {
+			t.Fatalf("decoded %dx%d, err=%v", w, h, err)
+		}
+	}
+	t.Run("JPEG", func(t *testing.T) { check(t, jpg.Bytes()) })
+	for _, tc := range []struct{ name, fixture string }{
+		{"VP8", "UklGRkQAAABXRUJQVlA4IDgAAAAwAwCdASoXABEAPm0ylUekIyIhKAgAgA2JZwC7LoAAQFBQAP71J1+3Yu3Vb68p8S63KY+AgAAAAA=="},
+		{"VP8L", "UklGRh4AAABXRUJQVlA4TBEAAAAvFgAEAAdQnnpUq/+BiOh/AAA="},
+		{"VP8X", "UklGRmYAAABXRUJQVlA4WAoAAAAIAAAAFgAAEAAAVlA4IDgAAAAwAwCdASoXABEAPm0ylUekIyIhKAgAgA2JZwC7LoAAQFBQAP71J1+3Yu3Vb68p8S63KY+AgAAAAEVYSUYHAAAAZml4dHVyZQA="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			webp, err := base64.StdEncoding.DecodeString(tc.fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, webp)
+			truncated := webp[:len(webp)-1]
+			if _, _, err := decodeImageDimensions(bytes.NewReader(truncated), int64(len(truncated))); err == nil {
+				t.Fatal("accepted a WebP with a truncated RIFF container")
+			}
+			if tc.name == "VP8X" {
+				webp[24]++ // Alter only the canvas width and leave the actual VP8 frame unchanged.
+				if _, _, err := decodeImageDimensions(bytes.NewReader(webp), int64(len(webp))); err == nil {
+					t.Fatal("accepted WebP canvas dimensions that disagreed with the frame")
+				}
+			}
+		})
+	}
+}
+
+func TestHostedImageDimensionGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name, aspect, rounded string
+		width, height         int
+		want                  bool
+	}{
+		{"square", "1:1", "", 1024, 1024, true},
+		{"one pixel off square", "1:1", "", 1024, 1023, false},
+		{"rounded wide", "16:9", "", 1376, 768, true},
+		{"rounded portrait", "2:3", "", 848, 1264, true},
+		{"published Imagen pixels", "4:3", "10:7", 1280, 896, true},
+		{"published Gemini 2.5 pixels", "4:5", "7:9", 896, 1152, true},
+		{"landscape instead of portrait", "2:3", "", 1264, 848, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := map[string]any{"guarantee": "aspect_ratio", "aspect_ratio": tc.aspect, "rounded_aspect_ratio": tc.rounded}
+			if got := matchesImageDimensions(spec, tc.width, tc.height); got != tc.want {
+				t.Fatalf("match(%dx%d, %s) = %t, want %t", tc.width, tc.height, tc.aspect, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestPortableManagedImageCustody(t *testing.T) {

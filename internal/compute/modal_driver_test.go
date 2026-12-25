@@ -3,8 +3,10 @@ package compute
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -472,5 +474,53 @@ func TestModalDriverChecksExpectedWorkspace(t *testing.T) {
 	dctx.Connection.WorkspaceID = "ta-other"
 	if _, err := drv.VerifyConnection(context.Background(), dctx); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("mismatched workspace: %v", err)
+	}
+}
+
+func TestModalLauncherRejectsIncompleteReadiness(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rmhs-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "ready.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		var length uint32
+		if err := binary.Read(conn, binary.BigEndian, &length); err != nil {
+			done <- err
+			return
+		}
+		if _, err := io.CopyN(io.Discard, conn, int64(length)); err != nil {
+			done <- err
+			return
+		}
+		body, err := json.Marshal(map[string]any{"ok": true, "runner_sha256": EmbeddedModalRunnerSHA256()})
+		if err == nil {
+			err = binary.Write(conn, binary.BigEndian, uint32(len(body)))
+		}
+		if err == nil {
+			_, err = conn.Write(body)
+		}
+		done <- err
+	}()
+	available := NewModalDriver(ModalDriverConfig{SocketPath: socket}).runnerAvailable()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if available {
+		t.Fatal("launcher without a release version, protocol version and readiness was accepted")
 	}
 }

@@ -214,7 +214,7 @@ func TestUpdaterSidecarSigningAndJobs(t *testing.T) {
 	var matched atomic.Bool
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
-			w.WriteHeader(204)
+			_, _ = w.Write([]byte(`{"status":"ok","grouped_upgrade":true,"self_upgrade":true}`))
 			return
 		}
 		if r.Header.Get("X-Updater-Timestamp") == "" || len(r.Header.Get("X-Updater-Signature")) != 64 {
@@ -246,9 +246,9 @@ func TestComputeUpgradeRequiresVariantAwareHelper(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
 			if supports.Load() {
-				_, _ = w.Write([]byte(`{"status":"ok","preserves_compute":true}`))
+				_, _ = w.Write([]byte(`{"status":"ok","preserves_compute":true,"grouped_upgrade":true,"self_upgrade":true}`))
 			} else {
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = w.Write([]byte(`{"status":"ok","preserves_compute":true}`))
 			}
 		} else if r.URL.Path == "/job" {
 			_, _ = w.Write([]byte("{}"))

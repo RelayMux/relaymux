@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Badge, DataTable, Panel, PanelHeader, SkeletonBar, type ColumnDef } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalSubscriptionHistoryItem } from "./types";
 
@@ -22,6 +23,7 @@ export function PortalSubscriptionHistory({
 }) {
   const { t } = useI18n();
   const tx = useSurfaceText();
+  const referenceMoney = useReferenceMoney();
   const [items, setItems] = useState<PortalSubscriptionHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
@@ -54,7 +56,7 @@ export function PortalSubscriptionHistory({
           <span className="font-medium text-fg">{r.plan_name || r.plan_id}</span>
           <span className="text-[12px] text-fg-3">
             {tx("surface.planDays").replace("{days}", String(r.duration_days))} ·{" "}
-            <span className="tabular-mono">{formatMicroAmount(r.price_micro, currency)}</span>
+            <span className="tabular-mono">{referenceMoney(r.price_micro, currency)}</span>
           </span>
         </div>
       ),
@@ -74,7 +76,7 @@ export function PortalSubscriptionHistory({
       mono: true,
       align: "right",
       cell: (r) =>
-        `${r.quota_5h_micro ? formatMicroAmount(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? formatMicroAmount(r.quota_7d_micro, currency) : "--"
+        `${r.quota_5h_micro ? referenceMoney(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? referenceMoney(r.quota_7d_micro, currency) : "--"
         }`,
     },
     {

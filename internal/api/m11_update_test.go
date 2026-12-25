@@ -65,6 +65,47 @@ func TestM11UpdateRequiresAdminCSRFAndTOTP(t *testing.T) {
 	}
 }
 
+func TestM11UpdateStatusRetainsFailedStageAndRollback(t *testing.T) {
+	updater := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok","preserves_compute":true,"grouped_upgrade":true,"self_upgrade":true}`))
+		case "/job":
+			_, _ = w.Write([]byte(`{"id":"failed","stage":"failed","target_version":"2.0.0","failed_stage":"checking_launcher","rollback_status":"succeeded"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(updater.Close)
+	release := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v2.0.0"}`))
+	}))
+	t.Cleanup(release.Close)
+	transport := release.Client().Transport.(*http.Transport)
+	s, _ := openM11TestServer(t,
+		WithEgressOptions(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: true}, TLSConfig: transport.TLSClientConfig}),
+		WithUpdateConfig(ops.UpdateConfig{Version: "1.0.0", APIBase: release.URL, UpdaterEndpoint: updater.URL,
+			UpdaterSecret: strings.Repeat("a", 32)}))
+	const password = "Test Fixture Upgrade Password"
+	user, err := s.AuthService().CreateUser(t.Context(), "restart-update@example.test", password, domain.RoleAdmin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, _, err := s.AuthService().Login(t.Context(), user.Email, password, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := updateAPIRequest(s, "GET", "/api/v1/admin/ops/update/status", "", token, "")
+	var status ops.UpdateStatus
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &status) != nil {
+		t.Fatalf("could not read update status, HTTP %d", rec.Code)
+	}
+	if status.ActiveJob != nil || status.LastJob == nil || status.LastJob.FailedStage != "checking_launcher" ||
+		status.LastJob.Rollback != "succeeded" || !status.CanOneClickUpgrade || !status.GroupedUpgrade || !status.UpdaterSelfUpgrade {
+		t.Fatal("status lost the final rollback receipt or retry capability")
+	}
+}
+
 func TestM11ManualUpdateWithTOTPAndAudit(t *testing.T) {
 	fixture := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"tag_name":"v2.0.0"}`))

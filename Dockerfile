@@ -43,6 +43,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags '-s -w' -o /out/updater ./cmd/updater
 
 FROM scratch AS updater
+LABEL io.relaymux.updater.handoff="1"
 COPY --from=updater-builder /out/updater /usr/local/bin/relaymux-updater
 USER 0:0
 EXPOSE 8090
@@ -82,6 +83,7 @@ ENTRYPOINT ["/usr/local/bin/relaymux"]
 CMD ["serve"]
 
 FROM runtime-base AS runtime-compute
+ARG VERSION=dev
 USER 0:0
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv \
@@ -91,7 +93,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 COPY --link --from=go-builder --chmod=0755 /out/relaymux /usr/local/bin/relaymux
 COPY internal/compute/adapters/*.py /opt/relaymux/tasks/
-RUN /usr/local/bin/relaymux compute-artifact-digests > /opt/relaymux/tasks/artifact-digests.json
+RUN printf '%s\n' "$VERSION" > /opt/relaymux/tasks/release-version \
+    && /usr/local/bin/relaymux compute-artifact-digests > /opt/relaymux/tasks/artifact-digests.json
 ENV RELAYMUX_IMAGE_VARIANT=compute \
     RELAYMUX_COMPUTE_PYTHON_BIN=/opt/relaymux/venv/bin/python3 \
     RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal

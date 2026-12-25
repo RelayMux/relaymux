@@ -5,7 +5,8 @@
   "expected_status": "completed",
   "upstream_model": "imagen-4.0-generate-001",
   "request": {
-    "prompt": "An ink drawing"
+    "prompt": "An ink drawing",
+    "size": "1024x1024"
   },
   "mock_responses": [
     {

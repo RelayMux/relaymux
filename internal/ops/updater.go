@@ -95,6 +95,8 @@ type UpdateJob struct {
 	Stage         string    `json:"stage"`
 	StartedAt     time.Time `json:"started_at"`
 	Error         string    `json:"error,omitempty"`
+	FailedStage   string    `json:"failed_stage,omitempty"`
+	Rollback      string    `json:"rollback_status,omitempty"`
 }
 
 func (j UpdateJob) active() bool {
@@ -114,6 +116,9 @@ type UpdateStatus struct {
 	CanRollback        bool       `json:"can_rollback"`
 	HasNewMigrations   bool       `json:"has_new_migrations"`
 	ActiveJob          *UpdateJob `json:"active_job"`
+	LastJob            *UpdateJob `json:"last_job,omitempty"`
+	GroupedUpgrade     bool       `json:"grouped_upgrade,omitempty"`
+	UpdaterSelfUpgrade bool       `json:"updater_self_upgrade,omitempty"`
 	ManualCommand      string     `json:"manual_command,omitempty"`
 	CheckError         string     `json:"check_error,omitempty"`
 }
@@ -233,31 +238,37 @@ func isLoopback(host string) bool {
 	return strings.EqualFold(host, "localhost") || addr.Unmap().IsLoopback()
 }
 
+type updaterHealth struct {
+	PreservesCompute bool `json:"preserves_compute"`
+	Grouped          bool `json:"grouped_upgrade"`
+	SelfUpgrade      bool `json:"self_upgrade"`
+}
+
 func (u *UpdaterService) deployMode(ctx context.Context) string {
-	if u.mode == modeManual && u.sidecar != nil {
-		if u.cfg.computeImage {
-			var health struct {
-				PreservesCompute bool `json:"preserves_compute"`
-			}
-			if u.sidecarRequest(ctx, "/health", nil, &health) == nil && health.PreservesCompute {
-				return modeDocker
-			}
-		} else if u.sidecarRequest(ctx, "/health", nil, nil) == nil {
-			return modeDocker
-		}
+	mode, _ := u.deployment(ctx)
+	return mode
+}
+
+func (u *UpdaterService) deployment(ctx context.Context) (string, updaterHealth) {
+	var health updaterHealth
+	if u.mode == modeManual && u.sidecar != nil &&
+		u.sidecarRequest(ctx, "/health", nil, &health) == nil &&
+		health.Grouped && health.SelfUpgrade && (!u.cfg.computeImage || health.PreservesCompute) {
+		return modeDocker, health
 	}
-	return u.mode
+	return u.mode, updaterHealth{}
 }
 
 // Status reports deployment capability and the cached release, using stale release data if refresh fails.
 func (u *UpdaterService) Status(ctx context.Context, refresh bool) UpdateStatus {
 	release, err := u.latest(ctx, refresh)
-	mode := u.deployMode(ctx)
+	mode, health := u.deployment(ctx)
 	status := UpdateStatus{CurrentVersion: u.cfg.Version, CurrentCommit: u.cfg.Commit,
 		LatestVersion: strings.TrimPrefix(release.Tag, "v"), ReleaseURL: release.URL,
 		ReleaseNotes: release.Notes, PublishedAt: release.PublishedAt, DeployMode: mode}
 	status.HasUpdate = newerVersion(release.Tag, u.cfg.Version)
 	status.CanOneClickUpgrade = mode == modeBinary || mode == modeDocker
+	status.GroupedUpgrade, status.UpdaterSelfUpgrade = health.Grouped, health.SelfUpgrade
 	status.CanRollback = mode == modeBinary && u.hasPrevious()
 	notes := strings.ToLower(release.Notes)
 	status.HasNewMigrations = (strings.Contains(notes, "migration") || strings.Contains(notes, "数据库迁移")) &&
@@ -274,6 +285,8 @@ func (u *UpdaterService) Status(ctx context.Context, refresh bool) UpdateStatus 
 	}
 	if job := u.Job(ctx); job.active() {
 		status.ActiveJob = &job
+	} else if job.Stage == "failed" {
+		status.LastJob = &job
 	}
 	return status
 }

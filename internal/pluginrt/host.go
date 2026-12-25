@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
@@ -20,6 +21,23 @@ import (
 )
 
 const maxPluginHTTPBodyBytes int64 = 20 << 20 // 20 MiB response body cap
+
+func observeHTTP(exec ExecutionContext, pool *egress.Pool) ExecutionContext {
+	record := exec.ObserveHTTP
+	if record == nil {
+		return exec
+	}
+	call := exec.HTTPExec
+	if call == nil {
+		call = DefaultHTTPExecutor(pool)
+	}
+	exec.HTTPExec = func(ctx context.Context, req HTTPRequestInput, opts egress.RequestOptions) (HTTPResponseOutput, error) {
+		start := time.Now()
+		defer func() { record(time.Since(start)) }()
+		return call(ctx, req, opts)
+	}
+	return exec
+}
 
 var hopByHopHeaders = map[string]struct{}{
 	"connection":          {},

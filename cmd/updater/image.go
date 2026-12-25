@@ -3,16 +3,16 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
 
 type dockerImage struct {
 	ID     string `json:"Id"`
-	Config *struct{ Env []string }
+	Config *struct {
+		Env    []string
+		Labels map[string]string
+	}
 }
 
 func gatewayRelease(image string) bool {
@@ -37,30 +37,4 @@ func (u *updater) inspectImage(ctx context.Context, ref string) (dockerImage, er
 		return image, errors.New("Docker returned incomplete image metadata")
 	}
 	return image, nil
-}
-
-// The optional Compose override contains only the release image. Keep the
-// operator's current pin until the replacement has passed its health check.
-func stageComposeImage(dir, image string) (string, error) {
-	if dir == "" {
-		return "", nil
-	}
-	f, err := os.CreateTemp(dir, ".gateway-image-*")
-	if err != nil {
-		return "", err
-	}
-	_, writeErr := fmt.Fprintf(f, "services:\n  relaymux:\n    image: %s\n", image)
-	err = errors.Join(writeErr, f.Chmod(0644), f.Sync(), f.Close())
-	if err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
-}
-
-func commitComposeImage(pin string) error {
-	if pin == "" {
-		return nil
-	}
-	return os.Rename(pin, filepath.Join(filepath.Dir(pin), "gateway-image.yml"))
 }

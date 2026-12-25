@@ -1,6 +1,6 @@
 {
   "id": "gemini-image",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "modality": "image",
   "endpoints": [
     "/v1/images/generations",
@@ -8,5 +8,6 @@
   ],
   "async": false,
   "poll_interval_ms": 3000,
-  "timeout_sec": 120
+  "timeout_sec": 120,
+  "submit_timeout_sec": 90
 }

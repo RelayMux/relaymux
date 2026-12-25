@@ -3,10 +3,12 @@ package compute
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"strings"
 )
 
 const maxTaskFrame = 2 << 20
@@ -48,4 +50,35 @@ func (m *ModalDriver) exchangeSocket(ctx context.Context, data []byte) ([]byte, 
 	body := make([]byte, n)
 	_, err = io.ReadFull(c, body)
 	return body, err
+}
+
+const launcherProtocolVersion = 1
+
+type LauncherReadiness struct {
+	OK              bool   `json:"ok"`
+	Status          string `json:"status"`
+	LauncherVersion string `json:"launcher_version"`
+	ProtocolVersion int    `json:"protocol_version"`
+	RunnerSHA256    string `json:"runner_sha256"`
+}
+
+// LauncherHandshake reads local readiness without credentials or task dispatch.
+// expectedVersion is the gateway's release when matching the two binaries.
+func (m *ModalDriver) LauncherHandshake(ctx context.Context, expectedVersion string) (LauncherReadiness, error) {
+	var reply LauncherReadiness
+	body, err := m.exchangeSocket(ctx, []byte(`{"action":"health"}`))
+	if err != nil {
+		return reply, err
+	}
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return LauncherReadiness{}, errors.New("invalid launcher readiness response")
+	}
+	if !reply.OK || reply.Status != "ready" || reply.ProtocolVersion != launcherProtocolVersion ||
+		reply.LauncherVersion == "" || reply.RunnerSHA256 != EmbeddedModalRunnerSHA256() {
+		return reply, errors.New("launcher readiness or protocol mismatch")
+	}
+	if expectedVersion != "" && strings.TrimPrefix(reply.LauncherVersion, "v") != strings.TrimPrefix(expectedVersion, "v") {
+		return reply, errors.New("gateway and launcher release versions differ")
+	}
+	return reply, nil
 }

@@ -1,16 +1,394 @@
 package multimodal
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/router"
 )
+
+func TestGeminiImageSubmitHostsPNGAfterOldBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name, budget string
+	}{{"new manifest", "90"}, {"installed manifest without budget", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testImageAfterOldBudget(t, tc.budget)
+		})
+	}
+}
+
+func testImageAfterOldBudget(t *testing.T, budget string) {
+	t.Helper()
+	fixture := newImageSubmitFixture(t, 23*time.Second, 3500*time.Millisecond, http.StatusOK)
+	if budget == "" {
+		fixture.setBudget(t, budget)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	started := time.Now()
+	result, err := fixture.env.svc.Submit(ctx, fixture.req)
+	if err != nil || result.Task.Status != domain.TaskCompleted {
+		usage, _, _ := fixture.env.st.GetUsageByRequestID(ctx, fixture.req.RequestID)
+		var staging int
+		_ = fixture.env.st.SQLDB().QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM media_assets WHERE status='staging' AND size_bytes=0 AND sha256=''").Scan(&staging)
+		t.Fatalf("image submit failed: err=%v HTTP=%d code=%s unfinalized staging=%d", err, usage.StatusCode, usage.ErrorCode, staging)
+	}
+	if time.Since(started) <= 25*time.Second {
+		t.Fatal("fixture did not cross the old shared I/O limit")
+	}
+	assets, err := fixture.env.st.ListMediaAssetsByTask(ctx, fixture.req.Auth.User.ID, result.Task.ID, time.Now())
+	if err != nil || len(assets) != 1 {
+		t.Fatalf("expected one deliverable asset: count=%d err=%v", len(assets), err)
+	}
+	opened, err := fixture.env.media.OpenAssetForUser(ctx, assets[0].ID, fixture.req.Auth.User.ID)
+	if err != nil {
+		t.Fatal("could not download deliverable", err)
+	}
+	defer opened.Stream.Body.Close()
+	data, err := io.ReadAll(opened.Stream.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil || img.Bounds().Dx() != 2 || img.Bounds().Dy() != 2 {
+		t.Fatal("hosted PNG is not fully decodable", err)
+	}
+	if assets[0].SizeBytes != int64(len(data)) || assets[0].SHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) ||
+		!bytes.Equal(data, fixture.png) {
+		t.Fatal("hosted bytes and metadata do not match")
+	}
+	fixture.assertBilling(t, 17, http.StatusOK, "")
+}
+
+type imageSubmitFixture struct {
+	env     *testEnv
+	req     SubmitRequest
+	png     []byte
+	calls   *atomic.Int64
+	puts    *atomic.Int64
+	deletes *atomic.Int64
+	started <-chan struct{}
+}
+
+const mediaLogCanary = "private-fixture-credential https://example.test/object?sig=fixture-signature inline-image-canary"
+
+func newImageSubmitFixture(t *testing.T, upstreamDelay, putDelay time.Duration, putStatus int) imageSubmitFixture {
+	t.Helper()
+	var imageBytes bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 30, G: 60, B: 90, A: 255})
+	if err := png.Encode(&imageBytes, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := imageBytes.Bytes()
+	var calls, puts, deletes atomic.Int64
+	started := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(upstreamDelay):
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"%s"}}]}}]}`, base64.StdEncoding.EncodeToString(pngBytes))
+	}))
+	t.Cleanup(upstream.Close)
+	var mu sync.Mutex
+	objects := map[string][]byte{}
+	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPut:
+			puts.Add(1)
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			objects[r.URL.Path] = data // Simulate an object accepted before the response arrives.
+			mu.Unlock()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(putDelay):
+			}
+			if putStatus >= 400 {
+				http.Error(w, mediaLogCanary, putStatus)
+				return
+			}
+			w.WriteHeader(putStatus)
+		case http.MethodGet:
+			mu.Lock()
+			data, ok := objects[r.URL.Path]
+			mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(data)
+		case http.MethodDelete:
+			deletes.Add(1)
+			mu.Lock()
+			delete(objects, r.URL.Path)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(s3.Close)
+	e := setupEnv(t, upstream.URL, s3.URL, true, 10)
+	model, err := e.st.UpsertModel(t.Context(), domain.Model{
+		ID: "nano-banana-3", Modality: domain.ModalityImage, Enabled: true,
+		BillingMode: domain.BillingItems, RetailSpecJSON: `{"v":1,"items":[{"meter":"images","basis":1,"tiers":[{"price_micro":17}]}]}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateRoute(t.Context(), domain.ModelRoute{
+		ModelID: model.ID, ProviderID: e.prov.ID, UpstreamModel: "gemini-image-fixture", PluginID: "gemini-image", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return imageSubmitFixture{env: e, png: pngBytes, calls: &calls, puts: &puts, deletes: &deletes, started: started, req: SubmitRequest{
+		RequestID: "image-budget-fixture", Auth: e.authCtx, Model: model,
+		Endpoint: "/v1/images/generations", Payload: map[string]any{"prompt": "test image"},
+	}}
+}
+
+func (f imageSubmitFixture) setBudget(t *testing.T, budget string) {
+	t.Helper()
+	bundle, err := f.env.st.GetPlugin(t.Context(), "gemini-image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ""
+	if budget != "" {
+		replacement = `,"submit_timeout_sec":` + budget
+	}
+	updated := strings.Replace(bundle.SourceJS, `,"submit_timeout_sec":90`, replacement, 1)
+	if updated == bundle.SourceJS {
+		t.Fatal("expected the bundled submit budget")
+	}
+	version := "1.0.0"
+	if budget != "" {
+		version = "test-short-budget"
+	}
+	bundle.SourceJS = strings.Replace(updated, `"version":"`+bundle.Version+`"`, `"version":"`+version+`"`, 1)
+	bundle.Version = version
+	if _, err := f.env.st.UpsertPlugin(t.Context(), domain.Actor{UserID: "fixture"}, bundle); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f imageSubmitFixture) assertBilling(t *testing.T, charge int64, status int, code string) {
+	t.Helper()
+	usage, _, err := f.env.st.GetUsageByRequestID(t.Context(), f.req.RequestID)
+	user, userErr := f.env.st.GetUserByID(t.Context(), f.req.Auth.User.ID)
+	if err != nil || userErr != nil || usage.ChargeMicro != charge || user.BalanceMicro != 50_000_000-charge ||
+		usage.StatusCode != status || usage.ErrorCode != code {
+		t.Fatalf("billing mismatch: charged=%d wallet=%d HTTP=%d code=%s err=%v userErr=%v",
+			usage.ChargeMicro, user.BalanceMicro, usage.StatusCode, usage.ErrorCode, err, userErr)
+	}
+}
+
+func TestGeminiImageStagingFailuresRecordPhaseAndReleaseHold(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase, category, code, status string
+		putStatus, usageStatus              int
+		timeout                             bool
+	}{
+		{"upload error", "object_upload", "storage", "media_stage_failed", "expired", 503, 502, false},
+		{"database error", "db_mark_ready", "database", "media_stage_failed", "deleted", 200, 502, false},
+		{"submit budget exhausted", "object_upload", "timeout", "task_timeout", "expired", 200, 504, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			putDelay := 35 * time.Millisecond
+			if tc.timeout {
+				putDelay = 3 * time.Second
+			}
+			f := newImageSubmitFixture(t, 25*time.Millisecond, putDelay, tc.putStatus)
+			if tc.timeout {
+				f.setBudget(t, "1")
+			}
+			if tc.phase == "db_mark_ready" {
+				_, err := f.env.st.SQLDB().ExecContext(t.Context(), `CREATE TRIGGER reject_ready BEFORE UPDATE OF status ON media_assets
+					WHEN NEW.status = 'ready' BEGIN SELECT RAISE(ABORT, '`+mediaLogCanary+`'); END`)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var logs bytes.Buffer
+			f.env.svc.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			start := time.Now()
+			if _, err := f.env.svc.Submit(ctx, f.req); !errors.Is(err, domain.ErrPluginError) {
+				t.Fatalf("expected failed submission, got %v", err)
+			}
+			if tc.timeout {
+				elapsed := time.Since(start)
+				if elapsed < time.Second || elapsed > 2500*time.Millisecond {
+					t.Fatalf("submit did not respect its finite budget: %s", elapsed)
+				}
+			}
+			tasks, err := f.env.st.ListAsyncTasks(ctx, f.req.Auth.User.ID, "", 2)
+			if err != nil || len(tasks) != 1 || tasks[0].Status != domain.TaskFailed || tasks[0].ErrorCode != tc.code {
+				t.Fatal("failed submission did not reach its expected terminal state", err)
+			}
+			var assetID, status string
+			if err := f.env.st.SQLDB().QueryRowContext(ctx,
+				"SELECT id,status FROM media_assets WHERE task_id=?", tasks[0].ID).Scan(&assetID, &status); err != nil || status != tc.status {
+				t.Fatalf("asset cleanup not recorded: status=%s err=%v", status, err)
+			}
+			if f.deletes.Load() != 1 {
+				t.Fatal("detached cleanup did not attempt to delete the uploaded object")
+			}
+			f.assertBilling(t, 0, tc.usageStatus, tc.code)
+			assertImageStageLog(t, logs.Bytes(), f, tasks[0].ID, assetID, tc.phase, tc.category)
+		})
+	}
+}
+
+func assertImageStageLog(t *testing.T, logs []byte, f imageSubmitFixture, taskID, assetID, phase, category string) {
+	t.Helper()
+	for _, secret := range []string{"private-fixture-credential", "sig=fixture-signature", "inline-image-canary",
+		"fal-test-secret", "SECRET", base64.StdEncoding.EncodeToString(f.png)} {
+		if bytes.Contains(logs, []byte(secret)) {
+			t.Fatal("staging logs disclosed protected data")
+		}
+	}
+	var event map[string]any
+	if err := json.Unmarshal(logs, &event); err != nil {
+		t.Fatal("expected one structured staging failure", err)
+	}
+	for k, want := range map[string]string{"msg": "media staging failed", "request_id": f.req.RequestID,
+		"task_id": taskID, "asset_id": assetID, "phase": phase, "error_category": category} {
+		if event[k] != want {
+			t.Fatalf("unexpected staging event field %s", k)
+		}
+	}
+	for field, minimum := range map[string]float64{"upstream_ms": 20, "upload_ms": 30, "mark_ready_ms": 0} {
+		if got, ok := event[field].(float64); !ok || got < minimum {
+			t.Fatalf("missing or invalid phase duration %s", field)
+		}
+	}
+}
+
+func TestGeminiImageConcurrentReentrySubmitsAndSettlesOnce(t *testing.T) {
+	f := newImageSubmitFixture(t, 400*time.Millisecond, 0, http.StatusOK)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	f.req.PreferAsync = true
+	admitted, err := f.env.svc.Submit(ctx, f.req)
+	if err != nil || !admitted.Async {
+		t.Fatal("fixture task was not queued", err)
+	}
+	task, err := f.env.st.GetAsyncTask(ctx, admitted.Task.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := f.env.st.GetPlugin(ctx, task.PluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := f.env.st.GetRoute(ctx, task.RouteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := f.env.svc.plugins.Manifest(ctx, bundle.ID, bundle.SourceJS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func() (domain.AsyncTask, error) {
+		return f.env.svc.submitClaimedTask(ctx, task, bundle, router.Candidate{Provider: f.env.prov, Route: route}, manifest, f.req.Payload)
+	}
+	done := make(chan error, 1)
+	go func() {
+		got, err := submit()
+		if err == nil && got.Status != domain.TaskCompleted {
+			err = fmt.Errorf("unexpected original task status %s", got.Status)
+		}
+		done <- err
+	}()
+	select {
+	case <-f.started:
+	case <-ctx.Done():
+		t.Fatal("original submission never reached the upstream")
+	}
+	if duplicate, err := submit(); err != nil || duplicate.ID != task.ID {
+		t.Fatal("concurrent worker did not observe the existing task", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if duplicate, err := submit(); err != nil || duplicate.Status != domain.TaskCompleted {
+		t.Fatal("terminal task could not be safely reread", err)
+	}
+	assets, err := f.env.st.ListMediaAssetsByTask(ctx, task.UserID, task.ID, time.Now())
+	if err != nil || len(assets) != 1 || f.calls.Load() != 1 || f.puts.Load() != 1 {
+		t.Fatal("duplicate processing produced another submission or asset", err)
+	}
+	f.assertBilling(t, 17, http.StatusOK, "")
+}
+
+func TestImagePendingMediaUsesRemainingSubmitBudget(t *testing.T) {
+	f := newImageSubmitFixture(t, 150*time.Millisecond, 3*time.Second, http.StatusOK)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(f.png)
+	}))
+	t.Cleanup(source.Close)
+	f.req.Payload["fixture_media_url"] = source.URL
+	bundle, err := f.env.st.GetPlugin(t.Context(), "gemini-image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Version = "pending-budget-fixture"
+	bundle.SourceJS = `
+		module.exports.manifest = function() { return {id:"gemini-image",version:"pending-budget-fixture",
+			modality:"image",endpoints:["/v1/images/generations"],timeout_sec:60,submit_timeout_sec:1}; };
+		module.exports.submit = function(ctx) {
+			host.http.request({url:ctx.provider.base_url});
+			return {status:"completed",pending_media:[{result_key:"image",url:ctx.request.fixture_media_url,content_type:"image/png"}],
+				usage:{images:1}};
+		};
+	`
+	if _, err := f.env.st.UpsertPlugin(t.Context(), domain.Actor{UserID: "fixture"}, bundle); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	if _, err := f.env.svc.Submit(ctx, f.req); !errors.Is(err, domain.ErrPluginError) {
+		t.Fatalf("expected pending media to exhaust the remaining budget, got %v", err)
+	}
+	if f.puts.Load() != 1 || f.deletes.Load() != 1 {
+		t.Fatal("pending media did not enter custody and detached cleanup")
+	}
+	f.assertBilling(t, 0, http.StatusGatewayTimeout, "task_timeout")
+}
 
 func TestLongSubmitRenewsLeaseBeyondPollPass(t *testing.T) {
 	t.Run("adapter requires async", func(t *testing.T) {

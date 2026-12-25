@@ -2,10 +2,11 @@ import { StatusDot, type ColumnDef } from "@/components/ui";
 import type { MessageKey } from "@/i18n/en";
 import type { PortalUsageKey } from "@/i18n/en-portal-usage";
 import type { SurfaceKey } from "@/i18n/en-surface";
-import { formatMicroAmount } from "@/lib/api";
+import type { ReferenceMoney } from "@/lib/display-currency-context";
 import { formatOutputTps, requestOutputTps } from "@/lib/usage-trend";
 import { fundingLabel } from "./portal-labels";
 import { portalUsageDurationLabel, portalUsageTtftLabel } from "./PortalUsageUtils";
+import { formatUsageMoney } from "./portal-format";
 import type { PortalUsageRow } from "./types";
 
 function formatCompactDateTime(value: string): string {
@@ -24,11 +25,13 @@ export function buildPortalUsageColumns({
   tu,
   tx,
   currency,
+  referenceMoney,
 }: {
   t: (key: MessageKey) => string;
   tu: (key: PortalUsageKey) => string;
   tx: (key: SurfaceKey) => string;
   currency: string;
+  referenceMoney: ReferenceMoney;
 }): ColumnDef<PortalUsageRow>[] {
   return [
     {
@@ -121,11 +124,10 @@ export function buildPortalUsageColumns({
       sortable: true,
       sortValue: (r) => r.charge_micro,
       align: "right",
-      cell: (r) => (
-        <span className="whitespace-nowrap font-medium tabular-nums text-fg">
-          {formatMicroAmount(r.charge_micro_exact ?? r.charge_micro, r.currency || currency, 4)}
-        </span>
-      ),
+      cell: (r) => {
+        const { value, original } = formatUsageMoney(r.charge_micro_exact ?? r.charge_micro, r.currency, currency, referenceMoney);
+        return <span className="whitespace-nowrap font-medium tabular-mono text-fg" title={original}>{value}</span>;
+      },
     },
     {
       key: "status",

@@ -43,29 +43,22 @@ func (s *Store) MarkMediaAssetReady(ctx context.Context, id, contentType string,
 	q := s.rebind(`
 		UPDATE media_assets
 		SET content_type = ?, size_bytes = ?, sha256 = ?, status = 'ready', updated_at = ?
-		WHERE id = ?
+		WHERE id = ? AND status = 'staging'
+		RETURNING id, task_id, user_id, storage_key, content_type, size_bytes, sha256, status, expires_at, created_at, updated_at
 	`)
-	res, err := s.db.ExecContext(ctx, q, contentType, sizeBytes, sha256Hex, s.nowParam(now), strings.TrimSpace(id))
-	if err != nil {
-		return domain.MediaAsset{}, classifyDBErr(err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.MediaAsset{}, domain.ErrNotFound
-	}
-	return s.GetMediaAsset(ctx, id)
+	asset, err := scanMediaAsset(s.db.QueryRowContext(ctx, q, contentType, sizeBytes, sha256Hex, s.nowParam(now), strings.TrimSpace(id)))
+	return asset, classifyDBErr(err)
 }
 
-func (s *Store) MarkMediaAssetStatus(ctx context.Context, id string, status domain.MediaAssetStatus) error {
-	now := time.Now().UTC()
-	q := s.rebind(`UPDATE media_assets SET status = ?, updated_at = ? WHERE id = ?`)
-	res, err := s.db.ExecContext(ctx, q, string(status), s.nowParam(now), strings.TrimSpace(id))
+// TransitionMediaAssetStatus fences cleanup against concurrent finalization.
+func (s *Store) TransitionMediaAssetStatus(ctx context.Context, id string, from, to domain.MediaAssetStatus, now time.Time) (bool, error) {
+	q := s.rebind(`UPDATE media_assets SET status = ?, updated_at = ? WHERE id = ? AND status = ?`)
+	res, err := s.db.ExecContext(ctx, q, string(to), s.nowParam(now.UTC()), strings.TrimSpace(id), string(from))
 	if err != nil {
-		return classifyDBErr(err)
+		return false, classifyDBErr(err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return domain.ErrNotFound
-	}
-	return nil
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (s *Store) GetMediaAsset(ctx context.Context, id string) (domain.MediaAsset, error) {
@@ -76,17 +69,19 @@ func (s *Store) GetMediaAsset(ctx context.Context, id string) (domain.MediaAsset
 	return scanMediaAsset(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
 }
 
-func (s *Store) ListExpiredMediaAssets(ctx context.Context, now time.Time, limit int) ([]domain.MediaAsset, error) {
+// ListMediaCleanupCandidates includes abandoned staging and quarantined uploads.
+func (s *Store) ListMediaCleanupCandidates(ctx context.Context, now, staleBefore time.Time, limit int) ([]domain.MediaAsset, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
 	q := s.rebind(`
 		SELECT id, task_id, user_id, storage_key, content_type, size_bytes, sha256, status, expires_at, created_at, updated_at
 		FROM media_assets
-		WHERE status IN ('staging', 'ready') AND expires_at <= ?
-		ORDER BY expires_at ASC LIMIT ?
+		WHERE (status = 'ready' AND expires_at <= ?)
+		   OR (status IN ('staging', 'expired') AND updated_at <= ?)
+		ORDER BY CASE WHEN status = 'ready' THEN expires_at ELSE updated_at END, id LIMIT ?
 	`)
-	rows, err := s.db.QueryContext(ctx, q, s.nowParam(now.UTC()), limit)
+	rows, err := s.db.QueryContext(ctx, q, s.nowParam(now.UTC()), s.nowParam(staleBefore.UTC()), limit)
 	if err != nil {
 		return nil, err
 	}
