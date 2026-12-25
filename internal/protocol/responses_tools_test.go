@@ -54,13 +54,191 @@ func TestResponsesToolHistory(t *testing.T) {
 	}
 	x := responses.Input
 	if len(x) != 6 || x[0]["role"] != "user" || x[1]["type"] != "function_call" || x[1]["arguments"] != "{}" ||
-		x[2]["content"] != "Checking both" || x[3]["call_id"] != "fc_b" ||
+		!isResponsesAssistantOutputText(x[2], "Checking both") || x[3]["call_id"] != "fc_b" ||
 		x[4]["type"] != "function_call_output" || x[4]["call_id"] != "call_a" ||
 		x[5]["output"] != "second\npart" || responses.TopP != 0.8 || len(responses.Tools) != 1 ||
 		responses.Tools[0]["name"] != "find" || responses.Tools[0]["description"] != "Lookup" ||
 		responses.Tools[0]["parameters"] == nil || responses.Tools[0]["type"] != "function" {
 		t.Fatalf("invalid Responses history: %s", encoded)
 	}
+}
+
+func isResponsesAssistantOutputText(item map[string]any, wantText string) bool {
+	if item["type"] != "message" || item["role"] != "assistant" {
+		return false
+	}
+	blocks, ok := item["content"].([]any)
+	if !ok || len(blocks) != 1 {
+		return false
+	}
+	blk, ok := blocks[0].(map[string]any)
+	return ok && blk["type"] == "output_text" && blk["text"] == wantText
+}
+
+func TestResponsesCrossProtocolAssistantHistoryUsesOutputText(t *testing.T) {
+	cases := []struct {
+		name     string
+		proto    domain.ProtocolType
+		raw      string
+		hasImage bool
+	}{
+		{
+			name:  "anthropic_to_responses",
+			proto: domain.ProtocolAnthropic,
+			raw: `{"model":"public","system":"rules","messages":[` +
+				`{"role":"user","content":"inspect repo"},` +
+				`{"role":"assistant","content":[` +
+				`{"type":"thinking","thinking":"plan first","signature":"sig"},` +
+				`{"type":"text","text":"我会先检查仓库状态和现有实现。"},` +
+				`{"type":"tool_use","id":"call_1","name":"Bash","input":{"cmd":"git status"}},` +
+				`{"type":"tool_use","id":"call_2","name":"Read","input":{"path":"a.go"}}` +
+				`]},` +
+				`{"role":"user","content":[` +
+				`{"type":"tool_result","tool_use_id":"call_1","content":"clean"},` +
+				`{"type":"tool_result","tool_use_id":"call_2","content":"package a"}` +
+				`]},` +
+				`{"role":"assistant","content":[{"type":"text","text":"已完成检查。"}]},` +
+				`{"role":"user","content":[` +
+				`{"type":"text","text":"see screenshot"},` +
+				`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"YWJj"}}` +
+				`]}` +
+				`]}`,
+			hasImage: true,
+		},
+		{
+			name:  "openai_chat_to_responses",
+			proto: domain.ProtocolOpenAIChat,
+			raw: `{"model":"public","messages":[` +
+				`{"role":"developer","content":"rules"},` +
+				`{"role":"user","content":"inspect repo"},` +
+				`{"role":"assistant","content":"我会先检查仓库状态和现有实现。","tool_calls":[` +
+				`{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{\"cmd\":\"git status\"}"}},` +
+				`{"id":"call_2","type":"function","function":{"name":"Read","arguments":"{\"path\":\"a.go\"}"}}` +
+				`]},` +
+				`{"role":"tool","tool_call_id":"call_1","content":"clean"},` +
+				`{"role":"tool","tool_call_id":"call_2","content":"package a"},` +
+				`{"role":"assistant","content":"已完成检查。"},` +
+				`{"role":"user","content":"continue"}` +
+				`]}`,
+		},
+		{
+			name:  "gemini_to_responses",
+			proto: domain.ProtocolGemini,
+			raw: `{"contents":[` +
+				`{"role":"user","parts":[{"text":"inspect repo"}]},` +
+				`{"role":"model","parts":[` +
+				`{"thought":true,"text":"plan first"},` +
+				`{"text":"我会先检查仓库状态和现有实现。"},` +
+				`{"functionCall":{"id":"call_1","name":"Bash","args":{"cmd":"git status"}}},` +
+				`{"functionCall":{"id":"call_2","name":"Read","args":{"path":"a.go"}}}` +
+				`]},` +
+				`{"role":"user","parts":[` +
+				`{"functionResponse":{"id":"call_1","name":"Bash","response":{"out":"clean"}}},` +
+				`{"functionResponse":{"id":"call_2","name":"Read","response":{"out":"package a"}}}` +
+				`]},` +
+				`{"role":"model","parts":[{"text":"已完成检查。"}]},` +
+				`{"role":"user","parts":[{"text":"continue"}]}` +
+				`]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := DecodeRequest(tc.proto, []byte(tc.raw), "public", false)
+			if err != nil {
+				t.Fatalf("DecodeRequest: %v", err)
+			}
+			encoded, err := EncodeRequest(domain.ProtocolOpenAIResponses, req, "upstream")
+			if err != nil {
+				t.Fatalf("EncodeRequest: %v", err)
+			}
+			var payload struct {
+				Input []map[string]any `json:"input"`
+			}
+			if err := json.Unmarshal(encoded, &payload); err != nil {
+				t.Fatalf("unmarshal encoded responses payload: %v", err)
+			}
+			// Expected order:
+			// [0] user("inspect repo")
+			// [1] assistant message(output_text: narration) BEFORE parallel function_calls
+			// [2] function_call(call_1)
+			// [3] function_call(call_2)
+			// [4] function_call_output(call_1)
+			// [5] function_call_output(call_2)
+			// [6] assistant message(output_text: "已完成检查。")
+			// [7] user(final turn)
+			x := payload.Input
+			if len(x) != 8 {
+				t.Fatalf("unexpected input length %d: %s", len(x), encoded)
+			}
+			if !isResponsesAssistantOutputText(x[1], "我会先检查仓库状态和现有实现。") {
+				t.Fatalf("assistant narration before tool calls must use message/output_text: %s", encoded)
+			}
+			if x[2]["type"] != "function_call" || x[2]["call_id"] != "call_1" ||
+				x[3]["type"] != "function_call" || x[3]["call_id"] != "call_2" ||
+				x[4]["type"] != "function_call_output" || x[4]["call_id"] != "call_1" ||
+				x[5]["type"] != "function_call_output" || x[5]["call_id"] != "call_2" {
+				t.Fatalf("tool call/output ordering broken: %s", encoded)
+			}
+			if !isResponsesAssistantOutputText(x[6], "已完成检查。") {
+				t.Fatalf("assistant follow-up text must use message/output_text: %s", encoded)
+			}
+			for i, item := range x {
+				if item["role"] != "assistant" {
+					continue
+				}
+				if item["type"] != "message" {
+					t.Fatalf("input[%d] assistant item missing type=message: %+v", i, item)
+				}
+				blocks, ok := item["content"].([]any)
+				if !ok || len(blocks) == 0 {
+					t.Fatalf("input[%d] assistant content must be output_text array, got %T: %+v", i, item["content"], item)
+				}
+				for _, rawBlk := range blocks {
+					blk, _ := rawBlk.(map[string]any)
+					if blk["type"] != "output_text" || strField(blk["text"]) == "" {
+						t.Fatalf("input[%d] assistant block must be non-empty output_text: %+v", i, blk)
+					}
+				}
+			}
+			if tc.hasImage {
+				blocks, ok := x[7]["content"].([]any)
+				if !ok || len(blocks) != 2 {
+					t.Fatalf("user multimodal content altered: %+v", x[7])
+				}
+				first, _ := blocks[0].(map[string]any)
+				second, _ := blocks[1].(map[string]any)
+				if first["type"] != "input_text" || second["type"] != "input_image" {
+					t.Fatalf("user multimodal block types wrong: %+v", blocks)
+				}
+			}
+			roundTrip, err := DecodeRequest(domain.ProtocolOpenAIResponses, encoded, "upstream", false)
+			if err != nil {
+				t.Fatalf("round-trip DecodeRequest: %v", err)
+			}
+			if len(roundTrip.Messages) < 5 {
+				t.Fatalf("round-trip lost messages: %+v", roundTrip.Messages)
+			}
+		})
+	}
+
+	t.Run("vision_helper_never_emits_input_text_for_assistant", func(t *testing.T) {
+		m := CanonicalMessage{
+			Role: "assistant",
+			Parts: []CanonicalPart{
+				{Type: "text", Text: "narration"},
+				{Type: "image", MediaType: "image/png", ImageBase64: "YWJj"},
+			},
+		}
+		got, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIResponses, m, "narration")
+		if err != nil {
+			t.Fatalf("encodeOpenAIVisionContent: %v", err)
+		}
+		blocks, ok := got.([]map[string]any)
+		if !ok || len(blocks) != 2 || blocks[0]["type"] != "output_text" || blocks[0]["text"] != "narration" {
+			t.Fatalf("assistant vision helper emitted non-output_text block: %#v", got)
+		}
+	})
 }
 
 func TestResponsesGeminiHistoryAndMixedChatResult(t *testing.T) {
