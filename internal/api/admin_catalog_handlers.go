@@ -3,10 +3,12 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/pricing"
 )
 
 func (s *Server) handleAdminCreateProxy(w http.ResponseWriter, r *http.Request) {
@@ -376,6 +378,48 @@ func (s *Server) handleAdminUpdateRoute(w http.ResponseWriter, r *http.Request) 
 	}, true)
 	if err != nil {
 		priceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleAdminSetRouteEnabled(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled      *bool `json:"enabled"`
+		CostRevision int64 `json:"cost_revision"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.Enabled == nil || body.CostRevision < 1 {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "enabled and a positive cost_revision are required", "")
+		return
+	}
+
+	ctx := r.Context()
+	route, err := s.fullStore.GetRoute(ctx, r.PathValue("id"))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	if route.CostRevision != body.CostRevision {
+		writeDomainError(w, "", domain.ErrConflict, "")
+		return
+	}
+	if *body.Enabled {
+		model, err := s.fullStore.GetModel(ctx, route.ModelID)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		route.Enabled = true
+		if err := pricing.ValidateRouteForPublish(ctx, s.fullStore, model, route); err != nil {
+			priceError(w, err)
+			return
+		}
+	}
+	updated, err := s.fullStore.SetRouteEnabled(ctx, route.ID, body.CostRevision, *body.Enabled, adminActor(r))
+	if err != nil {
+		writeDomainError(w, "", err, "")
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)

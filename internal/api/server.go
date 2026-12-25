@@ -390,6 +390,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /api/v1/admin/models/{id}/routes", s.requireAdmin(s.handleAdminListRoutes))
 		s.mux.HandleFunc("POST /api/v1/admin/models/{id}/routes", s.requireAdmin(s.handleAdminCreateRoute))
 		s.mux.HandleFunc("PUT /api/v1/admin/routes/{id}", s.requireAdmin(s.handleAdminUpdateRoute))
+		s.mux.HandleFunc("PATCH /api/v1/admin/routes/{id}/enabled", s.requireAdmin(s.handleAdminSetRouteEnabled))
 		s.mux.HandleFunc("DELETE /api/v1/admin/routes/{id}", s.requireAdmin(s.handleAdminDeleteRoute))
 
 		s.mux.HandleFunc("GET /api/v1/admin/tiers", s.requireAdmin(s.handleAdminListTiers))

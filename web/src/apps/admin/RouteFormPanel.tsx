@@ -1,8 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Accordion, Badge, Button, Drawer, Input } from "@/components/ui";
+import { Accordion, Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption, TextArea } from "@/components/ui/form-controls";
-import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
-import { marginPresentation } from "./adminEnums";
+import { ApiError, apiRequest } from "@/lib/api";
 import { useAdminCatalogText } from "./catalogText";
 import { providerOptionLabel } from "./computeOwnership";
 import {
@@ -10,7 +9,6 @@ import {
   costMeters,
   costModes,
   CROSS_TOKEN_CAP_PRESETS,
-  estimateRouteMargin,
   isCrossMeterTokenMode,
   parseCostSpecJSON,
   type CostMeter,
@@ -18,6 +16,7 @@ import {
 } from "./costSpecForm";
 import { useAdminText, type AdminMessageKey } from "./i18n";
 import { extractSimpleRetailSpecs, extractSimpleRetailUnit } from "./retailSpecForm";
+import { RouteMarginPreview } from "./RouteMarginPreview";
 import type { AdminModel, AdminProvider, AdminRouteWithProvider } from "./types";
 
 const METER_LABELS = {
@@ -314,13 +313,16 @@ export function RouteFormPanel({
           placeholder="{}"
           className="tabular-mono"
         />
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border pt-3 sm:col-span-2">
-          <Checkbox checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)}>
-            {tc("catalogRouteAllowLossy")}
-          </Checkbox>
+        <div className="space-y-3 border-t border-border pt-3 sm:col-span-2">
           <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)}>
             {ta("enabledLabel")}
           </Checkbox>
+          <div className="space-y-1">
+            <Checkbox checked={allowLossy} onChange={(e) => setAllowLossy(e.target.checked)} aria-describedby="route-lossy-help">
+              {tc("catalogRouteAllowLossy")}
+            </Checkbox>
+            <p id="route-lossy-help" className="text-[12px] text-fg-2">{tc("catalogRouteAllowLossyHint")}</p>
+          </div>
         </div>
 
         <section className="space-y-3 rounded-md bg-surface p-4 sm:col-span-2">
@@ -519,55 +521,5 @@ export function RouteFormPanel({
         />
       </form>
     </Drawer>
-  );
-}
-
-function RouteMarginPreview({
-  model, cost, baseCurrency, fxRatePPM, marginFloorBPS,
-}: {
-  model: AdminModel;
-  cost: CostSpecForm;
-  baseCurrency: string;
-  fxRatePPM: number;
-  marginFloorBPS: number;
-}) {
-  const ta = useAdminText();
-  const estimate = estimateRouteMargin(model, cost.raw, baseCurrency, fxRatePPM, marginFloorBPS);
-  const amount = (micro: number) => formatMicroAmount(micro, baseCurrency);
-  let detail = ta(cost.isAdvanced ? "routeMarginAdvancedUnavailable" : "routeMarginUnavailable");
-  let badge = null;
-  let background = "bg-surface";
-  if (estimate.status === "monthly") {
-    detail = ta("routeMarginMonthly").replace("{cost}", amount(estimate.costMicro));
-  } else if (estimate.status !== "cost_unknown") {
-    const { tone, label } = marginPresentation(estimate.status, estimate.marginBps, ta);
-    background = {
-      healthy: "bg-positive-bg",
-      warning: "bg-warning-bg",
-      danger: "bg-negative-bg",
-      neutral: "bg-surface",
-    }[tone];
-    badge = <Badge tone={tone} className="tabular-mono">{label}</Badge>;
-    detail = estimate.worstSpec
-      ? ta("routeMarginWorstTier")
-        .replace("{spec}", estimate.worstSpec)
-        .replace("{retail}", amount(estimate.retailMicro))
-        .replace("{cost}", amount(estimate.costMicro))
-      : ta("routeMarginSamplePrices")
-        .replace("{retail}", amount(estimate.retailMicro))
-        .replace("{cost}", amount(estimate.costMicro));
-  }
-  return (
-    <div
-      aria-live="polite"
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-md p-3 sm:col-span-2 ${background}`}
-      data-testid="route-margin-preview"
-    >
-      <div className="min-w-0">
-        <div className="text-[14px] font-medium text-fg">{ta("routeMarginPreview")}</div>
-        <div className="tabular-mono text-[12px] text-fg-2">{detail}</div>
-      </div>
-      {badge}
-    </div>
   );
 }

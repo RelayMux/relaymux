@@ -72,12 +72,8 @@ func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	}
 	defer tx.Rollback()
 	if binding == nil {
-		var managed int
-		if err = tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE published_provider_id=?`), r.ProviderID).Scan(&managed); err != nil {
+		if err := s.requireManualRouteProvider(ctx, tx, r.ProviderID); err != nil {
 			return domain.ModelRoute{}, err
-		}
-		if managed > 0 {
-			return domain.ModelRoute{}, domain.ErrConflict
 		}
 	}
 	if update {
@@ -123,6 +119,67 @@ func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	}
 	s.invalidateHot(hotRoutes)
 	return s.GetRoute(ctx, r.ID)
+}
+
+func (s *Store) requireManualRouteProvider(ctx context.Context, tx *sql.Tx, providerID string) error {
+	var managed int
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE published_provider_id=?`), providerID).Scan(&managed); err != nil {
+		return err
+	}
+	if managed > 0 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func (s *Store) SetRouteEnabled(ctx context.Context, id string, costRevision int64, enabled bool, actor domain.Actor) (domain.ModelRoute, error) {
+	tx, err := s.beginLedgerWrite(ctx)
+	if err != nil {
+		return domain.ModelRoute{}, err
+	}
+	defer tx.Rollback()
+
+	route, err := s.getRouteFrom(ctx, tx, id)
+	if err != nil {
+		return domain.ModelRoute{}, err
+	}
+	if route.CostRevision != costRevision {
+		return domain.ModelRoute{}, domain.ErrConflict
+	}
+	if err := s.requireManualRouteProvider(ctx, tx, route.ProviderID); err != nil {
+		return domain.ModelRoute{}, err
+	}
+	now := time.Now().UTC()
+	result, err := tx.ExecContext(ctx, s.rebind(`UPDATE model_routes
+		SET enabled=?, cost_revision=cost_revision+1, updated_at=? WHERE id=? AND cost_revision=?`),
+		enabled, s.nowParam(now), route.ID, costRevision)
+	if err != nil {
+		return domain.ModelRoute{}, classifyDBErr(err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return domain.ModelRoute{}, err
+	}
+	if n != 1 {
+		return domain.ModelRoute{}, domain.ErrConflict
+	}
+	route, err = s.getRouteFrom(ctx, tx, route.ID)
+	if err != nil {
+		return domain.ModelRoute{}, err
+	}
+	if err := s.syncMonthlyContract(ctx, tx, route, now); err != nil {
+		return domain.ModelRoute{}, err
+	}
+	if err := s.audit(ctx, tx, actor, "route.set_enabled", route.ID, map[string]any{
+		"model_id": route.ModelID, "enabled": route.Enabled, "cost_revision": route.CostRevision,
+	}); err != nil {
+		return domain.ModelRoute{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.ModelRoute{}, err
+	}
+	s.invalidateHot(hotRoutes)
+	return route, nil
 }
 
 func (s *Store) DeleteRoute(ctx context.Context, id string) error {
