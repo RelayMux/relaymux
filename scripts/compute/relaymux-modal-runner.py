@@ -32,12 +32,12 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 from modal_control_ops import (
-    DISCOVERY_ACTIONS, ControlError, bind_target, discover_target,
-    list_inventory, list_secrets, verify_reference,
+    BILLING_ACTION, DISCOVERY_ACTIONS, ControlError, bind_target, deployed_app_id, discover_target,
+    list_inventory, list_secrets, sync_billing, verify_reference,
 )
 
 RUNNER_VERSION = "2.0.0"
-ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop"}) | DISCOVERY_ACTIONS
+ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop", BILLING_ACTION}) | DISCOVERY_ACTIONS
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SECRET_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$")
@@ -357,12 +357,14 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         if action == "discover_target":
             return discover_target(cli, check_proxy)
         app_name = str(req.get("app_name") or "").strip()
-        if action not in ("list_secrets", "verify_connection") and not APP_NAME_RE.fullmatch(app_name):
+        if action not in ("list_secrets", "verify_connection", BILLING_ACTION) and not APP_NAME_RE.fullmatch(app_name):
             raise ValueError("invalid modal app_name")
         artifact_path = materialize_artifact(job_home, req) if action == "deploy" else None
         workspace = str(req.get("workspace_id") or "")
         environment = str(req.get("environment_name") or "")
         bind_target(cli, workspace, environment, check_proxy)
+        if action == BILLING_ACTION:
+            return sync_billing(cli, workspace, str(req.get("period") or ""), check_proxy)
         if action == "list_secrets":
             return list_secrets(cli, check_proxy)
 
@@ -480,10 +482,16 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
                 base_url = cand.rstrip("/")
                 break
 
+        try:
+            remote_id = deployed_app_id(cli, app_name, check_proxy)
+        except (ControlError, OSError):
+            remote_id = ""
+        if not remote_id:
+            logs.append("No unique Modal App ID was confirmed for billing attribution.")
         return {
             "ok": True,
             "runner_version": RUNNER_VERSION,
-            "remote_app_id": app_name,
+            "remote_app_id": remote_id or app_name,
             "base_url": base_url,
             "inference_bearer": inference_bearer,
             "logs": "\n".join(logs),
@@ -513,7 +521,7 @@ def handle(raw: str) -> tuple[dict[str, Any], int]:
             "uncertain": isinstance(exc, (subprocess.TimeoutExpired, UnconfirmedMutation)),
             "runner_version": RUNNER_VERSION,
             "error_category": exc.category if isinstance(exc, ControlError) else "unknown",
-            "error": ("Modal connection check failed" if action in (*DISCOVERY_ACTIONS, "verify_connection")
+            "error": ("Modal connection check failed" if action in (*DISCOVERY_ACTIONS, "verify_connection", BILLING_ACTION)
                       and not isinstance(exc, ControlError) else scrub(str(exc), secrets)),
         }
 

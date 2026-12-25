@@ -2,10 +2,8 @@ package compute
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -199,28 +197,19 @@ func (d *RunpodDriver) BilledMicro(ctx context.Context, dc DriverContext, l doma
 	if err != nil {
 		return 0, err
 	}
-	var reply struct {
-		Metadata struct {
-			Totals struct{ TotalAmount json.Number }
-		}
-	}
-	if err = d.call(ctx, dc, "GET", "billing/pods?podId="+l.RemoteID, k.API, nil, &reply); err != nil {
+	var reply usageBillingReply
+	if err := d.billingRead(dc, k.API)(ctx, "billing/pods?podId="+l.RemoteID, &reply); err != nil {
 		return 0, err
 	}
-	q, ok := new(big.Rat).SetString(reply.Metadata.Totals.TotalAmount.String())
-	if !ok || q.Sign() < 0 {
+	amount, err := billingRat(reply.Metadata.Totals["totalAmount"])
+	if err != nil {
 		return 0, ErrUncertainOutcome
 	}
-	q.Mul(q, big.NewRat(1000000, 1))
-	// Round a partial procurement micro-unit up. This never affects retail charges.
-	n := new(big.Int).Quo(q.Num(), q.Denom())
-	if !q.IsInt() {
-		n.Add(n, big.NewInt(1))
-	}
-	if !n.IsInt64() {
+	micro, err := billingMicros(amount)
+	if err != nil {
 		return 0, domain.ErrInvalidConfig
 	}
-	return n.Int64(), nil
+	return micro, nil
 }
 
 func (r rpResource) matches(b domain.WorkloadBuild) bool {

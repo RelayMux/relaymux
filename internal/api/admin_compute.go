@@ -12,6 +12,9 @@ import (
 
 func (s *Server) registerM8ComputeRoutes() {
 	s.registerWorkloads()
+	s.mux.HandleFunc("GET /api/v1/admin/compute/billing", s.requireAdmin(s.handleAdminComputeBilling))
+	s.mux.HandleFunc("GET /api/v1/admin/compute/connections/{id}/billing", s.requireAdmin(s.handleAdminConnectionBilling))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/connections/{id}/billing/sync", s.requireAdmin(s.handleAdminSyncConnectionBilling))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/modal/readiness", s.requireAdmin(s.handleModalReadiness))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/modal/discover", s.requireAdmin(s.handleModalDiscovery))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/modal/secrets", s.requireAdmin(s.handleModalSecrets))

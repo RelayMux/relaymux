@@ -21,6 +21,7 @@ export interface ComputeAccountRef {
 }
 
 export interface ComputeConnection {
+  billing?: ComputeBillingSnapshot;
   id: string;
   workspace_id?: string;
   environment_name?: string;
@@ -117,6 +118,7 @@ export interface ComputeArtifact {
 }
 
 export interface ComputeDeployment {
+  billing?: ComputeBillingAllocation;
   lease_id?: string;
   resource_namespace?: string;
   connection_name?: string;
@@ -231,4 +233,36 @@ export interface ComputePublishPreview {
   retail_specs?: Record<string, string>[];
   min_hold_micro: string;
   price_plan_revision: number;
+}
+
+export interface ComputeBillingAllocation {
+  detail_status: "available" | "no_permission" | "unavailable" | "error";
+  metered_micro?: string;
+}
+
+export interface ComputeBillingSnapshot {
+  driver: string;
+  billing_account_id?: string;
+  period: string;
+  is_current_period: boolean;
+  settled: boolean;
+  sync_state: "pending" | "synced" | "failed";
+  detail_status: ComputeBillingAllocation["detail_status"];
+  last_synced_at?: string;
+  last_attempt_at?: string;
+  last_error?: string;
+  summary: {
+    currency: "USD";
+    amount_basis: "metered" | "adjusted";
+    metered_micro: string;
+    adjustments_micro: string;
+    adjusted_micro: string;
+    breakdown_micro?: { kind: string; micro: string }[];
+  } | null;
+  resources?: { resource_kind: string; environment?: string; resource_id?: string; metered_micro: string }[];
+}
+
+export interface ComputeBillingOverview {
+  accounts: ComputeBillingSnapshot[];
+  leases: Record<string, ComputeBillingAllocation>;
 }

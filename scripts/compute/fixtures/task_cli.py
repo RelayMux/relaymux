@@ -43,6 +43,19 @@ elif args == ["secret", "list", "--json"]:
     if account == "b":
         names.append("x")
     print(json.dumps([{"name": name, "value": "fixture-never-return-" + account} for name in names]))
+elif args == ["billing", "summary", "--for", "2025-01", "--json"]:
+    print(json.dumps({"metered_cost": "1.000001", "billed_cost": "0.900001",
+                      "adjustments": {"credit": "-0.10"}, "metered_cost_breakdown": {"gpu": "1.000001"}}))
+elif args == ["billing", "report", "--start", "2025-01-01", "--end", "2025-02-01",
+              "--resolution", "d", "--show-resources", "--json"]:
+    if account == "b":
+        print("Permission denied for this workspace plan", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps([
+        {"object_id": "ap-fixture", "environment": "stage-a", "cost": "0.0000009"},
+        {"object_id": "ap-fixture", "environment": "stage-a", "cost": "0.2499991"},
+        {"object_id": "", "environment": "", "cost": "0.75"},
+    ]))
 elif args == ["app", "list", "--json"]:
     print(json.dumps([{"name": f"ns{account}-demo", "state": "deployed", "app_id": "ap-fixture"}] * count))
 elif args[:3] == ["workspace", "proxy-tokens", "create"]:

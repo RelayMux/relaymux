@@ -15,6 +15,8 @@ import {
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
+import { ComputeBillingDrawer } from "./ComputeBillingDrawer";
+import { billingBasis, billingTotal } from "./computeBilling";
 import { ComputeArtifactsPanel } from "./ComputeArtifactsPanel";
 import { ComputeConnectionDrawer } from "./ComputeConnectionDrawer";
 import { ComputeConnectionsTable } from "./ComputeConnectionsTable";
@@ -28,6 +30,7 @@ import { useAdminText } from "./i18n";
 import type { AdminProxy } from "./types";
 import type {
   ComputeArtifact,
+  ComputeBillingOverview,
   ComputeConnection,
   ComputeDeployment,
   ComputeJob,
@@ -39,6 +42,9 @@ import type {
 export function ComputeView() {
   const ta = useAdminText();
   const [status, setStatus] = useState<ComputeStatusResponse>({ enabled: false, capabilities: [] });
+  const [billing, setBilling] = useState<ComputeBillingOverview>();
+  const [billingConnection, setBillingConnection] = useState<ComputeConnection>();
+  const [billingLoadFailed, setBillingLoadFailed] = useState(false);
   const [connections, setConnections] = useState<ComputeConnection[]>([]);
   const [inventory,setInventory]=useState<WorkloadInventory>();
   const [trial,setTrial]=useState<ComputeDeployment>();
@@ -61,7 +67,7 @@ export function ComputeView() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [stRes, cRes, aRes, dRes, jRes, pRes, inv] = await Promise.all([
+      const [stRes, cRes, aRes, dRes, jRes, pRes, inv, bill] = await Promise.all([
         apiRequest<ComputeStatusResponse>("/api/v1/admin/compute/status"),
         apiRequest<{ data: ComputeConnection[] }>("/api/v1/admin/compute/connections"),
         apiRequest<{ data: ComputeArtifact[] }>("/api/v1/admin/compute/artifacts"),
@@ -69,10 +75,13 @@ export function ComputeView() {
         apiRequest<{ data: ComputeJob[] }>("/api/v1/admin/compute/jobs?limit=50"),
         apiRequest<{ data: AdminProxy[] }>("/api/v1/admin/proxies"),
         apiRequest<WorkloadInventory>("/api/v1/admin/compute/workloads"),
+        apiRequest<ComputeBillingOverview>("/api/v1/admin/compute/billing").catch(() => undefined),
       ]);
       setStatus(stRes);
       setConnections(cRes.data ?? []);
       setInventory(inv);
+      setBilling(bill);
+      setBillingLoadFailed(!bill);
       setArtifacts((aRes.data ?? []).map(a=>({...a,build:inv.builds[a.id]})));
       setDeployments(dRes.data ?? []);
       setJobs(jRes.data ?? []);
@@ -236,7 +245,7 @@ export function ComputeView() {
         </TabsList>
         <TabsContent value="workloads">
           {inventory && <ComputeWorkloads inventory={inventory} enabled={status.enabled} connections={connections}
-            deployments={deployments} reload={loadAll} create={setCreateArtifactId}/>}
+            deployments={deployments} leaseBilling={billing?.leases ?? {}} reload={loadAll} create={setCreateArtifactId}/>}
         </TabsContent>
         <TabsContent value="deployments">
           {deployments.length ? (
@@ -265,11 +274,22 @@ export function ComputeView() {
           )}
         </TabsContent>
         <TabsContent value="connections">
+          {billingLoadFailed && <p role="status">{ta("billingReadFailed")}</p>}
+          {billing && billing.accounts.length > 0 && <section className="mb-4 rounded-md border border-border p-3 text-sm">
+            <h3 className="mb-1 font-medium">{ta("billingAccounts")}</h3>
+            <p className="text-fg-2">{ta("billingSeparate")}</p>
+            <ul className="mt-2 space-y-1" data-testid="compute-billing-accounts">
+              {billing.accounts.map((bill) => bill.summary && <li key={bill.driver + ":" + bill.billing_account_id} className="break-all">
+                {bill.driver} · {bill.billing_account_id} · {billingTotal(bill.summary)} {bill.summary.currency} · {ta(billingBasis(bill.summary))}
+              </li>)}
+            </ul>
+          </section>}
           {connections.length ? (
             <ComputeConnectionsTable
               connections={connections}
               busyId={busyId}
               enabled={status.enabled}
+              onBilling={setBillingConnection}
               onVerify={(row) => void verifyConnection(row)}
               onEdit={(row) => {
                 setEditingConn(row);
@@ -306,6 +326,8 @@ export function ComputeView() {
         </TabsContent>
       </Tabs>
 
+      {billingConnection && <ComputeBillingDrawer key={billingConnection.id} connection={billingConnection}
+        enabled={status.enabled} onClose={() => setBillingConnection(undefined)} onSynced={loadAll} />}
       <ComputeConnectionDrawer
         open={connDrawerOpen}
         editing={editingConn}

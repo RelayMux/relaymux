@@ -27,15 +27,20 @@ var rpRegion = regexp.MustCompile(`^[a-zA-Z0-9-]{3,80}$`)
 var rpLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,56}[a-z0-9]$`)
 var rpAbsent = errors.New("resource absent")
 
+type resourceHTTPError int
+
+func (e resourceHTTPError) Error() string { return fmt.Sprintf("resource request HTTP %d", e) }
+
 type RunpodDriver struct {
-	PodLifetime time.Duration
+	PodLifetime  time.Duration
+	billingRetry billingRetry
 	// Unexported so only protocol fixtures can replace the guarded egress call.
 	transport func(*http.Request, egress.RequestOptions) (*http.Response, error)
 }
 
 func NewRunpodDriver() *RunpodDriver { return &RunpodDriver{} }
 
-func (*RunpodDriver) Type() domain.ComputeDriverType { return "runpod" }
+func (*RunpodDriver) Type() domain.ComputeDriverType { return domain.ComputeDriverRunpod }
 
 func (d *RunpodDriver) Capabilities() domain.ComputeCapabilities {
 	return domain.ComputeCapabilities{Driver: d.Type(), VerifyConnection: true, Deploy: true, Observe: true, HealthCheck: true, Stop: true}
@@ -90,6 +95,10 @@ type rpResource struct {
 }
 
 func (d *RunpodDriver) call(ctx context.Context, dc DriverContext, method, path, token string, body, out any) error {
+	return d.callWithTimeout(ctx, dc, method, path, token, body, out, 40*time.Second)
+}
+
+func (d *RunpodDriver) callWithTimeout(ctx context.Context, dc DriverContext, method, path, token string, body, out any, timeout time.Duration) error {
 	if token == "" || (dc.Pool == nil && d.transport == nil) {
 		return domain.ErrInvalidConfig
 	}
@@ -102,7 +111,7 @@ func (d *RunpodDriver) call(ctx context.Context, dc DriverContext, method, path,
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, path, &buf)
 	if err != nil {
@@ -123,14 +132,30 @@ func (d *RunpodDriver) call(ctx context.Context, dc DriverContext, method, path,
 		return rpAbsent
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("resource request HTTP %d", resp.StatusCode)
+		return resourceHTTPError(resp.StatusCode)
 	}
 	if out != nil {
-		if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out) != nil {
-			return errors.New("invalid resource response")
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out); err != nil {
+			return fmt.Errorf("invalid resource response: %w", err)
 		}
 	}
 	return nil
+}
+
+func (d *RunpodDriver) billingRead(dc DriverContext, token string) billingReader {
+	return func(ctx context.Context, path string, out any) error {
+		return d.billingRetry.run(ctx, func(attempt context.Context) error {
+			return d.callWithTimeout(attempt, dc, "GET", path, token, nil, out, 125*time.Second)
+		})
+	}
+}
+
+func (d *RunpodDriver) readComputeBill(ctx context.Context, dc DriverContext, month, now time.Time) (domain.ComputeBillingPeriodSnapshot, error) {
+	k, err := keys(dc)
+	if err != nil {
+		return domain.ComputeBillingPeriodSnapshot{}, err
+	}
+	return readUsageBilling(ctx, month, now, d.billingRead(dc, k.API))
 }
 
 func (d *RunpodDriver) VerifyConnection(ctx context.Context, dc DriverContext) (VerifyResult, error) {

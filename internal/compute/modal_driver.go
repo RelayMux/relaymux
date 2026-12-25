@@ -53,27 +53,28 @@ type modalCredPayload struct {
 }
 
 type runnerResponse struct {
-	WorkspaceID      string   `json:"workspace_id"`
-	WorkspaceName    string   `json:"workspace_name"`
-	Environments     []string `json:"environments"`
-	SecretNames      []string `json:"secret_names"`
-	ErrorCategory    string   `json:"error_category"`
-	Uncertain        bool     `json:"uncertain"`
-	OK               bool     `json:"ok"`
-	RunnerVersion    string   `json:"runner_version"`
-	AppCount         int      `json:"app_count"`
-	VolumeVerified   bool     `json:"volume_verified"`
-	RegistryVerified bool     `json:"registry_verified"`
-	State            string   `json:"state"`
-	RemoteAppID      string   `json:"remote_app_id"`
-	BaseURL          string   `json:"base_url"`
-	InferenceBearer  string   `json:"inference_bearer"`
-	Stopped          bool     `json:"stopped"`
-	EgressIP         string   `json:"egress_ip"`
-	EgressIPError    string   `json:"egress_ip_error"`
-	HostIsolation    string   `json:"host_isolation"`
-	Logs             string   `json:"logs"`
-	Error            string   `json:"error"`
+	Billing          *domain.ComputeBillingPeriodSnapshot `json:"billing"`
+	WorkspaceID      string                               `json:"workspace_id"`
+	WorkspaceName    string                               `json:"workspace_name"`
+	Environments     []string                             `json:"environments"`
+	SecretNames      []string                             `json:"secret_names"`
+	ErrorCategory    string                               `json:"error_category"`
+	Uncertain        bool                                 `json:"uncertain"`
+	OK               bool                                 `json:"ok"`
+	RunnerVersion    string                               `json:"runner_version"`
+	AppCount         int                                  `json:"app_count"`
+	VolumeVerified   bool                                 `json:"volume_verified"`
+	RegistryVerified bool                                 `json:"registry_verified"`
+	State            string                               `json:"state"`
+	RemoteAppID      string                               `json:"remote_app_id"`
+	BaseURL          string                               `json:"base_url"`
+	InferenceBearer  string                               `json:"inference_bearer"`
+	Stopped          bool                                 `json:"stopped"`
+	EgressIP         string                               `json:"egress_ip"`
+	EgressIPError    string                               `json:"egress_ip_error"`
+	HostIsolation    string                               `json:"host_isolation"`
+	Logs             string                               `json:"logs"`
+	Error            string                               `json:"error"`
 }
 
 // ModalDriver executes allowlisted Modal deployment operations through the versioned Runner.
@@ -113,6 +114,31 @@ func (m *ModalDriver) runnerAvailable() bool {
 	defer cancel()
 	_, err := m.LauncherHandshake(ctx, "")
 	return err == nil
+}
+
+func (m *ModalDriver) readComputeBill(ctx context.Context, dc DriverContext, month, _ time.Time) (domain.ComputeBillingPeriodSnapshot, error) {
+	creds, err := parseModalCreds(dc.Connection.CredentialJSON)
+	if err != nil {
+		return domain.ComputeBillingPeriodSnapshot{}, err
+	}
+	req := m.baseRequest("billing_sync", creds, dc)
+	period := month.Format("2006-01")
+	req["period"] = period
+	resp, err := m.invokeRunner(ctx, req, dc.Secrets, false)
+	if err != nil {
+		switch resp.ErrorCategory {
+		case "billing_payload":
+			err = errBillingPayload
+		case "billing_permission":
+			err = errBillingPermission
+		case "billing_timeout":
+			err = context.DeadlineExceeded
+		default:
+			err = controlFailure(resp.ErrorCategory, err)
+		}
+		return domain.ComputeBillingPeriodSnapshot{}, err
+	}
+	return checkedWorkspaceBill(resp, dc.Connection.WorkspaceID, period)
 }
 
 func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) (VerifyResult, error) {
@@ -270,7 +296,7 @@ func (m *ModalDriver) Stop(ctx context.Context, dctx DriverContext, dep domain.C
 func (m *ModalDriver) baseRequest(action string, creds modalCredPayload, dctx DriverContext) map[string]any {
 	jobID := dctx.JobID
 	switch action {
-	case "inspect", "verify_connection", "discover_target", "list_secrets":
+	case "inspect", "verify_connection", "discover_target", "list_secrets", "billing_sync":
 		if jobID == "" {
 			jobID = "read-" + rand.Text()
 		}
@@ -311,6 +337,9 @@ func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, 
 		if payload["action"] == "deploy" {
 			timeout = modalDeployTimeout
 		}
+	}
+	if payload["action"] == "billing_sync" {
+		timeout = max(timeout, 365*time.Second)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

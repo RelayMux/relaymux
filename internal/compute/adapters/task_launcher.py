@@ -17,7 +17,7 @@ import tempfile
 import sys
 from urllib.parse import urlencode
 
-from modal_control_ops import DISCOVERY_ACTIONS, ControlError
+from modal_control_ops import BILLING_ACTION, DISCOVERY_ACTIONS, ControlError
 from relaymux_modal_runner import ALLOWED_ACTIONS, normalize_proxy
 from task_socket import forward, receive, send
 
@@ -194,7 +194,7 @@ class Launcher:
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(req.get(field, ""))):
                 raise ValueError("missing task identity")
         action = req["action"]
-        deployment_action = action not in DISCOVERY_ACTIONS and action != "verify_connection"
+        deployment_action = action not in DISCOVERY_ACTIONS and action not in ("verify_connection", BILLING_ACTION)
         if deployment_action and not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(req.get("deployment_id", ""))):
             raise ValueError("missing deployment identity")
         if action != "discover_target" and not all(req.get(k) for k in ("workspace_id", "environment_name")):
@@ -221,7 +221,8 @@ class Launcher:
                 with tempfile.TemporaryDirectory(prefix="task-", dir=JOBS) as tmp:
                     directory = Path(tmp)
                     directory.chmod(0o755)
-                    async with asyncio.timeout(5700 if req["action"] == "deploy" else 300):
+                    timeout = 5700 if action == "deploy" else 335 if action == BILLING_ACTION else 300
+                    async with asyncio.timeout(timeout):
                         reply = await self.run_job(req, directory)
                         return self.recovery_result(req, reply)
         finally:

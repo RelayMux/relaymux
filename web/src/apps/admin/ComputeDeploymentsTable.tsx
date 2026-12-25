@@ -1,5 +1,6 @@
 import { Activity, FileText, Play, RotateCcw, Square, Upload } from "lucide-react";
 import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
+import { billingAllocation } from "./computeBilling";
 import { lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import type { ComputeConnection, ComputeDeployment, WorkloadInventory } from "./types-compute";
@@ -68,6 +69,11 @@ export function ComputeDeploymentsTable({
       key: "lifecycle",
       header: ta("computeColLifecycle"),
       cell: (row) => <StatusDot tone={lifecycleTone(row.lifecycle_state)} label={row.lifecycle_state} />,
+    },
+    {
+      key: "billing",
+      header: ta("billingDeploymentSpend"),
+      cell: (row) => <span className="text-xs">{billingAllocation(ta, row.billing)}</span>,
     },
     { key: "health", header: ta("colHealth"), cell: (row) => <Badge>{row.health_status}</Badge> },
     {

@@ -149,6 +149,41 @@ with patch.object(task_launcher, "engine", side_effect=[conflict, None]) as engi
     assert not call(request("a", "wrong-version", runner_sha256="0" * 64))["ok"]
     assert "workspace" in call(request("a", "wrong", workspace_id="ta-b"))["error"]
 
+    billing = [request(a, "billing-" + a, action="billing_sync", period="2025-01") for a in "ab"]
+    with ThreadPoolExecutor(2) as pool:
+        billed = list(pool.map(call, billing))
+    first, second = (reply["billing"] for reply in billed)
+    assert first["billing_account_id"] == "ta-a" and first["detail_status"] == "available"
+    assert first["summary"]["adjusted_micro"] == "900001" and first["summary"]["adjustments_micro"] == "-100000"
+    assert any(row["resource_id"] == "ap-fixture" and row["metered_micro"] == "250000" for row in first["resources"])
+    assert second["billing_account_id"] == "ta-b" and second["detail_status"] == "no_permission"
+    assert second["summary"] == first["summary"] and second["resources"] == []
+    wrong = call({**billing[0], "workspace_id": "ta-b"})
+    assert wrong["error_category"] == "environment" and "billing" not in wrong
+
+    docker("exec", PREFIX, PY, "-B", "-c", f"""
+import subprocess, sys
+from types import SimpleNamespace
+sys.path.insert(0, {CODE!r})
+from modal_control_ops import billing_query, ControlError
+ticks = [0]
+def sleep(delay):
+    ticks[0] += delay
+def run(args, timeout):
+    assert timeout > 0
+    if ticks[0] < 125:
+        return subprocess.CompletedProcess(args, 1, "", "Status.UNAVAILABLE")
+    return subprocess.CompletedProcess(args, 0, '{{"ok": true}}', "")
+assert billing_query(SimpleNamespace(run=run), [], None, clock=lambda: ticks[0], sleep=sleep)["ok"]
+ticks[0] = 0
+try:
+    billing_query(SimpleNamespace(run=lambda args, timeout: subprocess.CompletedProcess(args, 1, "", "Permission denied")),
+                  [], None, clock=lambda: ticks[0], sleep=sleep)
+    raise AssertionError("permission failure was ignored")
+except ControlError as exc:
+    assert exc.category == "billing_permission" and ticks[0] == 0
+""")
+
     # The upstream CONNECT fixture accepts only the probe and returns a fixed IP.
     server = """import socketserver
 class Proxy(socketserver.StreamRequestHandler):
@@ -175,7 +210,7 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
     assert call({**bound, "action": "list_secrets"}).get("secret_names") == ["private-a", "registry-a"]
     assert call(discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])).get("environments") == ["stage-a"]
     docker("rm", "-fv", proxy)
-    for req in (bound, {**bound, "action": "list_secrets"}, discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])):
+    for req in (bound, {**bound, "action": "list_secrets"}, {**bound, "action": "billing_sync", "period": "2025-01"}, discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])):
         reply = call(req)
         assert not reply["ok"] and reply["error_category"] == "proxy"
         assert "secret_names" not in reply and "environments" not in reply
@@ -193,6 +228,8 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
                      proxy_token_name="nsa-edge", artifact_source=base64.b64encode(source).decode(),
                      expected_sha256=hashlib.sha256(source).hexdigest())
     assert not call({**deploy, "artifact_source": "YQ=="})["ok"]
+    identified = call({**deploy, "job_id": "billing-id-readback", "deployment_id": "billing-id-readback"})
+    assert identified.get("remote_app_id") == "ap-fixture"
     # Simulate the gateway disappearing after dispatch. The launcher finishes the
     # single mutation and supplies its result only to its matching recovery job.
     call(deploy, abandon=True)
@@ -225,7 +262,7 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
         start_launcher()
         wait_for(lambda: not jobs())
         assert call(request("b", "after-restart"))["ok"]
-    print("passed: concurrent account discovery and verification, names-only Secret lists, workspace mismatch, proxy-only network, failed proxy, artifact integrity, mutation fence, receipt ownership, restart cleanup")
+    print("passed: account billing, delayed retry, concurrent account discovery and verification, names-only Secret lists, workspace mismatch, proxy-only network, failed proxy, artifact integrity, mutation fence, receipt ownership, restart cleanup")
 
 
 if __name__ == "__main__":
