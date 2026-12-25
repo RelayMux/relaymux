@@ -2,26 +2,39 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Button, Drawer, Input } from "@/components/ui";
 import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
+import { ModalConnectionForm } from "./ModalConnectionForm";
 import { useAdminText } from "./i18n";
 import type { AdminProxy } from "./types";
 import type { ComputeConnection } from "./types-compute";
 
-export function ComputeConnectionDrawer({
-  open,
-  editing,
-  proxies,
-  onClose,
-  onSaved,
-}: {
+type DrawerProps = {
   open: boolean;
   editing: ComputeConnection | null;
   proxies: AdminProxy[];
   onClose: () => void;
-  onSaved: (name: string) => Promise<void> | void;
-}) {
+  onSaved: (name: string, verified?: boolean) => Promise<void> | void;
+  onPersisted: () => Promise<void> | void;
+};
+
+export function ComputeConnectionDrawer(props: DrawerProps) {
+  const [newDriver, setNewDriver] = useState("modal");
+  useEffect(() => {
+    if (!props.open) setNewDriver("modal");
+  }, [props.open]);
+
+  if (!props.open) return null;
+  if (!props.editing && newDriver === "modal") {
+    return <ModalConnectionForm {...props} onDriverChange={setNewDriver} />;
+  }
+  return <BasicConnectionDrawer {...props} onDriverChange={setNewDriver} />;
+}
+
+function BasicConnectionDrawer({
+  open, editing, proxies, onClose, onSaved, onDriverChange,
+}: DrawerProps & { onDriverChange: (driver: string) => void }) {
   const ta = useAdminText();
   const [name, setName] = useState("");
-  const [driver, setDriver] = useState("modal");
+  const driver = editing?.driver ?? "runpod";
   const [tokenId, setTokenId] = useState("");
   const [tokenSecret, setTokenSecret] = useState("");
   const [pullRef, setPullRef] = useState("");
@@ -41,7 +54,6 @@ export function ComputeConnectionDrawer({
     setPullRef("");
     if (editing) {
       setName(editing.name);
-      setDriver(editing.driver);
       setTokenId("");
       setTokenSecret("");
       setHfToken("");
@@ -54,7 +66,6 @@ export function ComputeConnectionDrawer({
       return;
     }
     setName("");
-    setDriver("modal");
     setTokenId("");
     setTokenSecret("");
     setHfToken("");
@@ -166,7 +177,7 @@ export function ComputeConnectionDrawer({
           id="compute-conn-driver"
           label={ta("computeDriverLabel")}
           value={driver}
-          onChange={(next) => {setDriver(next); setPullRef(""); setTokenId(""); setTokenSecret(""); setHfToken("");}}
+          onChange={onDriverChange}
           disabled={Boolean(editing)}
         >
           <SelectOption value="modal">Modal</SelectOption>
@@ -213,8 +224,8 @@ export function ComputeConnectionDrawer({
           <p className="text-[12px] text-fg-2">{ta("computeCredentialsHint")}</p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Select
+        <div className={driver === "modal" ? undefined : "grid grid-cols-1 gap-3 sm:grid-cols-2"}>
+          {driver !== "modal" && <Select
             id="compute-conn-egress"
             label={ta("egressModeLabel")}
             value={egressMode}
@@ -225,11 +236,11 @@ export function ComputeConnectionDrawer({
           >
             <SelectOption value="direct">{ta("egressDirectOption")}</SelectOption>
             <SelectOption value="proxy_required">{ta("egressProxyOption")}</SelectOption>
-          </Select>
+          </Select>}
 
           <Select
             id="compute-conn-proxy"
-            label={ta("boundProxyLabel")}
+            label={ta(driver === "modal" ? "egressModeLabel" : "boundProxyLabel")}
             value={proxyId}
             onChange={(next) => {
               setProxyId(next);

@@ -316,10 +316,11 @@ export function ComputeView() {
           setConnDrawerOpen(false);
           setEditingConn(null);
         }}
-        onSaved={async (name) => {
+        onPersisted={loadAll}
+        onSaved={async (name, verified) => {
           setConnDrawerOpen(false);
           setEditingConn(null);
-          setMsg(ta("computeConnectionSaved").replace("{name}", name));
+          setMsg(ta(verified ? "modalSavedVerified" : "computeConnectionSaved").replace("{name}", name));
           await loadAll();
         }}
       />

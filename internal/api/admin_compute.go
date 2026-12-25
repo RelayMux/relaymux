@@ -12,6 +12,9 @@ import (
 
 func (s *Server) registerM8ComputeRoutes() {
 	s.registerWorkloads()
+	s.mux.HandleFunc("GET /api/v1/admin/compute/modal/readiness", s.requireAdmin(s.handleModalReadiness))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/modal/discover", s.requireAdmin(s.handleModalDiscovery))
+	s.mux.HandleFunc("POST /api/v1/admin/compute/modal/secrets", s.requireAdmin(s.handleModalSecrets))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/status", s.requireAdmin(s.handleAdminComputeStatus))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/connections", s.requireAdmin(s.handleAdminListComputeConnections))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/connections", s.requireAdmin(s.handleAdminCreateComputeConnection))
@@ -160,7 +163,7 @@ func (s *Server) handleAdminDeleteComputeConnection(w http.ResponseWriter, r *ht
 
 func (s *Server) handleAdminVerifyComputeConnection(w http.ResponseWriter, r *http.Request) {
 	if s.compute == nil || !s.compute.Enabled() {
-		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		writeVerificationRequestError(w, domain.ErrComputeDisabled)
 		return
 	}
 	var body struct {
@@ -174,10 +177,13 @@ func (s *Server) handleAdminVerifyComputeConnection(w http.ResponseWriter, r *ht
 	job, err := s.compute.VerifyConnection(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
 	if err != nil {
 		if job.ID != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "error": job.ErrorMessage})
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"job": job, "error": job.ErrorMessage,
+				"error_category": verificationCategory(compute.ControlErrorCategory(err)),
+			})
 			return
 		}
-		writeDomainError(w, "", err, "")
+		writeVerificationRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"job": job})

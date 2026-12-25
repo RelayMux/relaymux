@@ -177,3 +177,15 @@ export interface ComputeJob {
   updated_at: string;
   completed_at?: string | null;
 }
+
+export interface ModalEnvironment {
+  name: string;
+  bound_connection_id?: string;
+  bound_connection_name?: string;
+}
+
+export interface ModalTargetDiscovery {
+  workspace_id: string;
+  workspace_name: string;
+  environments: ModalEnvironment[];
+}

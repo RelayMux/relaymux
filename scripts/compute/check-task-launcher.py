@@ -17,7 +17,10 @@ FIXTURE = PREFIX + ":fixture"
 PY = "/opt/relaymux/venv/bin/python3"
 CODE = "/opt/relaymux/tasks"
 OWNER = hashlib.sha256((PREFIX + "-jobs").encode()).hexdigest()[:20]
-PIN = hashlib.sha256((ROOT / "internal/compute/adapters/relaymux_modal_runner.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+PIN = hashlib.sha256(b"\0".join(
+    (ROOT / "internal/compute/adapters" / name).read_bytes().replace(b"\r\n", b"\n")
+    for name in ("relaymux_modal_runner.py", "modal_control_ops.py")
+)).hexdigest()
 CLIENT = """
 import asyncio, json, sys
 sys.path.insert(0, '/opt/relaymux/tasks')
@@ -121,6 +124,28 @@ with patch.object(task_launcher, "engine", side_effect=[conflict, None]) as engi
         replies = [f.result() for f in futures]
         if [r.get("app_count") for r in replies] != [1, 2]:
             raise AssertionError(f"parallel accounts did not return their own app counts: {launcher_failures()}")
+    def discover(account, **options):
+        return request(account, "discover-" + account, action="discover_target",
+                       workspace_id="", environment_name="", **options)
+
+    for action in ("discover_target", "list_secrets"):
+        with ThreadPoolExecutor(2) as pool:
+            requests = [discover(a) if action == "discover_target" else request(a, "secrets-" + a, action=action)
+                        for a in "ab"]
+            futures = [pool.submit(call, req) for req in requests]
+            wait_for(lambda: len(jobs()) == 2)
+            replies = [future.result() for future in futures]
+        if action == "discover_target":
+            assert replies == [
+                {"ok": True, "workspace_id": "ta-a", "workspace_name": "test-a", "environments": ["stage-a"]},
+                {"ok": True, "workspace_id": "ta-b", "workspace_name": "test-b", "environments": ["production.legacy", "stage-b"]},
+            ]
+        else:
+            assert replies == [
+                {"ok": True, "secret_names": ["private-a", "registry-a"]},
+                {"ok": True, "secret_names": ["private-b", "registry-b", "x"]},
+            ]
+    assert call(request("a", "wrong-secret-target", action="list_secrets", workspace_id="ta-b"))["error_category"] == "environment"
     assert not call(request("a", "wrong-version", runner_sha256="0" * 64))["ok"]
     assert "workspace" in call(request("a", "wrong", workspace_id="ta-b"))["error"]
 
@@ -147,8 +172,13 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
         spec = json.loads(docker("inspect", cid))[0]
         assert spec["HostConfig"]["NetworkMode"] == "none"
         assert result.result().get("egress_ip") == "192.0.2.10", launcher_failures()
+    assert call({**bound, "action": "list_secrets"}).get("secret_names") == ["private-a", "registry-a"]
+    assert call(discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])).get("environments") == ["stage-a"]
     docker("rm", "-fv", proxy)
-    assert call(bound)["ok"] is False
+    for req in (bound, {**bound, "action": "list_secrets"}, discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])):
+        reply = call(req)
+        assert not reply["ok"] and reply["error_category"] == "proxy"
+        assert "secret_names" not in reply and "environments" not in reply
 
     catalog = ROOT / "internal/compute/artifacts/modal"
     entry = json.loads((catalog / "catalog.json").read_text(encoding="utf-8"))[0]
@@ -195,7 +225,7 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
         start_launcher()
         wait_for(lambda: not jobs())
         assert call(request("b", "after-restart"))["ok"]
-    print("passed: parallel accounts, workspace mismatch, proxy-only network, failed proxy, artifact integrity, mutation fence, receipt ownership, restart cleanup")
+    print("passed: concurrent account discovery and verification, names-only Secret lists, workspace mismatch, proxy-only network, failed proxy, artifact integrity, mutation fence, receipt ownership, restart cleanup")
 
 
 if __name__ == "__main__":

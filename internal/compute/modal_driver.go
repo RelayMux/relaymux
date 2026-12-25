@@ -21,10 +21,20 @@ const modalDeployTimeout = 95 * time.Minute
 //go:embed adapters/relaymux_modal_runner.py
 var embeddedModalRunnerRaw []byte
 
-var embeddedModalRunner = bytes.ReplaceAll(embeddedModalRunnerRaw, []byte("\r\n"), []byte("\n"))
+//go:embed adapters/modal_control_ops.py
+var embeddedModalControlRaw []byte
 
-// EmbeddedModalRunnerSHA256 returns the LF-normalized SHA-256 of the built-in Modal runner.
-func EmbeddedModalRunnerSHA256() string { return sourceHash(embeddedModalRunner) }
+func normalizeRunnerSource(raw []byte) []byte {
+	return bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+}
+
+var embeddedModalRunner = normalizeRunnerSource(embeddedModalRunnerRaw)
+var embeddedModalControl = normalizeRunnerSource(embeddedModalControlRaw)
+
+// EmbeddedModalRunnerSHA256 returns the LF-normalized SHA-256 of the built-in Modal runner and control module.
+func EmbeddedModalRunnerSHA256() string {
+	return sourceHash(bytes.Join([][]byte{embeddedModalRunner, embeddedModalControl}, []byte{0}))
+}
 
 // ModalDriverConfig configures the optional versioned Modal CLI Runner subprocess boundary.
 type ModalDriverConfig struct {
@@ -43,22 +53,27 @@ type modalCredPayload struct {
 }
 
 type runnerResponse struct {
-	Uncertain        bool   `json:"uncertain"`
-	OK               bool   `json:"ok"`
-	RunnerVersion    string `json:"runner_version"`
-	AppCount         int    `json:"app_count"`
-	VolumeVerified   bool   `json:"volume_verified"`
-	RegistryVerified bool   `json:"registry_verified"`
-	State            string `json:"state"`
-	RemoteAppID      string `json:"remote_app_id"`
-	BaseURL          string `json:"base_url"`
-	InferenceBearer  string `json:"inference_bearer"`
-	Stopped          bool   `json:"stopped"`
-	EgressIP         string `json:"egress_ip"`
-	EgressIPError    string `json:"egress_ip_error"`
-	HostIsolation    string `json:"host_isolation"`
-	Logs             string `json:"logs"`
-	Error            string `json:"error"`
+	WorkspaceID      string   `json:"workspace_id"`
+	WorkspaceName    string   `json:"workspace_name"`
+	Environments     []string `json:"environments"`
+	SecretNames      []string `json:"secret_names"`
+	ErrorCategory    string   `json:"error_category"`
+	Uncertain        bool     `json:"uncertain"`
+	OK               bool     `json:"ok"`
+	RunnerVersion    string   `json:"runner_version"`
+	AppCount         int      `json:"app_count"`
+	VolumeVerified   bool     `json:"volume_verified"`
+	RegistryVerified bool     `json:"registry_verified"`
+	State            string   `json:"state"`
+	RemoteAppID      string   `json:"remote_app_id"`
+	BaseURL          string   `json:"base_url"`
+	InferenceBearer  string   `json:"inference_bearer"`
+	Stopped          bool     `json:"stopped"`
+	EgressIP         string   `json:"egress_ip"`
+	EgressIPError    string   `json:"egress_ip_error"`
+	HostIsolation    string   `json:"host_isolation"`
+	Logs             string   `json:"logs"`
+	Error            string   `json:"error"`
 }
 
 // ModalDriver executes allowlisted Modal deployment operations through the versioned Runner.
@@ -107,7 +122,7 @@ func (m *ModalDriver) VerifyConnection(ctx context.Context, dctx DriverContext) 
 func (m *ModalDriver) verifyAssets(ctx context.Context, dctx DriverContext, p *domain.PreparedAssets) (VerifyResult, error) {
 	creds, err := parseModalCreds(dctx.Connection.CredentialJSON)
 	if err != nil {
-		return VerifyResult{}, err
+		return VerifyResult{}, controlFailure("auth", err)
 	}
 	req := m.baseRequest("verify_connection", creds, dctx)
 	if creds.RegistrySecret != "" {
@@ -118,7 +133,7 @@ func (m *ModalDriver) verifyAssets(ctx context.Context, dctx DriverContext, p *d
 	}
 	resp, err := m.invokeRunner(ctx, req, dctx.Secrets, false)
 	if err != nil {
-		return VerifyResult{Logs: resp.Logs}, err
+		return VerifyResult{Logs: resp.Logs}, controlFailure(resp.ErrorCategory, err)
 	}
 	if p != nil && !resp.VolumeVerified {
 		return VerifyResult{}, fmt.Errorf("%w: prepared volume not verified by runner", domain.ErrInvalidConfig)
@@ -254,8 +269,11 @@ func (m *ModalDriver) Stop(ctx context.Context, dctx DriverContext, dep domain.C
 
 func (m *ModalDriver) baseRequest(action string, creds modalCredPayload, dctx DriverContext) map[string]any {
 	jobID := dctx.JobID
-	if jobID == "" && (action == "inspect" || action == "verify_connection") {
-		jobID = "read-" + rand.Text()
+	switch action {
+	case "inspect", "verify_connection", "discover_target", "list_secrets":
+		if jobID == "" {
+			jobID = "read-" + rand.Text()
+		}
 	}
 	req := map[string]any{
 		"action":             action,
@@ -308,7 +326,7 @@ func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, 
 		if mutating && !errors.Is(runErr, errTaskNotDispatched) {
 			return resp, errors.Join(ErrUncertainOutcome, runErr)
 		}
-		return resp, runErr
+		return resp, controlFailure("launcher", runErr)
 	}
 	if resp.InferenceBearer != "" {
 		secrets = append(secrets, resp.InferenceBearer)
@@ -324,7 +342,7 @@ func (m *ModalDriver) invokeRunner(ctx context.Context, payload map[string]any, 
 		if mutating {
 			return runnerResponse{}, errors.Join(ErrUncertainOutcome, err)
 		}
-		return runnerResponse{}, err
+		return runnerResponse{}, controlFailure("launcher", err)
 	}
 	if resp.Uncertain {
 		return resp, fmt.Errorf("%w: %s", ErrUncertainOutcome, resp.Error)

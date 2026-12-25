@@ -20,7 +20,10 @@ type sqlQuerier interface {
 
 const isolationAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
-var targetName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+var (
+	workspaceIDPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	environmentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
 
 func deref(p *string) string {
 	if p == nil {
@@ -75,10 +78,34 @@ func (s *Store) prepareModalConnection(ctx context.Context, tx *sql.Tx, c *domai
 		c.NamespacePrefix, c.WorkspaceID, c.EnvironmentName = "", "", ""
 		return nil
 	}
+	// Serialize Modal saves so checks can name the existing binding even on concurrent writes.
+	if s.driver == DriverPostgres {
+		const modalConnectionLockKey int64 = 0x524D4D4F44414C
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", modalConnectionLockKey); err != nil {
+			return err
+		}
+	}
+	c.WorkspaceID, c.EnvironmentName = strings.TrimSpace(c.WorkspaceID), strings.TrimSpace(c.EnvironmentName)
 	hasProxy := c.ProxyID != nil && strings.TrimSpace(*c.ProxyID) != ""
 	if c.WorkspaceID != "" && (c.EgressMode == domain.EgressProxyRequired) != hasProxy {
 		return fmt.Errorf("%w: select a proxy for restricted egress or clear the proxy for direct egress", domain.ErrInvalidConfig)
 	}
+	if c.WorkspaceID != "" || c.EnvironmentName != "" {
+		if !workspaceIDPattern.MatchString(c.WorkspaceID) || !environmentNamePattern.MatchString(c.EnvironmentName) {
+			return fmt.Errorf("%w: workspace ID and environment are both required", domain.ErrInvalidConfig)
+		}
+		var otherName string
+		err := tx.QueryRowContext(ctx, s.rebind(`SELECT name FROM compute_connections
+			WHERE driver='modal' AND workspace_id=? AND environment_name=? AND id<>?`),
+			c.WorkspaceID, c.EnvironmentName, c.ID).Scan(&otherName)
+		if err == nil {
+			return fmt.Errorf("%w: workspace and environment are already bound to Modal connection %q", domain.ErrConflict, otherName)
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+	}
+
 	if hasProxy {
 		var proto string
 		err := tx.QueryRowContext(ctx, s.rebind(`SELECT protocol FROM egress_proxies WHERE id=?`), *c.ProxyID).Scan(&proto)
@@ -88,24 +115,16 @@ func (s *Store) prepareModalConnection(ctx context.Context, tx *sql.Tx, c *domai
 		if err != nil {
 			return err
 		}
-		if proto == "https" {
+		if proto != "http" && proto != "socks5h" {
 			return fmt.Errorf("%w: Modal control plane supports only http or socks5h proxies", domain.ErrInvalidConfig)
 		}
-		var otherName string
-		err = tx.QueryRowContext(ctx, s.rebind(`SELECT name FROM compute_connections WHERE driver='modal' AND proxy_id=? AND id<>? ORDER BY name LIMIT 1`), *c.ProxyID, c.ID).Scan(&otherName)
-		if err == nil {
-			return fmt.Errorf("%w: proxy is already bound to Modal connection %q", domain.ErrConflict, otherName)
-		}
-		if err != sql.ErrNoRows {
+		if err := s.checkModalProxyAvailable(ctx, tx, *c.ProxyID, c.ID); err != nil {
 			return err
 		}
 	}
 	namespaces, err := s.usedNamespaces(ctx, tx, c.ID)
 	if err != nil {
 		return err
-	}
-	if (c.WorkspaceID != "" || c.EnvironmentName != "") && (!targetName.MatchString(c.WorkspaceID) || !targetName.MatchString(c.EnvironmentName)) {
-		return fmt.Errorf("%w: workspace ID and environment are both required", domain.ErrInvalidConfig)
 	}
 	c.NamespacePrefix = strings.ToLower(strings.TrimSpace(c.NamespacePrefix))
 	if c.NamespacePrefix == "" {
@@ -116,6 +135,25 @@ func (s *Store) prepareModalConnection(ctx context.Context, tx *sql.Tx, c *domai
 		return fmt.Errorf("%w: namespace_prefix is used by another Modal connection", domain.ErrConflict)
 	}
 	return nil
+}
+
+// CheckModalOnboardingProxy rejects using an existing Modal connection's exclusive proxy.
+func (s *Store) CheckModalOnboardingProxy(ctx context.Context, proxyID string) error {
+	return s.checkModalProxyAvailable(ctx, s.db, proxyID, "")
+}
+
+func (s *Store) checkModalProxyAvailable(ctx context.Context, q sqlQuerier, proxyID, excludeID string) error {
+	var name string
+	err := q.QueryRowContext(ctx, s.rebind(`SELECT name FROM compute_connections
+		WHERE driver='modal' AND proxy_id=? AND id<>? ORDER BY name LIMIT 1`), proxyID, excludeID).Scan(&name)
+	switch err {
+	case nil:
+		return fmt.Errorf("%w: proxy is already bound to Modal connection %q", domain.ErrConflict, name)
+	case sql.ErrNoRows:
+		return nil
+	default:
+		return err
+	}
 }
 
 // cascadeConnectionEgress keeps every provider owned by the connection on the connection's egress policy.

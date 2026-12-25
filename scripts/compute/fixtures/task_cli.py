@@ -16,7 +16,10 @@ args = sys.argv[1:]
 account = os.environ["MODAL_TOKEN_ID"]
 assert account in {"a", "b"}
 assert os.environ["MODAL_TOKEN_SECRET"] == "fixture-" + account
-assert os.environ["MODAL_ENVIRONMENT"] == "stage-" + account
+if args in (["token", "info"], ["environment", "list", "--json"]):
+    assert "MODAL_ENVIRONMENT" not in os.environ
+else:
+    assert os.environ["MODAL_ENVIRONMENT"] == "stage-" + account
 assert "MODAL_OVERRIDE_HEADERS" not in os.environ
 assert not Path("/var/run/docker.sock").exists()
 assert not Path("/run/relaymux-runner/launcher.sock").exists()
@@ -30,6 +33,16 @@ count = 1 if account == "a" else 2
 if args == ["token", "info"]:
     time.sleep(1.4)
     print(f"Workspace: test-{account} (ta-{account})")
+elif args == ["environment", "list", "--json"]:
+    rows = [{"name": "stage-" + account}]
+    if account == "b":
+        rows.append({"name": "production.legacy"})
+    print(json.dumps(rows))
+elif args == ["secret", "list", "--json"]:
+    names = ["registry-" + account, "private-" + account, "registry-" + account]
+    if account == "b":
+        names.append("x")
+    print(json.dumps([{"name": name, "value": "fixture-never-return-" + account} for name in names]))
 elif args == ["app", "list", "--json"]:
     print(json.dumps([{"name": f"ns{account}-demo", "state": "deployed", "app_id": "ap-fixture"}] * count))
 elif args[:3] == ["workspace", "proxy-tokens", "create"]:
