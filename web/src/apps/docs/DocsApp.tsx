@@ -102,7 +102,7 @@ export default function DocsApp({ brand, pathname, search, hash, onNavigate }: {
         {route === "status" ? (
           <>
             <PageHeader className="pt-6" title={ts("sfStatusLatency")} />
-            <DocsStatusSection status={status} announcements={announcements} baseUrl={brand.apiBaseUrl} endpoints={gatewayEndpoints} />
+            <DocsStatusSection announcements={announcements} baseUrl={brand.apiBaseUrl} endpoints={gatewayEndpoints} />
           </>
         ) : null}
       </main>

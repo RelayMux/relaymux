@@ -35,7 +35,6 @@ export const storefrontEn = {
   sfStatusCoverage: "Observed minutes",
   sfStatusImpact: "Affected minutes",
   sfStatusAPILink: "Status API",
-  sfStatusConfiguredRoutes: "Configured routes",
   sfStatusHistoryNote: "Seven days in three-hour UTC intervals. Checks run every minute. The page refreshes every 30 seconds. Models use the last five minutes of requests. First token includes text, reasoning and tool deltas.",
   sfStatusTTFT: "First token P50",
   sfStatusTPS: "Output tokens/s P50",

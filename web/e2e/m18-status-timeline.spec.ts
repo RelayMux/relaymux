@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-for (const theme of ["light", "dark"]) {
+for (const { theme, locale, history, gateway, coverage, configuredRoutes } of [
+  { theme: "light", locale: "en", history: "Service history", gateway: "API gateway", coverage: "Observed minutes", configuredRoutes: "Configured routes" },
+  { theme: "dark", locale: "zh-CN", history: "服务历史", gateway: "API 网关", coverage: "已检查分钟", configuredRoutes: "已配置路由" },
+]) {
   test(`M18 public status reads live service checks and supports keyboard and touch · ${theme}`, async ({ page }, info) => {
     const timeline = await page.request.get("/api/v1/public/status/v1");
     expect(timeline.ok()).toBeTruthy();
@@ -8,16 +11,30 @@ for (const theme of ["light", "dark"]) {
       const body = await (await page.request.get("/api/v1/public/status/v1")).json();
       return body.components?.find((x: { id: string }) => x.id === "gateway")?.buckets?.length;
     }, { timeout: 20_000 }).toBe(56);
+    await page.addInitScript((lang) => localStorage.setItem("relaymux_locale", lang), locale);
+    const statusResponse = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === "/api/v1/public/status" && res.request().method() === "GET",
+    );
     await page.goto(`/status?theme=${theme}`);
+    const status = await statusResponse;
+    expect(status.ok()).toBeTruthy();
+    expect(await status.json()).toMatchObject({
+      status: expect.stringMatching(/^(ok|degraded)$/), version: expect.any(String), checked_at: expect.any(String),
+    });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    await expect(page.getByRole("heading", { name: "Service history" })).toBeVisible();
-    const group = page.getByRole("group", { name: "API gateway", exact: true });
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { level: 2 }).first()).toHaveText(history);
+    await expect(page.getByTestId("docs-public-status")).toHaveCount(0);
+    await expect(main.getByText(configuredRoutes, { exact: true })).toHaveCount(0);
+    await expect(main.locator("#latency")).toBeVisible();
+    const group = main.getByRole("group", { name: gateway, exact: true });
     await expect(group.getByRole("button")).toHaveCount(56);
     const last = group.getByRole("button").last();
     if (info.project.name.includes("mobile")) await last.tap();
     else await last.click();
     await expect(last).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText(/Observed minutes/)).toBeVisible();
+    await expect(main.getByText(coverage, { exact: false })).toBeVisible();
     await last.press("ArrowLeft");
     await expect(group.getByRole("button").nth(54)).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

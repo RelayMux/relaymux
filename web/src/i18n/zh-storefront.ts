@@ -37,7 +37,6 @@ export const storefrontZh: Record<StorefrontKey, string> = {
   sfStatusCoverage: "已检查分钟",
   sfStatusImpact: "受影响分钟",
   sfStatusAPILink: "状态 API",
-  sfStatusConfiguredRoutes: "已配置路由",
   sfStatusHistoryNote: "最近七天，每格为 UTC 三小时。每分钟检查，页面每 30 秒刷新。模型统计最近五分钟请求，首 Token 包含文本、推理或工具增量。",
   sfStatusTTFT: "首 Token 延迟 P50",
   sfStatusTPS: "输出 Token 每秒 P50",
