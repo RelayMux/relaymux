@@ -1,9 +1,7 @@
-import { currencySymbol, formatMicroAmount } from "@/lib/api";
 import type { MarketKey } from "@/i18n/en-market";
-import { parseRetailSpec, type RetailSpecBasisLabels } from "@/lib/retail-spec";
 import type { PortalModelItem } from "./types";
 
-export type PriceUnit = "1M" | "1K";
+export type { PriceUnit } from "@/lib/catalog-pricing";
 
 export interface MarketModelMetric {
   id: string;
@@ -55,45 +53,10 @@ export function modalityLabel(raw: string, mtx: (key: MarketKey) => string): str
   return mtx(MODALITY_LABEL_KEYS[modalityKey(raw)]);
 }
 
-/**
- * Formats a micro-unit currency amount with adaptive precision so sub-cent
- * prices (especially after /1M -> /1K conversion) are never rounded to $0.00.
- */
-export function formatPriceMicro(micro: number, currency: string): string {
-  if (!Number.isFinite(micro)) return "--";
-  const absUnits = Math.abs(micro) / 1_000_000;
-  if (absUnits === 0) return formatMicroAmount(0, currency, 2);
-  let digits = 2;
-  if (absUnits < 1) {
-    const exponent = Math.floor(Math.log10(absUnits));
-    digits = Math.min(9, Math.max(2, -exponent + 2));
-  }
-  const sym = currencySymbol(currency);
-  const formatted = absUnits.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: digits,
-  });
-  const sign = micro < 0 ? "-" : "";
-  return sym ? `${sign}${sym}${formatted}` : `${sign}${formatted}`;
-}
-
-export function convertTokenPriceMicro(microPer1m: number, unit: PriceUnit): number {
-  return unit === "1K" ? microPer1m / 1000 : microPer1m;
-}
-
 export function priceSortValue(row: PortalModelItem): number {
   if (row.billing_mode === "per_call") return row.fixed_micro;
   if (row.billing_mode === "items") return row.fixed_micro || row.input_micro_per_1m;
   return row.input_micro_per_1m;
-}
-
-export function parseRetailLines(
-  retailSpecJSON: string | undefined,
-  currency: string,
-  labels: RetailSpecBasisLabels,
-  formatPrice = formatPriceMicro,
-): string[] {
-  return parseRetailSpec(retailSpecJSON ?? "", currency, labels, formatPrice);
 }
 
 function finiteNumber(value: number | null | undefined): value is number {

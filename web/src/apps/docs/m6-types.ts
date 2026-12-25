@@ -47,7 +47,7 @@ export interface DocsAnnouncement extends AnnouncementIdentity {
   created_at: string;
 }
 
-export type PriceUnit = "1m" | "1k";
+export type { PriceUnit } from "@/lib/catalog-pricing";
 
 export type LatencyState =
   | { status: "idle" }

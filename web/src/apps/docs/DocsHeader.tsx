@@ -91,7 +91,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
     [
       { href: "/docs", label: t("docs.quickstart"), icon: BookOpen },
       { href: "/docs#client-config", label: ts("sfClientSetup"), icon: Terminal, hint: "SDK / IDE" },
-      { href: "/docs#api-examples", label: ts("sfOperations"), icon: Code2, hint: "Track A/B" },
+      { href: "/docs#api-examples", label: ts("sfOperations"), icon: Code2, hint: ts("sfOperationsHint") },
     ],
     [
       { href: "/llms.txt", label: "llms.txt", icon: FileText, hint: "Markdown", external: true },

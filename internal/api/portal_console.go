@@ -12,18 +12,21 @@ import (
 )
 
 type portalModelView struct {
-	ID                   string             `json:"id"`
-	DisplayName          string             `json:"display_name"`
-	Modality             domain.Modality    `json:"modality"`
-	AccessMode           domain.AccessMode  `json:"access_mode"`
-	BillingMode          domain.BillingMode `json:"billing_mode"`
-	InputMicroPer1M      int64              `json:"input_micro_per_1m"`
-	OutputMicroPer1M     int64              `json:"output_micro_per_1m"`
-	CacheReadMicroPer1M  int64              `json:"cache_read_micro_per_1m"`
-	CacheWriteMicroPer1M int64              `json:"cache_write_micro_per_1m"`
-	FixedMicro           int64              `json:"fixed_micro"`
-	RetailSpecJSON       string             `json:"retail_spec_json"`
-	Available            bool               `json:"available"`
+	ID                   string                  `json:"id"`
+	DisplayName          string                  `json:"display_name"`
+	Modality             domain.Modality         `json:"modality"`
+	AccessMode           domain.AccessMode       `json:"access_mode"`
+	BillingMode          domain.BillingMode      `json:"billing_mode"`
+	InputMicroPer1M      int64                   `json:"input_micro_per_1m"`
+	OutputMicroPer1M     int64                   `json:"output_micro_per_1m"`
+	CacheReadMicroPer1M  int64                   `json:"cache_read_micro_per_1m"`
+	CacheWriteMicroPer1M int64                   `json:"cache_write_micro_per_1m"`
+	FixedMicro           int64                   `json:"fixed_micro"`
+	RetailSpecJSON       string                  `json:"retail_spec_json"`
+	Available            bool                    `json:"available"`
+	SitePricing          *catalogPricing         `json:"site_pricing,omitempty"`
+	OfficialReference    *officialPriceReference `json:"official_reference,omitempty"`
+	ExclusivePricing     *catalogPricing         `json:"exclusive_pricing,omitempty"`
 }
 
 func (s *Server) requirePortalModule(module string, next http.HandlerFunc) http.HandlerFunc {
@@ -95,6 +98,11 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
+	official, err := s.catalogOfficialPrices(ctx)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	out := make([]portalModelView, 0, len(models))
 	for _, m := range models {
 		if !m.VisibleInStorefront {
@@ -105,7 +113,20 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 			writeDomainError(w, "", err, "")
 			return
 		}
+		retail := catalogRetailItems(m)
+		available := auth.MatchModelScope(limits.AllowedModels, m.ID, m.AccessMode == domain.AccessWhitelistOnly)
+		var exclusive *catalogPricing
+		if available {
+			exclusive, err = s.catalogExclusivePrice(ctx, u, m, cfg.BaseCurrency, retail)
+			if err != nil {
+				writeDomainError(w, "", err, "")
+				return
+			}
+		}
 		out = append(out, portalModelView{
+			SitePricing:          catalogPriceView(retail, cfg.BaseCurrency),
+			OfficialReference:    official(m, retail),
+			ExclusivePricing:     exclusive,
 			ID:                   m.ID,
 			DisplayName:          m.DisplayName,
 			Modality:             m.Modality,
@@ -117,7 +138,7 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 			CacheWriteMicroPer1M: m.CacheWriteMicroPer1M,
 			FixedMicro:           m.FixedMicro,
 			RetailSpecJSON:       m.RetailSpecJSON,
-			Available:            auth.MatchModelScope(limits.AllowedModels, m.ID, m.AccessMode == domain.AccessWhitelistOnly),
+			Available:            available,
 		})
 	}
 	w.Header().Set("Cache-Control", "no-store")

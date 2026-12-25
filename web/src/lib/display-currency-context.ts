@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { formatMicroAmount } from "./api";
+import { formatCatalogRate, type PriceUnit } from "./catalog-pricing";
 
 export type Currency = "CNY" | "USD";
 export type DisplayFX = { rate_ppm: string; source: string; quoted_at: string; stale: boolean };
@@ -12,6 +13,35 @@ type DisplayPreference = {
 };
 
 export const DisplayCurrencyContext = createContext<DisplayPreference>({ currency: "", selected: "", select: () => {} });
+export const CatalogUnitContext = createContext<PriceUnit>("1m");
+
+const sessionSignal = "relaymux-catalog-session";
+
+export function notifyCatalogSessionChange() {
+  window.dispatchEvent(new Event(sessionSignal));
+  try {
+    localStorage.setItem(sessionSignal, String(Date.now()));
+  } catch {
+    // Focus and visibility checks also work when storage is unavailable.
+  }
+}
+
+export function watchCatalogSession(check: () => void) {
+  const whenVisible = () => { if (!document.hidden) check(); };
+  const onStorage = (event: StorageEvent) => { if (event.key === sessionSignal) whenVisible(); };
+  window.addEventListener(sessionSignal, whenVisible);
+  window.addEventListener("focus", whenVisible);
+  window.addEventListener("storage", onStorage);
+  document.addEventListener("visibilitychange", whenVisible);
+  const timer = window.setInterval(whenVisible, 10_000);
+  return () => {
+    window.removeEventListener(sessionSignal, whenVisible);
+    window.removeEventListener("focus", whenVisible);
+    window.removeEventListener("storage", onStorage);
+    document.removeEventListener("visibilitychange", whenVisible);
+    window.clearInterval(timer);
+  };
+}
 
 export function useDisplayCurrency() {
   return useContext(DisplayCurrencyContext);
@@ -24,7 +54,9 @@ export function useReferenceMoney(): ReferenceMoney {
     if (typeof micro === "number" && !Number.isSafeInteger(micro)) return "—";
     if (typeof micro === "string" && !/^-?[0-9]+$/.test(micro)) return "—";
     const exact = BigInt(micro);
-    const original = () => formatMicroAmount(typeof micro === "number" ? micro / divisor : micro, source, digits);
+    const original = () => divisor === 1
+      ? formatMicroAmount(micro, source, digits)
+      : formatCatalogRate(micro, source, "", undefined, 1n, BigInt(divisor), digits ?? 2);
     if (!fx || (selected !== "USD" && selected !== "CNY") || source === selected || (source !== "CNY" && source !== "USD") ||
       typeof fx.rate_ppm !== "string" || !/^[0-9]{7,8}$/.test(fx.rate_ppm)) {
       return original();

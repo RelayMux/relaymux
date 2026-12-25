@@ -156,18 +156,21 @@ for (const theme of ["light", "dark"]) {
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     expect(await page.evaluate(() => Boolean(Reflect.get(window, "__BRAND__")))).toBeTruthy();
     await page.locator("#models-filter-query").fill(id);
-    await expect(page.getByText("Primary Procurement Cost", { exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Price comparison" })).toBeVisible();
     await expect(page.getByText("Margin / Status", { exact: true })).toBeVisible();
     const row = (modelId: string) => page.getByRole("row").filter({ has: page.getByText(modelId, { exact: true }) });
-    await expect(row(id)).toContainText(`${symbol}0.0050 / call`);
-    await expect(row(id)).toContainText(`${symbol}0.0015 / call`);
+    await expect(row(id).getByText("Primary route cost", { exact: true })).toBeVisible();
+    const call = row(id).getByTestId("admin-price-calls");
+    await expect(call).toContainText("/call");
+    await expect(call.getByTestId("admin-site-rate")).toHaveText(`${symbol}0.005`);
+    await expect(call.getByTestId("admin-primary-rate")).toHaveText(`${symbol}0.0015`);
     await expect(row(id).getByTestId("model-margin-status")).toHaveText("+70.0%");
     await expect(row(id)).toContainText("Public");
     await expect(row(id)).toContainText("Enabled");
     await expect(row(lossyId)).toContainText("Lossy -20.0%");
     await expect(row(lossyId)).toContainText("Audited Override");
-    await expect(row(embedId)).toContainText(`${symbol}1.20 / 1M in`);
-    await expect(row(embedId)).not.toContainText("1M out");
+    await expect(row(embedId).getByTestId("admin-price-input_tokens").getByTestId("admin-site-rate")).toHaveText(`${symbol}1.20`);
+    await expect(row(embedId).getByTestId("admin-price-output_tokens")).toHaveCount(0);
     await expect(row(embedId)).toContainText("Whitelist Only");
     await expect(row(embedId)).toContainText("Disabled");
     await expect(row(embedId)).toContainText("No Routes");
@@ -276,7 +279,10 @@ pricingTest("M10.1 multimodal per-second tiered retail and mixed native/token ro
 
   await page.locator("#models-filter-query").fill(modelId);
   const row = page.getByRole("row").filter({ has: page.getByText(modelId, { exact: true }) });
-  await expect(row).toContainText(`${symbol}0.25–${symbol}0.95 / s (3 tiers)`);
+  const perSecond = row.getByTestId("admin-price-output_video_ms");
+  await expect(perSecond).toContainText("/sec");
+  await expect(perSecond.getByTestId("admin-site-rate")).toHaveText(`${symbol}0.25–${symbol}0.95`);
+  await expect(perSecond).toContainText("Tier range (3 tiers)");
 
   await row.getByTestId("manage-model-routes").click();
   const inspector = page.getByRole("dialog").first();

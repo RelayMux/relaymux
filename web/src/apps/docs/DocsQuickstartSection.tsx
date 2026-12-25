@@ -55,7 +55,7 @@ export function DocsQuickstartSection({
   return (
     <div className="min-w-0 space-y-4 md:space-y-6">
       <DocsOnboarding />
-      <DocsOperationExamples key={operation ?? ""} baseUrl={brand.apiBaseUrl} activeModel={activeModel} />
+      <DocsOperationExamples key={operation ?? ""} baseUrl={brand.apiBaseUrl} activeModel={activeModel} operation={operation} />
 
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0">

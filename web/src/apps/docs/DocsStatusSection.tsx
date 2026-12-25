@@ -1,10 +1,7 @@
-import { Activity } from "lucide-react";
-import { Badge, Panel, StatusDot } from "@/components/ui";
+import { Badge, Panel } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { useStorefrontText } from "@/i18n/storefront";
 import { DocsLatencyTester } from "./DocsLatencyTester";
-import { statusAppearance } from "./m6-data";
-import type { DocsAnnouncement, DocsGatewayEndpoint, DocsPublicStatus } from "./m6-types";
+import type { DocsAnnouncement, DocsGatewayEndpoint } from "./m6-types";
 import { StatusTimeline } from "./StatusTimeline";
 
 const announcementLevels = {
@@ -13,51 +10,15 @@ const announcementLevels = {
   info: { tone: "neutral", label: "docs.levelInfo" },
 } as const;
 
-export function DocsStatusSection({ status, announcements, baseUrl, endpoints }: {
-  status: DocsPublicStatus | null;
+export function DocsStatusSection({ announcements, baseUrl, endpoints }: {
   announcements: DocsAnnouncement[];
   baseUrl: string;
   endpoints: DocsGatewayEndpoint[];
 }) {
-  const { t, locale } = useI18n();
-  const ts = useStorefrontText();
-  const state = statusAppearance(status);
-  const models = status?.models ?? [];
+  const { t } = useI18n();
 
   return (
     <div className="min-w-0 space-y-4 md:space-y-6">
-      <Panel bodyPadding="default" data-testid="docs-public-status">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Activity className="size-4 shrink-0 text-primary" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-fg">{t("docs.publicStatusTitle")}</h2>
-            <StatusDot tone={state.tone} label={ts(state.label)} />
-          </div>
-          <div className="flex flex-wrap gap-3 text-xs text-fg-3">
-            {status?.version ? <span>{t("docs.version")} <span className="tabular-mono">{status.version}</span></span> : null}
-            {status?.checked_at ? (
-              <span>{t("docs.checkedAt")} <time dateTime={status.checked_at}>{new Date(status.checked_at).toLocaleString(locale)}</time></span>
-            ) : null}
-          </div>
-        </div>
-        {models.length > 0 ? (
-          <div className="mt-4">
-            <h3 className="text-sm font-medium text-fg-2">{ts("sfStatusConfiguredRoutes")}</h3>
-            <ul className="mt-2 flex flex-wrap gap-1.5">
-              {models.map((model) => (
-                <li key={model.id} className="max-w-full min-w-0">
-                  <Badge tone={model.available ? "healthy" : "warning"} className="max-w-full gap-1.5 whitespace-normal">
-                    <StatusDot tone={model.available ? "healthy" : "warning"} className="shrink-0" />
-                    <span className="min-w-0 break-words">
-                      {model.display_name || model.id} · {model.available ? t("docs.available") : t("docs.unavailable")}
-                    </span>
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </Panel>
       <StatusTimeline />
       {announcements.length ? (
         <Panel id="announcements">

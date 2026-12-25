@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { CatalogPricing } from "@/lib/catalog-pricing";
+import { watchCatalogSession } from "@/lib/display-currency-context";
 import type { StorefrontKey } from "@/i18n/storefront";
 import { toCatalogRow, type CatalogRow, type PublicModel } from "./catalog";
 import type {
@@ -149,6 +151,7 @@ function sanitizeMetrics(raw: unknown): Record<string, PublicModelMetric> {
 
 export function useDocsData(): DocsDataState {
   const [state, setState] = useState<DocsDataState>(EMPTY_DATA);
+  const [exclusive, setExclusive] = useState<Record<string, CatalogPricing>>({});
 
   useEffect(() => {
     const controller = new AbortController();
@@ -157,13 +160,60 @@ export function useDocsData(): DocsDataState {
       if (!signal.aborted) setState((current) => ({ ...current, ...next }));
     }
 
-    void fetchPublicJson<{ base_currency?: string; data?: PublicModel[] }>("/api/v1/public/models", signal)
-      .then((body) => update({
+    function refreshModels() {
+      return fetchPublicJson<{ base_currency?: string; data?: PublicModel[] }>("/api/v1/public/models", signal).then((body) => update({
         loading: false,
         currency: body.base_currency ?? "",
         models: Array.isArray(body.data) ? body.data.map(toCatalogRow) : [],
-      }))
-      .catch(() => update({ loading: false }));
+      })).catch(() => update({ loading: false }));
+    }
+    void refreshModels();
+
+    let identity: string | null | undefined;
+    let pricingRequest: AbortController | undefined;
+    let sessionCheck = 0;
+    const readIdentity = async (requestSignal: AbortSignal) => {
+      const data = await fetch("/api/v1/auth/session", { cache: "no-store", signal: requestSignal });
+      if (!data.ok) throw new Error("Session lookup failed");
+      const session = await data.json() as { authenticated: boolean; user?: { id: string } };
+      return session.authenticated ? session.user?.id ?? null : null;
+    };
+    async function refreshIdentity() {
+      const check = ++sessionCheck;
+      let next: string | null;
+      try {
+        next = await readIdentity(signal);
+      } catch {
+        next = null;
+      }
+      if (signal.aborted || check !== sessionCheck || identity === next) return;
+      const wasKnown = identity !== undefined;
+      identity = next;
+      pricingRequest?.abort();
+      setExclusive({});
+      if (wasKnown) void refreshModels();
+      if (!next) return;
+
+      const request = new AbortController();
+      pricingRequest = request;
+      try {
+        const response = await fetch("/api/v1/portal/models", { cache: "no-store", signal: request.signal });
+        if (!response.ok) return;
+        const body = await response.json() as { data?: Array<{ id: string; exclusive_pricing?: CatalogPricing }> };
+        if (await readIdentity(request.signal) !== next) {
+          void refreshIdentity();
+          return;
+        }
+        if (!request.signal.aborted) {
+          setExclusive(Object.fromEntries((body.data ?? []).flatMap(({ id, exclusive_pricing }) =>
+            exclusive_pricing ? [[id, exclusive_pricing]] : [])));
+        }
+      } catch {
+        // The public rates remain usable while the personalized catalog is unavailable.
+      }
+    }
+    void refreshIdentity();
+    const stopWatchingSession = watchCatalogSession(() => void refreshIdentity());
     void fetchPublicJson<Record<string, unknown>>("/api/v1/public/console-config", signal)
       .then((body) => {
         const modules = asRecord(body.portal_modules);
@@ -202,9 +252,14 @@ export function useDocsData(): DocsDataState {
     void refreshPublicStatus();
     return () => {
       controller.abort();
+      pricingRequest?.abort();
+      stopWatchingSession();
       window.clearTimeout(timer);
     };
   }, []);
 
-  return state;
+  if (!Object.keys(exclusive).length) return state;
+  return { ...state, models: state.models.map((model) => Object.hasOwn(exclusive, model.id)
+    ? { ...model, pricing: { ...model.pricing, exclusive_pricing: exclusive[model.id] } }
+    : model) };
 }

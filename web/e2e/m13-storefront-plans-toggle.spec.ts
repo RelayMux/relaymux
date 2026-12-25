@@ -87,7 +87,10 @@ for (const theme of ["dark", "light"] as const) {
 
       const statusResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/v1/public/status" && res.ok());
       await page.goto(theme === "dark" ? "/" : "/?theme=light");
-      const { observed_status } = await (await statusResponse).json();
+      const { observed_status, models: statusModels } = await (await statusResponse).json();
+      expect(statusModels).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: fixtures[0].id, display_name: fixtures[0].name, available: false }),
+      ]));
       const statusLabels: Record<string, string> = {
         operational: "All systems operational", degraded: "System degraded", outage: "Service outage",
         maintenance: "Scheduled maintenance", unknown: "Status unavailable",
@@ -97,6 +100,7 @@ for (const theme of ["dark", "light"] as const) {
       const hero = page.getByTestId("storefront-hero");
       const orbit = page.getByTestId("hero-constellation");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(hero.getByRole("link", { name: statusLabels[observed_status], exact: true })).toHaveAttribute("href", "/status");
       await expect(home.locator(":scope > section")).toHaveCount(6);
       await expect(hero.locator("dd")).toHaveText([
         modelCount.toLocaleString("en"), "4", String(new Set(liveModels.map((model) => model.modality)).size),
@@ -165,7 +169,10 @@ for (const theme of ["dark", "light"] as const) {
       await expect(footer.getByRole("link", { name: /^(Plans|Pricing)$/i })).toHaveCount(0);
       const top = page.getByTestId("storefront-topbar");
       await expect(top.getByRole("link", { name: /^(Plans|Pricing)$/i })).toHaveCount(0);
-      if (!mobile) await expect(top.getByRole("link", { name: "Sign up", exact: true })).toBeVisible();
+      if (!mobile) {
+        await expect(top.getByRole("link", { name: "Sign up", exact: true })).toBeVisible();
+        await expect(top.getByRole("link", { name: "Status", exact: true })).toHaveAttribute("title", statusLabels[observed_status]);
+      }
       await assertNoHorizontalOverflow(page);
 
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -177,7 +184,10 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.getByRole("tab", { name: "OpenCode", exact: true })).toHaveAttribute("aria-selected", "true");
 
       const modelMenu = await openGroup(page, "Models", mobile);
-      if (mobile) await expect(modelMenu.scope.getByRole("link", { name: "Sign up", exact: true })).toBeVisible();
+      if (mobile) {
+        await expect(modelMenu.scope.getByRole("link", { name: "Sign up", exact: true })).toBeVisible();
+        await expect(modelMenu.scope.getByRole("link", { name: `Status ${statusLabels[observed_status]}`, exact: true })).toHaveAttribute("href", "/status");
+      }
       await expect(modelMenu.scope.getByRole(modelMenu.item, { name: /Providers/i })).toHaveCount(0);
       await expect(modelMenu.scope.getByRole(modelMenu.item, { name: `All models ${modelCount.toLocaleString("en")}` })).toBeVisible();
       await modelMenu.scope.getByRole(modelMenu.item, { name: `Text & Reasoning ${llmCount.toLocaleString("en")}` }).click();
@@ -202,8 +212,9 @@ for (const theme of ["dark", "light"] as const) {
       const statusMenu = await openGroup(page, "Developers", mobile);
       await statusMenu.scope.getByRole(statusMenu.item, { name: "Endpoint latency", exact: true }).click();
       await expect(page).toHaveURL(/\/status#latency$/);
-      await expect(page.getByTestId("docs-latency-tester")).toBeInViewport();
-      await expect(page.getByTestId("docs-public-status")).toContainText(fixtures[0].name);
+      await expect(page.getByTestId("docs-public-status")).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("heading", { level: 2 }).first()).toHaveText("Service history");
+      await expect(page.locator("#latency")).toBeInViewport();
       await assertNoHorizontalOverflow(page);
       expect(planFetches).toEqual([]);
       expect(errors).toEqual([]);

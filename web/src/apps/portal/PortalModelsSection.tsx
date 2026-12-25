@@ -1,9 +1,10 @@
-import { ArrowLeftRight, Eye } from "lucide-react";
+import { Eye } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Alert,
   Badge,
   Button,
+  PriceUnitToggle,
   type ColumnDef,
 } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
@@ -13,7 +14,8 @@ import { ModelFlowBadge } from "@/components/ui/model-catalog-card";
 import { modelCatalogEntry } from "@/components/ui/model-catalog-data";
 import { useI18n } from "@/i18n";
 import { useMarketText } from "@/i18n/market";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest, fetchSession } from "@/lib/api";
+import { notifyCatalogSessionChange } from "@/lib/display-currency-context";
 import { PortalMarketCard } from "./PortalMarketCard";
 import { CopyModelIdButton } from "./PortalMarketCopy";
 import { MarketHealthCell } from "./PortalMarketHealth";
@@ -31,7 +33,7 @@ import type { PortalModelItem } from "./types";
 
 type AvailabilityFilter = "all" | "available" | "restricted";
 
-export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
+export function PortalModelsSection({ baseUrl, userId }: { baseUrl: string; userId: string }) {
   const { t } = useI18n();
   const mtx = useMarketText();
   const [items, setItems] = useState<PortalModelItem[]>([]);
@@ -40,9 +42,10 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [availability, setAvailability] = useState<AvailabilityFilter>("all");
-  const [unit, setUnit] = useState<PriceUnit>("1M");
+  const [unit, setUnit] = useState<PriceUnit>("1m");
   const [metricsById, setMetricsById] = useState<Record<string, MarketModelMetric>>({});
-  const [selectedModel, setSelectedModel] = useState<PortalModelItem | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState("");
+  const selectedModel = items.find((row) => row.id === selectedModelId) ?? null;
 
   const loadingError = t("portal.loadingFailed");
   useEffect(() => {
@@ -54,8 +57,16 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
       apiRequest<PublicModelMetricsResponse>("/api/v1/public/models/metrics").catch(
         (): PublicModelMetricsResponse => ({ data: [] }),
       ),
-    ]).then(([modelsRes, metricsRes]) => {
+    ]).then(async ([modelsRes, metricsRes]) => {
       if (!active) return;
+      const currentSession = await fetchSession();
+      if (!active) return;
+      if (currentSession?.user.id !== userId) {
+        setItems([]);
+        setSelectedModelId("");
+        notifyCatalogSessionChange();
+        return;
+      }
       setCurrency(modelsRes.base_currency ?? "");
       setTierName(modelsRes.tier_name ?? "");
       setItems(Array.isArray(modelsRes.data) ? modelsRes.data : []);
@@ -70,7 +81,7 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [loadingError]);
+  }, [loadingError, userId]);
 
   const models = items.map((row) => ({
     row, entry: modelCatalogEntry(row, [modalityLabel(row.modality, mtx)]),
@@ -120,7 +131,7 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
     },
     {
       key: "price",
-      header: `${t("portal.price")} (${currency || t("portal.credits")})`,
+      header: t("portal.price"),
       sortable: true,
       sortValue: priceSortValue,
       align: "right",
@@ -146,7 +157,7 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
           data-testid="portal-model-detail"
           aria-haspopup="dialog"
           aria-label={mtx("market.viewDetailsAria").replace("{model}", r.id)}
-          onClick={(event) => { event.stopPropagation(); setSelectedModel(r); }}
+          onClick={(event) => { event.stopPropagation(); setSelectedModelId(r.id); }}
         >
           <Eye className="h-3.5 w-3.5" />
           <span>{mtx("market.details")}</span>
@@ -182,14 +193,11 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
           <SelectOption value="available">{t("portal.available")}</SelectOption>
           <SelectOption value="restricted">{t("portal.restricted")}</SelectOption>
         </Select>}
-        unitControl={<Button variant="outline" data-testid="portal-market-unit" aria-label={mtx("market.unitToggleAria")}
-          onClick={() => setUnit((previous) => previous === "1M" ? "1K" : "1M")}>
-          <ArrowLeftRight aria-hidden="true" className="size-3.5" />
-          <span className="tabular-mono">/{unit}</span>
-        </Button>}
-        rowKey={(row) => row.id} onSelect={setSelectedModel} selectedId={selectedModel?.id}
+        unitControl={<PriceUnitToggle unit={unit} onChange={setUnit} label={mtx("market.unitToggleAria")}
+          testId="portal-market-unit" cycle />}
+        rowKey={(row) => row.id} onSelect={(row) => setSelectedModelId(row.id)} selectedId={selectedModelId}
         renderCard={(row, entry) => <PortalMarketCard model={row} entry={entry} currency={currency}
-          unit={unit} metric={metricsById[row.id]} onDetails={setSelectedModel} />} />
+          unit={unit} metric={metricsById[row.id]} onDetails={(model) => setSelectedModelId(model.id)} />} />
 
       <PortalModelDetailDrawer
         model={selectedModel}
@@ -198,7 +206,7 @@ export function PortalModelsSection({ baseUrl }: { baseUrl: string }) {
         currency={currency}
         unit={unit}
         tierName={tierName}
-        onClose={() => setSelectedModel(null)}
+        onClose={() => setSelectedModelId("")}
       />
     </div>
   );

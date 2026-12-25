@@ -1,5 +1,5 @@
 import { Pencil, Trash2 } from "lucide-react";
-import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
+import { Badge, Button, DataTable, StatusDot, Switch, type ColumnDef } from "@/components/ui";
 import type { AdminMessageKey } from "./i18n";
 import { routeOwnership } from "./computeOwnership";
 import { ProviderOwnershipBadge } from "./ProviderOwnershipBadge";
@@ -23,12 +23,16 @@ export function ModelRoutesTable({
   ta,
   routes,
   margins,
+  pendingRouteIds,
+  onToggleRoute,
   onEditRoute,
   onDeleteRoute,
 }: {
   ta: (key: AdminMessageKey) => string;
   routes: AdminRouteWithProvider[];
   margins: Record<string, RouteMarginInfo>;
+  pendingRouteIds: ReadonlySet<string>;
+  onToggleRoute: (route: AdminRouteWithProvider["route"], enabled: boolean) => void;
   onEditRoute: (route: AdminRouteWithProvider["route"]) => void;
   onDeleteRoute: (routeId: string) => void;
 }) {
@@ -81,6 +85,16 @@ export function ModelRoutesTable({
         <div className="min-w-0">
           <div className="truncate font-medium text-fg">{r.providerName}</div>
           <div className="truncate text-[12px] text-fg-2 tabular-mono">{r.upstreamModel}</div>
+          <div className="mt-1.5 flex items-center gap-2 text-[12px] text-fg-2">
+            <Switch
+              checked={r.rawRoute.enabled}
+              aria-label={`${ta("routeToggleLabel")} · ${r.providerName} · ${r.upstreamModel}`}
+              aria-disabled={pendingRouteIds.has(r.id)}
+              className="shrink-0 aria-disabled:cursor-wait aria-disabled:opacity-50"
+              onCheckedChange={(enabled) => onToggleRoute(r.rawRoute, enabled)}
+            />
+            <span>{ta(r.rawRoute.enabled ? "enabledLabel" : "routeDisabledLabel")}</span>
+          </div>
         </div>
       ),
     },
@@ -124,6 +138,7 @@ export function ModelRoutesTable({
             size="icon"
             variant="ghost"
             aria-label={ta("ariaEditRoute").replace("{id}", r.id)}
+            disabled={pendingRouteIds.has(r.id)}
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
               onEditRoute(r.rawRoute);

@@ -8,18 +8,21 @@ import {
   Input,
   MetricStrip,
   Panel,
+  PriceUnitToggle,
   RadioGroup,
   RadioGroupItem,
   Select,
   SelectOption,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import type { PriceUnit } from "@/lib/catalog-pricing";
 import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel, MARGIN_FILTERS } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
 import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
+import { ModelPriceDetailsDrawer } from "./ModelPriceDetailsDrawer";
 import { ModelRoutesTable } from "./ModelRoutesTable";
 import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
@@ -52,6 +55,8 @@ export function ModelsRoutesView({
   const [fxRatePPM, setFxRatePPM] = useState(0);
   const [marginFloorBPS, setMarginFloorBPS] = useState(0);
   const [modelQuery, setModelQuery] = useState("");
+  const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
+  const [priceDetailsId, setPriceDetailsId] = useState("");
   const [modality, setModality] = useState("All");
   const [accessFilter, setAccessFilter] = useState("all");
   const [marginFilter, setMarginFilter] = useState("all");
@@ -68,16 +73,24 @@ export function ModelsRoutesView({
   const [probingRoutes, setProbingRoutes] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [routeToggleError, setRouteToggleError] = useState("");
+  const [pendingRouteIds, setPendingRouteIds] = useState<ReadonlySet<string>>(new Set());
+  const pendingRoutes = useRef(new Set<string>());
+  const inspectedModelId = useRef("");
+  const catalogLoadSequence = useRef(0);
+  const routeLoadSequence = useRef(0);
   const handledCreateSignal = useRef(0);
   const onCreateHandledRef = useRef(onCreateHandled);
   onCreateHandledRef.current = onCreateHandled;
 
   const loadCatalog = useCallback(async () => {
+    const sequence = ++catalogLoadSequence.current;
     const [mRes, pRes, sRes] = await Promise.all([
       apiRequest<{ data: AdminModel[] }>("/api/v1/admin/models"),
       apiRequest<{ data: AdminProvider[] }>("/api/v1/admin/providers"),
       apiRequest<{ settings: { base_currency: string; margin_floor_bps: number }; usd_cny?: { rate_ppm: number } }>("/api/v1/admin/settings"),
     ]);
+    if (catalogLoadSequence.current !== sequence) return;
     const list = mRes.data ?? [];
     setModels(list);
     setProviders(pRes.data ?? []);
@@ -91,19 +104,21 @@ export function ModelsRoutesView({
   }, []);
 
   const loadRoutes = useCallback(async (modelId: string) => {
-    if (!modelId) {
-      setRoutes([]);
-      setMargins({});
-      return;
-    }
-    const [rRes, mgRes] = await Promise.all([
-      apiRequest<{ data: AdminRouteWithProvider[] }>(`/api/v1/admin/models/${encodeURIComponent(modelId)}/routes`),
-      apiRequest<{ routes?: RouteMarginInfo[] }>(`/api/v1/admin/models/${encodeURIComponent(modelId)}/margin`),
+    if (inspectedModelId.current !== modelId) return;
+    const sequence = ++routeLoadSequence.current;
+    const path = `/api/v1/admin/models/${encodeURIComponent(modelId)}`;
+    const isCurrent = () => inspectedModelId.current === modelId && routeLoadSequence.current === sequence;
+    const results = await Promise.allSettled([
+      apiRequest<{ data: AdminRouteWithProvider[] }>(`${path}/routes`).then(({ data }) => {
+        if (isCurrent()) setRoutes(data ?? []);
+      }),
+      apiRequest<{ routes?: RouteMarginInfo[] }>(`${path}/margin`).then(({ routes }) => {
+        if (isCurrent()) setMargins(Object.fromEntries((routes ?? []).map((info) => [info.route_id, info])));
+      }),
     ]);
-    setRoutes(rRes.data ?? []);
-    const map: Record<string, RouteMarginInfo> = {};
-    for (const info of mgRes.routes ?? []) map[info.route_id] = info;
-    setMargins(map);
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
   }, []);
 
   useEffect(() => {
@@ -124,12 +139,14 @@ export function ModelsRoutesView({
 
   useEffect(() => {
     if (inspectorOpen && selectedModelId) {
-      void loadRoutes(selectedModelId);
+      void loadRoutes(selectedModelId).catch(() => {
+        if (inspectedModelId.current === selectedModelId) setRouteToggleError(ta("catalogMarginRefreshFailed"));
+      });
     } else if (!selectedModelId) {
       setRoutes([]);
       setMargins({});
     }
-  }, [inspectorOpen, selectedModelId, loadRoutes]);
+  }, [inspectorOpen, selectedModelId, loadRoutes, ta]);
 
   const filteredModels = useMemo(() => {
     const q = modelQuery.trim().toLowerCase();
@@ -156,6 +173,12 @@ export function ModelsRoutesView({
 
   function openRoutesInspector(model: AdminModel) {
     setErrorMsg("");
+    setRouteToggleError("");
+    if (inspectedModelId.current !== model.id) {
+      setRoutes([]);
+      setMargins({});
+      inspectedModelId.current = model.id;
+    }
     setSimulateOpen(false);
     setSelectedModelId(model.id);
     setInspectorOpen(true);
@@ -213,6 +236,38 @@ export function ModelsRoutesView({
       await Promise.all([loadCatalog(), activeId && loadRoutes(activeId)]);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : ta("catalogMarginRefreshFailed"));
+    }
+  }
+
+  async function handleToggleRoute(route: AdminRouteWithProvider["route"], enabled: boolean) {
+    const pending = pendingRoutes.current;
+    if (pending.has(route.id)) return;
+    pending.add(route.id);
+    setPendingRouteIds(new Set(pending));
+    setRouteToggleError("");
+
+    try {
+      let error = "";
+      try {
+        const saved = await apiRequest<typeof route>(`/api/v1/admin/routes/${encodeURIComponent(route.id)}/enabled`, {
+          method: "PATCH",
+          body: { enabled, cost_revision: route.cost_revision },
+        });
+        setRoutes((current) => current.map((row) => row.route.id === saved.id && row.route.cost_revision < saved.cost_revision
+          ? { ...row, route: saved } : row));
+      } catch (err) {
+        error = err instanceof ApiError && err.status === 409 && err.code === "conflict"
+          ? ta("routeToggleConflict")
+          : [ta("routeToggleFailed"), err instanceof ApiError ? err.message : ""].filter(Boolean).join(" ");
+        if (inspectedModelId.current === route.model_id) setRouteToggleError(error);
+      }
+      const refreshed = await Promise.allSettled([loadCatalog(), loadRoutes(route.model_id)]);
+      if (inspectedModelId.current === route.model_id && refreshed.some((result) => result.status === "rejected")) {
+        setRouteToggleError([error, ta("catalogMarginRefreshFailed")].filter(Boolean).join(" "));
+      }
+    } finally {
+      pending.delete(route.id);
+      setPendingRouteIds(new Set(pending));
     }
   }
 
@@ -275,7 +330,8 @@ export function ModelsRoutesView({
   }
 
   const referenceMoney = useReferenceMoney();
-  const modelColumns = modelCatalogColumns(ta, currency, openRoutesInspector, openEditModel, handleDeleteModel, referenceMoney);
+  const modelColumns = modelCatalogColumns(ta, currency, priceUnit, setPriceDetailsId, openRoutesInspector, openEditModel, handleDeleteModel);
+  const priceDetails = models.find((model) => model.id === priceDetailsId);
   const activeRetailSummary = activeModel ? formatRetailPricing(activeModel, currency, ta, referenceMoney) : "";
 
   return (
@@ -331,6 +387,7 @@ export function ModelsRoutesView({
             </RadioGroup>
 
             <div className="flex flex-wrap items-center gap-2">
+              <PriceUnitToggle unit={priceUnit} onChange={setPriceUnit} label={ta("modelPriceUnit")} testId="admin-model-price-unit" />
               <Input
                 id="models-filter-query"
                 value={modelQuery}
@@ -367,6 +424,7 @@ export function ModelsRoutesView({
           </div>
 
           <DataTable
+            className="lg:[&_table]:min-w-0 lg:[&_table]:table-fixed lg:[&_td]:px-2 lg:[&_th]:px-2"
             columns={modelColumns}
             rows={filteredModels}
             rowKey={(r) => r.id}
@@ -380,6 +438,9 @@ export function ModelsRoutesView({
           />
         </Panel>
       )}
+
+      {priceDetails ? <ModelPriceDetailsDrawer key={priceDetails.id} model={priceDetails} baseCurrency={currency}
+        unit={priceUnit} setUnit={setPriceUnit} onClose={() => setPriceDetailsId("")} ta={ta} /> : null}
 
       <Drawer
         open={inspectorOpen && Boolean(activeModel)}
@@ -477,6 +538,11 @@ export function ModelsRoutesView({
 
             <ReferencePlanEditor key={activeModel.id} modelID={activeModel.id} modality={activeModel.modality} routes={routes} />
             <section className="space-y-2.5">
+              {routeToggleError ? (
+                <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[13px] text-negative-fg">
+                  {routeToggleError}
+                </div>
+              ) : null}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-[14px] font-semibold text-fg">
                   {ta("modelsMetricAttachedRoutes")}
@@ -490,6 +556,8 @@ export function ModelsRoutesView({
                   ta={ta}
                   routes={routes}
                   margins={margins}
+                  pendingRouteIds={pendingRouteIds}
+                  onToggleRoute={(route, enabled) => void handleToggleRoute(route, enabled)}
                   onEditRoute={openEditRoute}
                   onDeleteRoute={(routeId) => void handleDeleteRoute(routeId)}
                 />

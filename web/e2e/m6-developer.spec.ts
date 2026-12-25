@@ -225,9 +225,7 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await expect(docsDrawer).toContainText(FAKE_MODEL_IDS.llm);
       await expect(docsDrawer).toContainText("POST /v1/chat/completions");
       await expect(docsDrawer).toContainText(`${YUAN}12.00`);
-      await expect(docsDrawer).toContainText(`${YUAN}0.012`);
       await expect(docsDrawer).toContainText("per 1M");
-      await expect(docsDrawer).toContainText("per 1K");
       await expect(docsDrawer).toContainText("Streaming");
       const detailMetrics = docsDrawer.getByTestId("docs-detail-metrics");
       await expect(detailMetrics).toContainText("99.5%");
@@ -263,6 +261,8 @@ test.describe("RelayMux M6-3 developer & customer surfaces", () => {
       await alphaCard.getByTestId(`docs-model-detail-${FAKE_MODEL_IDS.llm}`).click();
       await expect(docsDrawer).toBeVisible();
       await expect(docsDrawer).toContainText(FAKE_MODEL_IDS.llm);
+      await expect(docsDrawer).toContainText(`${YUAN}0.012`);
+      await expect(docsDrawer).toContainText("per 1K");
       await drawerExit.evaluate((style) => style.parentNode?.removeChild(style));
       await page.getByRole("button", { name: "Close drawer" }).click();
       await expect(docsDrawer).toBeHidden();

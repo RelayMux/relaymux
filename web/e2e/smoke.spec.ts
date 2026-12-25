@@ -23,6 +23,24 @@ async function expectTheme(page: Page, theme: "light" | "dark") {
     .toBe(theme === "dark" ? DARK_PRIMARY : LIGHT_PRIMARY);
 }
 
+async function assertPublicStatusPage(page: Page, theme: "light" | "dark") {
+  const publicStatus = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/v1/public/status" && res.ok());
+  await page.goto(`/status?theme=${theme}`);
+  await expectTheme(page, theme);
+  expect((await (await publicStatus).json()).models).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6", available: true }),
+    expect.objectContaining({ id: "kling-v2-master", display_name: "Kling V2 Master", available: true }),
+  ]));
+  const main = page.getByRole("main");
+  await expect(page.getByTestId("docs-public-status")).toHaveCount(0);
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText([
+    "Service history", "Service Announcements", "Endpoint Latency Tester",
+  ]);
+  await expect(main.locator("#announcements").getByText(ANNOUNCEMENT_TITLE)).toBeVisible();
+  await expect(main.locator("#latency").getByRole("heading", { name: "Endpoint Latency Tester" })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+}
+
 async function assertPortalPlanCardLayout(page: Page): Promise<void> {
   const planCard = page
     .getByTestId("portal-plan-card")
@@ -818,23 +836,13 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertNoHorizontalOverflow(page);
 
     // M5-3: Public model status, announcements, and the published plans API.
-    const publicStatus = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/v1/public/status" && res.ok());
-    await page.goto("/status?theme=light", { waitUntil: "networkidle" });
-    await expect(page.getByTestId("docs-public-status")).toBeVisible();
-    expect((await (await publicStatus).json()).models).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "claude-sonnet-4-6", available: true }),
-      expect.objectContaining({ id: "kling-v2-master", available: true }),
-    ]));
-    await expect(page.getByTestId("docs-public-status")).toContainText("Claude Sonnet 4.6");
-    await expect(page.getByTestId("docs-public-status")).toContainText("Kling V2 Master");
-    await expect(page.locator("main").getByText(ANNOUNCEMENT_TITLE).first()).toBeVisible();
+    await assertPublicStatusPage(page, "light");
     const publishedPlans = await page.request.get("/api/v1/public/plans");
     expect(publishedPlans.ok()).toBe(true);
     expect(await publishedPlans.json()).toMatchObject({
       plans_enabled: true,
       data: expect.arrayContaining([expect.objectContaining({ name: "Pro Monthly" })]),
     });
-    await assertNoHorizontalOverflow(page);
 
     // 2. Live Customer Portal login, 2-group navigation, modules & voucher redeem.
     await page.goto("/portal?theme=light", { waitUntil: "networkidle" });
@@ -1172,6 +1180,8 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     const { adminKeyName } = await seedDarkOpsFixtures(baseURL!);
     const errors = attachErrorCollector(page);
 
+    await assertPublicStatusPage(page, "dark");
+
     // 1. Portal in Dark mode: zero supplier/procurement leakage in rendered DOM.
     await page.goto("/portal?theme=dark", { waitUntil: "networkidle" });
     await expectTheme(page, "dark");
@@ -1278,7 +1288,12 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertCreateCtaFlow(page, "create-proxy");
 
     await openAdminSection("Users & Tiers");
+    await expect(page.locator("tbody tr").first()).toBeVisible();
     const buyerRow = page.locator("tbody tr").filter({ hasText: BUYER_EMAIL }).first();
+    const nextPage = page.getByRole("button", { name: "Next page" });
+    while ((await buyerRow.count()) === 0 && (await nextPage.isVisible()) && (await nextPage.isEnabled())) {
+      await nextPage.click();
+    }
     await expect(buyerRow).toBeVisible();
     await buyerRow.getByText(BUYER_EMAIL).click();
     const userDrawer = page.getByRole("dialog");

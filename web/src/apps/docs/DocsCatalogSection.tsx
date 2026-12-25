@@ -20,10 +20,12 @@ import { ModelCompareDrawer } from "./ModelCompareDrawer";
 
 const maxComparedModels = 4;
 
-export function DocsCatalogSection({ models, loading, currency, selectedId, emptyDescription, metrics, onSelectModel, search, hash, onNavigate }: {
+export function DocsCatalogSection({ models, loading, currency, selectedId, emptyDescription, metrics, onSelectModel, search, hash, onNavigate, priceUnit, onUnitChange }: {
   models: CatalogRow[];
   loading: boolean;
   currency: string;
+  priceUnit: PriceUnit;
+  onUnitChange: (unit: PriceUnit) => void;
   selectedId: string;
   emptyDescription: string;
   metrics: Record<string, PublicModelMetric>;
@@ -36,7 +38,6 @@ export function DocsCatalogSection({ models, loading, currency, selectedId, empt
   const ts = useStorefrontText();
   const tx = useSurfaceText();
   const { copiedKey, copyText } = useCopyFeedback();
-  const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const params = new URLSearchParams(search);
@@ -159,7 +160,7 @@ export function DocsCatalogSection({ models, loading, currency, selectedId, empt
     },
     {
       key: "price",
-      header: currency ? `${t("docs.price")} (${currency})` : t("docs.priceCredits"),
+      header: t("docs.price"),
       width: 164,
       sortable: true,
       sortValue: priceSortValue,
@@ -208,7 +209,7 @@ export function DocsCatalogSection({ models, loading, currency, selectedId, empt
         onModalityChange={(next: ModalityTab) => updateQuery("modality", next === "all" ? undefined : next.toLowerCase())}
         onViewChange={(next: CatalogView) => updateQuery("view", next)}
         unitControl={<>
-          <DocsPriceUnit unit={priceUnit} onChange={setPriceUnit} />
+          <DocsPriceUnit unit={priceUnit} onChange={onUnitChange} />
           <Button variant="outline" aria-pressed={compare} onClick={toggleMode} data-testid="docs-compare-mode">
             <Columns3 className="size-4" aria-hidden="true" />{ts("sfCompare")}
           </Button>
