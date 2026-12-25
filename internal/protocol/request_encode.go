@@ -166,7 +166,11 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 			if err != nil {
 				return err
 			}
-			input = append(input, map[string]any{"role": message.Role, "content": content})
+			entry := map[string]any{"role": message.Role, "content": content}
+			if message.Role == "assistant" {
+				entry["type"] = "message"
+			}
+			input = append(input, entry)
 			message.Parts, texts = nil, nil
 			return nil
 		}

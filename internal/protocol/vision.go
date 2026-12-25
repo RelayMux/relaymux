@@ -113,12 +113,19 @@ func hasImage(parts []CanonicalPart) bool {
 }
 
 func encodeOpenAIVisionContent(target domain.ProtocolType, m CanonicalMessage, text string) (any, error) {
+	if target == domain.ProtocolOpenAIResponses && m.Role == "assistant" && !hasImage(m.Parts) {
+		return []map[string]any{{"type": "output_text", "text": text}}, nil
+	}
 	if !hasImage(m.Parts) {
 		return text, nil
 	}
 	kind := "text"
 	if target == domain.ProtocolOpenAIResponses {
-		kind = "input_text"
+		if m.Role == "assistant" {
+			kind = "output_text"
+		} else {
+			kind = "input_text"
+		}
 	}
 	blocks := make([]map[string]any, 0, len(m.Parts))
 	for _, part := range m.Parts {
