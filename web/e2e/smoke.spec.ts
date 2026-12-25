@@ -1288,7 +1288,12 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertCreateCtaFlow(page, "create-proxy");
 
     await openAdminSection("Users & Tiers");
+    await expect(page.locator("tbody tr").first()).toBeVisible();
     const buyerRow = page.locator("tbody tr").filter({ hasText: BUYER_EMAIL }).first();
+    const nextPage = page.getByRole("button", { name: "Next page" });
+    while ((await buyerRow.count()) === 0 && (await nextPage.isVisible()) && (await nextPage.isEnabled())) {
+      await nextPage.click();
+    }
     await expect(buyerRow).toBeVisible();
     await buyerRow.getByText(BUYER_EMAIL).click();
     const userDrawer = page.getByRole("dialog");

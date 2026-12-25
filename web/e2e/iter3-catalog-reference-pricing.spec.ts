@@ -73,8 +73,10 @@ for (const { theme, lang, site, reference, exclusive, second, switchCurrency, cl
         await route.fulfill({ response: authenticated });
         return;
       }
-      const cookie = (await route.request().allHeaders()).cookie ?? "";
-      const price = cookie.split(/;\s*/).includes(firstSession.cookie) ? "30000" : "45000";
+      // WebKit strips HttpOnly Cookie headers from route.request().allHeaders(),
+      // so inspect the browser context cookie jar after verifying real auth above.
+      const cookies = await page.context().cookies(base);
+      const price = cookies.some((c) => `${c.name}=${c.value}` === firstSession.cookie) ? "30000" : "45000";
       const personalized = { ...featured, exclusive_pricing: { currency: "CNY", items: [input(price)] } };
       await route.fulfill({ json: { base_currency: "CNY", tier_name: "Standard", data: [personalized, partial, audio].map((model) => ({ ...model, available: true })) } });
     });
