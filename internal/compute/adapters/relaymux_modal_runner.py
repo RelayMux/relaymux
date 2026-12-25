@@ -32,12 +32,13 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 from modal_control_ops import (
-    BILLING_ACTION, DISCOVERY_ACTIONS, ControlError, bind_target, deployed_app_id, discover_target,
+    AUTOSCALER_ACTIONS, BILLING_ACTION, DISCOVERY_ACTIONS, ControlError, autoscaler_control, bind_target,
+    deployed_app_id, discover_target,
     list_inventory, list_secrets, sync_billing, verify_reference,
 )
 
 RUNNER_VERSION = "2.0.0"
-ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop", BILLING_ACTION}) | DISCOVERY_ACTIONS
+ALLOWED_ACTIONS = frozenset({"verify_connection", "deploy", "inspect", "stop", BILLING_ACTION}) | DISCOVERY_ACTIONS | AUTOSCALER_ACTIONS
 ALLOWED_PROXY_SCHEMES = frozenset({"http", "socks5", "socks5h"})
 APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SECRET_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$")
@@ -365,6 +366,8 @@ def execute(req: dict[str, Any]) -> dict[str, Any]:
         bind_target(cli, workspace, environment, check_proxy)
         if action == BILLING_ACTION:
             return sync_billing(cli, workspace, str(req.get("period") or ""), check_proxy)
+        if action in AUTOSCALER_ACTIONS:
+            return autoscaler_control(cli, req, app_name, environment, check_proxy)
         if action == "list_secrets":
             return list_secrets(cli, check_proxy)
 

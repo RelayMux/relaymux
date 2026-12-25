@@ -24,6 +24,7 @@ import { ComputeCreateDeploymentDrawer } from "./ComputeDeployDrawer";
 import { ComputePublishDrawer } from "./ComputePublishDrawer";
 import { ComputeDeploymentsTable, type DeploymentJobAction } from "./ComputeDeploymentsTable";
 import { ComputeWorkloads, TrialDrawer } from "./ComputeWorkloads";
+import { ComputeScaledownDrawer } from "./ComputeScaledownDrawer";
 import { ComputeJobDrawer } from "./ComputeJobDrawer";
 import { ipCollision, lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
@@ -57,6 +58,7 @@ export function ComputeView() {
   const [editingConn, setEditingConn] = useState<ComputeConnection | null>(null);
   const [createArtifactId, setCreateArtifactId] = useState<string | null>(null);
   const [publishTarget, setPublishTarget] = useState<ComputeDeployment | null>(null);
+  const [scaledownTarget, setScaledownTarget] = useState<ComputeDeployment>();
   const [inspectDep, setInspectDep] = useState<ComputeDeployment | null>(null);
   const [inspectRevs, setInspectRevs] = useState<ComputeRevision[]>([]);
   const [inspectJobs, setInspectJobs] = useState<ComputeJob[]>([]);
@@ -267,6 +269,7 @@ export function ComputeView() {
               }
               onTrial={setTrial}
               onPublish={setPublishTarget}
+              onScaledown={setScaledownTarget}
               onInspect={(row) => void openInspect(row)}
             />
           ) : (
@@ -376,12 +379,26 @@ export function ComputeView() {
         }}
       />}
 
+      {scaledownTarget && <ComputeScaledownDrawer
+        key={scaledownTarget.id}
+        deployment={scaledownTarget}
+        enabled={status.enabled}
+        onClose={() => setScaledownTarget(undefined)}
+        onChange={(updated) => {
+          setDeployments((rows) => rows.map((row) => row.id === updated.id ? { ...row, ...updated } : row));
+          setScaledownTarget((row) => row?.id === updated.id ? { ...row, ...updated } : row);
+        }}
+      />}
       <ComputeJobDrawer
         open={Boolean(inspectDep)}
         deployment={inspectDep}
         revisions={inspectRevs}
         jobs={inspectJobs}
         onClose={() => setInspectDep(null)}
+        onScaledown={(dep) => {
+          setInspectDep(null);
+          setScaledownTarget(dep);
+        }}
       />
     </div>
   );

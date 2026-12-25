@@ -244,10 +244,12 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 
 	dep.LifecycleState = domain.ComputeStateDeploying
 	dep.LastError = ""
-	if _, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.start", dep); err != nil {
+	started, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.start", dep)
+	if err != nil {
 		return job, dep, err
 	}
 
+	dep.ScaledownWindowOverride = started.ScaledownWindowOverride
 	spec.JobID = job.ID
 	dctx.JobID = job.ID
 	spec.Deployment = dep
@@ -300,6 +302,7 @@ func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, 
 	if err = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
 		return job, updatedDep, errors.Join(ErrUncertainOutcome, err)
 	}
+	updatedDep = s.confirmScaledownAfterDeploy(ctx, actor, updatedDep)
 	finalJob, err := s.store.GetComputeJob(ctx, job.ID)
 	return finalJob, updatedDep, err
 }
@@ -441,6 +444,9 @@ func (s *Service) Reconcile(ctx context.Context, actor domain.Actor, deploymentI
 	}
 	if err = s.store.FinishComputeJob(ctx, recJob.ID, domain.ComputeJobSucceeded, updatedDep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
 		return recJob, updatedDep, err
+	}
+	if hasUnconfirmed && unconfirmed.Action == domain.ComputeActionDeploy && obs.State == RemoteStateRunning {
+		updatedDep = s.confirmScaledownAfterDeploy(ctx, actor, updatedDep)
 	}
 	finalJob, err := s.store.GetComputeJob(ctx, recJob.ID)
 	return finalJob, updatedDep, err

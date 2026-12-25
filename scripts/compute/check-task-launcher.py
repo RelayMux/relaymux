@@ -89,7 +89,36 @@ def main():
         directory = Path(tmp)
         fixture = ROOT / "scripts/compute/fixtures/task_cli.py"
         (directory / "modal").write_bytes(fixture.read_bytes().replace(b"\r\n", b"\n"))
-        (directory / "Dockerfile").write_text("FROM " + IMAGE + "\nCOPY --chmod=755 modal /opt/relaymux/venv/bin/modal\n")
+        (directory / "sitecustomize.py").write_text(
+            "import importlib.machinery, importlib.util, sys\n"
+            "if sys.argv[1:] == ['autoscaler']:\n"
+            "    import modal\n"
+            "    loader = importlib.machinery.SourceFileLoader('task_cli_fixture', '/opt/relaymux/venv/bin/modal')\n"
+            "    spec = importlib.util.spec_from_loader(loader.name, loader)\n"
+            "    module = importlib.util.module_from_spec(spec)\n"
+            "    loader.exec_module(module)\n"
+            "    modal.Cls = module.Cls\n",
+            encoding="utf-8",
+        )
+        # Debian's /usr/lib/python3.X/sitecustomize.py shadows venv sitecustomize.py,
+        # so trigger the venv hook explicitly via a .pth file for autoscaler subprocesses.
+        (directory / "task_fixture.pth").write_text(
+            "import os, runpy, sys, sysconfig; "
+            "sys.argv[1:] == ['autoscaler'] and runpy.run_path("
+            "os.path.join(sysconfig.get_paths()['purelib'], 'sitecustomize.py'))\n",
+            encoding="utf-8",
+        )
+        (directory / "Dockerfile").write_text(
+            "FROM " + IMAGE + "\n"
+            "USER 0:0\n"
+            "COPY --chmod=755 modal /opt/relaymux/venv/bin/modal\n"
+            "COPY --chmod=644 sitecustomize.py task_fixture.pth /tmp/\n"
+            "RUN /opt/relaymux/venv/bin/python3 -c \"import shutil, sysconfig; p = sysconfig.get_paths()['purelib']; "
+            "shutil.move('/tmp/sitecustomize.py', p + '/sitecustomize.py'); "
+            "shutil.move('/tmp/task_fixture.pth', p + '/task_fixture.pth')\"\n"
+            "USER 65532:65532\n",
+            encoding="utf-8",
+        )
         docker("build", "-q", "-t", FIXTURE, tmp, timeout=120)
     start_launcher()
     docker("run", "-d", "--name", PREFIX + "-client", "--network", "none", "--read-only", "--user", "65532:65532",
@@ -184,20 +213,12 @@ except ControlError as exc:
     assert exc.category == "billing_permission" and ticks[0] == 0
 """)
 
-    # The upstream CONNECT fixture accepts only the probe and returns a fixed IP.
-    server = """import socketserver
-class Proxy(socketserver.StreamRequestHandler):
-    def handle(self):
-        line=self.rfile.readline()
-        while self.rfile.readline().strip(): pass
-        if not line.startswith(b'CONNECT '): return
-        self.wfile.write(b'HTTP/1.1 200 OK\\r\\n\\r\\n')
-        if b'ip.test' in line:
-            self.rfile.readline()
-            self.wfile.write(b'HTTP/1.1 200 OK\\r\\nContent-Length: 10\\r\\n\\r\\n192.0.2.10')
-socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
+    # Run the stateful fixture proxy that handles CONNECT tunnels for ip.test and sdk.test.
     proxy = PREFIX + "-proxy"
-    docker("run", "-d", "--name", proxy, "--entrypoint", PY, IMAGE, "-c", server)
+    docker("run", "-d", "--name", proxy, "--entrypoint", "/opt/relaymux/venv/bin/modal", FIXTURE, "serve-proxy")
+    wait_for(lambda: docker("exec", proxy, PY, "-c",
+                            "import socket; s=socket.create_connection(('127.0.0.1', 9080), 0.5); s.close(); print('ok')",
+                            check=False))
     ip = docker("inspect", "-f", "{{.NetworkSettings.IPAddress}}", proxy)
     bound = request("a", "proxy", egress_mode="proxy_required", proxy_url="http://" + ip + ":9080",
                     egress_ip_probe_url="http://ip.test", proxy_probe_host="api.modal.com")
@@ -209,11 +230,70 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
         assert result.result().get("egress_ip") == "192.0.2.10", launcher_failures()
     assert call({**bound, "action": "list_secrets"}).get("secret_names") == ["private-a", "registry-a"]
     assert call(discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])).get("environments") == ["stage-a"]
+
+    def autoscaler_req(account, env, job, action, app, remote_app_id, **kwargs):
+        base = request(account, job, action=action, egress_mode="proxy_required",
+                       proxy_url=bound["proxy_url"], egress_ip_probe_url="http://ip.test",
+                       proxy_probe_host="api.modal.com", environment_name=env,
+                       deployment_id="dep-" + job, namespace="nsa", app_name=app,
+                       remote_app_id=remote_app_id, worker_class="MiniMaxH3Worker",
+                       worker_method="generate")
+        return {**bound, **base, **kwargs}
+
+    def proxy_control(target, operation):
+        raw = docker("exec", proxy, PY, "-c",
+                     "import http.client, json, sys; "
+                     "c=http.client.HTTPConnection('127.0.0.1', 9080, timeout=3); "
+                     "c.set_tunnel('sdk.test', 80); "
+                     "c.request('POST', '/', json.dumps({'target': json.loads(sys.argv[1]), 'operation': sys.argv[2], 'seconds': None})); "
+                     "r=c.getresponse(); assert r.status == 200; print(r.read().decode())",
+                     json.dumps(target), operation)
+        return json.loads(raw)
+
+    limits = {"min_containers": 0, "max_containers": 4, "buffer_containers": 1}
+    targets = [
+        ("a", "stage-a", "nsa-demo", "ap-fixture", 60),
+        ("a", "prod-a", "nsa-other", "ap-fixturea2", 90),
+        ("b", "stage-b", "nsa-demo", "ap-fixtureb", 120),
+    ]
+    for acct, env, app, app_id, want in targets:
+        reply = call(autoscaler_req(acct, env, f"read-base-{acct}-{env}", "autoscaler_read", app, app_id))
+        assert reply == {"ok": True, "scaledown_window": want, **limits}, reply
+
+    updated = call(autoscaler_req("a", "stage-a", "update-a-stage", "autoscaler_update",
+                                  "nsa-demo", "ap-fixture", scaledown_window=20))
+    assert updated == {"ok": True, "scaledown_window": 20, **limits}, updated
+    assert proxy_control(["a", "stage-a", "nsa-demo"], "web") == {
+        "scaledown_window": 15, "min_containers": 1, "max_containers": 7, "buffer_containers": 2,
+    }
+    for acct, env, app, app_id, want in [("a", "prod-a", "nsa-other", "ap-fixturea2", 90), ("b", "stage-b", "nsa-demo", "ap-fixtureb", 120)]:
+        reply = call(autoscaler_req(acct, env, f"read-after-{acct}-{env}", "autoscaler_read", app, app_id))
+        assert reply == {"ok": True, "scaledown_window": want, **limits}, reply
+
+    for bad_job, overrides, want_cat in [
+        ("bad-class", {"worker_class": "OtherWorker"}, "environment"),
+        ("bad-method", {"worker_method": "wrong_method"}, "environment"),
+        ("bad-appid", {"remote_app_id": "ap-wrong"}, "environment"),
+        ("bad-ws", {"workspace_id": "ta-b"}, "environment"),
+        ("bad-low", {"action": "autoscaler_update", "scaledown_window": 1}, "autoscaler_update"),
+        ("bad-high", {"action": "autoscaler_update", "scaledown_window": 3601}, "autoscaler_update"),
+    ]:
+        bad = call({**autoscaler_req("a", "stage-a", bad_job, overrides.pop("action", "autoscaler_read"),
+                                     "nsa-demo", "ap-fixture"), **overrides})
+        assert not bad["ok"] and bad["error_category"] == want_cat and "scaledown_window" not in bad, (bad_job, bad)
+
     docker("rm", "-fv", proxy)
-    for req in (bound, {**bound, "action": "list_secrets"}, {**bound, "action": "billing_sync", "period": "2025-01"}, discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"])):
+    for req in (
+        bound,
+        {**bound, "action": "list_secrets"},
+        {**bound, "action": "billing_sync", "period": "2025-01"},
+        discover("a", egress_mode="proxy_required", proxy_url=bound["proxy_url"]),
+        autoscaler_req("a", "stage-a", "read-down", "autoscaler_read", "nsa-demo", "ap-fixture"),
+        autoscaler_req("a", "stage-a", "update-down", "autoscaler_update", "nsa-demo", "ap-fixture", scaledown_window=30),
+    ):
         reply = call(req)
         assert not reply["ok"] and reply["error_category"] == "proxy"
-        assert "secret_names" not in reply and "environments" not in reply
+        assert "secret_names" not in reply and "environments" not in reply and "scaledown_window" not in reply
 
     catalog = ROOT / "internal/compute/artifacts/modal"
     entry = json.loads((catalog / "catalog.json").read_text(encoding="utf-8"))[0]
@@ -262,7 +342,7 @@ socketserver.ThreadingTCPServer(('0.0.0.0',9080), Proxy).serve_forever()"""
         start_launcher()
         wait_for(lambda: not jobs())
         assert call(request("b", "after-restart"))["ok"]
-    print("passed: account billing, delayed retry, concurrent account discovery and verification, names-only Secret lists, workspace mismatch, proxy-only network, failed proxy, artifact integrity, mutation fence, receipt ownership, restart cleanup")
+    print("passed: account billing, delayed retry, concurrent account discovery and verification, names-only Secret lists, workspace mismatch, proxy-only network, scaledown isolation and readback, failed proxy, artifact integrity, mutation fence, receipt ownership, restart cleanup")
 
 
 if __name__ == "__main__":

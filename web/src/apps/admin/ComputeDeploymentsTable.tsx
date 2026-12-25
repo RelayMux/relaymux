@@ -1,5 +1,6 @@
 import { Activity, FileText, Play, RotateCcw, Square, Upload } from "lucide-react";
 import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
+import { ComputeScaledownSummary } from "./ComputeScaledownDrawer";
 import { billingAllocation } from "./computeBilling";
 import { lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
@@ -18,6 +19,7 @@ export function ComputeDeploymentsTable({
   onTrial,
   onPublish,
   onInspect,
+  onScaledown,
 }: {
   deployments: ComputeDeployment[];
   connections: ComputeConnection[];
@@ -29,6 +31,7 @@ export function ComputeDeploymentsTable({
   onTrial: (row: ComputeDeployment) => void;
   onPublish: (row: ComputeDeployment) => void;
   onInspect: (row: ComputeDeployment) => void;
+  onScaledown: (row: ComputeDeployment) => void;
 }) {
   const ta = useAdminText();
 
@@ -74,6 +77,18 @@ export function ComputeDeploymentsTable({
       key: "billing",
       header: ta("billingDeploymentSpend"),
       cell: (row) => <span className="text-xs">{billingAllocation(ta, row.billing)}</span>,
+    },
+    {
+      key: "scaledown",
+      header: ta("scaledownTitle"),
+      cell: (row) => row.scaledown_supports_hot_update ? (
+        <div className="space-y-1">
+          <ComputeScaledownSummary deployment={row} />
+          <Button size="sm" variant="ghost" disabled={!enabled} onClick={() => onScaledown(row)}>
+            {ta("scaledownEdit")}
+          </Button>
+        </div>
+      ) : "—",
     },
     { key: "health", header: ta("colHealth"), cell: (row) => <Badge>{row.health_status}</Badge> },
     {

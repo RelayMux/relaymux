@@ -117,7 +117,18 @@ export interface ComputeArtifact {
   updated_at: string;
 }
 
+export type ScaledownSyncStatus = "inherited" | "synced" | "pending" | "mismatch" | "failed";
+
 export interface ComputeDeployment {
+  scaledown_window_override?: number | null;
+  scaledown_window_observed?: number | null;
+  scaledown_sync_status?: ScaledownSyncStatus;
+  scaledown_sync_error?: string;
+  scaledown_synced_at?: string | null;
+  artifact_default_scaledown_window?: number;
+  effective_scaledown_window?: number;
+  scaledown_source?: "inherited" | "override";
+  scaledown_supports_hot_update?: boolean;
   billing?: ComputeBillingAllocation;
   lease_id?: string;
   resource_namespace?: string;

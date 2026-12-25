@@ -60,6 +60,7 @@ type adminConnectionView struct {
 
 type adminDeploymentView struct {
 	domain.ComputeDeployment
+	compute.ScaledownView
 	ConnectionName       string                            `json:"connection_name"`
 	ConnectionNamespace  string                            `json:"connection_namespace"`
 	ConnectionEgressMode domain.EgressMode                 `json:"connection_egress_mode"`
@@ -174,7 +175,8 @@ func (s *Server) handleAdminListComputeDeployments(w http.ResponseWriter, r *htt
 	for _, d := range items {
 		c := byID[d.ConnectionID]
 		view := adminDeploymentView{
-			ComputeDeployment: d, ConnectionName: c.Name, ConnectionNamespace: c.NamespacePrefix,
+			ComputeDeployment: d, ScaledownView: s.compute.DeploymentScaledownView(r.Context(), d),
+			ConnectionName: c.Name, ConnectionNamespace: c.NamespacePrefix,
 			ConnectionEgressMode: c.EgressMode, ProxyName: usage[c.ID].ProxyName,
 		}
 		if bill, ok := bills.Deployments[d.ID]; ok {

@@ -1,9 +1,10 @@
-"""Read-only Modal control plane queries. CLI output stays inside the task."""
+"""Scoped Modal control operations. Provider diagnostics stay inside the task."""
 from datetime import date
 from decimal import Decimal, DecimalException, ROUND_CEILING, localcontext
 import json
 import re
 import subprocess
+import sys
 import time
 
 DISCOVERY_ACTIONS = frozenset({"discover_target", "list_secrets"})
@@ -232,3 +233,90 @@ def sync_billing(cli, workspace, period, check_proxy):
         raise ControlError("billing_payload", "billing report exceeds the resource limit")
     return {"ok": True, "billing": {"billing_account_id": workspace, "period": period,
                                     "summary": summary, "detail_status": detail, "resources": resources}}
+
+
+AUTOSCALER_ACTIONS = frozenset({"autoscaler_update", "autoscaler_read"})
+AUTOSCALER_WORKERS = {
+    "MiniMaxH3Worker": "generate",
+    "AceStep15Worker": "generate_music_job",
+    "YuE2MusicWorker": "generate_music_job",
+    "SheetSage2Worker": "transcribe_job",
+    "MiniMaxMusic3Worker": "generate_music_job",
+    "FlashVSRVideoWorker": "upscale_video",
+    "LokartsCvOnnxWorker": "run_ben2",
+    "MingDesignLayerWorker": "split_layers",
+    "QwenImageLayeredWorker": "split_layers",
+    "SeedVR2Worker": "upscale",
+    "ComfyUiWorker": "run_workflow",
+    "VllmWorker": "chat",
+    "Worker": "run_job",
+}
+
+
+def valid_scaledown(value):
+    return type(value) is int and 2 <= value <= 3600
+
+
+def autoscaler_control(cli, req, app, environment, check_proxy):
+    for field in ("connection_id", "deployment_id"):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", str(req.get(field, ""))):
+            raise ControlError("environment", "missing deployment target identity")
+    namespace = str(req.get("namespace") or "")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,19}", namespace) or not app.startswith(namespace + "-"):
+        raise ControlError("environment", "application outside bound namespace")
+    worker, method = req.get("worker_class"), req.get("worker_method")
+    if not isinstance(worker, str) or not isinstance(method, str) or AUTOSCALER_WORKERS.get(worker) != method:
+        raise ControlError("environment", "invalid GPU worker target")
+    desired = req.get("scaledown_window")
+    if req["action"] == "autoscaler_update":
+        if not valid_scaledown(desired):
+            raise ControlError("autoscaler_update", "invalid GPU scaledown window")
+    else:
+        desired = None
+
+    recorded_app = str(req.get("remote_app_id") or "")
+    if recorded_app.startswith("ap-") and deployed_app_id(cli, app, check_proxy) != recorded_app:
+        raise ControlError("environment", "deployed App ID does not match the bound target")
+
+    # Load the SDK in a fresh interpreter under the exact CLI token, HOME and proxy.
+    # Never fall back to a profile, and never forward SDK stdout/stderr.
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", __file__, "autoscaler"], env=cli.env,
+            input=json.dumps([app, environment, worker, method, desired]),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=55,
+        )
+        reply = json.loads(proc.stdout) if proc.returncode == 0 else {}
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        reply = {}
+    if isinstance(reply, dict) and reply.get("ok") and valid_scaledown(reply.get("scaledown_window")):
+        return reply
+    if check_proxy is not None:
+        check_proxy()
+    category = "autoscaler_update" if isinstance(reply, dict) and reply.get("stage") == "update" else "autoscaler_read"
+    raise ControlError(category, "Modal GPU autoscaler operation failed")
+
+
+def sdk_autoscaler():
+    stage = "read"
+    try:
+        import modal
+
+        app, environment, worker, method, desired = json.load(sys.stdin)
+        instance = modal.Cls.from_name(app, worker, environment_name=environment)()
+        autoscaler = getattr(instance, method).autoscaler
+        if desired is not None:
+            stage = "update"
+            autoscaler.update(scaledown_window=desired)
+        stage = "read"
+        settings = autoscaler.settings()
+        result = {key: getattr(settings, key) for key in (
+            "scaledown_window", "min_containers", "max_containers", "buffer_containers",
+        )}
+        print(json.dumps({"ok": True, **result}))
+    except Exception:
+        print(json.dumps({"ok": False, "stage": stage}))
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["autoscaler"]:
+    sdk_autoscaler()

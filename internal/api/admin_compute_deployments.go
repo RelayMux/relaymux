@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -32,7 +33,7 @@ func (s *Server) handleAdminGetComputeDeployment(w http.ResponseWriter, r *http.
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pending_executions": pending,
-		"deployment":         dep,
+		"deployment":         s.scaledownDeployment(r, dep),
 		"revisions":          revs,
 		"jobs":               jobs,
 	})
@@ -70,30 +71,20 @@ func (s *Server) handleAdminCreateComputeDeployment(w http.ResponseWriter, r *ht
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "Modal app_name must start with the connection namespace prefix", "")
 		return
 	}
-	series, revision := "", 1
-	if body.PreviousID != "" {
-		prev, err := s.fullStore.GetComputeDeployment(r.Context(), body.PreviousID, false)
-		if err != nil {
-			writeDomainError(w, "", err, "")
-			return
-		}
-		series, revision = prev.Series, prev.Revision+1
-	}
 	created, err := s.fullStore.CreateComputeDeployment(r.Context(), adminActor(r), domain.ComputeDeployment{
-		Series:       series,
-		Revision:     revision,
-		LeaseID:      body.LeaseID,
-		Slug:         body.Slug,
-		ConnectionID: conn.ID,
-		ArtifactID:   art.ID,
-		Driver:       conn.Driver,
-		AppName:      appName,
+		PreviousDeploymentID: body.PreviousID,
+		LeaseID:              body.LeaseID,
+		Slug:                 body.Slug,
+		ConnectionID:         conn.ID,
+		ArtifactID:           art.ID,
+		Driver:               conn.Driver,
+		AppName:              appName,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, s.scaledownDeployment(r, created))
 }
 
 func (s *Server) handleAdminDeployCompute(w http.ResponseWriter, r *http.Request) {
@@ -246,4 +237,51 @@ func (s *Server) handleAdminDrainStopCompute(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"job": job, "deployment": dep})
+}
+
+func (s *Server) scaledownDeployment(r *http.Request, d domain.ComputeDeployment) any {
+	return struct {
+		domain.ComputeDeployment
+		compute.ScaledownView
+	}{d, s.compute.DeploymentScaledownView(r.Context(), d)}
+}
+
+func (s *Server) handleAdminSetScaledown(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	var body struct {
+		Override json.RawMessage `json:"scaledown_window_override"`
+	}
+	var desired *int
+	if decodeJSONBody(r, &body) != nil || json.Unmarshal(body.Override, &desired) != nil {
+		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "provide an integer scaledown_window_override or null", "")
+		return
+	}
+	d, err := s.compute.UpdateScaledownWindow(r.Context(), adminActor(r), r.PathValue("id"), desired)
+	s.writeScaledownResult(w, r, d, err)
+}
+
+func (s *Server) handleAdminScaledownOperation(readOnly bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.compute == nil || !s.compute.Enabled() {
+			writeDomainError(w, "", domain.ErrComputeDisabled, "")
+			return
+		}
+		action := s.compute.SyncScaledownWindow
+		if readOnly {
+			action = s.compute.ReadScaledownWindow
+		}
+		d, err := action(r.Context(), adminActor(r), r.PathValue("id"))
+		s.writeScaledownResult(w, r, d, err)
+	}
+}
+
+func (s *Server) writeScaledownResult(w http.ResponseWriter, r *http.Request, d domain.ComputeDeployment, err error) {
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployment": s.scaledownDeployment(r, d)})
 }

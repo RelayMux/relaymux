@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +55,7 @@ type modalCredPayload struct {
 }
 
 type runnerResponse struct {
+	ScaledownWindow  int                                  `json:"scaledown_window"`
 	Billing          *domain.ComputeBillingPeriodSnapshot `json:"billing"`
 	WorkspaceID      string                               `json:"workspace_id"`
 	WorkspaceName    string                               `json:"workspace_name"`
@@ -218,6 +221,13 @@ func (m *ModalDriver) Deploy(ctx context.Context, dctx DriverContext, spec Deplo
 	req["artifact_file"] = rtSpec.ArtifactFile
 	req["expected_sha256"] = sourceHash(bundle.source)
 	req["prewarm_weights"] = rtSpec.PrewarmWeights
+	if override := spec.Deployment.ScaledownWindowOverride; override != nil {
+		rtSpec.DeployEnv = maps.Clone(rtSpec.DeployEnv)
+		if rtSpec.DeployEnv == nil {
+			rtSpec.DeployEnv = map[string]string{}
+		}
+		rtSpec.DeployEnv["RELAYMUX_SCALEDOWN_WINDOW"] = strconv.Itoa(*override)
+	}
 	if len(rtSpec.DeployEnv) > 0 {
 		req["deploy_env"] = rtSpec.DeployEnv
 	}
@@ -296,7 +306,7 @@ func (m *ModalDriver) Stop(ctx context.Context, dctx DriverContext, dep domain.C
 func (m *ModalDriver) baseRequest(action string, creds modalCredPayload, dctx DriverContext) map[string]any {
 	jobID := dctx.JobID
 	switch action {
-	case "inspect", "verify_connection", "discover_target", "list_secrets", "billing_sync":
+	case "inspect", "verify_connection", "discover_target", "list_secrets", "billing_sync", "autoscaler_update", "autoscaler_read":
 		if jobID == "" {
 			jobID = "read-" + rand.Text()
 		}
@@ -410,4 +420,75 @@ func parseModalCreds(raw string) (modalCredPayload, error) {
 
 func (m *ModalDriver) DeploymentTimeout() time.Duration {
 	return max(m.cfg.CommandTimeout, modalDeployTimeout)
+}
+
+func (m *ModalDriver) scaledownTarget(a domain.ComputeArtifact, build *domain.WorkloadBuild) (scaledownTarget, error) {
+	var file string
+	var window int
+	if build != nil {
+		cfg, err := build.Config()
+		if err != nil {
+			return scaledownTarget{}, err
+		}
+		file, window = "relaymux_asgi.py", cfg.IdleSeconds
+	} else {
+		bundle, err := trustedModalBundle(a)
+		if err != nil {
+			return scaledownTarget{}, domain.ErrUnsupportedAction
+		}
+		file, window = bundle.spec.ArtifactFile, bundle.spec.Scaledown
+	}
+	worker, ok := scaledownWorkers[file]
+	if !ok || !domain.ValidScaledownWindow(window) {
+		return scaledownTarget{}, domain.ErrUnsupportedAction
+	}
+	// These pinned artifacts declare the window in Python or in the signed portable plan.
+	switch file {
+	case "relaymux_asgi.py", "comfyui_workflow.py", "comfyui_workflow_v2.py", "vllm_serverless.py", "vllm_serverless_v2.py":
+		return scaledownTarget{worker, window, true}, nil
+	default:
+		return scaledownTarget{worker, window, false}, nil
+	}
+}
+
+func (m *ModalDriver) readOrUpdateScaledown(ctx context.Context, dc DriverContext, d domain.ComputeDeployment, worker scaledownWorker, override *int) (int, error) {
+	creds, err := parseModalCreds(dc.Connection.CredentialJSON)
+	if err != nil {
+		return 0, errors.New("Modal credentials are unavailable")
+	}
+	creds.HFToken = ""
+	action := "autoscaler_read"
+	if override != nil {
+		action = "autoscaler_update"
+	}
+	req := m.baseRequest(action, creds, dc)
+	req["deployment_id"] = d.ID
+	req["app_name"] = modalRemoteName(d)
+	req["namespace"] = d.ResourceNamespace
+	req["remote_app_id"] = d.RemoteAppID
+	req["worker_class"], req["worker_method"] = worker.class, worker.method
+	if override != nil {
+		req["scaledown_window"] = *override
+	}
+	resp, err := m.invokeRunner(ctx, req, dc.Secrets, override != nil)
+	if err != nil {
+		switch resp.ErrorCategory {
+		case "proxy":
+			return 0, errors.New("The bound Modal proxy is unavailable")
+		case "auth":
+			return 0, errors.New("Modal rejected the bound connection credentials")
+		case "environment":
+			return 0, errors.New("The bound Modal workspace, environment, or App could not be verified")
+		case "autoscaler_update":
+			return 0, errors.New("Modal GPU worker autoscaler update failed")
+		case "autoscaler_read":
+			return 0, errors.New("Modal GPU worker autoscaler readback failed")
+		default:
+			return 0, errors.New("The Modal GPU worker operation could not be confirmed by the launcher")
+		}
+	}
+	if !domain.ValidScaledownWindow(resp.ScaledownWindow) {
+		return 0, errors.New("Modal returned an invalid GPU worker scaledown window")
+	}
+	return resp.ScaledownWindow, nil
 }

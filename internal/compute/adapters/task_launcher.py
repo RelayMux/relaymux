@@ -17,7 +17,7 @@ import tempfile
 import sys
 from urllib.parse import urlencode
 
-from modal_control_ops import BILLING_ACTION, DISCOVERY_ACTIONS, ControlError
+from modal_control_ops import AUTOSCALER_ACTIONS, BILLING_ACTION, DISCOVERY_ACTIONS, ControlError
 from relaymux_modal_runner import ALLOWED_ACTIONS, normalize_proxy
 from task_socket import forward, receive, send
 
@@ -221,7 +221,7 @@ class Launcher:
                 with tempfile.TemporaryDirectory(prefix="task-", dir=JOBS) as tmp:
                     directory = Path(tmp)
                     directory.chmod(0o755)
-                    timeout = 5700 if action == "deploy" else 335 if action == BILLING_ACTION else 300
+                    timeout = 5700 if action == "deploy" else 335 if action == BILLING_ACTION else 90 if action in AUTOSCALER_ACTIONS else 300
                     async with asyncio.timeout(timeout):
                         reply = await self.run_job(req, directory)
                         return self.recovery_result(req, reply)
