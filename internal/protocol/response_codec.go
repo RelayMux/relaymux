@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -13,7 +14,7 @@ import (
 // for same-protocol non-streaming JSON responses and extracts normalized Usage.
 func RestoreModelAndExtractUsage(proto domain.ProtocolType, raw []byte, canonicalModel string, session OutboundSession) ([]byte, Usage, error) {
 	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if err := decodeResponseObject(proto, raw, &obj); err != nil {
 		return raw, Usage{}, nil
 	}
 	usage := ExtractUsageFromMap(proto, obj)
@@ -41,14 +42,23 @@ func RestoreModelAndExtractUsage(proto domain.ProtocolType, raw []byte, canonica
 // DecodeResponse converts any of the 4 southbound JSON responses into CanonicalResponse.
 func DecodeResponse(proto domain.ProtocolType, raw []byte) (CanonicalResponse, error) {
 	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if err := decodeResponseObject(proto, raw, &obj); err != nil {
 		return CanonicalResponse{}, fmt.Errorf("decode upstream response json: %w", err)
+	}
+	usage := ExtractUsageFromMap(proto, obj)
+	stop, failed := "stop", false
+	if proto == domain.ProtocolOpenAIResponses {
+		stop, failed = responsesOutcome(responsesTerminalKind("", obj), obj)
+		if response, ok := obj["response"].(map[string]any); ok {
+			obj = response
+		}
 	}
 	resp := CanonicalResponse{
 		ID:         strField(obj["id"]),
 		Model:      strField(obj["model"]),
-		Usage:      ExtractUsageFromMap(proto, obj),
-		StopReason: "stop",
+		Usage:      usage,
+		StopReason: stop,
+		Failed:     failed,
 	}
 
 	switch proto {
@@ -102,10 +112,12 @@ func DecodeResponse(proto domain.ProtocolType, raw []byte) (CanonicalResponse, e
 						}
 					}
 				case "function_call":
-					resp.StopReason = "tool_calls"
+					if resp.StopReason == "stop" && !resp.Failed {
+						resp.StopReason = "tool_calls"
+					}
 					resp.Parts = append(resp.Parts, CanonicalPart{
 						Type:       "tool_call",
-						ToolCallID: strField(om["call_id"]),
+						ToolCallID: responsesCallID(om),
 						ToolName:   strField(om["name"]),
 						Arguments:  strField(om["arguments"]),
 					})
@@ -140,6 +152,7 @@ func DecodeResponse(proto domain.ProtocolType, raw []byte) (CanonicalResponse, e
 
 	case domain.ProtocolGemini:
 		resp.Model = strField(obj["modelVersion"])
+		resp.ID = strField(obj["responseId"])
 		if cands, ok := obj["candidates"].([]any); ok && len(cands) > 0 {
 			if c0, ok := cands[0].(map[string]any); ok {
 				resp.StopReason = normalizeStopReason(strField(c0["finishReason"]))
@@ -158,13 +171,19 @@ func DecodeResponse(proto domain.ProtocolType, raw []byte) (CanonicalResponse, e
 								}
 							}
 							if fc, ok := pm["functionCall"].(map[string]any); ok {
-								argsB, _ := json.Marshal(fc["args"])
+								id := strField(fc["id"])
+								if id == "" {
+									if resp.ID == "" {
+										resp.ID = "rmx_" + rand.Text()
+									}
+									id = fmt.Sprintf("call_%s_%d", resp.ID, len(resp.Parts))
+								}
 								resp.StopReason = "tool_calls"
 								resp.Parts = append(resp.Parts, CanonicalPart{
 									Type:       "tool_call",
-									ToolCallID: "call_" + strField(fc["name"]),
+									ToolCallID: id,
 									ToolName:   strField(fc["name"]),
-									Arguments:  string(argsB),
+									Arguments:  geminiArguments(fc),
 								})
 							}
 						}
@@ -185,6 +204,14 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 	model := canonicalModel
 	if model == "" {
 		model = resp.Model
+	}
+	if resp.Failed {
+		payload := responsesFailurePayload(clientProto)
+		if clientProto == domain.ProtocolOpenAIResponses {
+			payload["id"], payload["model"], payload["object"] = id, model, "response"
+			payload["status"], payload["output"], payload["usage"] = "failed", []any{}, responsesUsage(resp.Usage)
+		}
+		return json.Marshal(payload)
 	}
 
 	var texts, thinkings []string
@@ -251,43 +278,31 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 	case domain.ProtocolOpenAIResponses:
 		output := []map[string]any{}
 		if len(texts) > 0 {
-			output = append(output, map[string]any{
-				"type": "message",
-				"role": "assistant",
-				"content": []map[string]any{{
-					"type": "output_text",
-					"text": strings.Join(texts, ""),
-				}},
-			})
+			output = append(output, responsesMessageItem("msg_"+id+"_0", "completed",
+				[]any{responsesTextPart(strings.Join(texts, ""))}))
 		}
 		for _, tc := range toolCalls {
-			output = append(output, map[string]any{
-				"type":      "function_call",
-				"call_id":   tc.ToolCallID,
-				"name":      tc.ToolName,
-				"arguments": tc.Arguments,
-			})
+			index := len(output)
+			callID := tc.ToolCallID
+			if callID == "" {
+				callID = fmt.Sprintf("call_%s_%d", id, index)
+			}
+			output = append(output, responsesFunctionItem(fmt.Sprintf("fc_%s_%d", id, index),
+				"completed", callID, tc.ToolName, tc.Arguments))
 		}
-		inpTok := resp.Usage.InputTokens + resp.Usage.CachedInputTokens
-		outTok := resp.Usage.OutputTokens + resp.Usage.ReasoningTokens
-		return json.Marshal(map[string]any{
+		payload := map[string]any{
 			"id":     id,
 			"object": "response",
 			"status": "completed",
 			"model":  model,
 			"output": output,
-			"usage": map[string]any{
-				"input_tokens":  inpTok,
-				"output_tokens": outTok,
-				"total_tokens":  inpTok + outTok,
-				"input_tokens_details": map[string]any{
-					"cached_tokens": resp.Usage.CachedInputTokens,
-				},
-				"output_tokens_details": map[string]any{
-					"reasoning_tokens": resp.Usage.ReasoningTokens,
-				},
-			},
-		})
+			"usage":  responsesUsage(resp.Usage),
+		}
+		if reason := responsesIncompleteReason(resp.StopReason); reason != "" {
+			payload["status"] = "incomplete"
+			payload["incomplete_details"] = map[string]any{"reason": reason}
+		}
+		return json.Marshal(payload)
 
 	case domain.ProtocolAnthropic:
 		blocks := make([]map[string]any, 0, len(resp.Parts))
@@ -310,19 +325,13 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 				})
 			}
 		}
-		stopReason := "end_turn"
-		if resp.StopReason == "tool_calls" {
-			stopReason = "tool_use"
-		} else if resp.StopReason == "length" {
-			stopReason = "max_tokens"
-		}
 		return json.Marshal(map[string]any{
 			"id":          id,
 			"type":        "message",
 			"role":        "assistant",
 			"model":       model,
 			"content":     blocks,
-			"stop_reason": stopReason,
+			"stop_reason": anthropicStopReason(resp.StopReason),
 			"usage": map[string]any{
 				"input_tokens":                resp.Usage.InputTokens,
 				"output_tokens":               resp.Usage.OutputTokens,
@@ -340,12 +349,8 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 			case "text":
 				parts = append(parts, map[string]any{"text": p.Text})
 			case "tool_call":
-				var args any = map[string]any{}
-				if p.Arguments != "" {
-					_ = json.Unmarshal([]byte(p.Arguments), &args)
-				}
 				parts = append(parts, map[string]any{
-					"functionCall": map[string]any{"name": p.ToolName, "args": args},
+					"functionCall": geminiFunctionCall(p.ToolCallID, p.ToolName, p.Arguments),
 				})
 			}
 		}
@@ -353,7 +358,7 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 			"modelVersion": model,
 			"candidates": []map[string]any{{
 				"index":        0,
-				"finishReason": "STOP",
+				"finishReason": geminiStopReason(resp.StopReason),
 				"content":      map[string]any{"role": "model", "parts": parts},
 			}},
 			"usageMetadata": map[string]any{
@@ -371,8 +376,10 @@ func normalizeStopReason(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "tool_calls", "tool_use":
 		return "tool_calls"
-	case "length", "max_tokens":
+	case "length", "max_tokens", "max_output_tokens":
 		return "length"
+	case "content_filter", "safety", "recitation", "refusal":
+		return "content_filter"
 	default:
 		return "stop"
 	}

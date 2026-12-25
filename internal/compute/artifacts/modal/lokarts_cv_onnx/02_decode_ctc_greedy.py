@@ -445,14 +445,7 @@ def web_app():
             "gpu_awakened": False,
             "one_way_inputs_upload": True,
             "models": sorted(EXPECTED_MODEL_FILES.keys()),
-            "endpoints": [
-                "/v1/cv/infer",
-                "/v1/cv/ben2",
-                "/v1/cv/sam2",
-                "/v1/cv/depth",
-                "/v1/cv/ocr",
-                "/v1/inputs",
-            ],
+            "endpoints": ["/v1/cv/infer", "/v1/inputs"],
         }
 
     @api.post("/v1/inputs")

@@ -132,10 +132,6 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 		input, output := "prompt_tokens", "completion_tokens"
 		if proto == domain.ProtocolOpenAIResponses {
 			input, output = "input_tokens", "output_tokens"
-			if fields == nil {
-				response, _ := obj["response"].(map[string]any)
-				fields, _ = response["usage"].(map[string]any)
-			}
 		}
 		inDetails, _ := fields[input+"_details"].(map[string]any)
 		outDetails, _ := fields[output+"_details"].(map[string]any)
@@ -178,7 +174,16 @@ func ExtractUsageFromMap(proto domain.ProtocolType, obj map[string]any) Usage {
 		r.cached = tokenCount(fields["cachedContentTokenCount"])
 		r.reasoning = tokenCount(fields["thoughtsTokenCount"])
 	}
-	return r.normalized()
+	u := r.normalized()
+	if proto == domain.ProtocolOpenAIResponses {
+		if failure, ok := obj["error"].(map[string]any); ok {
+			u.Merge(ExtractUsageFromMap(proto, failure))
+		}
+		if response, ok := obj["response"].(map[string]any); ok {
+			u.Merge(ExtractUsageFromMap(proto, response))
+		}
+	}
+	return u
 }
 
 // FinalizeUsage estimates only missing counters. OpenAI and Anthropic output

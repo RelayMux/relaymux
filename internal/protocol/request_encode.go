@@ -68,6 +68,10 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 		msgs = append(msgs, map[string]any{"role": "system", "content": req.System})
 	}
 	for _, m := range req.Messages {
+		role := m.Role
+		if role == "developer" {
+			role = "system"
+		}
 		var texts []string
 		var tcs []map[string]any
 		var toolResults []CanonicalPart
@@ -96,15 +100,18 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 					"content":      tr.Text,
 				})
 			}
-			if !hasImage(m.Parts) {
+			if !hasImage(m.Parts) && strings.Join(texts, "") == "" && len(tcs) == 0 {
 				continue
+			}
+			if role == "tool" {
+				role = "user"
 			}
 		}
 		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIChat, m, strings.Join(texts, "\n"))
 		if err != nil {
 			return nil, err
 		}
-		entry := map[string]any{"role": m.Role, "content": content}
+		entry := map[string]any{"role": role, "content": content}
 		if len(tcs) > 0 {
 			entry["tool_calls"] = tcs
 		}
@@ -146,21 +153,50 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([]byte, error) {
 	input := make([]map[string]any, 0, len(req.Messages))
 	for _, m := range req.Messages {
+		message := CanonicalMessage{Role: m.Role}
+		if message.Role == "tool" {
+			message.Role = "user"
+		}
 		var texts []string
+		flush := func() error {
+			if len(message.Parts) == 0 {
+				return nil
+			}
+			content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIResponses, message, strings.Join(texts, "\n"))
+			if err != nil {
+				return err
+			}
+			input = append(input, map[string]any{"role": message.Role, "content": content})
+			message.Parts, texts = nil, nil
+			return nil
+		}
 		for _, p := range m.Parts {
-			if p.Type == "text" || p.Type == "tool_result" {
-				texts = append(texts, p.Text)
+			switch p.Type {
+			case "text":
+				if p.Text != "" {
+					texts = append(texts, p.Text)
+					message.Parts = append(message.Parts, p)
+				}
+			case "image":
+				message.Parts = append(message.Parts, p)
+			case "tool_call", "tool_result":
+				if err := flush(); err != nil {
+					return nil, err
+				}
+				if p.Type == "tool_call" {
+					input = append(input, map[string]any{
+						"type": "function_call", "call_id": p.ToolCallID, "name": p.ToolName, "arguments": p.Arguments,
+					})
+				} else {
+					input = append(input, map[string]any{
+						"type": "function_call_output", "call_id": p.ToolCallID, "output": p.Text,
+					})
+				}
 			}
 		}
-		role := m.Role
-		if role == "tool" {
-			role = "user"
-		}
-		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIResponses, m, strings.Join(texts, "\n"))
-		if err != nil {
+		if err := flush(); err != nil {
 			return nil, err
 		}
-		input = append(input, map[string]any{"role": role, "content": content})
 	}
 	payload := map[string]any{
 		"model":  upstreamModel,
@@ -175,6 +211,20 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 	}
 	if req.Temperature != nil {
 		payload["temperature"] = *req.Temperature
+	}
+	if req.TopP != nil {
+		payload["top_p"] = *req.TopP
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			tool := map[string]any{"type": "function", "name": t.Name, "description": t.Description}
+			if t.Parameters != nil {
+				tool["parameters"] = t.Parameters
+			}
+			tools = append(tools, tool)
+		}
+		payload["tools"] = tools
 	}
 	req.session.applyBody(payload, domain.ProtocolOpenAIResponses)
 	return json.Marshal(payload)
@@ -221,6 +271,13 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 			}
 		}
 		if len(blocks) > 0 {
+			if n := len(msgs); n > 0 && role == "user" && msgs[n-1]["role"] == role {
+				previous := msgs[n-1]["content"].([]map[string]any)
+				if previous[0]["type"] == "tool_result" || blocks[0]["type"] == "tool_result" {
+					msgs[n-1]["content"] = append(previous, blocks...)
+					continue
+				}
+			}
 			msgs = append(msgs, map[string]any{"role": role, "content": blocks})
 		}
 	}
@@ -261,6 +318,7 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 
 func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 	contents := make([]map[string]any, 0, len(req.Messages))
+	callNames := make(map[string]string)
 	for _, m := range req.Messages {
 		role := "user"
 		if m.Role == "assistant" {
@@ -278,15 +336,24 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 				}
 				parts = append(parts, image)
 			case "tool_call":
-				var args any = map[string]any{}
-				if p.Arguments != "" {
-					_ = json.Unmarshal([]byte(p.Arguments), &args)
-				}
+				callNames[p.ToolCallID] = p.ToolName
 				parts = append(parts, map[string]any{
-					"functionCall": map[string]any{"name": p.ToolName, "args": args},
+					"functionCall": geminiFunctionCall(p.ToolCallID, p.ToolName, p.Arguments),
 				})
 			case "tool_result":
-				parts = append(parts, map[string]any{"text": p.Text})
+				name := p.ToolName
+				if name == "" {
+					name = callNames[p.ToolCallID]
+				}
+				var result map[string]any
+				if err := json.Unmarshal([]byte(p.Text), &result); err != nil || result == nil {
+					result = map[string]any{"result": p.Text}
+				}
+				fn := map[string]any{"name": name, "response": result}
+				if p.ToolCallID != "" {
+					fn["id"] = p.ToolCallID
+				}
+				parts = append(parts, map[string]any{"functionResponse": fn})
 			}
 		}
 		if len(parts) > 0 {
@@ -294,6 +361,17 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 		}
 	}
 	payload := map[string]any{"contents": contents}
+	if len(req.Tools) > 0 {
+		declarations := make([]map[string]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			fn := map[string]any{"name": t.Name, "description": t.Description}
+			if t.Parameters != nil {
+				fn["parameters"] = t.Parameters
+			}
+			declarations = append(declarations, fn)
+		}
+		payload["tools"] = []map[string]any{{"functionDeclarations": declarations}}
+	}
 	if req.System != "" {
 		payload["systemInstruction"] = map[string]any{
 			"parts": []map[string]any{{"text": req.System}},
@@ -314,4 +392,16 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 	}
 	req.session.applyBody(payload, domain.ProtocolGemini)
 	return json.Marshal(payload)
+}
+
+func geminiFunctionCall(id, name, arguments string) map[string]any {
+	args := map[string]any{}
+	if arguments != "" {
+		_ = json.Unmarshal([]byte(arguments), &args)
+	}
+	fn := map[string]any{"name": name, "args": args}
+	if id != "" {
+		fn["id"] = id
+	}
+	return fn
 }

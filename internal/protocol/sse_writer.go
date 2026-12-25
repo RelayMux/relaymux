@@ -2,26 +2,32 @@ package protocol
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
 type crossStreamWriter struct {
-	w             io.Writer
-	flusher       http.Flusher
-	clientProto   domain.ProtocolType
-	model         string
-	id            string
-	started       bool
-	finished      bool
-	openBlockType string
-	blockIndex    int
-	stopReason    string
+	w              io.Writer
+	flusher        http.Flusher
+	clientProto    domain.ProtocolType
+	model          string
+	id             string
+	started        bool
+	finished       bool
+	openBlockType  string
+	blockIndex     int
+	stopReason     string
+	responses      responsesStream
+	chatTools      map[int]int
+	anthropicTools map[int]int
+	geminiTools    map[int]*ToolCallState
 }
 
 func newCrossStreamWriter(w io.Writer, flusher http.Flusher, clientProto domain.ProtocolType, model string) *crossStreamWriter {
@@ -30,7 +36,7 @@ func newCrossStreamWriter(w io.Writer, flusher http.Flusher, clientProto domain.
 		flusher:     flusher,
 		clientProto: clientProto,
 		model:       model,
-		id:          fmt.Sprintf("rmx_%d", time.Now().UnixNano()),
+		id:          "rmx_" + rand.Text(),
 		stopReason:  "stop",
 	}
 }
@@ -77,9 +83,8 @@ func (cw *crossStreamWriter) ensureStart() error {
 			},
 		})
 	case domain.ProtocolOpenAIResponses:
-		return cw.writeSSE("response.created", map[string]any{
-			"type":     "response.created",
-			"response": map[string]any{"id": cw.id, "model": cw.model, "status": "in_progress"},
+		return cw.writeResponsesEvent("response.created", map[string]any{
+			"response": map[string]any{"id": cw.id, "object": "response", "model": cw.model, "status": "in_progress", "output": []any{}},
 		})
 	}
 	return nil
@@ -106,15 +111,23 @@ func (cw *crossStreamWriter) emit(ev CanonicalEvent) error {
 		case EventThinkingDelta:
 			delta["reasoning_content"] = ev.Text
 		case EventToolCallDelta:
-			delta["tool_calls"] = []map[string]any{{
-				"index": ev.ToolIndex,
-				"id":    ev.ToolID,
-				"type":  "function",
-				"function": map[string]any{
-					"name":      ev.ToolName,
-					"arguments": ev.ToolArgs,
-				},
-			}}
+			fn := map[string]any{"arguments": ev.ToolArgs}
+			if cw.chatTools == nil {
+				cw.chatTools = make(map[int]int)
+			}
+			index, found := cw.chatTools[ev.ToolIndex]
+			if !found {
+				index = len(cw.chatTools)
+				cw.chatTools[ev.ToolIndex] = index
+			}
+			tool := map[string]any{"index": index, "function": fn}
+			if ev.ToolID != "" {
+				tool["id"], tool["type"] = ev.ToolID, "function"
+			}
+			if ev.ToolName != "" {
+				fn["name"] = ev.ToolName
+			}
+			delta["tool_calls"] = []map[string]any{tool}
 		default:
 			return nil
 		}
@@ -127,26 +140,7 @@ func (cw *crossStreamWriter) emit(ev CanonicalEvent) error {
 		})
 
 	case domain.ProtocolOpenAIResponses:
-		switch ev.Kind {
-		case EventTextDelta:
-			return cw.writeSSE("response.output_text.delta", map[string]any{
-				"type":  "response.output_text.delta",
-				"delta": ev.Text,
-			})
-		case EventThinkingDelta:
-			return cw.writeSSE("response.reasoning_summary_text.delta", map[string]any{
-				"type":  "response.reasoning_summary_text.delta",
-				"delta": ev.Text,
-			})
-		case EventToolCallDelta:
-			if ev.ToolArgs != "" {
-				return cw.writeSSE("response.function_call_arguments.delta", map[string]any{
-					"type":         "response.function_call_arguments.delta",
-					"output_index": ev.ToolIndex,
-					"delta":        ev.ToolArgs,
-				})
-			}
-		}
+		return cw.emitResponses(ev)
 
 	case domain.ProtocolAnthropic:
 		return cw.emitAnthropic(ev)
@@ -169,6 +163,16 @@ func (cw *crossStreamWriter) emit(ev CanonicalEvent) error {
 					"content": map[string]any{"role": "model", "parts": []map[string]any{{"text": ev.Text, "thought": true}}},
 				}},
 			})
+		case EventToolCallDelta:
+			if cw.geminiTools == nil {
+				cw.geminiTools = make(map[int]*ToolCallState)
+			}
+			call := cw.geminiTools[ev.ToolIndex]
+			if call == nil {
+				call = &ToolCallState{ID: ev.ToolID, Name: ev.ToolName}
+				cw.geminiTools[ev.ToolIndex] = call
+			}
+			call.Arguments += ev.ToolArgs
 		}
 	}
 	return nil
@@ -215,14 +219,20 @@ func (cw *crossStreamWriter) emitAnthropic(ev CanonicalEvent) error {
 			"delta": map[string]any{"type": "thinking_delta", "thinking": ev.Text},
 		})
 	case EventToolCallDelta:
-		if ev.ToolName != "" {
+		index, found := cw.anthropicTools[ev.ToolIndex]
+		if !found {
 			if err := cw.closeAnthropicBlock(); err != nil {
 				return err
 			}
-			cw.openBlockType = "tool_use"
+			if cw.anthropicTools == nil {
+				cw.anthropicTools = make(map[int]int)
+			}
+			index = cw.blockIndex
+			cw.blockIndex++
+			cw.anthropicTools[ev.ToolIndex] = index
 			if err := cw.writeSSE("content_block_start", map[string]any{
 				"type":  "content_block_start",
-				"index": cw.blockIndex,
+				"index": index,
 				"content_block": map[string]any{
 					"type":  "tool_use",
 					"id":    ev.ToolID,
@@ -236,7 +246,7 @@ func (cw *crossStreamWriter) emitAnthropic(ev CanonicalEvent) error {
 		if ev.ToolArgs != "" {
 			return cw.writeSSE("content_block_delta", map[string]any{
 				"type":  "content_block_delta",
-				"index": cw.blockIndex,
+				"index": index,
 				"delta": map[string]any{"type": "input_json_delta", "partial_json": ev.ToolArgs},
 			})
 		}
@@ -291,30 +301,20 @@ func (cw *crossStreamWriter) finish(u Usage) error {
 		return nil
 
 	case domain.ProtocolOpenAIResponses:
-		return cw.writeSSE("response.completed", map[string]any{
-			"type": "response.completed",
-			"response": map[string]any{
-				"id":     cw.id,
-				"model":  cw.model,
-				"status": "completed",
-				"usage": map[string]any{
-					"input_tokens":  u.InputTokens + u.CachedInputTokens,
-					"output_tokens": u.OutputTokens + u.ReasoningTokens,
-				},
-			},
-		})
+		return cw.finishResponses(u)
 
 	case domain.ProtocolAnthropic:
 		if err := cw.closeAnthropicBlock(); err != nil {
 			return err
 		}
-		sr := "end_turn"
-		if cw.stopReason == "tool_calls" {
-			sr = "tool_use"
+		for _, index := range slices.Sorted(maps.Values(cw.anthropicTools)) {
+			if err := cw.writeSSE("content_block_stop", map[string]any{"type": "content_block_stop", "index": index}); err != nil {
+				return err
+			}
 		}
 		if err := cw.writeSSE("message_delta", map[string]any{
 			"type":  "message_delta",
-			"delta": map[string]any{"stop_reason": sr},
+			"delta": map[string]any{"stop_reason": anthropicStopReason(cw.stopReason)},
 			"usage": map[string]any{
 				"input_tokens":                u.InputTokens,
 				"output_tokens":               u.OutputTokens,
@@ -327,9 +327,24 @@ func (cw *crossStreamWriter) finish(u Usage) error {
 		return cw.writeSSE("message_stop", map[string]any{"type": "message_stop"})
 
 	case domain.ProtocolGemini:
+		if len(cw.geminiTools) > 0 {
+			parts := make([]map[string]any, 0, len(cw.geminiTools))
+			for _, index := range slices.Sorted(maps.Keys(cw.geminiTools)) {
+				call := cw.geminiTools[index]
+				parts = append(parts, map[string]any{"functionCall": geminiFunctionCall(call.ID, call.Name, call.Arguments)})
+			}
+			if err := cw.writeSSE("", map[string]any{
+				"modelVersion": cw.model,
+				"candidates": []map[string]any{{
+					"index": 0, "content": map[string]any{"role": "model", "parts": parts},
+				}},
+			}); err != nil {
+				return err
+			}
+		}
 		return cw.writeSSE("", map[string]any{
 			"modelVersion": cw.model,
-			"candidates":   []map[string]any{{"index": 0, "finishReason": "STOP"}},
+			"candidates":   []map[string]any{{"index": 0, "finishReason": geminiStopReason(cw.stopReason)}},
 			"usageMetadata": map[string]any{
 				"promptTokenCount":        u.InputTokens + u.CachedInputTokens,
 				"cachedContentTokenCount": u.CachedInputTokens,
@@ -339,4 +354,13 @@ func (cw *crossStreamWriter) finish(u Usage) error {
 		})
 	}
 	return nil
+}
+
+func (cw *crossStreamWriter) failResponsesUpstream() error {
+	cw.finished = true
+	event := ""
+	if cw.clientProto == domain.ProtocolAnthropic {
+		event = "error"
+	}
+	return cw.writeSSE(event, responsesFailurePayload(cw.clientProto))
 }

@@ -40,6 +40,12 @@ for (const theme of ["light", "dark"]) {
       await chooseSelectOption(page, preset, /Volcengine Ark/);
       await expect(dialog.locator("#provider-version-prefix")).toHaveValue("/api/v3");
       await expect(dialog.locator("#provider-base-url")).toHaveValue("https://ark.cn-beijing.volces.com");
+      const protocol = dialog.locator("#provider-protocol");
+      await chooseSelectOption(page, protocol, "openai_responses");
+      await chooseSelectOption(page, preset, /Baidu Qianfan/);
+      await expect(protocol).toContainText("openai_responses");
+      await expect(dialog.locator("#provider-version-prefix")).toHaveValue("/v2");
+      await chooseSelectOption(page, preset, /Volcengine Ark/);
       await dialog.locator("#provider-base-url").fill("http://127.0.0.1:65534");
       const createdPromise = page.waitForResponse((res) => res.url().endsWith("/admin/providers") && res.request().method() === "POST");
       await dialog.getByRole("button", { name: "Add Provider", exact: true }).click();
@@ -47,17 +53,42 @@ for (const theme of ["light", "dark"]) {
       expect(created.status()).toBe(201);
       const row = await created.json() as { id: string; outbound_profile: unknown };
       providerId = row.id;
-      expect(row.outbound_profile).toMatchObject({ path_mode: "prefix", version_prefix: "/api/v3" });
+      expect(row).toMatchObject({
+        protocol_type: "openai_responses",
+        outbound_profile: { path_mode: "prefix", version_prefix: "/api/v3" },
+      });
       await expect(dialog).toBeHidden();
 
       const edit = page.getByRole("button", { name: `Edit ${name}`, exact: true });
       await edit.click();
+      await chooseSelectOption(page, preset, /Baidu Qianfan/);
+      await expect(protocol).toContainText("openai_responses");
+      await expect(dialog.locator("#provider-base-url")).toHaveValue("http://127.0.0.1:65534");
+      const update = () => page.waitForResponse((res) => res.request().method() === "PUT" && res.url().endsWith("/admin/providers/" + providerId));
+      const genericUpdate = update();
+      await dialog.getByRole("button", { name: "Update Provider", exact: true }).click();
+      const genericSaved = await genericUpdate;
+      expect(genericSaved.status()).toBe(200);
+      expect(await genericSaved.json()).toMatchObject({
+        protocol_type: "openai_responses",
+        outbound_profile: { path_mode: "prefix", version_prefix: "/v2" },
+      });
+      await expect(dialog).toBeHidden();
+      await edit.click();
       await chooseSelectOption(page, preset, /AWS Bedrock/);
+      await expect(protocol).toContainText("anthropic");
       await expect(dialog.locator("#provider-aws-region")).toBeVisible();
       await chooseSelectOption(page, preset, /Google Vertex AI/);
+      await expect(protocol).toContainText("gemini");
       await expect(dialog.locator("#provider-vertex-project")).toBeVisible();
       await expect(dialog.locator("#provider-vertex-location")).toHaveValue("global");
       await chooseSelectOption(page, preset, /Azure OpenAI · Deployment/);
+      await expect(protocol).toContainText("openai_chat");
+      await chooseSelectOption(page, protocol, "openai_responses");
+      await chooseSelectOption(page, preset, /Azure OpenAI · \/openai\/v1/);
+      await expect(protocol).toContainText("openai_responses");
+      await chooseSelectOption(page, preset, /Azure OpenAI · Deployment/);
+      await expect(protocol).toContainText("openai_responses");
       await dialog.locator("#provider-azure-deployment").fill("offline-deployment");
       await dialog.locator("#provider-azure-version").fill("2024-10-21");
       await chooseSelectOption(page, dialog.getByRole("combobox", { name: "Cloud authentication mode" }), "entra");
@@ -65,7 +96,6 @@ for (const theme of ["light", "dark"]) {
       await expect(credential).toHaveAttribute("type", "password");
       await credential.fill(JSON.stringify({ access_token: synthetic }));
       await expectNoOverflow(page);
-      const update = () => page.waitForResponse((res) => res.url().endsWith(`/admin/providers/${providerId}`) && res.request().method() === "PUT");
       const savedPromise = update();
       await dialog.getByRole("button", { name: "Update Provider", exact: true }).click();
       const saved = await savedPromise;
@@ -74,6 +104,7 @@ for (const theme of ["light", "dark"]) {
       expect(responseText).not.toContain(synthetic);
       expect(JSON.parse(responseText)).toMatchObject({
         has_auth_config: true,
+        protocol_type: "openai_responses",
         outbound_profile: {
           cloud_provider: "azure", auth_mode: "entra",
           azure: { api: "deployment", deployment: "offline-deployment", api_version: "2024-10-21" },

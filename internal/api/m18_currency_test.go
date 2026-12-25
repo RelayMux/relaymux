@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -91,21 +92,49 @@ func exerciseLedgerCompatibility(t *testing.T, srv *Server, st *store.Store) {
 		Balance int64                `json:"balance_micro"`
 		Rows    []domain.UsageRecord `json:"records"`
 	}
-	if err := json.Unmarshal(legacy.Body.Bytes(), &old); err != nil || old.Balance != 71_856_000 || len(old.Rows) != 2 ||
-		old.Rows[0].RequestID != newID || old.Rows[0].ChargeMicro != 72_000 || old.Rows[1].RequestID != oldID || old.Rows[1].ChargeMicro != 10_000 ||
-		!strings.Contains(string(old.Rows[0].LineItems), `"amount_micro":72000`) || strings.Contains(legacy.Body.String(), "private-epoch") {
+	err = json.Unmarshal(legacy.Body.Bytes(), &old)
+	legacyByID := make(map[string]domain.UsageRecord, len(old.Rows))
+	for _, row := range old.Rows {
+		legacyByID[row.RequestID] = row
+	}
+	if err != nil || old.Balance != 71_856_000 || len(old.Rows) != 2 ||
+		legacyByID[newID].ChargeMicro != 72_000 || legacyByID[oldID].ChargeMicro != 10_000 ||
+		!strings.Contains(string(legacyByID[newID].LineItems), `"amount_micro":72000`) ||
+		strings.Contains(legacy.Body.String(), "private-epoch") {
 		t.Fatalf("CNY projection: %s (%v)", legacy.Body, err)
 	}
 	v2 := read("/v2/usage").Body.String()
 	if !strings.Contains(v2, `"micro":"10000","currency":"CNY"`) || !strings.Contains(v2, `"micro":"10000","currency":"USD"`) || !strings.Contains(v2, `"micro":"9980000","currency":"USD"`) {
 		t.Fatalf("original currencies: %s", v2)
 	}
+	for _, record := range []struct{ id, generation, currency string }{{oldID, "1", "CNY"}, {newID, "2", "USD"}} {
+		detail := usageV2GET(t, srv, "/v2/usage/"+record.id, key, 200)
+		filtered := usageV2GET(t, srv, "/v2/usage?limit=1&request_id="+record.id, key, 200)
+		rows := filtered["records"].([]any)
+		if detail["generation"] != record.generation || detail["request_id"] != record.id ||
+			!reflect.DeepEqual(detail["charge"], map[string]any{"micro": "10000", "currency": record.currency}) ||
+			!reflect.DeepEqual(detail["wallet_debit"], map[string]any{"micro": "10000", "currency": record.currency}) ||
+			len(rows) != 1 || !reflect.DeepEqual(rows[0], detail) || filtered["generation"] != "2" ||
+			!reflect.DeepEqual(filtered["balance"], map[string]any{"micro": "9980000", "currency": "USD"}) {
+			t.Fatalf("request %s lost its historical currency or envelope balance: %#v %#v", record.id, detail, filtered)
+		}
+	}
 	portal, summary, _, err := st.ListPortalUsage(ctx, user, domain.PortalUsageFilter{})
-	if err != nil || summary.ChargeMicro != 10000 || len(portal) != 2 || portal[0].AccountingCurrency != domain.USD || portal[1].AccountingCurrency != domain.CNY {
+	portalCurrencies := make(map[string]domain.Currency, len(portal))
+	for _, row := range portal {
+		portalCurrencies[row.RequestID] = row.AccountingCurrency
+	}
+	if err != nil || summary.ChargeMicro != 10000 || len(portal) != 2 ||
+		portalCurrencies[newID] != domain.USD || portalCurrencies[oldID] != domain.CNY {
 		t.Fatalf("portal: %+v %+v %v", portal, summary, err)
 	}
 	admin, adminSummary, _, err := st.ListAdminUsage(ctx, domain.UsageFilter{UserID: user})
-	if err != nil || adminSummary.ChargeMicro != 10000 || len(admin) != 2 || admin[0].AccountingCurrency != domain.USD || admin[1].AccountingCurrency != domain.CNY {
+	adminCurrencies := make(map[string]domain.Currency, len(admin))
+	for _, row := range admin {
+		adminCurrencies[row.RequestID] = row.AccountingCurrency
+	}
+	if err != nil || adminSummary.ChargeMicro != 10000 || len(admin) != 2 ||
+		adminCurrencies[newID] != domain.USD || adminCurrencies[oldID] != domain.CNY {
 		t.Fatalf("admin: %+v %+v %v", admin, adminSummary, err)
 	}
 	report := httptest.NewRecorder()

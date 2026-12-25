@@ -55,6 +55,7 @@ type CanonicalResponse struct {
 	Model      string
 	Parts      []CanonicalPart
 	StopReason string // "stop", "length", "tool_calls"
+	Failed     bool
 	Usage      Usage
 }
 
@@ -81,15 +82,16 @@ const (
 
 // CanonicalEvent is one deterministic incremental delta in the streaming state machine.
 type CanonicalEvent struct {
-	Kind       EventKind
-	ID         string
-	Model      string
-	Text       string
-	Signature  string
-	ToolIndex  int
-	ToolID     string
-	ToolName   string
-	ToolArgs   string
-	StopReason string
-	Usage      Usage
+	Kind             EventKind
+	ID               string
+	Model            string
+	Text             string
+	Signature        string
+	ToolIndex        int
+	ToolID           string
+	ToolName         string
+	ToolArgs         string
+	ToolArgsComplete bool
+	StopReason       string
+	Usage            Usage
 }

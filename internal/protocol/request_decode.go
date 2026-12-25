@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -125,35 +126,64 @@ func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) error
 			if !ok {
 				continue
 			}
-			if strField(mm["type"]) == "function_call" {
-				id := strField(mm["call_id"])
-				if id == "" {
-					id = strField(mm["id"])
-				}
-				call := CanonicalPart{Type: "tool_call", ToolCallID: id, ToolName: strField(mm["name"]), Arguments: strField(mm["arguments"])}
+			switch strField(mm["type"]) {
+			case "function_call":
+				call := CanonicalPart{Type: "tool_call", ToolCallID: responsesCallID(mm), ToolName: strField(mm["name"]), Arguments: strField(mm["arguments"])}
 				if n := len(req.Messages); n > 0 && req.Messages[n-1].Role == "assistant" {
 					req.Messages[n-1].Parts = append(req.Messages[n-1].Parts, call)
 				} else {
 					req.Messages = append(req.Messages, CanonicalMessage{Role: "assistant", Parts: []CanonicalPart{call}})
 				}
 				continue
+			case "function_call_output":
+				req.Messages = append(req.Messages, CanonicalMessage{Role: "tool", Parts: []CanonicalPart{{
+					Type: "tool_result", ToolCallID: strField(mm["call_id"]), Text: extractTextContent(mm["output"]),
+				}}})
+				continue
+			case "reasoning":
+				continue
 			}
 			role := strings.ToLower(strField(mm["role"]))
 			if role == "" {
-				role = "user"
+				continue
 			}
 			parts, err := decodeOpenAIContent(mm["content"], domain.ProtocolOpenAIResponses)
 			if err != nil {
 				return err
 			}
-			if len(parts) == 0 {
+			if len(parts) == 0 && strField(mm["text"]) != "" {
 				parts = []CanonicalPart{{Type: "text", Text: strField(mm["text"])}}
 			}
-			req.Messages = append(req.Messages, CanonicalMessage{Role: role, Parts: parts})
+			if role == "system" || role == "developer" {
+				if hasImage(parts) {
+					return unsupportedImage()
+				}
+				for _, p := range parts {
+					if p.Type == "text" && p.Text != "" {
+						if req.System != "" {
+							req.System += "\n"
+						}
+						req.System += p.Text
+					}
+				}
+			} else if len(parts) > 0 {
+				if n := len(req.Messages); role == "assistant" && n > 0 && req.Messages[n-1].Role == role {
+					req.Messages[n-1].Parts = append(req.Messages[n-1].Parts, parts...)
+				} else {
+					req.Messages = append(req.Messages, CanonicalMessage{Role: role, Parts: parts})
+				}
+			}
 		}
 	}
 	decodeOpenAITools(m["tools"], req)
 	return nil
+}
+
+func responsesCallID(item map[string]any) string {
+	if id := strField(item["call_id"]); id != "" {
+		return id
+	}
+	return strField(item["id"])
 }
 
 func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) error {
@@ -258,6 +288,8 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) error {
 		}
 		req.System = extractGeminiPartsText(si["parts"])
 	}
+	callCount := 0
+	pending := make(map[string][]string)
 	if contents, ok := m["contents"].([]any); ok {
 		for _, cRaw := range contents {
 			cm, ok := cRaw.(map[string]any)
@@ -294,12 +326,32 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) error {
 						}
 					}
 					if fc, ok := pm["functionCall"].(map[string]any); ok {
-						argsB, _ := json.Marshal(fc["args"])
+						name, id := strField(fc["name"]), strField(fc["id"])
+						if id == "" {
+							id = fmt.Sprintf("call_gemini_%d", callCount)
+						}
+						callCount++
+						pending[name] = append(pending[name], id)
 						parts = append(parts, CanonicalPart{
 							Type:       "tool_call",
-							ToolName:   strField(fc["name"]),
-							ToolCallID: strField(fc["id"]),
-							Arguments:  string(argsB),
+							ToolName:   name,
+							ToolCallID: id,
+							Arguments:  geminiArguments(fc),
+						})
+					}
+					if fr, ok := pm["functionResponse"].(map[string]any); ok {
+						name, id := strField(fr["name"]), strField(fr["id"])
+						ids := pending[name]
+						index := slices.Index(ids, id)
+						if id == "" && len(ids) > 0 {
+							id, index = ids[0], 0
+						}
+						if index >= 0 {
+							pending[name] = slices.Delete(ids, index, index+1)
+						}
+						result, _ := json.Marshal(fr["response"])
+						parts = append(parts, CanonicalPart{
+							Type: "tool_result", ToolCallID: id, ToolName: name, Text: string(result),
 						})
 					}
 				}
@@ -307,7 +359,33 @@ func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) error {
 			req.Messages = append(req.Messages, CanonicalMessage{Role: role, Parts: parts})
 		}
 	}
+	if groups, ok := m["tools"].([]any); ok {
+		for _, raw := range groups {
+			group, _ := raw.(map[string]any)
+			declarations, _ := group["functionDeclarations"].([]any)
+			for _, declaration := range declarations {
+				fn, _ := declaration.(map[string]any)
+				if name := strField(fn["name"]); name != "" {
+					params := fn["parameters"]
+					if params == nil {
+						params = fn["parametersJsonSchema"]
+					}
+					req.Tools = append(req.Tools, CanonicalTool{
+						Name: name, Description: strField(fn["description"]), Parameters: params,
+					})
+				}
+			}
+		}
+	}
 	return nil
+}
+
+func geminiArguments(call map[string]any) string {
+	if args := call["args"]; args != nil {
+		raw, _ := json.Marshal(args)
+		return string(raw)
+	}
+	return "{}"
 }
 
 func decodeOpenAITools(raw any, req *CanonicalRequest) {
@@ -385,7 +463,10 @@ func extractTextContent(v any) string {
 	case []any:
 		var parts []string
 		for _, item := range c {
-			if m, ok := item.(map[string]any); ok {
+			switch m := item.(type) {
+			case string:
+				parts = append(parts, m)
+			case map[string]any:
 				if txt := strField(m["text"]); txt != "" {
 					parts = append(parts, txt)
 				}

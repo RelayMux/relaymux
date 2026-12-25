@@ -7,7 +7,7 @@ import { connectionOptionLabel, isManagedComputeHost } from "./computeOwnership"
 import { useAdminText } from "./i18n";
 import { ProviderProfileFields } from "./ProviderProfileFields";
 import { ReferenceContractDraft } from "./ReferenceContractDraft";
-import { PROVIDER_PRESETS, readJsonObject } from "./providerProfiles";
+import { PROVIDER_PRESETS, readJsonObject, resolvePresetProtocol } from "./providerProfiles";
 import type { AdminProvider, AdminProxy, ProviderOutboundProfile } from "./types";
 import type { ComputeConnection } from "./types-compute";
 
@@ -47,6 +47,7 @@ export function ProviderFormDrawer({
   const ta = useAdminText();
   const tc = useAdminCatalogText();
   const busyRef = useRef(false);
+  const protocolTouched = useRef(false);
   const [name, setName] = useState("");
   const [proto, setProto] = useState("openai_chat");
   const [baseUrl, setBaseUrl] = useState("");
@@ -72,6 +73,7 @@ export function ProviderFormDrawer({
     setApiKey("");
     setAuthConfig("");
     if (!open) return;
+    protocolTouched.current = false;
     setPresetId("custom");
     setProfile(editing?.outbound_profile ?? {});
     const paths = editing?.outbound_profile?.operation_paths;
@@ -125,7 +127,9 @@ export function ProviderFormDrawer({
     setProfile(preset.profile);
     setOperationPaths("");
     setAuthConfig("");
-    setProto(preset.protocol ?? "openai_chat");
+    const protectCurrent = Boolean(editing) || protocolTouched.current;
+    setProto(resolvePresetProtocol(preset, proto, { editing: Boolean(editing), protocolTouched: protocolTouched.current }));
+    if (!preset.allowedProtocols && protectCurrent) return;
     if (!baseUrl.trim() || previousPreset?.baseUrl === baseUrl) setBaseUrl(preset.baseUrl ?? "");
   }
 
@@ -243,7 +247,15 @@ export function ProviderFormDrawer({
           placeholder={tc("catalogProviderNamePlaceholder")}
           required
         />
-        <Select id="provider-protocol" label={ta("protocolLabel")} value={proto} onChange={setProto}>
+        <Select
+          id="provider-protocol"
+          label={ta("protocolLabel")}
+          value={proto}
+          onChange={(value) => {
+            protocolTouched.current = true;
+            setProto(value);
+          }}
+        >
           <SelectOption value="openai_chat">openai_chat</SelectOption>
           <SelectOption value="openai_responses">openai_responses</SelectOption>
           <SelectOption value="anthropic">anthropic</SelectOption>

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -83,6 +85,8 @@ type StreamMetrics struct {
 	ClientAborted    bool
 	GuardrailBlocked bool
 	DoneSeen         bool
+	UpstreamTerminal bool
+	UpstreamFailed   bool
 }
 
 // RelayStream streams upstream SSE to w, handling both same-protocol pass-through (with canonical
@@ -126,6 +130,23 @@ func RelaySessionStream(
 	onDelta func(deltaText string) error,
 	session OutboundSession, responseGuard ...func(string) bool,
 ) (StreamMetrics, error) {
+	return RelaySessionStreamWithActivity(ctx, w, flusher, upstreamBody, clientProto, upstreamProto,
+		canonicalModel, startedAt, onDelta, nil, session, responseGuard...)
+}
+
+// RelaySessionStreamWithActivity reports validated, non-heartbeat SSE data for idle timeout tracking.
+func RelaySessionStreamWithActivity(
+	ctx context.Context,
+	w io.Writer,
+	flusher http.Flusher,
+	upstreamBody io.Reader,
+	clientProto, upstreamProto domain.ProtocolType,
+	canonicalModel string,
+	startedAt time.Time,
+	onDelta func(string) error,
+	onActivity func(),
+	session OutboundSession, responseGuard ...func(string) bool,
+) (StreamMetrics, error) {
 	metrics := StreamMetrics{ToolCalls: make(map[int]*ToolCallState)}
 	sameProto := clientProto == upstreamProto
 	var frameBuffer bytes.Buffer
@@ -135,6 +156,8 @@ func RelaySessionStream(
 	}
 
 	var firstDelta time.Time
+	geminiTools := make(map[string]int)
+	nextGeminiTool := 0
 	markTTFT := func() {
 		now := time.Now()
 		if firstDelta.IsZero() {
@@ -154,7 +177,7 @@ func RelaySessionStream(
 	err := ReadSSEFrames(upstreamBody, func(frame SSEFrame) error {
 		if ctx.Err() != nil {
 			metrics.ClientAborted = true
-			return context.Canceled
+			return ctx.Err()
 		}
 		if len(responseGuard) > 0 && responseGuard[0] != nil && !responseGuard[0](frame.Data) {
 			return io.ErrUnexpectedEOF
@@ -175,18 +198,28 @@ func RelaySessionStream(
 					return werr
 				}
 			}
-			return nil
+			return errStreamTerminal
 		}
 
 		var obj map[string]any
 		var events []CanonicalEvent
-		if json.Unmarshal([]byte(frame.Data), &obj) == nil {
-			events = parseUpstreamSSEObject(upstreamProto, frame.Event, obj)
-		} else {
+		if decodeResponseObject(upstreamProto, []byte(frame.Data), &obj) != nil {
 			obj = nil
 		}
+		var terminal string
+		if upstreamProto == domain.ProtocolOpenAIResponses {
+			terminal = responsesTerminalKind(frame.Event, obj)
+		}
+		if obj != nil || terminal != "" {
+			events = parseUpstreamSSEObject(upstreamProto, frame.Event, obj)
+		}
+		if onActivity != nil && len(events) > 0 &&
+			!streamHeartbeat(frame.Event) && !streamHeartbeat(strField(obj["type"])) {
+			onActivity()
+		}
 		var deltaText strings.Builder
-		for _, ev := range events {
+		for i := range events {
+			ev := &events[i]
 			switch ev.Kind {
 			case EventTextDelta:
 				markTTFT()
@@ -198,11 +231,39 @@ func RelaySessionStream(
 				markTTFT()
 				metrics.EmittedThinking.WriteString(ev.Text)
 			case EventToolCallDelta:
+				if upstreamProto == domain.ProtocolGemini {
+					if index, known := geminiTools[ev.ToolID]; known {
+						ev.ToolIndex = index
+					} else {
+						ev.ToolIndex = nextGeminiTool
+						nextGeminiTool++
+						if ev.ToolID != "" {
+							geminiTools[ev.ToolID] = ev.ToolIndex
+						} else if writer != nil {
+							ev.ToolID = fmt.Sprintf("call_%s_%d", writer.id, ev.ToolIndex)
+						}
+					}
+				}
 				markTTFT()
 				tc := metrics.ToolCalls[ev.ToolIndex]
 				if tc == nil {
 					tc = &ToolCallState{Index: ev.ToolIndex}
 					metrics.ToolCalls[ev.ToolIndex] = tc
+				}
+				if ev.ToolArgsComplete {
+					// Terminal snapshots repeat arguments already delivered as deltas.
+					if tc.ID != "" {
+						ev.ToolID, ev.ToolName = "", ""
+					}
+					if suffix, ok := strings.CutPrefix(ev.ToolArgs, tc.Arguments); ok {
+						ev.ToolArgs = suffix
+					} else {
+						ev.ToolArgs = ""
+					}
+					if ev.ToolID == "" && ev.ToolName == "" && ev.ToolArgs == "" {
+						ev.Kind = ""
+						continue
+					}
 				}
 				if ev.ToolID != "" {
 					tc.ID = ev.ToolID
@@ -219,6 +280,10 @@ func RelaySessionStream(
 				}
 			case EventFinish:
 				metrics.Finished = true
+				if (upstreamProto == domain.ProtocolOpenAIResponses || upstreamProto == domain.ProtocolGemini) &&
+					ev.StopReason == "stop" && len(metrics.ToolCalls) > 0 {
+					ev.StopReason = "tool_calls"
+				}
 			case EventUsage:
 				metrics.Usage.Merge(ev.Usage)
 			}
@@ -245,6 +310,11 @@ func RelaySessionStream(
 			if flusher != nil {
 				flusher.Flush()
 			}
+			if terminal != "" {
+				metrics.UpstreamTerminal = true
+				_, metrics.UpstreamFailed = responsesOutcome(terminal, obj)
+				return errStreamTerminal
+			}
 			return nil
 		}
 
@@ -254,16 +324,42 @@ func RelaySessionStream(
 				return werr
 			}
 		}
+		if terminal != "" {
+			metrics.UpstreamTerminal = true
+			_, metrics.UpstreamFailed = responsesOutcome(terminal, obj)
+			if metrics.UpstreamFailed {
+				if err := writer.failResponsesUpstream(); err != nil {
+					metrics.ClientAborted = true
+					return err
+				}
+			}
+			return errStreamTerminal
+		}
 		return nil
 	})
 
+	if errors.Is(err, errStreamTerminal) {
+		err = nil
+	}
 	if err != nil && ctx.Err() != nil {
 		metrics.ClientAborted = true
 	}
-	if err == nil && !sameProto && !metrics.ClientAborted && !metrics.GuardrailBlocked && writer != nil && !writer.finished {
-		_ = writer.finish(metrics.Usage)
+	if err == nil && !sameProto && !metrics.ClientAborted && !metrics.GuardrailBlocked && !writer.finished &&
+		(upstreamProto != domain.ProtocolOpenAIResponses || metrics.Finished || metrics.DoneSeen) {
+		if err = writer.finish(metrics.Usage); err != nil {
+			metrics.ClientAborted = true
+		}
 	}
 	return metrics, err
+}
+
+func streamHeartbeat(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "ping", "heartbeat", "keepalive", "keep-alive":
+		return true
+	default:
+		return false
+	}
 }
 
 func writeSSEFrame(buf *bytes.Buffer, event, data string) {
@@ -360,37 +456,7 @@ func parseUpstreamSSEObject(proto domain.ProtocolType, event string, obj map[str
 		}
 
 	case domain.ProtocolOpenAIResponses:
-		evType := strField(obj["type"])
-		if evType == "" {
-			evType = event
-		}
-		switch evType {
-		case "response.output_text.delta":
-			if d := strField(obj["delta"]); d != "" {
-				events = append(events, CanonicalEvent{Kind: EventTextDelta, Text: d})
-			}
-		case "response.reasoning_summary_text.delta":
-			if d := strField(obj["delta"]); d != "" {
-				events = append(events, CanonicalEvent{Kind: EventThinkingDelta, Text: d})
-			}
-		case "response.output_item.added":
-			if item, ok := obj["item"].(map[string]any); ok && strField(item["type"]) == "function_call" {
-				events = append(events, CanonicalEvent{
-					Kind:      EventToolCallDelta,
-					ToolIndex: int(int64Field(obj["output_index"])),
-					ToolID:    strField(item["call_id"]),
-					ToolName:  strField(item["name"]),
-				})
-			}
-		case "response.function_call_arguments.delta":
-			events = append(events, CanonicalEvent{
-				Kind:      EventToolCallDelta,
-				ToolIndex: int(int64Field(obj["output_index"])),
-				ToolArgs:  strField(obj["delta"]),
-			})
-		case "response.completed":
-			events = append(events, CanonicalEvent{Kind: EventFinish, StopReason: "stop"})
-		}
+		return parseResponsesSSE(event, obj, events)
 
 	case domain.ProtocolAnthropic:
 		evType := strField(obj["type"])
@@ -400,11 +466,17 @@ func parseUpstreamSSEObject(proto domain.ProtocolType, event string, obj map[str
 		switch evType {
 		case "content_block_start":
 			if cb, ok := obj["content_block"].(map[string]any); ok && strField(cb["type"]) == "tool_use" {
+				var arguments string
+				if input, ok := cb["input"].(map[string]any); ok && len(input) > 0 {
+					raw, _ := json.Marshal(input)
+					arguments = string(raw)
+				}
 				events = append(events, CanonicalEvent{
 					Kind:      EventToolCallDelta,
 					ToolIndex: int(int64Field(obj["index"])),
 					ToolID:    strField(cb["id"]),
 					ToolName:  strField(cb["name"]),
+					ToolArgs:  arguments,
 				})
 			}
 		case "content_block_delta":
@@ -445,7 +517,7 @@ func parseUpstreamSSEObject(proto domain.ProtocolType, event string, obj map[str
 			if c0, ok := cands[0].(map[string]any); ok {
 				if content, ok := c0["content"].(map[string]any); ok {
 					if parts, ok := content["parts"].([]any); ok {
-						for idx, pRaw := range parts {
+						for _, pRaw := range parts {
 							pm, ok := pRaw.(map[string]any)
 							if !ok {
 								continue
@@ -458,13 +530,16 @@ func parseUpstreamSSEObject(proto domain.ProtocolType, event string, obj map[str
 								}
 							}
 							if fc, ok := pm["functionCall"].(map[string]any); ok {
-								argsB, _ := json.Marshal(fc["args"])
+								var args string
+								if fc["args"] != nil {
+									args = geminiArguments(fc)
+								}
 								events = append(events, CanonicalEvent{
-									Kind:      EventToolCallDelta,
-									ToolIndex: idx,
-									ToolID:    "call_" + strField(fc["name"]),
-									ToolName:  strField(fc["name"]),
-									ToolArgs:  string(argsB),
+									Kind:             EventToolCallDelta,
+									ToolID:           strField(fc["id"]),
+									ToolName:         strField(fc["name"]),
+									ToolArgs:         args,
+									ToolArgsComplete: true,
 								})
 							}
 						}

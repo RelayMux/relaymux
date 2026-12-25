@@ -4,8 +4,8 @@ Shared Volume: `relaymux-shared-models` (`/models/lokarts-cv`).
 Hosts BEN2 (~213 MiB), SAM 2.1 Hiera-Tiny (~61 MiB), Depth-Anything-V2 Small (~26-48 MiB),
 and PP-OCRv5 (~21 MiB) inside ONE NVIDIA L4 (2c/8G) container (~330 MiB total weights)
 with full 4-model GPU Memory Snapshot warmup, `scaledown_window=30s`, `max_containers=5` cost cap,
-unified `POST /v1/cv/infer` (+ `/v1/cv/{ben2,sam2,depth,ocr}` aliases), and
-RelayMux one-way `volume://` input egress isolation.
+unified `POST /v1/cv/infer`, and RelayMux one-way `volume://` input egress
+isolation via `POST /v1/inputs`.
 """
 
 import base64

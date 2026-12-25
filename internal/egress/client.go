@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,22 +25,26 @@ const (
 	defaultDialTimeout     = 15 * time.Second
 )
 
-// Options configures a Pool's direct SSRF policy and dial timeouts.
+// Options configures a Pool's direct SSRF policy and transport timeouts.
 type Options struct {
-	SSRF        SSRFPolicy
-	DialTimeout time.Duration
-	TLSConfig   *tls.Config
-	Now         func() time.Time
+	SSRF                  SSRFPolicy
+	DialTimeout           time.Duration
+	ResponseHeaderTimeout time.Duration
+	HTTP2ReadIdleTimeout  time.Duration
+	HTTP2PingTimeout      time.Duration
+	TLSConfig             *tls.Config
+	Now                   func() time.Time
 }
 
 // RequestOptions controls per-call egress isolation, proxy selection, and credential scrubbing.
 type RequestOptions struct {
-	Mode         domain.EgressMode
-	ProxyURL     string
-	ProxyRecord  *domain.EgressProxy
-	ExtraSecrets []string
-	NoRedirect   bool
-	oauthBound   *oauthEntry
+	Mode                  domain.EgressMode
+	ProxyURL              string
+	ProxyRecord           *domain.EgressProxy
+	ExtraSecrets          []string
+	NoRedirect            bool
+	ResponseHeaderTimeout time.Duration
+	oauthBound            *oauthEntry
 }
 
 type poolEntry struct {
@@ -64,6 +70,15 @@ func NewPool(opts Options) *Pool {
 	if opts.DialTimeout <= 0 {
 		opts.DialTimeout = defaultDialTimeout
 	}
+	if opts.ResponseHeaderTimeout <= 0 {
+		opts.ResponseHeaderTimeout = 10 * time.Minute
+	}
+	if opts.HTTP2ReadIdleTimeout <= 0 {
+		opts.HTTP2ReadIdleTimeout = 30 * time.Second
+	}
+	if opts.HTTP2PingTimeout <= 0 {
+		opts.HTTP2PingTimeout = 15 * time.Second
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -76,12 +91,14 @@ func NewPool(opts Options) *Pool {
 		Proxy:                 nil, // Explicitly ignore process-level proxy env vars.
 		DialContext:           directDialer.DialContext,
 		ForceAttemptHTTP2:     true,
+		HTTP2:                 opts.http2Config(),
+		ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
 		MaxIdleConns:          128,
 		MaxIdleConnsPerHost:   32,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-		TLSClientConfig:       opts.TLSConfig,
+		TLSClientConfig:       opts.transportTLS(),
 	}
 	return &Pool{
 		opts:      opts,
@@ -159,11 +176,62 @@ func (p *Pool) Do(req *http.Request, opts RequestOptions) (*http.Response, error
 		},
 	}
 
-	resp, err := client.Do(req)
+	resp, err := doWithHeaderBudget(client, req, opts.ResponseHeaderTimeout)
 	if err != nil {
 		return nil, p.wrapError(err, useProxy, proxyInfo, secrets)
 	}
 	return resp, nil
+}
+
+func (o Options) http2Config() *http.HTTP2Config {
+	return &http.HTTP2Config{SendPingTimeout: o.HTTP2ReadIdleTimeout, PingTimeout: o.HTTP2PingTimeout}
+}
+
+func (o Options) transportTLS() *tls.Config {
+	cfg := o.TLSConfig.Clone()
+	if cfg != nil {
+		cfg.NextProtos = slices.Clone(cfg.NextProtos)
+	}
+	return cfg
+}
+
+func doWithHeaderBudget(client *http.Client, req *http.Request, budget time.Duration) (*http.Response, error) {
+	if budget <= 0 {
+		return client.Do(req)
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	expired := make(chan struct{})
+	timer := time.AfterFunc(budget, func() {
+		cancel()
+		close(expired)
+	})
+	resp, err := client.Do(req.WithContext(ctx))
+	if !timer.Stop() {
+		<-expired
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if parentErr := req.Context().Err(); parentErr != nil {
+			return nil, parentErr
+		}
+		return nil, context.DeadlineExceeded
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnClose) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 func (p *Pool) wrapError(err error, useProxy bool, proxyInfo ProxyInfo, secrets []string) error {
@@ -224,7 +292,10 @@ func (p *Pool) getOrCreateProxyTransport(info ProxyInfo) *http.Transport {
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-		TLSClientConfig:       p.opts.TLSConfig,
+		TLSClientConfig:       p.opts.transportTLS(),
+		ForceAttemptHTTP2:     true,
+		HTTP2:                 p.opts.http2Config(),
+		ResponseHeaderTimeout: p.opts.ResponseHeaderTimeout,
 	}
 	if info.Scheme == "socks5h" {
 		tr.Proxy = nil
