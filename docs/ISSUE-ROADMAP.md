@@ -1,23 +1,26 @@
 # RelayMux Open Issues 迭代排期与依赖基线（#4–#23）
 
-> 基准日期：2026-12-25 · 覆盖范围：`RelayMux/relaymux` 当前全部 **20 个 Open Issues（`#4`–`#23`）**。
-> 本文件记录已拍板的迭代分组、先后依赖、优先级排序及逐单工程防坑要点，作为后续分轮次开发与验收的执行基线。
+> 更新日期：2026-12-25 · 覆盖范围：`RelayMux/relaymux` 全部 **20 个跟踪 Issues（`#4`–`#23`）**。
+> 本文件记录已拍板的迭代分组、落地提交、先后依赖及收尾发版基线。
 
 ---
 
-## 一、已拍板的关键决策与进度
+## 一、已拍板的关键决策与最新进度
 
-1. **Wave 0 & Iter 1a（已完成并本地全绿验收，待合并发版）**：
-   - `feat/modal-task-runner` 已合入 `main`（PR #3 / `6b0d379` / `v0.3.0`），`#10`–`#19` 标签已补齐。
-   - **Iter 1a（`#19`、`#17`、`#18`、`#9`）** 已在 `feat/iter1-p0-fixes` 完成编码与全量本地验收（全仓 26/26 Go 包、29/29 插件契约、前端 7 项门禁、Playwright 46/46 E2E 全绿），待先做本地 checkpoint commit。
-2. **Iter 1b（`v0.3.1` 发版补齐包：`#22` → `#20` → `#21` → `#23`）**：
-   - 线上新增 4 个 Issue（`#20`–`#23`）全部并入本次 `v0.3.1` 发版前一并修完，按 **`#22` → `#20` → `#21` → `#23`** 严格顺序执行（原因见第二节依赖说明）。
-   - `#22` 采用**方案 A**：删除未注册 4 个 CV 别名注释与 `/health` 声明，收敛为 `["/v1/cv/infer", "/v1/inputs"]`。
-   - `#23` 采用**方案 A**：新增只读精确查询 `GET /v2/usage/{request_id}` 与 `GET /v2/usage?request_id=<id>`（遵循 M18 显式币种 `{micro, currency}`、租户隔离未知/越权统一 `404`、同步更新 `/openapi.json`；暂不改动推理响应体以免破坏严格 SDK schema）。
-3. **`#19` 升级架构与上线口径**：
-   - 按**「新版 `updater` 支持自升级 + 从无 `compute-launcher`/共享卷的旧网关布局免 SSH 一键直升与成组回滚」**实现和验收；不考虑老版本 `updater` 原地自举，本次 `v0.3.1` 线上重新部署一次即可永久生效。
-4. **`#16`（全站品牌图标）落地节奏**：放在 **Iter 5**，待 `#7`、`#12`、`#14`、`#15` 全部页面结构定型后一次性全站挂载验收，零冲突、无半成品中间态。
-5. **全局工程红线**：全部迭代严格遵循 [AGENTS.md](../AGENTS.md) 与 [cloud-compute-testing.md](../../.agents/rules/cloud-compute-testing.md) 约束（非生成生产文件 `<= 600 LOC`、零非必要 DB 迁移、金额严格 `int64` 微单位/十进制无损换算、白标防火墙、托管算力测试两级清理与延迟账单 API `>= 120s` 容错）。
+1. **Wave 0 & Iter 1a + 1b（`v0.3.1` 已发版并上线 OVH01）**：
+   - `feat/modal-task-runner` 已合入 `main`（PR #3 / `6b0d379` / `v0.3.0`）。
+   - **Iter 1a（`#19`、`#17`、`#18`、`#9`）+ Iter 1b（`#22`、`#20`、`#21`、`#23`）** 已通过 PR #24 合入 `main`（`89d1305`），发布 `v0.3.1` 并在 OVH01 上线运行（`gemini-image` 已同步 `v1.0.1`）。
+   - `#22` 采用方案 A（收敛 `/health` 与注释为 `["/v1/cv/infer", "/v1/inputs"]`）；`#23` 采用方案 A（`GET /v2/usage/{request_id}` 与 `GET /v2/usage?request_id=<id>`，M18 显式币种、跨租户统一 `404`、同步 `/openapi.json`）。
+2. **`v0.3.2` 热修（PR #25 / `3820e48` · 已上线并真机验收 `#19` & `#20`）**：
+   - 补齐 `#20` 跨协议编码至 `openai_responses` 时 `role == "assistant"` 历史文本的 `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"..."}]}` 结构修复及三协议回归单测。
+   - OVH01 通过管理后台**一键升级**至 `v0.3.2` 成功（`relaymux`、`compute-launcher`、`updater` 成组升级、`launcher-handshake` 就绪，真机验证 `#19`）；线上 `/v1/messages -> openai_responses (deepseek-v4.1-flash)` 多轮含文本旁白与工具调用实测 HTTP `200`（真机验证 `#20`）。
+3. **Wave A（Iter 2 + Iter 3 · PR #26 / `b43395c` · 已过 CI 合入 `main`，待随 `v0.4.0` 发布）**：
+   - `#11`、`#13`、`#8`、`#15`、`#12`、`#14` 全部完成编码、全量 Go/前端/Playwright（Chromium + WebKit 双桌面/移动端明暗）CI 验收并合入 `main`（零 DB 迁移、零新依赖）。
+4. **Wave B（Iter 4a + 4b · PR #27 / `3bb2b37` · 已过 CI 合入 `main`，待随 `v0.4.0` 发布）**：
+   - `#5`、`#6`、`#4`、`#10` 全部完成编码、全仓 Go/PG 16/Windows/Docker `amd64+arm64` 隔离容器与前端 E2E CI 验收并合入 `main`（仅 `#10` 含 1 对 `0033_modal_scaledown_override.sql` SQLite/PG 迁移，零新依赖）。
+5. **Wave C（Iter 5 · 唯一待开发批次：`#7` → `#16`，合入后统一发 `v0.4.0`）**：
+   - `#7`（在线调试增加音频和视频入口）→ `#16`（全站统一模型厂商和接入客户端图标，按需静态引入 `@lobehub/icons-static-svg` MIT，零第三方 CDN），在 Wave A + Wave B 已合入 `main` 的最新页面结构上一次性零冲突收口，随后统一发布 **`v0.4.0`** 并线上抽测关闭对应 Issues。
+6. **全局工程红线**：全部迭代严格遵循 [AGENTS.md](../AGENTS.md) 与 [cloud-compute-testing.md](../../.agents/rules/cloud-compute-testing.md) 约束（非生成生产文件 `<= 600 LOC`、零非必要 DB 迁移、金额严格 `int64` 微单位/十进制无损换算、白标防火墙、托管算力测试两级清理与延迟账单 API `>= 120s` 容错）。
 
 ---
 
@@ -100,31 +103,23 @@ flowchart LR
 
 ## 三、分轮次迭代排期
 
-### Iter 1a · P0 基础止血与升级链路闭环（本地已完成，待合入发版 `v0.3.1`）
+### Iter 1a + 1b · P0 基础止血、协议可靠性与数据面补齐（已随 `v0.3.1` / `v0.3.2` 发版上线）
 
-- `#19`、`#17`、`#18`、`#9`（已在 `feat/iter1-p0-fixes` 完成编码与本地全量验收）。
+- **PR #24（`89d1305` / `v0.3.1`）**：`#19`、`#17`、`#18`、`#9`、`#22`、`#20`、`#21`、`#23`。
+- **PR #25（`3820e48` / `v0.3.2`）**：`#20` 跨协议 `openai_responses` `assistant` 历史文本 `output_text` 热修；OVH01 后台一键升级已真机验收 `#19` 与 `#20`。
 
-### Iter 1b · P0 协议/流式可靠性与数据面补齐（下一批立即执行，随 `v0.3.1` 一并发布）
+### Iter 2 + Iter 3（Wave A）· 运维/公开页快赢 & 价格币种展示统一（已合入 `main`：PR #26 / `b43395c`）
 
-- **执行顺序**：本地 Checkpoint Commit → **`#22`** → **`#20`** → **`#21`** → **`#23`**。
-- **发版动作**：Iter 1a + Iter 1b（共 8 个 Issue）统一走 PR → GitHub CI（Linux race + Docker amd64/arm64 真实容器冒烟）→ 合入 `main` → 打 **`v0.3.1`**；线上重部署换上新版 `updater`，更新 `gemini-image v1.0.1` 并跑 4 条生图线路尺寸终验，确认后关闭对应 Issue。
+- `#11` + `#13`（后台路由逐行启停开关 + `allow_lossy_failover` 文案）、`#8`（公开状态页移除顶部旧卡片）、`#15`（快速开始按「你想做什么？」分组并移除轨道 A/B）、`#12`（用户端模型目录官方参考价对比）、`#14`（后台模型列表按计费项对齐本站售价和主线路成本）。
 
-### Iter 2 · P1 运维与公开页快赢包
-
-- `#11` + `#13`（后台路由逐行启停开关 + `allow_lossy_failover` 文案）、`#8`（公开状态页移除顶部旧卡片）、`#15`（快速开始按「你想做什么？」分组并移除轨道 A/B）。
-
-### Iter 3 · P1 价格与币种展示体系统一
-
-- `#12`（用户端模型目录官方参考价对比）+ `#14`（后台模型列表按计费项对齐本站售价和主线路成本）。
-
-### Iter 4 · P1/P2 托管算力（Modal / RunPod）体验与控制面闭环
+### Iter 4a + 4b（Wave B）· 托管算力（Modal / RunPod）体验与控制面闭环（已合入 `main`：PR #27 / `3bb2b37`）
 
 - **4a**：`#5`（简化 Modal 新增连接，复用 `#19` 的 `launcher.sock` 握手）+ `#6`（发布新线路自动匹配已有模型）。
-- **4b**：`#4`（查看 Modal 和 RunPod 账单及资源明细）+ `#10`（按部署覆盖 Modal GPU `scaledown_window`、热更新与回读）。
+- **4b**：`#4`（查看 Modal 和 RunPod 账单及资源明细）+ `#10`（按部署覆盖 Modal GPU `scaledown_window`、热更新与回读，`0033` 迁移）。
 
-### Iter 5 · P2 用户端调试能力补齐 & 全站品牌图标收口
+### Iter 5（Wave C）· 用户端调试能力补齐 & 全站品牌图标收口（下一步执行，合入后统一发 `v0.4.0`）
 
-- `#7`（在线调试增加音频和视频入口）→ `#16`（全站统一模型厂商和接入客户端图标，一次性零冲突收口）。
+- `#7`（在线调试增加音频和视频入口）→ `#16`（全站统一模型厂商和接入客户端图标，在 Wave A + B + `#7` 定型页面上一次性零冲突收口）。
 
 ---
 
@@ -143,24 +138,24 @@ flowchart LR
 
 | 顺序 | 迭代 | Issue | 状态 | 优先级 | 估量 |
 | :---: | :---: | --- | :---: | :---: | :---: |
-| 0 | **Wave 0** | 合入 `feat/modal-task-runner` + 补齐标签 | 已完成 | 前置 | XS |
-| 1 | **Iter 1a** | [#19](https://github.com/RelayMux/relaymux/issues/19) 后台一键升级：updater 自升级 + 成组升级回滚 | 本地已验 | **P0** | L |
-| 2 | **Iter 1a** | [#17](https://github.com/RelayMux/relaymux/issues/17) 生图 `nano-banana-3` 托管超时 502 | 本地已验 | **P0** | M |
-| 3 | **Iter 1a** | [#18](https://github.com/RelayMux/relaymux/issues/18) 生图 `gemini-image` 尺寸漏传 | 本地已验 | **P0** | S-M |
-| 4 | **Iter 1a** | [#9](https://github.com/RelayMux/relaymux/issues/9) 用户后台用量日志货币切换不同步 | 本地已验 | **P0** | S |
-| 5 | **Iter 1b** | [#22](https://github.com/RelayMux/relaymux/issues/22) 清理 `lokarts_cv_onnx` `/health` 未注册别名 | **下一批 #1** | **P1** | XS |
-| 6 | **Iter 1b** | [#20](https://github.com/RelayMux/relaymux/issues/20) 协议层 `/v1/responses` 跨协议工具调用 + 预设重置 | **下一批 #2** | **P0** | M-L |
-| 7 | **Iter 1b** | [#21](https://github.com/RelayMux/relaymux/issues/21) 流式首包+空闲续期超时 + `responses` 截断终态 | **下一批 #3** | **P0** | M-L |
-| 8 | **Iter 1b** | [#23](https://github.com/RelayMux/relaymux/issues/23) 数据面按 `request_id` 精确查询单笔用量结算 | **下一批 #4** | **P1** | S-M |
-| 9 | **Iter 2** | [#11](https://github.com/RelayMux/relaymux/issues/11) 模型路由逐行启停开关 | 待启动 | **P1** | S-M |
-| 10 | **Iter 2** | [#13](https://github.com/RelayMux/relaymux/issues/13) 后台路由 `allow_lossy_failover` 文案 | 待启动 | **P1** | XS |
-| 11 | **Iter 2** | [#8](https://github.com/RelayMux/relaymux/issues/8) 公开状态页移除顶部旧卡片 | 待启动 | **P1** | XS |
-| 12 | **Iter 2** | [#15](https://github.com/RelayMux/relaymux/issues/15) 快速开始按「你想做什么？」分组 | 待启动 | **P1** | S |
-| 13 | **Iter 3** | [#12](https://github.com/RelayMux/relaymux/issues/12) 用户端模型目录官方参考价对比 | 待启动 | **P1** | M-L |
-| 14 | **Iter 3** | [#14](https://github.com/RelayMux/relaymux/issues/14) 后台模型列表售价与主线路成本对齐 | 待启动 | **P1** | M |
-| 15 | **Iter 4a** | [#5](https://github.com/RelayMux/relaymux/issues/5) 简化 Modal 新增连接 | 待启动 | **P1** | M-L |
-| 16 | **Iter 4a** | [#6](https://github.com/RelayMux/relaymux/issues/6) 托管算力发布新线路自动匹配已有模型 | 待启动 | **P1** | M |
-| 17 | **Iter 4b** | [#4](https://github.com/RelayMux/relaymux/issues/4) 平台连接查看 Modal/RunPod 账单明细 | 待启动 | **P2** | L |
-| 18 | **Iter 4b** | [#10](https://github.com/RelayMux/relaymux/issues/10) Modal GPU 保活时间覆盖与热更新 | 待启动 | **P2** | M-L |
-| 19 | **Iter 5** | [#7](https://github.com/RelayMux/relaymux/issues/7) 用户后台在线调试增加音视频入口 | 待启动 | **P2** | L |
-| 20 | **Iter 5** | [#16](https://github.com/RelayMux/relaymux/issues/16) 全站统一模型厂商和接入客户端图标 | 待启动 | **P2** | M-L |
+| 0 | **Wave 0** | 合入 `feat/modal-task-runner` + 补齐标签 | 已上线 (`v0.3.0`) | 前置 | XS |
+| 1 | **Iter 1a** | [#19](https://github.com/RelayMux/relaymux/issues/19) 后台一键升级：updater 自升级 + 成组升级回滚 | 已上线且 `v0.3.2` 实测通过 | **P0** | L |
+| 2 | **Iter 1a** | [#17](https://github.com/RelayMux/relaymux/issues/17) 生图 `nano-banana-3` 托管超时 502 | 已上线 (`v0.3.1` 待关单) | **P0** | M |
+| 3 | **Iter 1a** | [#18](https://github.com/RelayMux/relaymux/issues/18) 生图 `gemini-image` 尺寸漏传 | 已上线 (`v0.3.1` 待关单) | **P0** | S-M |
+| 4 | **Iter 1a** | [#9](https://github.com/RelayMux/relaymux/issues/9) 用户后台用量日志货币切换不同步 | 已上线 (`v0.3.1` 待关单) | **P0** | S |
+| 5 | **Iter 1b** | [#22](https://github.com/RelayMux/relaymux/issues/22) 清理 `lokarts_cv_onnx` `/health` 未注册别名 | 已上线 (`v0.3.1` 待关单) | **P1** | XS |
+| 6 | **Iter 1b** | [#20](https://github.com/RelayMux/relaymux/issues/20) 协议层 `/v1/responses` 跨协议工具调用 + 预设重置 + `output_text` | 已上线且 `v0.3.2` 实测通过 | **P0** | M-L |
+| 7 | **Iter 1b** | [#21](https://github.com/RelayMux/relaymux/issues/21) 流式首包+空闲续期超时 + `responses` 截断终态 | 已上线 (`v0.3.1` 待关单) | **P0** | M-L |
+| 8 | **Iter 1b** | [#23](https://github.com/RelayMux/relaymux/issues/23) 数据面按 `request_id` 精确查询单笔用量结算 | 已上线 (`v0.3.1` 待关单) | **P1** | S-M |
+| 9 | **Wave A** | [#11](https://github.com/RelayMux/relaymux/issues/11) 模型路由逐行启停开关 | 已合入 `main` (PR #26) | **P1** | S-M |
+| 10 | **Wave A** | [#13](https://github.com/RelayMux/relaymux/issues/13) 后台路由 `allow_lossy_failover` 文案 | 已合入 `main` (PR #26) | **P1** | XS |
+| 11 | **Wave A** | [#8](https://github.com/RelayMux/relaymux/issues/8) 公开状态页移除顶部旧卡片 | 已合入 `main` (PR #26) | **P1** | XS |
+| 12 | **Wave A** | [#15](https://github.com/RelayMux/relaymux/issues/15) 快速开始按「你想做什么？」分组 | 已合入 `main` (PR #26) | **P1** | S |
+| 13 | **Wave A** | [#12](https://github.com/RelayMux/relaymux/issues/12) 用户端模型目录官方参考价对比 | 已合入 `main` (PR #26) | **P1** | M-L |
+| 14 | **Wave A** | [#14](https://github.com/RelayMux/relaymux/issues/14) 后台模型列表售价与主线路成本对齐 | 已合入 `main` (PR #26) | **P1** | M |
+| 15 | **Wave B** | [#5](https://github.com/RelayMux/relaymux/issues/5) 简化 Modal 新增连接 | 已合入 `main` (PR #27) | **P1** | M-L |
+| 16 | **Wave B** | [#6](https://github.com/RelayMux/relaymux/issues/6) 托管算力发布新线路自动匹配已有模型 | 已合入 `main` (PR #27) | **P1** | M |
+| 17 | **Wave B** | [#4](https://github.com/RelayMux/relaymux/issues/4) 平台连接查看 Modal/RunPod 账单明细 | 已合入 `main` (PR #27) | **P2** | L |
+| 18 | **Wave B** | [#10](https://github.com/RelayMux/relaymux/issues/10) Modal GPU 保活时间覆盖与热更新 | 已合入 `main` (PR #27) | **P2** | M-L |
+| 19 | **Wave C** | [#7](https://github.com/RelayMux/relaymux/issues/7) 用户后台在线调试增加音视频入口 | **下一步 #1** | **P2** | L |
+| 20 | **Wave C** | [#16](https://github.com/RelayMux/relaymux/issues/16) 全站统一模型厂商和接入客户端图标 | **下一步 #2** | **P2** | M-L |
