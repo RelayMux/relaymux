@@ -30,6 +30,7 @@ func (s *Server) registerM8ComputeRoutes() {
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/deploy", s.requireAdmin(s.handleAdminDeployCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/reconcile", s.requireAdmin(s.handleAdminReconcileCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/health", s.requireAdmin(s.handleAdminHealthCompute))
+	s.mux.HandleFunc("GET /api/v1/admin/compute/deployments/{id}/publish-preview", s.requireAdmin(s.handleAdminComputePublishPreview))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/publish", s.requireAdmin(s.handleAdminPublishCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/withdraw", s.requireAdmin(s.handleAdminWithdrawCompute))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/drain-stop", s.requireAdmin(s.handleAdminDrainStopCompute))

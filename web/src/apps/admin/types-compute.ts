@@ -189,3 +189,46 @@ export interface ModalTargetDiscovery {
   workspace_name: string;
   environments: ModalEnvironment[];
 }
+
+export type PublishCurrency = "USD" | "CNY";
+
+export interface PublishRetailItem {
+  meter: string;
+  basis: number;
+  when?: Record<string, string>;
+  min?: number;
+  max?: number;
+  step?: number;
+  incremental?: boolean;
+  tiers: { through: string; price_micro: string }[];
+}
+
+export interface PublishRoutePreview {
+  id: string;
+  provider_name: string;
+  priority: number;
+  weight: number;
+  enabled: boolean;
+  drain_state: string;
+  cost_spec_json: string;
+  cost_compatible: boolean;
+}
+
+export interface ComputePublishPreview {
+  match_kind: "deployment_bound" | "artifact_exact" | "incompatible_exact" | "none";
+  target_model_id: string;
+  matched_model: { id: string; display_name: string; modality: string; access_mode: string;
+    billing_mode: string; visible_in_storefront: boolean; enabled: boolean } | null;
+  compatible_models: { id: string; display_name: string }[];
+  existing_routes: PublishRoutePreview[];
+  base_currency: PublishCurrency;
+  fx_rate_ppm: number;
+  margin_floor_bps: number;
+  artifact_policy: { model_id: string; endpoint_protocol: string; access_mode: string;
+    commercial_use_allowed: boolean | null };
+  model_fingerprint: string;
+  retail_items: PublishRetailItem[];
+  retail_specs?: Record<string, string>[];
+  min_hold_micro: string;
+  price_plan_revision: number;
+}

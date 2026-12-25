@@ -14,23 +14,25 @@ import (
 
 // PublishRequest describes the explicit operator publication parameters into the unified catalog.
 type PublishRequest struct {
-	ReplaceDeploymentID string             `json:"replace_deployment_id"`
-	ModelID             string             `json:"model_id"`
-	DisplayName         string             `json:"display_name"`
-	AccessMode          domain.AccessMode  `json:"access_mode"`
-	BillingMode         domain.BillingMode `json:"billing_mode"`
-	FixedMicro          int64              `json:"fixed_micro"`
-	MinHoldMicro        int64              `json:"min_hold_micro"`
-	RetailSpecJSON      string             `json:"retail_spec_json"`
-	CapabilitiesJSON    string             `json:"capabilities_json"`
-	VisibleInStorefront bool               `json:"visible_in_storefront"`
-	UpstreamModel       string             `json:"upstream_model"`
-	CostSpecJSON        string             `json:"cost_spec_json"`
-	AllowLossyFailover  bool               `json:"allow_lossy_failover"`
-	Priority            int                `json:"priority"`
-	Weight              int                `json:"weight"`
-	Zone                string             `json:"zone"`
-	PluginConfigJSON    string             `json:"plugin_config_json"`
+	ExpectExistingModel      *bool              `json:"expect_existing_model"`
+	ExpectedModelFingerprint string             `json:"expected_model_fingerprint"`
+	ReplaceDeploymentID      string             `json:"replace_deployment_id"`
+	ModelID                  string             `json:"model_id"`
+	DisplayName              string             `json:"display_name"`
+	AccessMode               domain.AccessMode  `json:"access_mode"`
+	BillingMode              domain.BillingMode `json:"billing_mode"`
+	FixedMicro               int64              `json:"fixed_micro"`
+	MinHoldMicro             int64              `json:"min_hold_micro"`
+	RetailSpecJSON           string             `json:"retail_spec_json"`
+	CapabilitiesJSON         string             `json:"capabilities_json"`
+	VisibleInStorefront      bool               `json:"visible_in_storefront"`
+	UpstreamModel            string             `json:"upstream_model"`
+	CostSpecJSON             string             `json:"cost_spec_json"`
+	AllowLossyFailover       bool               `json:"allow_lossy_failover"`
+	Priority                 int                `json:"priority"`
+	Weight                   int                `json:"weight"`
+	Zone                     string             `json:"zone"`
+	PluginConfigJSON         string             `json:"plugin_config_json"`
 }
 
 // PublishResult returns the published deployment and bound unified catalog records.
@@ -94,10 +96,25 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 	}
 
 	// Preserve human-maintained model configuration if the model already exists in the catalog.
-	existingModel, getErr := s.store.GetModel(ctx, modelID)
+	existingModel, getErr := s.readPublicationModel(ctx, modelID)
 	modelExists := getErr == nil
 	if getErr != nil && !errors.Is(getErr, domain.ErrNotFound) {
 		return PublishResult{}, getErr
+	}
+
+	// An exact retry of the request that first published this deployment can
+	// reuse the bound records, including when its original preview saw no model.
+	replayCreate := modelExists && req.ExpectExistingModel != nil && !*req.ExpectExistingModel &&
+		dep.LifecycleState == domain.ComputeStatePublished && dep.PublishedModelID != nil && *dep.PublishedModelID == modelID
+	if req.ExpectExistingModel != nil && *req.ExpectExistingModel != modelExists && !replayCreate {
+		return PublishResult{}, ErrModelChangedSincePreview
+	}
+	var prices pricing.PriceContext
+	if modelExists && (req.ExpectedModelFingerprint != "" || req.ExpectExistingModel != nil && *req.ExpectExistingModel) {
+		prices, err = s.checkPublishFingerprint(ctx, existingModel, req.ExpectedModelFingerprint)
+		if err != nil {
+			return PublishResult{}, err
+		}
 	}
 
 	var targetModel domain.Model
@@ -106,44 +123,22 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 			return PublishResult{}, fmt.Errorf("%w: existing model %q has modality %q, artifact requires %q", domain.ErrInvalidConfig, modelID, existingModel.Modality, artifact.Modality)
 		}
 		targetModel = existingModel
-	} else {
-		displayName := strings.TrimSpace(req.DisplayName)
-		if displayName == "" {
-			displayName = modelID
-		}
-		accessMode := req.AccessMode
-		if accessMode == "" {
-			accessMode = domain.AccessPublic
-		}
-		billingMode := req.BillingMode
-		if billingMode == "" {
-			billingMode = domain.BillingPerCall
-		}
-		retailSpec := strings.TrimSpace(req.RetailSpecJSON)
-		if retailSpec == "" {
-			retailSpec = "{}"
-		}
-		capsJSON := strings.TrimSpace(req.CapabilitiesJSON)
-		if capsJSON == "" && profile.Endpoint == "/v1/audio/music/transcriptions" {
-			capsJSON = domain.DefaultSheetSage2CapabilitiesJSON()
-		}
-		capsJSON, err = domain.NormalizeCapabilitiesJSON(capsJSON)
+	}
+	if !modelExists || replayCreate {
+		proposed, err := newPublicationModel(req, modelID, artifact.Modality, profile)
 		if err != nil {
 			return PublishResult{}, err
 		}
-		targetModel = domain.Model{
-			ID:                  modelID,
-			DisplayName:         displayName,
-			Modality:            artifact.Modality,
-			AccessMode:          accessMode,
-			RoutingStrategy:     domain.RoutingFailover,
-			BillingMode:         billingMode,
-			FixedMicro:          req.FixedMicro,
-			MinHoldMicro:        req.MinHoldMicro,
-			RetailSpecJSON:      retailSpec,
-			CapabilitiesJSON:    capsJSON,
-			VisibleInStorefront: req.VisibleInStorefront,
-			Enabled:             true,
+		if replayCreate {
+			proposed.RetailRevision = 1
+			before, _ := modelFingerprint(proposed, pricing.PriceContext{})
+			after, _ := modelFingerprint(existingModel, pricing.PriceContext{})
+			if before != after || proposed.DisplayName != existingModel.DisplayName ||
+				proposed.CapabilitiesJSON != existingModel.CapabilitiesJSON {
+				return PublishResult{}, ErrModelChangedSincePreview
+			}
+		} else {
+			targetModel = proposed
 		}
 	}
 
@@ -206,6 +201,40 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		Enabled:            true,
 	}
 
+	// A retry of identical published settings should not bump the cost revision
+	// or repeat the drain of a previous revision.
+	if dep.PublishedRouteID != nil {
+		prior, err := s.store.GetRoute(ctx, *dep.PublishedRouteID)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if dep.PublishedProviderID == nil || prior.ModelID != targetModel.ID || prior.ProviderID != *dep.PublishedProviderID ||
+			prior.UpstreamModel != candidateRoute.UpstreamModel || prior.PluginID != candidateRoute.PluginID || prior.PluginConfigJSON != candidateRoute.PluginConfigJSON {
+			return PublishResult{}, domain.ErrConflict
+		}
+		if req.Priority <= 0 {
+			candidateRoute.Priority = prior.Priority
+		}
+		if req.Weight <= 0 {
+			candidateRoute.Weight = prior.Weight
+		}
+		exact := prior.Enabled && prior.DrainState == candidateRoute.DrainState && prior.CostSpecJSON == costSpec &&
+			prior.Priority == candidateRoute.Priority && prior.Weight == candidateRoute.Weight && prior.Zone == strings.ToLower(candidateRoute.Zone) &&
+			prior.AllowLossyFailover == candidateRoute.AllowLossyFailover
+		if exact && dep.LifecycleState == domain.ComputeStatePublished &&
+			s.replacementAlreadyDraining(ctx, req.ReplaceDeploymentID, dep) {
+			prov, err := s.upsertManagedProvider(ctx, dep, conn, profile)
+			return PublishResult{Deployment: dep, Provider: prov, Model: targetModel, Route: prior}, err
+		}
+		if replayCreate {
+			return PublishResult{}, ErrModelChangedSincePreview
+		}
+		candidateRoute.ID, candidateRoute.CostRevision = prior.ID, prior.CostRevision
+	}
+	if prices.PlanRevision != 0 {
+		return PublishResult{}, fmt.Errorf("%w: an active price plan must account for the new route and its costs", domain.ErrConflict)
+	}
+
 	// Validate price, billing sanity, and margin floor BEFORE mutating any catalog table.
 	if err := pricing.ValidateRouteForPublish(ctx, s.store, targetModel, candidateRoute); err != nil {
 		return PublishResult{}, err
@@ -222,29 +251,35 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 	// Create model only when it did not previously exist; never overwrite human-maintained models.
 	createdModel := false
 	if !modelExists {
+		// Upsert's conflict arm is guarded by retail_revision. A negative
+		// revision makes this an insert-only claim without changing the store.
+		targetModel.RetailRevision = -1
 		targetModel, err = s.store.UpsertModel(ctx, targetModel)
 		if err != nil {
+			if errors.Is(err, domain.ErrConflict) {
+				if _, getErr := s.readPublicationModel(ctx, modelID); getErr == nil {
+					err = ErrModelChangedSincePreview
+				}
+			}
+			if dep.PublishedProviderID == nil {
+				err = errors.Join(err, s.store.DeleteProvider(ctx, prov.ID))
+			}
 			return PublishResult{}, err
 		}
 		createdModel = true
 	}
 
 	candidateRoute.ProviderID = prov.ID
-	if dep.PublishedRouteID != nil {
-		prev, err := s.store.GetRoute(ctx, *dep.PublishedRouteID)
-		if err != nil {
-			return PublishResult{}, err
-		}
-		if prev.ModelID != targetModel.ID || prev.ProviderID != prov.ID || prev.UpstreamModel != candidateRoute.UpstreamModel || prev.PluginID != candidateRoute.PluginID || prev.PluginConfigJSON != candidateRoute.PluginConfigJSON {
-			return PublishResult{}, domain.ErrConflict
-		}
-		candidateRoute.ID = prev.ID
-		candidateRoute.CostRevision = prev.CostRevision
-	}
 	savedRoute, err := s.store.PublishRevision(ctx, candidateRoute, actor, store.RevisionBinding{
 		Deployment: dep, ReplaceID: req.ReplaceDeploymentID, RetailRevision: targetModel.RetailRevision,
 	})
 	if err != nil {
+		if errors.Is(err, domain.ErrConflict) && modelExists {
+			current, getErr := s.readPublicationModel(ctx, modelID)
+			if errors.Is(getErr, domain.ErrNotFound) || getErr == nil && current.RetailRevision != targetModel.RetailRevision {
+				err = ErrModelChangedSincePreview
+			}
+		}
 		if createdModel {
 			err = errors.Join(err, s.store.DeleteUnusedModel(ctx, targetModel))
 		}
@@ -263,6 +298,87 @@ func (s *Service) Publish(ctx context.Context, actor domain.Actor, deploymentID 
 		Model:      targetModel,
 		Route:      savedRoute,
 	}, nil
+}
+
+func newPublicationModel(req PublishRequest, modelID string, modality domain.Modality, profile domain.PublicationPolicy) (domain.Model, error) {
+	displayName := strings.TrimSpace(req.DisplayName)
+	if displayName == "" {
+		displayName = modelID
+	}
+	accessMode := req.AccessMode
+	if accessMode == "" {
+		accessMode = domain.AccessPublic
+	}
+	if accessMode != domain.AccessPublic && accessMode != domain.AccessWhitelistOnly {
+		return domain.Model{}, fmt.Errorf("%w: invalid access mode", domain.ErrInvalidConfig)
+	}
+	if req.FixedMicro < 0 || req.MinHoldMicro < 0 {
+		return domain.Model{}, fmt.Errorf("%w: retail and pre-hold amounts cannot be negative", domain.ErrInvalidConfig)
+	}
+	billingMode := req.BillingMode
+	if billingMode == "" {
+		billingMode = domain.BillingPerCall
+	}
+	retailSpec := strings.TrimSpace(req.RetailSpecJSON)
+	if retailSpec == "" {
+		retailSpec = "{}"
+	}
+	capsJSON := strings.TrimSpace(req.CapabilitiesJSON)
+	if capsJSON == "" && profile.Endpoint == "/v1/audio/music/transcriptions" {
+		capsJSON = domain.DefaultSheetSage2CapabilitiesJSON()
+	}
+	capsJSON, err := domain.NormalizeCapabilitiesJSON(capsJSON)
+	if err != nil {
+		return domain.Model{}, err
+	}
+	return domain.Model{
+		ID:                  modelID,
+		DisplayName:         displayName,
+		Modality:            modality,
+		AccessMode:          accessMode,
+		RoutingStrategy:     domain.RoutingFailover,
+		BillingMode:         billingMode,
+		FixedMicro:          req.FixedMicro,
+		MinHoldMicro:        req.MinHoldMicro,
+		RetailSpecJSON:      retailSpec,
+		CapabilitiesJSON:    capsJSON,
+		VisibleInStorefront: req.VisibleInStorefront,
+		Enabled:             true,
+	}, nil
+}
+
+func (s *Service) replacementAlreadyDraining(ctx context.Context, replaceID string, dep domain.ComputeDeployment) bool {
+	if replaceID == "" {
+		return true
+	}
+	if replaceID == dep.ID {
+		return false
+	}
+	prev, err := s.store.GetComputeDeployment(ctx, replaceID, false)
+	if err != nil || prev.PublishedRouteID == nil || prev.PublishedModelID == nil ||
+		dep.PublishedModelID == nil || *prev.PublishedModelID != *dep.PublishedModelID {
+		return false
+	}
+	r, err := s.store.GetRoute(ctx, *prev.PublishedRouteID)
+	return err == nil && !r.Enabled && r.DrainState != domain.RouteDrainActive
+}
+
+func (s *Service) checkPublishFingerprint(ctx context.Context, model domain.Model, expected string) (pricing.PriceContext, error) {
+	prices, err := pricing.LoadPriceContext(ctx, s.store, model)
+	if errors.Is(err, domain.ErrConflict) {
+		return prices, ErrModelChangedSincePreview
+	}
+	if err != nil {
+		return prices, err
+	}
+	current, err := modelFingerprint(model, prices)
+	if err != nil {
+		return prices, err
+	}
+	if current != expected {
+		return prices, ErrModelChangedSincePreview
+	}
+	return prices, nil
 }
 
 func validateArtifactAccess(spec domain.PublicationPolicy, m domain.Model) error {

@@ -18,10 +18,8 @@ import { AdminPageHeader } from "./AdminPageHeader";
 import { ComputeArtifactsPanel } from "./ComputeArtifactsPanel";
 import { ComputeConnectionDrawer } from "./ComputeConnectionDrawer";
 import { ComputeConnectionsTable } from "./ComputeConnectionsTable";
-import {
-  ComputeCreateDeploymentDrawer,
-  ComputePublishDrawer,
-} from "./ComputeDeployDrawer";
+import { ComputeCreateDeploymentDrawer } from "./ComputeDeployDrawer";
+import { ComputePublishDrawer } from "./ComputePublishDrawer";
 import { ComputeDeploymentsTable, type DeploymentJobAction } from "./ComputeDeploymentsTable";
 import { ComputeWorkloads, TrialDrawer } from "./ComputeWorkloads";
 import { ComputeJobDrawer } from "./ComputeJobDrawer";
@@ -343,7 +341,8 @@ export function ComputeView() {
         }}
       />
 
-      <ComputePublishDrawer
+      {publishTarget && <ComputePublishDrawer
+        key={publishTarget.id}
         deployments={deployments}
         deployment={publishTarget}
         artifact={artifacts.find((a) => a.id === publishTarget?.artifact_id)}
@@ -353,7 +352,7 @@ export function ComputeView() {
           setMsg(ta("computeActionSucceeded").replace("{detail}", modelId));
           await loadAll();
         }}
-      />
+      />}
 
       <ComputeJobDrawer
         open={Boolean(inspectDep)}

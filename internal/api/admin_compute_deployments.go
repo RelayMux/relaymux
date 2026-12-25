@@ -167,6 +167,20 @@ func (s *Server) handleAdminHealthCompute(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"deployment": dep})
 }
 
+func (s *Server) handleAdminComputePublishPreview(w http.ResponseWriter, r *http.Request) {
+	if s.compute == nil || !s.compute.Enabled() {
+		writeDomainError(w, "", domain.ErrComputeDisabled, "")
+		return
+	}
+	preview, err := s.compute.PublishPreview(r.Context(), r.PathValue("id"), r.URL.Query().Get("model_id"))
+	if err != nil {
+		priceError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, preview)
+}
+
 func (s *Server) handleAdminPublishCompute(w http.ResponseWriter, r *http.Request) {
 	if s.compute == nil || !s.compute.Enabled() {
 		writeDomainError(w, "", domain.ErrComputeDisabled, "")
@@ -178,6 +192,10 @@ func (s *Server) handleAdminPublishCompute(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	res, err := s.compute.Publish(r.Context(), adminActor(r), r.PathValue("id"), req)
+	if errors.Is(err, compute.ErrModelChangedSincePreview) {
+		writeProtocolError(w, "", http.StatusConflict, "model_changed_since_preview", err.Error(), "")
+		return
+	}
 	if err != nil {
 		priceError(w, err)
 		return
