@@ -3,6 +3,7 @@ package egress
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,59 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
+
+func TestResponseHeaderBudgetAndHTTP2(t *testing.T) {
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/headers-stall" {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(400 * time.Millisecond):
+			_, _ = io.WriteString(w, "body after header budget")
+		}
+	}))
+	up.EnableHTTP2 = true
+	up.StartTLS()
+	defer up.Close()
+	pool := NewPool(Options{
+		SSRF: SSRFPolicy{AllowLoopback: true}, TLSConfig: up.Client().Transport.(*http.Transport).TLSClientConfig.Clone(),
+		ResponseHeaderTimeout: time.Second, HTTP2ReadIdleTimeout: 40 * time.Millisecond, HTTP2PingTimeout: 100 * time.Millisecond,
+	})
+	defer pool.CloseIdleConnections()
+	info, err := ParseProxyURL("http://127.0.0.1:7777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range []*http.Transport{pool.directTr, pool.getOrCreateProxyTransport(info)} {
+		if !tr.ForceAttemptHTTP2 || tr.ResponseHeaderTimeout != time.Second || tr.HTTP2 == nil ||
+			tr.HTTP2.SendPingTimeout != 40*time.Millisecond || tr.HTTP2.PingTimeout != 100*time.Millisecond {
+			t.Fatalf("unexpected transport options: %+v", tr.HTTP2)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, up.URL+"/headers-stall", nil)
+	if response, err := pool.Do(req, RequestOptions{ResponseHeaderTimeout: 150 * time.Millisecond}); response != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stalled response headers: %v, %v", response, err)
+	}
+	req, _ = http.NewRequestWithContext(ctx, http.MethodGet, up.URL+"/headers-first", nil)
+	resp, err := pool.Do(req, RequestOptions{ResponseHeaderTimeout: 250 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.ProtoMajor != 2 || string(body) != "body after header budget" {
+		t.Fatalf("response body outliving the header timer: %s %q %v", resp.Proto, body, err)
+	}
+}
 
 func TestParseProxyURLUpgradesSocks5AndScrubsCredentials(t *testing.T) {
 	info, err := ParseProxyURL("socks5://alice:super-secret-pass@proxy.example.test:1080")

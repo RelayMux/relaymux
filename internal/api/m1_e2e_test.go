@@ -57,6 +57,8 @@ func TestM1KeylessProbeGuardUniform401(t *testing.T) {
 		{http.MethodPost, "/v1beta/models/gemini-2.5-pro:streamGenerateContent"},
 		{http.MethodGet, "/v1/models"},
 		{http.MethodGet, "/v1/usage"},
+		{http.MethodGet, "/v2/usage"},
+		{http.MethodGet, "/v2/usage/req_probe"},
 	}
 	for _, ep := range endpoints {
 		req := httptest.NewRequest(ep[0], ep[1], strings.NewReader(`{"model":"nonexistent"}`))

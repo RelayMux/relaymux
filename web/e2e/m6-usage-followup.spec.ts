@@ -5,9 +5,11 @@ import {
   attachErrorCollector,
   assertNoHorizontalOverflow,
   getAdminSession,
+  loginForSession,
   seedUniqueUser,
   signInViaUI,
   useAdminSession,
+  useSession,
 } from "./m6-developer-fixtures";
 
 interface Deferred<T> {
@@ -245,6 +247,97 @@ async function assertManualSelectionWorks(page: Page, value: Locator, secret: st
 
 function containsSecret(value: string, secret: string): boolean {
   return value.includes(secret);
+}
+
+for (const theme of ["light", "dark"]) {
+  test(`Portal usage follows display currency and preserves ledger amounts · ${theme}`, async ({ page, baseURL }) => {
+    const base = baseURL!;
+    const user = await seedUniqueUser(base, await getAdminSession(base), "usage-currency");
+    const errors = attachErrorCollector(page);
+    let rate: string | undefined = "7200000";
+    await page.route("**/api/v1/public/display-currency", (route) => route.fulfill({ json: {
+      currency: "USD", generation: "2",
+      ...(rate === undefined ? {} : { fx: { rate_ppm: rate, source: "fixture", quoted_at: "2026-12-25T00:00:00Z", stale: false } }),
+    } }));
+    await page.route("**/api/v1/portal/overview", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), base_currency: "USD" } });
+    });
+    const row = {
+      request_id: "usage-current", api_key_id: "key-fixture", model_id: "currency-current", protocol: "openai_chat",
+      endpoint: "/v1/chat/completions", is_stream: false, input_tokens: 100, output_tokens: 20,
+      cached_input_tokens: 0, charge_micro: 2_500_000, charge_micro_exact: "2500123", currency: "USD",
+      funding_source: "wallet", wallet_debit_micro: 1_234_567, allowance_micro: 1, debt_micro: 1_265_555,
+      ttft_ms: 5, duration_ms: 50, status_code: 200, error_code: "", created_at: "2026-12-25T00:00:00Z",
+    };
+    const old = {
+      ...row, request_id: "usage-historical", model_id: "currency-historical", currency: "CNY",
+      charge_micro: 9_007_199_254_740_992, charge_micro_exact: "9007199254740993",
+    };
+    await page.route((url) => url.pathname === "/api/v1/portal/usage", (route) => route.fulfill({ json: {
+      data: [row, old], total: 2,
+      summary: { requests: 2, errors: 0, input_tokens: 200, output_tokens: 40, charge_micro: 17_000_000 },
+    } }));
+    await page.route((url) => url.pathname === "/api/v1/portal/usage/trend", (route) => route.fulfill({ json: {
+      ...usageTrendFixture(), summary: { ...TREND_SUMMARY, charge_micro: 13_000_000 },
+    } }));
+
+    await useSession(page, base, await loginForSession(base, user.email, user.password, "RelayMux Playwright currency"));
+    await page.goto(`/portal/usage?theme=${theme}`, { waitUntil: "domcontentloaded" });
+    const section = page.getByTestId("portal-usage-section");
+    const charts = section.getByTestId("usage-trend-charts");
+    const toggle = page.getByRole("button", { name: "Switch display currency" });
+    const current = section.getByRole("row").filter({ hasText: row.model_id });
+    const historical = section.getByRole("row").filter({ hasText: old.model_id });
+    const drawer = page.getByRole("dialog", { name: "Request Details" });
+    const exact = ["$2.500123", "$1.234567", "$0.000001", "$1.265555"];
+    const converted = ["≈ ¥18.0009", "≈ ¥8.8889", "≈ ¥0.000007", "≈ ¥9.1120"];
+    const labels = ["Total Charge", "Wallet Debit", "Subscription Allowance", "Debt"];
+    async function checkDrawer(reference?: string[]) {
+      await current.getByText(row.model_id, { exact: true }).click();
+      for (const [i, label] of labels.entries()) {
+        const field = drawer.getByText(label, { exact: true }).locator("..");
+        await expect(field.getByText(exact[i], { exact: true })).toBeVisible();
+        if (reference) await expect(field.getByText(reference[i], { exact: true })).toBeVisible();
+        else await expect(field.getByText(/^≈/)).toHaveCount(0);
+      }
+      await assertNoHorizontalOverflow(page);
+      await page.keyboard.press("Escape");
+      await expect(drawer).toBeHidden();
+    }
+
+    await expect(toggle).toHaveAttribute("title", /^USD/);
+    await expect(section.getByText("$17.00", { exact: true })).toBeVisible();
+    await expect(charts.getByText("$13.0000", { exact: true })).toBeVisible();
+    await expect(historical.getByText("¥9,007,199,254.740993", { exact: true })).toBeVisible();
+    await historical.getByText(old.model_id, { exact: true }).click();
+    await expect(drawer.getByText("¥9,007,199,254.740993", { exact: true })).toBeVisible();
+    await expect(drawer.getByText("¥1.234567", { exact: true })).toBeVisible();
+    await expect(drawer.getByText(/^≈/)).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await toggle.click();
+    await expect(section.getByText("≈ ¥122.40", { exact: true })).toBeVisible();
+    await expect(charts.getByText("≈ ¥93.6000", { exact: true })).toBeVisible();
+    await expect(current.getByText(converted[0], { exact: true })).toBeVisible({ timeout: 3_000 });
+    await checkDrawer(converted);
+    await toggle.click();
+    await expect(current.getByText(exact[0], { exact: true })).toBeVisible();
+    await checkDrawer();
+    await toggle.click();
+    for (const fallback of ["not-a-rate", undefined]) {
+      rate = fallback;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(toggle).toHaveText("¥");
+      await expect(section.getByText("$17.00", { exact: true })).toBeVisible();
+      await expect(charts.getByText("$13.0000", { exact: true })).toBeVisible();
+      await expect(current.getByText(exact[0], { exact: true })).toBeVisible();
+      await expect(historical.getByText("¥9,007,199,254.740993", { exact: true })).toBeVisible();
+      await checkDrawer();
+    }
+    expect(errors).toEqual([]);
+  });
 }
 
 test.describe("RelayMux M6 usage follow-up: minted key, usage controls, and trend semantics", () => {

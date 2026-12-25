@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -27,7 +26,8 @@ func (s *Server) relayAndSettle(
 	dispatch dispatchPrice,
 	cand router.Candidate,
 	clientProto domain.ProtocolType,
-	isStream bool,
+	stream *inferenceStream,
+	releaseAttempt func(),
 	estInputTokens int64,
 	startedAt time.Time,
 	grCfg domain.GuardrailsSettings,
@@ -47,54 +47,20 @@ func (s *Server) relayAndSettle(
 
 	upstreamProto := protocol.ReplyProtocol(cand.Provider)
 	cloudGuard := egress.CloudResponseGuard(cand.Provider, resp.Request)
+	isStream := stream != nil
 	if isStream {
 		wire, err := protocol.InferenceStream(cand.Provider, resp.Body, resp.Header.Get("Content-Type"))
 		if err != nil {
+			releaseAttempt()
 			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, true, startedAt, 502, "invalid_upstream_stream")
 			writeProtocolError(w, clientProto, 502, "upstream_error", "invalid upstream stream", reqID)
 			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.WriteHeader(http.StatusOK)
-		flusher, _ := w.(http.Flusher)
-		if flusher != nil {
-			flusher.Flush()
-		}
-
-		streamGuard := s.guardrails.NewStreamGuard(r.Context(), grCfg, grEvalCtx)
-		metrics, streamErr := protocol.RelaySessionStream(
-			r.Context(),
-			w,
-			flusher,
-			wire,
-			clientProto,
-			upstreamProto,
-			model.ID,
-			startedAt,
-			streamGuard,
-			session,
-			cloudGuard,
-		)
-		ttftMs = metrics.TTFTMs
-		generationMs = metrics.GenerationMS
-		if streamErr == nil && !metrics.DoneSeen && !metrics.Finished && !metrics.ClientAborted && !metrics.GuardrailBlocked {
-			streamErr = io.ErrUnexpectedEOF
-		}
-		if metrics.GuardrailBlocked {
-			statusCode = http.StatusBadRequest
-			errCode = "content_blocked"
-		} else if metrics.ClientAborted || errors.Is(streamErr, context.Canceled) {
-			statusCode = 499
-			errCode = "client_aborted"
-		} else if streamErr != nil {
-			statusCode, errCode = http.StatusBadGateway, "upstream_stream_error"
-			_, _ = io.WriteString(w, "event: error\ndata: {\"error\":{\"code\":\"upstream_stream_error\",\"message\":\"upstream stream ended unexpectedly\"}}\n\n")
-			if flusher != nil {
-				flusher.Flush()
-			}
-		}
+		streamGuard := s.guardrails.NewStreamGuard(stream.ctx, grCfg, grEvalCtx)
+		metrics, streamStatus, streamCode := s.relayInferenceStream(w, r, wire, stream, releaseAttempt,
+			reqID, clientProto, upstreamProto, model.ID, startedAt, streamGuard, session, cloudGuard)
+		statusCode, errCode = streamStatus, streamCode
+		ttftMs, generationMs = metrics.TTFTMs, metrics.GenerationMS
 		if errCode == "" {
 			s.guardrails.AuditStreamOutput(grCfg, grEvalCtx, metrics.EmittedText.String(), metrics.EmittedToolArgs.String())
 		}
@@ -123,6 +89,9 @@ func (s *Server) relayAndSettle(
 					writeDomainError(w, clientProto, postErr, reqID)
 					return
 				}
+				if canon.Failed {
+					statusCode, errCode = http.StatusBadGateway, "upstream_terminal_error"
+				}
 				text, thinking = emittedContent(canon)
 			}
 			finalUsage = protocol.FinalizeUsage(u, estInputTokens, text, thinking, "")
@@ -137,6 +106,9 @@ func (s *Server) relayAndSettle(
 				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusBadRequest, "content_blocked")
 				writeDomainError(w, clientProto, postErr, reqID)
 				return
+			}
+			if canonResp.Failed {
+				statusCode, errCode = http.StatusBadGateway, "upstream_terminal_error"
 			}
 			text, thinking := emittedContent(canonResp)
 			finalUsage = protocol.FinalizeUsage(canonResp.Usage, estInputTokens, text, thinking, "")

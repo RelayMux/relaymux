@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -229,7 +230,13 @@ func exerciseM9Schema(t *testing.T, driver Driver, dsn string, upgrade bool) {
 	if !upgrade {
 		return
 	}
-	if ok, err := st.PinRouteCall(ctx, "live", "r", time.Now().Add(time.Hour)); err != nil || !ok {
+	if ok, err := st.PinRouteCall(ctx, "live", "r", time.Now().Add(-time.Second)); err != nil || !ok {
+		t.Fatal(err)
+	}
+	if n, err := st.CountActiveRouteTasks(ctx, "r"); err != nil || n != 1 {
+		t.Fatalf("expired call counted: %d %v", n, err)
+	}
+	if err := st.RenewRouteCall(ctx, "live", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := st.BeginRouteDrain(ctx, a, "r")
@@ -241,6 +248,9 @@ func exerciseM9Schema(t *testing.T, driver Driver, dsn string, upgrade bool) {
 	}
 	if err = st.UnpinRouteCall(ctx, "live"); err != nil {
 		t.Fatal(err)
+	}
+	if err = st.RenewRouteCall(ctx, "live", time.Now().Add(time.Hour)); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("renewing a removed call returned %v", err)
 	}
 	if n, err := st.CountActiveRouteTasks(ctx, "r"); err != nil || n != 1 {
 		t.Fatal(n, err)

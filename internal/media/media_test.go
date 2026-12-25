@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,6 +87,92 @@ func openTestMediaService(t *testing.T, s3URL string, allowLoopback bool) (*Serv
 
 	pool := egress.NewPool(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: allowLoopback}})
 	return NewService(st, pool), st, user.ID
+}
+
+func TestCleanupReconcilesStaleStagingWithoutWaitingForRetention(t *testing.T) {
+	ctx := t.Context()
+	s3, objects, mu := newMockS3Server(t)
+	svc, st, owner := openTestMediaService(t, s3.URL, true)
+	now := time.Now().UTC()
+	svc.nowFn = func() time.Time { return now }
+	newAsset := func(key string, status domain.MediaAssetStatus) domain.MediaAsset {
+		t.Helper()
+		asset, err := st.CreateMediaAsset(ctx, domain.MediaAsset{
+			UserID: owner, ContentType: "image/png", Status: status, StorageKey: key,
+			ExpiresAt: now.Add(7 * 24 * time.Hour),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		objects[key] = []byte("mock uploaded object")
+		mu.Unlock()
+		return asset
+	}
+	old := newAsset("custody/abandoned", domain.MediaStaging)
+	quarantined := newAsset("custody/ambiguous", domain.MediaExpired)
+	fresh := newAsset("custody/active", domain.MediaStaging)
+	ready := newAsset("custody/ready", domain.MediaReady)
+	for _, asset := range []domain.MediaAsset{old, quarantined, ready} {
+		ok, err := st.TransitionMediaAssetStatus(ctx, asset.ID, asset.Status, asset.Status, now.Add(-stagingGrace-time.Minute))
+		if err != nil || !ok {
+			t.Fatal("could not age fixture asset", err)
+		}
+	}
+	if n, err := svc.CleanupExpired(ctx); err != nil || n != 2 {
+		t.Fatalf("cleanup did not reconcile both orphan objects: count=%d %v", n, err)
+	}
+	for _, asset := range []domain.MediaAsset{old, quarantined, fresh, ready} {
+		want := asset.Status
+		if asset.ID == old.ID || asset.ID == quarantined.ID {
+			want = domain.MediaDeleted
+		}
+		got, err := st.GetMediaAsset(ctx, asset.ID)
+		mu.Lock()
+		_, exists := objects[asset.StorageKey]
+		mu.Unlock()
+		wantObject := want != domain.MediaDeleted
+		if err != nil || got.Status != want || exists != wantObject {
+			t.Fatalf("unexpected cleanup outcome for %s: status=%s object=%t err=%v", asset.Status, got.Status, exists, err)
+		}
+	}
+	if _, err := st.MarkMediaAssetReady(ctx, old.ID, "image/png", 1, "fixture"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("late publication resurrected an asset claimed by cleanup", err)
+	}
+}
+
+func TestCleanupRetriesQuarantinedObjectAfterStorageFailure(t *testing.T) {
+	ctx := t.Context()
+	var recovered atomic.Bool
+	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if recovered.Load() {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer s3.Close()
+	svc, st, owner := openTestMediaService(t, s3.URL, true)
+	now := time.Now().UTC().Add(stagingGrace + time.Minute)
+	svc.nowFn = func() time.Time { return now }
+	asset, err := st.CreateMediaAsset(ctx, domain.MediaAsset{
+		UserID: owner, StorageKey: "custody/retry", ContentType: "image/png", ExpiresAt: now.Add(7 * 24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.CleanupExpired(ctx); n != 0 || !errors.Is(err, domain.ErrMediaUnavailable) {
+		t.Fatalf("failed deletion was not surfaced safely: count=%d err=%v", n, err)
+	}
+	pending, err := st.GetMediaAsset(ctx, asset.ID)
+	if err != nil || pending.Status != domain.MediaExpired {
+		t.Fatal("failed deletion did not retain a cleanup candidate", err)
+	}
+	recovered.Store(true)
+	now = now.Add(stagingGrace + time.Minute)
+	if n, err := svc.CleanupExpired(ctx); n != 1 || err != nil {
+		t.Fatalf("quarantined object was not retried: count=%d err=%v", n, err)
+	}
 }
 
 func TestStageFromURLVerifyStreamAndRejectTamperedOrExpired(t *testing.T) {

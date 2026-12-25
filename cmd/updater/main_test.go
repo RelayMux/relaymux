@@ -95,6 +95,9 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 				imageEnv = []string{"RELAYMUX_COMPUTE_MODAL_BIN=/opt/relaymux/venv/bin/modal"}
 			}
 			oldImageID := "sha256:" + strings.Repeat("f", 64)
+			helperID := strings.Repeat("1", 64)
+			helperImage := "sha256:" + strings.Repeat("2", 64)
+			gatewayLabels := u.labels(gatewayRole)
 			oldID := strings.Repeat("a", 64)
 			newID := strings.Repeat("b", 64)
 			newImageID := "sha256:" + strings.Repeat("c", 64)
@@ -109,15 +112,33 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 				p := strings.TrimPrefix(r.URL.Path, "/v1.44")
 				switch r.Method + " " + p {
 				case "GET /containers/" + u.name + "/json":
+					if newStarted && !newDeleted {
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"Id": newID, "Name": name, "Config": map[string]json.RawMessage{"Labels": config["Labels"]},
+						})
+						return
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"Id": oldID, "Image": oldImageID, "Name": name, "State": map[string]bool{"Running": true},
-						"Config": map[string]any{"Image": "old-digest", "User": "65532:65532", "Env": []string{"FIXTURE=ok"},
-							"Labels": map[string]string{"com.docker.compose.project": u.project, "com.docker.compose.service": "relaymux"}},
+						"Config": map[string]any{"Image": "old-digest", "User": "65532:65532", "Env": []string{"FIXTURE=ok", "RELAYMUX_COMPUTE_ENABLED=false"},
+							"Labels": gatewayLabels},
 						"HostConfig": map[string]any{"ReadonlyRootfs": true, "SecurityOpt": []string{"no-new-privileges:true"},
 							"Binds": []string{"fixture-data:/data"}, "NetworkMode": "fixture_net"},
 						"Mounts": []map[string]any{{"Type": "volume", "Name": "fixture-data", "Destination": "/data", "RW": true},
 							{"Type": "volume", "Name": "anonymous-cache", "Destination": "/cache", "RW": false}},
 						"NetworkSettings": map[string]any{"Networks": map[string]any{"fixture_net": map[string]any{"Aliases": []string{"relaymux"}}}},
+					})
+				case "GET /containers/" + u.serviceName(updaterRole) + "/json":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"Id": helperID, "Image": helperImage, "Name": "/" + u.serviceName(updaterRole),
+						"State":  map[string]bool{"Running": true},
+						"Config": map[string]any{"User": "0:0", "Labels": u.labels(updaterRole)},
+						"HostConfig": map[string]any{"ReadonlyRootfs": true, "CapDrop": []string{"ALL"},
+							"SecurityOpt": []string{"no-new-privileges"}},
+						"Mounts": []map[string]any{
+							{"Type": "bind", "Source": dockerSocket, "Destination": dockerSocket},
+							{"Type": "volume", "Name": "state", "Destination": u.pinDir, "RW": true},
+						},
 					})
 				case "GET /images/" + oldImageID + "/json":
 					_ = json.NewEncoder(w).Encode(map[string]any{"Id": oldImageID, "Config": map[string]any{"Env": imageEnv}})
@@ -166,7 +187,7 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 				case "GET /exec/" + oldExecID + "/json":
 					_ = json.NewEncoder(w).Encode(map[string]int{"ExitCode": 0})
 				case "GET /containers/" + oldID + "/json":
-					_ = json.NewEncoder(w).Encode(map[string]string{"Name": oldName})
+					_ = json.NewEncoder(w).Encode(map[string]any{"Id": oldID, "Name": oldName, "Config": map[string]any{"Labels": gatewayLabels}})
 				case "POST /containers/" + oldID + "/start":
 					oldRestarted = true
 					w.WriteHeader(204)
@@ -183,11 +204,25 @@ func TestDockerUpgradeKeepsConfigAndRestoresOnUnhealthy(t *testing.T) {
 			}))
 			defer srv.Close()
 			u.docker = mockEngineClient(srv)
-			err := u.update(t.Context(), allowedImage)
+			j := job{ID: strings.Repeat("d", 24), TargetVersion: "2.0.0-rc.1", Stage: "downloading"}
+			tx := transaction{ID: j.ID}
+			err := u.applyGroup(t.Context(), &tx, &j, helperImage)
 			if err != nil != failHealth {
 				t.Fatalf("update: %v", err)
 			}
-			wantPin := "services:\n  relaymux:\n    image: " + targetImage + "\n"
+			wantPin := "# relaymux-upgrade " + j.ID + "\nservices:\n  relaymux:\n    image: " + targetImage +
+				"\n  updater:\n    image: " + allowedImage + "-updater\n"
+			if failHealth {
+				if rollbackErr := u.failTransaction(&tx, j, err.Error()); rollbackErr != nil {
+					t.Fatal(rollbackErr)
+				}
+				failed, readErr := u.readJob()
+				if readErr != nil || failed.FailedStage != "restarting" || failed.Rollback != "succeeded" {
+					t.Fatalf("invalid rollback result: %+v, %v", failed, readErr)
+				}
+			} else if err := u.finalize(t.Context(), &tx, j); err != nil {
+				t.Fatal(err)
+			}
 			if failHealth {
 				wantPin = "old pin\n"
 			}
@@ -219,7 +254,8 @@ func TestDockerUpdaterRejectsWrongTargetBeforePull(t *testing.T) {
 	}))
 	defer srv.Close()
 	u.docker = mockEngineClient(srv)
-	if err := u.update(t.Context(), allowedImage); err == nil || calls != 1 {
+	u.pinDir = t.TempDir()
+	if err := u.startHandoff(t.Context(), job{ID: strings.Repeat("a", 24), TargetVersion: "2.0.0-rc.1"}); err == nil || calls != 1 {
 		t.Fatalf("wrong target accepted: %v / %d calls", err, calls)
 	}
 }

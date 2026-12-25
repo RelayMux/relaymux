@@ -11,7 +11,7 @@ import (
 )
 
 // PinRouteCall shares the route lock with asynchronous admission and drain.
-// The expiry is beyond the hard outbound request deadline to allow crash recovery.
+// The expiry bounds crash recovery. Active streams renew it until they exit.
 func (s *Store) PinRouteCall(ctx context.Context, id, route string, expires time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -38,6 +38,18 @@ func (s *Store) PinRouteCall(ctx context.Context, id, route string, expires time
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+// RenewRouteCall extends an existing call lease without admitting a new call.
+func (s *Store) RenewRouteCall(ctx context.Context, requestID string, expires time.Time) error {
+	res, err := s.db.ExecContext(ctx, s.rebind(`UPDATE compute_calls SET expires_at=? WHERE request_id=?`), s.nowParam(expires), requestID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(domain.ErrNotFound, err)
+	}
+	return nil
 }
 
 func (s *Store) UnpinRouteCall(ctx context.Context, id string) error {

@@ -4,7 +4,7 @@ import type { ProviderOutboundProfile } from "./types";
 interface ProviderPreset {
   id: string;
   label: string;
-  protocol?: string;
+  allowedProtocols?: readonly string[];
   baseUrl?: string;
   profile: ProviderOutboundProfile;
 }
@@ -34,12 +34,22 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: "dashscope", label: "Alibaba Model Studio · /compatible-mode/v1", baseUrl: "https://dashscope.aliyuncs.com", profile: withPrefix("/compatible-mode/v1") },
   { id: "openrouter", label: "OpenRouter · /api/v1", baseUrl: "https://openrouter.ai", profile: withPrefix("/api/v1") },
   { id: "groq", label: "Groq · /openai/v1", baseUrl: "https://api.groq.com", profile: withPrefix("/openai/v1") },
-  { id: "azure-v1", label: "Azure OpenAI · /openai/v1", profile: { cloud_provider: "azure", auth_mode: "api_key", azure: { api: "v1" } } },
-  { id: "azure-deployment", label: "Azure OpenAI · Deployment", profile: { cloud_provider: "azure", auth_mode: "api_key", azure: { api: "deployment" } } },
-  { id: "bedrock", label: "AWS Bedrock", protocol: "anthropic", profile: { cloud_provider: "aws", auth_mode: "sigv4", aws: { api: "converse" } } },
-  { id: "vertex", label: "Google Vertex AI", protocol: "gemini", profile: { cloud_provider: "vertex", auth_mode: "service_account", vertex: { location: "global", publisher: "google" } } },
+  { id: "azure-v1", label: "Azure OpenAI · /openai/v1", allowedProtocols: ["openai_chat", "openai_responses"], profile: { cloud_provider: "azure", auth_mode: "api_key", azure: { api: "v1" } } },
+  { id: "azure-deployment", label: "Azure OpenAI · Deployment", allowedProtocols: ["openai_chat", "openai_responses"], profile: { cloud_provider: "azure", auth_mode: "api_key", azure: { api: "deployment" } } },
+  { id: "bedrock", label: "AWS Bedrock", allowedProtocols: ["anthropic"], profile: { cloud_provider: "aws", auth_mode: "sigv4", aws: { api: "converse" } } },
+  { id: "vertex", label: "Google Vertex AI", allowedProtocols: ["gemini"], profile: { cloud_provider: "vertex", auth_mode: "service_account", vertex: { location: "global", publisher: "google" } } },
   { id: "self-hosted", label: "vLLM / Ollama / SGLang", profile: { ...withPrefix("/v1"), stream_include_usage_policy: "omit" } },
 ];
+
+export function resolvePresetProtocol(
+  preset: ProviderPreset,
+  currentProto: string,
+  { editing, protocolTouched }: { editing: boolean; protocolTouched: boolean },
+): string {
+  const allowed = preset.allowedProtocols;
+  if (allowed?.length) return allowed.includes(currentProto) ? currentProto : allowed[0];
+  return editing || protocolTouched ? currentProto : "openai_chat";
+}
 
 export const PATH_OPTIONS = [
   { value: "auto", key: "catalogPathAuto" },

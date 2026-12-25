@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -100,7 +101,7 @@ func (s *Server) writeUpdateStart(w http.ResponseWriter, r *http.Request, job op
 		writeProtocolError(w, "", http.StatusServiceUnavailable, "release_unavailable", "release source unavailable", "")
 	default:
 		if !errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrInvalidConfig) && !errors.Is(err, domain.ErrNotFound) {
-			s.logger.ErrorContext(r.Context(), "could not start update operation", "error", err)
+			s.logger.ErrorContext(r.Context(), "could not start update operation", "error_type", fmt.Sprintf("%T", err))
 		}
 		writeDomainError(w, "", err, "")
 	}

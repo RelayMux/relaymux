@@ -61,7 +61,7 @@ func (u *updater) call(ctx context.Context, method, path string, payload, result
 		return nil
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("Docker %s %s returned %d", method, strings.SplitN(path, "?", 2)[0], res.StatusCode)
+		return &dockerError{method, strings.SplitN(path, "?", 2)[0], res.StatusCode}
 	}
 	if strings.HasPrefix(path, "/images/create?") {
 		dec := json.NewDecoder(res.Body)
@@ -84,4 +84,79 @@ func (u *updater) call(ctx context.Context, method, path string, payload, result
 		return err
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(result)
+}
+
+type dockerError struct {
+	method, path string
+	status       int
+}
+
+func (e *dockerError) Error() string {
+	return fmt.Sprintf("Docker %s %s returned %d", e.method, e.path, e.status)
+}
+
+func missing(err error) bool {
+	var status *dockerError
+	return errors.As(err, &status) && status.status == http.StatusNotFound
+}
+
+func (u *updater) inspectContainer(ctx context.Context, ref string) (container, error) {
+	var result container
+	err := u.call(ctx, "GET", "/containers/"+ref+"/json", nil, &result)
+	if err == nil && !idPattern.MatchString(result.ID) {
+		err = errors.New("Docker returned incomplete container metadata")
+	}
+	return result, err
+}
+
+func (u *updater) create(ctx context.Context, name string, config map[string]any) (string, error) {
+	var result struct {
+		ID string `json:"Id"`
+	}
+	if err := u.call(ctx, "POST", "/containers/create?name="+name, config, &result); err != nil {
+		return "", err
+	}
+	if !idPattern.MatchString(result.ID) {
+		return "", errors.New("Docker returned an invalid replacement ID")
+	}
+	return result.ID, nil
+}
+
+func (u *updater) remove(ctx context.Context, path string) error {
+	err := u.call(ctx, "DELETE", path, nil, nil)
+	if missing(err) {
+		return nil
+	}
+	return err
+}
+
+func (u *updater) waitProbe(ctx context.Context, id string, cmd []string) error {
+	ctx, cancel := context.WithTimeout(ctx, u.probeTimeout)
+	defer cancel()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		var check struct {
+			ID string `json:"Id"`
+		}
+		if u.call(ctx, "POST", "/containers/"+id+"/exec", map[string]any{"Cmd": cmd}, &check) == nil &&
+			idPattern.MatchString(check.ID) &&
+			u.call(ctx, "POST", "/exec/"+check.ID+"/start", map[string]bool{"Detach": true}, nil) == nil &&
+			u.probeSucceeded(ctx, check.ID) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("container probe did not pass")
+		case <-ticker.C:
+		}
+	}
+}
+
+func (u *updater) gatewayProbe(ctx context.Context, id, version string) error {
+	cmd := []string{"/usr/local/bin/relaymux", "healthcheck", "--timeout", "2s"}
+	if version != "" {
+		cmd = append(cmd, "--expect-version", version)
+	}
+	return u.waitProbe(ctx, id, cmd)
 }

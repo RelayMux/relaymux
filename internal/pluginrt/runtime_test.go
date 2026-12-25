@@ -84,6 +84,43 @@ func TestHookIOPausesCPUDeadlineButLoopStillInterrupts(t *testing.T) {
 	}
 }
 
+func TestSubmitBudgetBoundsAndLegacyImageDefault(t *testing.T) {
+	rt := NewRuntime(nil)
+	for _, tc := range []struct {
+		name, fields string
+		budget       int
+		reject       bool
+	}{
+		{"synchronous equality", `timeout_sec:90,submit_timeout_sec:90`, 90, false},
+		{"legacy built-in image", `timeout_sec:120`, 90, false},
+		{"legacy built-in image short lifetime", `timeout_sec:40`, 40, false},
+		{"legacy async", `timeout_sec:120,async:true`, 0, false},
+		{"explicit zero", `timeout_sec:120,submit_timeout_sec:0`, 0, true},
+		{"explicit null", `timeout_sec:120,submit_timeout_sec:null`, 0, true},
+		{"negative", `timeout_sec:120,submit_timeout_sec:-1`, 0, true},
+		{"fractional", `timeout_sec:120,submit_timeout_sec:1.5`, 0, true},
+		{"above task lifetime", `timeout_sec:120,submit_timeout_sec:121`, 0, true},
+		{"above hard cap", `timeout_sec:800,submit_timeout_sec:241`, 0, true},
+		{"long submit needs poll time", `timeout_sec:120,async:true,long_submit:true,submit_timeout_sec:120`, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := `module.exports.manifest = function(){return {id:"gemini-image",version:"1",modality:"image",` + tc.fields + `}};`
+			m, err := rt.Manifest(t.Context(), "gemini-image", src)
+			if tc.reject {
+				if !errors.Is(err, domain.ErrPluginError) {
+					t.Fatalf("invalid submit budget accepted: %+v, %v", m, err)
+				}
+			} else if err != nil || m.SubmitTimeoutSec != tc.budget {
+				t.Fatalf("unexpected submit budget: %d, %v", m.SubmitTimeoutSec, err)
+			}
+		})
+	}
+	const custom = `module.exports.manifest = function(){return {id:"custom-image",version:"1",modality:"image",timeout_sec:120}};`
+	if m, err := rt.Manifest(t.Context(), "custom-image", custom); err != nil || m.SubmitTimeoutSec != 0 {
+		t.Fatalf("custom adapter defaults changed: %+v, %v", m, err)
+	}
+}
+
 func TestSandboxInfiniteLoopInterrupted(t *testing.T) {
 	rt := NewRuntime(nil, WithHookTimeout(150*time.Millisecond))
 	src := `
@@ -225,8 +262,8 @@ func TestGeminiImageReportsTokenUsageMetadata(t *testing.T) {
 	}
 	rt := NewRuntime(nil)
 	res, err := rt.Submit(context.Background(), "gemini-image", src, SubmitInput{
-		Model:         "gemini-2.5-flash-image",
-		UpstreamModel: "gemini-2.5-flash-image",
+		Model:         "gemini-3-pro-image-preview",
+		UpstreamModel: "gemini-3-pro-image-preview",
 		Endpoint:      "/v1/images/generations",
 		Provider:      ProviderConfig{BaseURL: "https://generativelanguage.googleapis.com", APIKey: "test-key"},
 		Request:       map[string]any{"prompt": "a red panda", "image_size": "2K"},
@@ -256,6 +293,151 @@ func TestGeminiImageReportsTokenUsageMetadata(t *testing.T) {
 	}
 	if norm["images"] != 1 || norm["input_tokens"] != 38 || norm["output_tokens"] != 1290 {
 		t.Fatalf("expected images=1 input_tokens=38 output_tokens=1290, got %+v", norm)
+	}
+}
+
+func TestGeminiImageSerializesSquareSize(t *testing.T) {
+	for _, model := range []string{"gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview",
+		"nano-banana-2.1", "nano-banana-3", "imagen-4.0-generate-001"} {
+		t.Run(model, func(t *testing.T) {
+			result, req := captureGeminiImageRequest(t, model, map[string]any{"prompt": "fixture", "size": "1024x1024"})
+			if result.Status != "completed" {
+				t.Fatalf("unexpected adapter result: %s / %s", result.Status, result.ErrorCode)
+			}
+			if strings.HasPrefix(model, "imagen-") {
+				if !strings.HasSuffix(req.path, ":predict") || req.Parameters["aspectRatio"] != "1:1" || req.Parameters["sampleImageSize"] != "1K" {
+					t.Fatalf("unexpected Imagen size parameters: %v", req.Parameters)
+				}
+			} else if !strings.HasSuffix(req.path, ":generateContent") ||
+				!reflect.DeepEqual(req.ImageConfig, map[string]any{"aspectRatio": "1:1", "imageSize": "1K"}) {
+				t.Fatalf("unexpected serialized imageConfig: %v", req.ImageConfig)
+			}
+			dimensions, _ := result.Result["image_dimensions"].(map[string]any)
+			if dimensions["guarantee"] != "exact_pixels" || dimensions["width"] != float64(1024) || dimensions["height"] != float64(1024) {
+				t.Fatalf("unexpected square dimensions contract: %v", dimensions)
+			}
+		})
+	}
+}
+
+func TestGeminiImageSizeContract(t *testing.T) {
+	const gemini = "gemini-3.1-flash-image-preview"
+	const imagen = "imagen-4.0-generate-001"
+	for _, tc := range []struct {
+		name, model, ratio, tier, guarantee string
+		request                             map[string]any
+	}{
+		{"portrait", gemini, "2:3", "1K", "aspect_ratio", map[string]any{"size": "1024x1536"}},
+		{"landscape", gemini, "3:2", "1K", "aspect_ratio", map[string]any{"size": "1536x1024"}},
+		{"wide", gemini, "16:9", "1K", "aspect_ratio", map[string]any{"size": "1344x768"}},
+		{"tall", gemini, "9:16", "1K", "aspect_ratio", map[string]any{"size": "768x1344"}},
+		{"none", gemini, "", "", "observed", nil},
+		{"auto", gemini, "", "", "observed", map[string]any{"size": "auto"}},
+		{"native ratio", gemini, "4:5", "", "aspect_ratio", map[string]any{"aspect_ratio": "4:5"}},
+		{"native tier", gemini, "", "2K", "observed", map[string]any{"image_size": "2k"}},
+		{"native both", gemini, "1:8", "512", "aspect_ratio", map[string]any{"aspect_ratio": "1:8", "image_size": "512"}},
+		{"matching native", gemini, "1:1", "2K", "exact_pixels", map[string]any{"size": "2048x2048", "aspect_ratio": "1:1", "image_size": "2K"}},
+		{"4K square", "gemini-3-pro-image-preview", "1:1", "4K", "exact_pixels", map[string]any{"size": "4096x4096"}},
+		{"fixed tier", "gemini-2.5-flash-image", "1:1", "", "exact_pixels", map[string]any{"size": "1024x1024"}},
+		{"canonical Nano Banana 3 tier", "models/gemini-nano-banana-3", "1:1", "8K", "exact_pixels", map[string]any{"size": "8192x8192"}},
+		{"Nano Banana 2.1 native ratio", "gemini-nano-banana-2.1", "1:8", "1K", "aspect_ratio", map[string]any{"aspect_ratio": "1:8", "image_size": "1K"}},
+		{"Nano Banana 2.1 unsupported tier", "nano-banana-2.1", "", "", "", map[string]any{"image_size": "512"}},
+		{"conflicting ratio", gemini, "", "", "", map[string]any{"size": "1024x1024", "aspect_ratio": "16:9"}},
+		{"conflicting tier", gemini, "", "", "", map[string]any{"size": "1024x1024", "image_size": "2K"}},
+		{"unsupported pixels", gemini, "", "", "", map[string]any{"size": "1000x1200"}},
+		{"null size", gemini, "", "", "", map[string]any{"size": nil}},
+		{"empty native ratio", gemini, "", "", "", map[string]any{"aspect_ratio": ""}},
+		{"unsupported pro tier", "gemini-3-pro-image-preview", "", "", "", map[string]any{"image_size": "512"}},
+		{"Imagen no size", imagen, "", "", "observed", nil},
+		{"Imagen wide", imagen, "16:9", "1K", "aspect_ratio", map[string]any{"size": "1344x768"}},
+		{"Imagen native", imagen, "3:4", "2K", "aspect_ratio", map[string]any{"aspect_ratio": "3:4", "image_size": "2K"}},
+		{"Imagen unsupported ratio", imagen, "", "", "", map[string]any{"size": "1024x1536"}},
+		{"Imagen unsupported tier", imagen, "", "", "", map[string]any{"size": "4096x4096"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := map[string]any{"prompt": "fixture"}
+			for k, v := range tc.request {
+				request[k] = v
+			}
+			result, wire := captureGeminiImageRequest(t, tc.model, request)
+			if tc.guarantee == "" {
+				if result.Status != "failed" || result.ErrorCode != "invalid_image_request" || wire.path != "" {
+					t.Fatalf("invalid request reached the upstream or was accepted: %s / %s, path %q", result.Status, result.ErrorCode, wire.path)
+				}
+				return
+			}
+			if result.Status != "completed" {
+				t.Fatalf("valid request rejected: %s / %s", result.Status, result.ErrorCode)
+			}
+			params, tierKey := wire.ImageConfig, "imageSize"
+			if tc.model == imagen {
+				params, tierKey = wire.Parameters, "sampleImageSize"
+				if _, exists := params["imageSize"]; exists {
+					t.Fatal("Imagen received a generateContent key")
+				}
+			} else if tc.ratio == "" && tc.tier == "" && params != nil {
+				t.Fatalf("imageConfig must be absent when unspecified: %v", params)
+			}
+			for key, want := range map[string]string{"aspectRatio": tc.ratio, tierKey: tc.tier} {
+				value, exists := params[key]
+				if (want == "" && exists) || (want != "" && value != want) {
+					t.Fatalf("serialized %s = %v, want %q; payload %v", key, value, want, params)
+				}
+			}
+			dimensions, _ := result.Result["image_dimensions"].(map[string]any)
+			if dimensions["guarantee"] != tc.guarantee {
+				t.Fatalf("unexpected dimensions contract: %v", dimensions)
+			}
+		})
+	}
+}
+
+type geminiImageWireRequest struct {
+	path             string
+	ImageConfig      map[string]any `json:"-"`
+	Parameters       map[string]any `json:"parameters"`
+	GenerationConfig struct {
+		ImageConfig map[string]any `json:"imageConfig"`
+	} `json:"generationConfig"`
+}
+
+func captureGeminiImageRequest(t *testing.T, model string, request map[string]any) (SubmitResult, geminiImageWireRequest) {
+	t.Helper()
+	captured := make(chan geminiImageWireRequest, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req := geminiImageWireRequest{path: r.URL.Path}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error("decode serialized upstream request", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		req.ImageConfig = req.GenerationConfig.ImageConfig
+		select {
+		case captured <- req:
+		default:
+			t.Error("unexpected repeat outbound submission")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}}],"` +
+			`predictions":[{"bytesBase64Encoded":"iVBORw0KGgo=","mimeType":"image/png"}]}`))
+	}))
+	defer upstream.Close()
+	rt := NewRuntime(egress.NewPool(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: true}}))
+	builtin := m14Builtin(t, "gemini-image")
+	result, err := rt.Submit(t.Context(), builtin.ID, builtin.SourceJS, SubmitInput{
+		UpstreamModel: model, Model: "image-test", Endpoint: "/v1/images/generations",
+		Request: request, Provider: ProviderConfig{BaseURL: upstream.URL, APIKey: "fixture-image-key"},
+	}, ExecutionContext{MediaStager: func(context.Context, StageMediaInput, egress.RequestOptions) (StageMediaOutput, error) {
+		return StageMediaOutput{AssetID: "fixture", URL: "/v1/media/fixture", ContentType: "image/png"}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-captured:
+		return result, req
+	default:
+		return result, geminiImageWireRequest{}
 	}
 }
 

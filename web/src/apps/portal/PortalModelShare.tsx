@@ -163,7 +163,7 @@ export function PortalModelShare({ currency }: { currency: string }) {
       sortValue: (r) => r.cache_savings_micro,
       cell: (r) => (
         <span className={`tabular-mono ${savingsTone(r.cache_savings_micro)}`}>
-          {formatSignedMicroAmount(r.cache_savings_micro, currency)}
+          {formatSignedMicroAmount(r.cache_savings_micro, currency, referenceMoney)}
         </span>
       ),
     },
@@ -231,7 +231,7 @@ export function PortalModelShare({ currency }: { currency: string }) {
               <div className="min-w-0">
                 <div className="text-[12px] font-medium text-fg-2">{tx("surface.modelShareEstSavings")}</div>
                 <div className={`mt-1 text-[18px] font-semibold tabular-mono ${savingsTone(totalSavings)}`}>
-                  {formatSignedMicroAmount(totalSavings, currency)}
+                  {formatSignedMicroAmount(totalSavings, currency, referenceMoney)}
                 </div>
               </div>
             </div>

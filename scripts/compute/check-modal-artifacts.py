@@ -241,6 +241,22 @@ def verify_music_transcription(worker, client, scratch):
         raise AssertionError("expected RuntimeError when all formats fail")
 
 
+def verify_lokarts_upload(worker, client, scratch):
+    inputs = scratch / "lokarts-cv-inputs"
+    volume = Mock()
+    data = b"image"
+    with patch.multiple(worker, WEIGHTS_ROOT=scratch, INPUTS_DIR=inputs, weights_vol=volume,
+                        sweep_expired_uploaded_inputs=Mock()):
+        upload = client.post("/v1/inputs", content=data, headers={"Content-Type": "image/png"})
+    assert upload.status_code == 201, upload.text
+    uploaded = upload.json()
+    uri = uploaded["uri"]
+    assert uri.startswith("volume://lokarts-cv-inputs/uploads/"), upload.text
+    assert uploaded["size_bytes"] == len(data) and uploaded["mime_type"] == "image/png", upload.text
+    assert (inputs / "uploads" / Path(uri).name).read_bytes() == data
+    volume.commit.assert_called_once()
+
+
 def probe(entry, worker, scratch):
     runtime = entry["runtime"]
     endpoint = runtime["endpoint_protocol"]
@@ -252,12 +268,23 @@ def probe(entry, worker, scratch):
     worker.image_calls = Mock()
     worker.image_calls.put.aio = AsyncMock()
     api = worker.web_app.local()
-    assert endpoint in {r.path for r in api.routes}
+    registered_paths = {r.path for r in api.routes}
+    assert endpoint in registered_paths
     with TestClient(api) as client:
         health = client.get("/health")
         assert health.status_code == 200, health.text
-        assert health.json().get("gpu_awakened") is False, health.text
+        health_body = health.json()
+        assert health_body.get("gpu_awakened") is False, health.text
         slug = entry["slug"]
+        endpoints = health_body.get("endpoints")
+        if isinstance(endpoints, list):
+            unregistered = set(endpoints) - registered_paths
+            assert not unregistered, (slug, sorted(unregistered))
+        if slug == "lokarts-cv-onnx":
+            assert endpoints == ["/v1/cv/infer", "/v1/inputs"], health.text
+            alias = client.post("/v1/cv/ben2", json={"image_base64": "aW1hZ2U="})
+            assert alias.status_code == 404, alias.text
+            verify_lokarts_upload(worker, client, scratch)
         body = {"prompt": "piano"}
         if slug == "yue2":
             verify_music_reference(worker, client)

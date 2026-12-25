@@ -304,7 +304,7 @@ export function PortalUsageSection({
     exportPortalUsageCsv(data?.data ?? [], filename);
   }
 
-  const columns = buildPortalUsageColumns({ t, tu, tx, currency });
+  const columns = buildPortalUsageColumns({ t, tu, tx, currency, referenceMoney });
   const summary = data?.summary;
 
   return (

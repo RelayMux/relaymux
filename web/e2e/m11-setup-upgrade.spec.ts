@@ -183,6 +183,48 @@ for (const theme of ["light", "dark"] as const) {
       const previousChecks = releaseChecks;
       await page.getByRole("button", { name: "Check for updates" }).click();
       await expect.poll(() => releaseChecks).toBeGreaterThan(previousChecks);
+
+      const statusPattern = "**/api/v1/admin/ops/update/status*";
+      const jobPattern = "**/api/v1/admin/ops/update/job";
+      const applyPattern = "**/api/v1/admin/ops/update/apply";
+      const failed = {
+        id: "failed-upgrade",
+        target_version: latestVersion,
+        started_at: new Date().toISOString(),
+        stage: "failed",
+        failed_stage: "checking_launcher",
+        rollback_status: "succeeded",
+      };
+      const retry = { id: "retry-upgrade", target_version: latestVersion, started_at: failed.started_at, stage: "restarting" };
+      await page.route(statusPattern, async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: {
+          ...await response.json(), deploy_mode: "docker_updater", can_one_click_upgrade: true,
+          grouped_upgrade: true, updater_self_upgrade: true, last_job: failed,
+        } });
+      });
+      await page.route(jobPattern, (route) => route.fulfill({ json: retry }));
+      await page.route(applyPattern, (route) => route.fulfill({ status: 202, json: retry }));
+      await page.reload();
+      await expect(page.getByText("Failed stage · Verifying the launcher connection")).toBeVisible();
+      await expect(page.getByText("The previous deployment was restored.")).toBeVisible();
+
+      let prematureHealthChecks = 0;
+      await page.route("**/health", (route) => {
+        prematureHealthChecks++;
+        return route.fulfill({ json: { status: "ok", version: latestVersion } });
+      });
+      const apply = page.waitForRequest((request) => request.url().endsWith("/update/apply"));
+      const poll = page.waitForResponse((response) => response.url().endsWith("/update/job") && response.ok());
+      await page.getByRole("button", { name: "Retry upgrade" }).click();
+      expect((await apply).postDataJSON()).toMatchObject({ target_version: latestVersion, skip_backup: false });
+      await poll;
+      await expect(page.getByText("Waiting for the target version to become healthy")).toBeVisible();
+      expect(prematureHealthChecks).toBe(0);
+      await page.unroute("**/health");
+      await page.unroute(statusPattern);
+      await page.unroute(jobPattern);
+      await page.unroute(applyPattern);
       await page.getByRole("tab", { name: "S3 Backups & Audit" }).click();
       await expect(page).toHaveURL(`${baseURL}/admin/ops`);
       await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)", { exact: true })).toBeVisible();

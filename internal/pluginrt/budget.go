@@ -2,14 +2,32 @@ package pluginrt
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
+	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/plugins"
 	"github.com/dop251/goja"
 )
 
 const maxSubmitTimeoutSec = 240
 const defaultIOTimeout = 25 * time.Second
+
+// Installed or pinned image adapters may predate their built-in budget field.
+// Only inherit an opted-in built-in limit; custom adapters keep their defaults.
+func legacyImageSubmitBudget(pluginID string, m Manifest) int {
+	if m.Async || m.Modality != domain.ModalityImage || pluginID != m.ID {
+		return 0
+	}
+	data, err := plugins.FS.ReadFile(pluginID + "/manifest.json")
+	var builtin Manifest
+	if err != nil || json.Unmarshal(data, &builtin) != nil || builtin.ID != m.ID ||
+		builtin.Modality != m.Modality || builtin.SubmitTimeoutSec <= 0 {
+		return 0
+	}
+	return min(builtin.SubmitTimeoutSec, m.TimeoutSec, maxSubmitTimeoutSec)
+}
 
 // hookBudget counts cumulative VM wall time between trusted host I/O calls.
 // Generations prevent a timer racing with pause from interrupting a later segment.

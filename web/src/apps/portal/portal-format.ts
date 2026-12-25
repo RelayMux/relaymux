@@ -1,4 +1,5 @@
 import { formatMicroAmount } from "@/lib/api";
+import type { ReferenceMoney } from "@/lib/display-currency-context";
 
 export function formatDurationMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "--";
@@ -37,10 +38,24 @@ export function resolveTaskDurationMs(task: {
   return Math.max(0, end - start);
 }
 
-export function formatSignedMicroAmount(micro: number, currency: string): string {
-  if (!Number.isFinite(micro) || micro === 0) return formatMicroAmount(0, currency);
-  if (micro > 0) return `+${formatMicroAmount(micro, currency)}`;
-  return `-${formatMicroAmount(Math.abs(micro), currency)}`;
+export function formatUsageMoney(
+  micro: number | string,
+  recordedCurrency: string | undefined,
+  ledgerCurrency: string,
+  referenceMoney: ReferenceMoney,
+) {
+  const source = recordedCurrency || ledgerCurrency;
+  const exact = typeof micro === "number" && !Number.isSafeInteger(micro) ? "" : String(micro);
+  const original = formatMicroAmount(exact, source);
+  // A current display quote only applies to amounts in the current ledger currency.
+  const value = source === ledgerCurrency ? referenceMoney(exact, source, 4) : original;
+  return { value, original: value === original ? undefined : original };
+}
+
+export function formatSignedMicroAmount(micro: number, currency: string, referenceMoney: ReferenceMoney): string {
+  const value = referenceMoney(micro, currency);
+  if (micro <= 0 || value === "—") return value;
+  return value.startsWith("≈ ") ? `≈ +${value.slice(2)}` : `+${value}`;
 }
 
 export function formatBpsPercent(bps: number): string {

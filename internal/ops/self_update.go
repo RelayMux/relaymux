@@ -38,7 +38,7 @@ func (u *UpdaterService) Apply(ctx context.Context, target string, skipBackup bo
 	if !validReleaseVersion(target) {
 		return UpdateJob{}, domain.ErrInvalidConfig
 	}
-	if u.Job(ctx).active() {
+	if j := u.Job(ctx); j.active() || j.Rollback == "failed" {
 		return UpdateJob{}, domain.ErrConflict
 	}
 	mode := u.deployMode(ctx)
@@ -95,11 +95,13 @@ func (u *UpdaterService) moveJob(stage, message string) UpdateJob {
 }
 
 func (u *UpdaterService) failJob(err error) {
-	u.logger.Error("RelayMux update failed", "error", err)
 	u.jobMu.Lock()
-	defer u.jobMu.Unlock()
-	u.job.Error = "upgrade failed during " + u.job.Stage
+	stage := u.job.Stage
+	u.job.FailedStage = stage
+	u.job.Error = "upgrade failed during " + stage
 	u.job.Stage = "failed"
+	u.jobMu.Unlock()
+	u.logger.Error("RelayMux update failed", "stage", stage, "error_type", fmt.Sprintf("%T", err))
 }
 
 func (u *UpdaterService) runApply(job UpdateJob, mode string, release updateRelease, skipBackup bool) {

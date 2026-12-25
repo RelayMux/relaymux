@@ -118,6 +118,8 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "- `%s %s` - %s\n", strings.ToUpper(entry.Method), entry.Path, entry.Description)
 	}
 	fmt.Fprintf(&b, "- `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` — Async job lifecycle\n")
+	fmt.Fprintf(&b, "- `GET /v2/usage?request_id=<id>` — Account balance and a single usage record\n")
+	fmt.Fprintf(&b, "- `GET /v2/usage/{request_id}` — Single usage record with its original ledger currency and exact micro amounts\n")
 	fmt.Fprintf(&b, "- `GET /v1/media/{id}?exp=&sig=` — Short-lived signed media download\n\n")
 
 	fmt.Fprintf(&b, "## Live Model Catalog (%d available)\n", len(models))
@@ -202,6 +204,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	paths := spec["paths"].(map[string]any)
+	addUsageV2OpenAPI(paths, spec["components"].(map[string]any)["schemas"].(map[string]any))
 	for _, entry := range discoveryOperations {
 		methods, _ := paths[entry.Path].(map[string]any)
 		if methods == nil {
@@ -212,6 +215,67 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, spec)
+}
+
+func addUsageV2OpenAPI(paths, schemas map[string]any) {
+	decimal := map[string]any{"type": "string", "pattern": "^-?[0-9]+$"}
+	text := map[string]any{"type": "string"}
+	count := map[string]any{"type": "integer", "format": "int64", "minimum": 0}
+	money := map[string]any{"$ref": "#/components/schemas/UsageMoney"}
+	item := map[string]any{"$ref": "#/components/schemas/UsageRecordV2"}
+	schemas["UsageMoney"] = map[string]any{
+		"type": "object", "additionalProperties": false, "required": []string{"micro", "currency"},
+		"properties": map[string]any{"micro": decimal, "currency": map[string]any{"type": "string", "enum": []string{"CNY", "USD"}}},
+	}
+	schemas["UsageRecordV2"] = map[string]any{
+		"type": "object", "additionalProperties": false,
+		"description": "Usage settlement in the ledger currency of the recorded generation.",
+		"required": []string{
+			"generation", "request_id", "model", "created_at", "input_tokens", "output_tokens", "cached_input_tokens",
+			"cache_write_tokens", "reasoning_tokens", "charge", "wallet_debit", "debt", "allowance",
+			"funding_source", "status_code", "error_code",
+		},
+		"properties": map[string]any{
+			"generation": decimal, "request_id": text, "model": text,
+			"created_at":   map[string]any{"type": "string", "format": "date-time"},
+			"input_tokens": count, "output_tokens": count, "cached_input_tokens": count,
+			"cache_write_tokens": count, "reasoning_tokens": count,
+			"charge": money, "wallet_debit": money, "debt": money, "allowance": money,
+			"funding_source": text, "status_code": map[string]any{"type": "integer"}, "error_code": text,
+		},
+	}
+	schemas["UsageHistoryV2"] = map[string]any{
+		"type": "object", "additionalProperties": false, "required": []string{"generation", "balance", "held", "debt", "records"},
+		"properties": map[string]any{
+			"generation": decimal, "balance": money, "held": money, "debt": money,
+			"records": map[string]any{"type": "array", "items": item},
+		},
+	}
+	operation := func(summary, response, schema string, parameters []map[string]any) map[string]any {
+		return map[string]any{"get": map[string]any{
+			"summary": summary, "security": []map[string][]string{{"bearerAuth": {}}}, "parameters": parameters,
+			"responses": map[string]any{
+				"200": map[string]any{"description": response, "content": map[string]any{
+					"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/" + schema}},
+				}},
+				"400": map[string]any{"description": "Invalid request parameters."},
+				"401": map[string]any{"description": "Missing or invalid API key."},
+				"404": map[string]any{"description": "No usage record with that request ID is visible to the authenticated account."},
+				"409": map[string]any{"description": "The ledger currency could not be read consistently."},
+			},
+		}}
+	}
+	idSchema := map[string]any{"type": "string", "minLength": 1}
+	paths["/v2/usage"] = operation("Account balance and usage history",
+		"Balance in the current ledger currency and usage records. With request_id, records contains exactly one item.", "UsageHistoryV2",
+		[]map[string]any{
+			{"name": "limit", "in": "query", "description": "Maximum number of records in unfiltered history.",
+				"schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+			{"name": "request_id", "in": "query", "description": "Exact request ID for one record in the authenticated account.", "schema": idSchema},
+		})
+	paths["/v2/usage/{request_id}"] = operation("Look up a single usage settlement",
+		"One usage record with amounts in its original ledger currency.", "UsageRecordV2",
+		[]map[string]any{{"name": "request_id", "in": "path", "required": true, "schema": idSchema}})
 }
 
 type mcpRequest struct {

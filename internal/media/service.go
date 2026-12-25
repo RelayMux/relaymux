@@ -30,6 +30,8 @@ import (
 const (
 	defaultMaxStageBytes int64 = 256 << 20 // 256 MiB
 	defaultSignedTTLSec        = 900       // 15 minutes
+	maxUploadTime              = 4 * time.Minute
+	stagingGrace               = 5 * time.Minute // Longer than a live upload and its cleanup.
 )
 
 // StageURLRequest describes an upstream vendor media URL to stage into private S3/R2 custody.
@@ -60,6 +62,19 @@ type StagedAsset struct {
 	Asset       domain.MediaAsset `json:"asset"`
 	SignedPath  string            `json:"signed_path"`
 	ExpiresUnix int64             `json:"expires_unix"`
+}
+
+// StageError carries only safe diagnostics across the plugin boundary.
+type StageError struct {
+	AssetID, Phase, Category string
+	UploadMS, MarkReadyMS    int64
+	CleanupPending           bool
+}
+
+func (e *StageError) Error() string { return "media staging failed during " + e.Phase }
+func (e *StageError) Unwrap() error { return domain.ErrMediaUnavailable }
+func (e *StageError) Is(target error) bool {
+	return target == context.DeadlineExceeded && e.Category == "timeout"
 }
 
 // OpenedAsset wraps a streaming S3/R2 object ready to write to an HTTP response.
@@ -342,29 +357,42 @@ func (s *Service) openAsset(ctx context.Context, assetID, userID string, expUnix
 	return opened, nil
 }
 
-// CleanupExpired deletes expired media objects from S3/R2 and marks them deleted in DB.
+// CleanupExpired also reclaims interrupted or quarantined uploads after stagingGrace.
 func (s *Service) CleanupExpired(ctx context.Context) (int, error) {
-	transientCleaned := s.CleanupExpiredTransientInputs(ctx)
-	assets, err := s.store.ListExpiredMediaAssets(ctx, s.nowFn(), 100)
+	cleaned := s.CleanupExpiredTransientInputs(ctx)
+	now := s.nowFn()
+	assets, err := s.store.ListMediaCleanupCandidates(ctx, now, now.Add(-stagingGrace), 100)
+	if err != nil || len(assets) == 0 {
+		return cleaned, err
+	}
+	_, client, err := s.s3Client(ctx)
 	if err != nil {
-		return transientCleaned, err
+		return cleaned, domain.ErrMediaUnavailable
 	}
-	if len(assets) == 0 {
-		return transientCleaned, nil
-	}
-	_, client, s3Err := s.s3Client(ctx)
-	cleaned := transientCleaned
 	for _, asset := range assets {
-		if s3Err == nil && client != nil {
-			if delErr := client.DeleteObject(ctx, asset.StorageKey); delErr != nil {
-				continue
-			}
-		}
-		if err := s.store.MarkMediaAssetStatus(ctx, asset.ID, domain.MediaDeleted); err == nil {
+		done, cleanupErr := s.deleteAsset(ctx, client, asset, false)
+		if done {
 			cleaned++
 		}
+		err = errors.Join(err, cleanupErr)
 	}
-	return cleaned, nil
+	return cleaned, err
+}
+
+func (s *Service) deleteAsset(ctx context.Context, client *ops.S3Client, asset domain.MediaAsset, retry bool) (bool, error) {
+	if asset.Status != domain.MediaExpired {
+		ok, err := s.store.TransitionMediaAssetStatus(ctx, asset.ID, asset.Status, domain.MediaExpired, s.nowFn())
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	if err := client.DeleteObject(ctx, asset.StorageKey); err != nil {
+		return false, domain.ErrMediaUnavailable
+	}
+	if retry {
+		return false, nil // A PUT without a receipt could still commit after this DELETE.
+	}
+	return s.store.TransitionMediaAssetStatus(ctx, asset.ID, domain.MediaExpired, domain.MediaDeleted, s.nowFn())
 }
 
 // ParseExpiry parses the unix timestamp query parameter safely.
@@ -387,6 +415,8 @@ func (s *Service) uploadAndPersist(
 	sizeBytes int64,
 	shaHex string,
 ) (StagedAsset, error) {
+	ctx, cancel := context.WithTimeout(ctx, maxUploadTime)
+	defer cancel()
 	now := s.nowFn()
 	ext := extensionForContentType(contentType)
 	var taskPtr *string
@@ -412,14 +442,31 @@ func (s *Service) uploadAndPersist(
 		return StagedAsset{}, err
 	}
 
-	if err := client.PutObject(ctx, storageKey, body, sizeBytes, contentType, shaHex); err != nil {
-		_ = s.store.MarkMediaAssetStatus(ctx, created.ID, domain.MediaDeleted)
-		return StagedAsset{}, err
+	stage := &StageError{AssetID: created.ID, Phase: "object_upload", Category: "storage"}
+	start := time.Now()
+	err = client.PutObject(ctx, storageKey, body, sizeBytes, contentType, shaHex)
+	stage.UploadMS = time.Since(start).Milliseconds()
+	var ready domain.MediaAsset
+	if err == nil {
+		stage.Phase, stage.Category = "db_mark_ready", "database"
+		start = time.Now()
+		ready, err = s.store.MarkMediaAssetReady(ctx, created.ID, contentType, sizeBytes, shaHex)
+		stage.MarkReadyMS = time.Since(start).Milliseconds()
 	}
-
-	ready, err := s.store.MarkMediaAssetReady(ctx, created.ID, contentType, sizeBytes, shaHex)
 	if err != nil {
-		return StagedAsset{}, err
+		var timeout net.Error
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+			stage.Category = "timeout"
+		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
+			stage.Category = "cancelled"
+		}
+		retry := stage.Phase == "object_upload"
+		cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		_, cleanupErr := s.deleteAsset(cleanupCtx, client, created, retry)
+		stage.CleanupPending = retry || cleanupErr != nil
+		return StagedAsset{}, stage
 	}
 	signedPath, exp := s.SignPath(ready.ID, time.Duration(cfg.SignedURLTTLSec)*time.Second)
 	return StagedAsset{

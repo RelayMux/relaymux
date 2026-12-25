@@ -188,6 +188,7 @@ type ExecutionContext struct {
 	HTTPExec    HTTPExecutor
 	MediaStager MediaStager
 	IOTimeout   time.Duration
+	ObserveHTTP func(time.Duration)
 }
 
 // ContractFixture defines a Golden mock fixture for verifying a plugin's 5 hooks.

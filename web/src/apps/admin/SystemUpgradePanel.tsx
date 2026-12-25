@@ -18,12 +18,26 @@ const stageLabel: Record<UpdateStage, AdminMessageKey> = {
   downloading: "upgradeDownloading",
   verifying: "upgradeVerifying",
   preflight: "upgradePreflight",
+  preparing_layout: "upgradePreparingLayout",
+  starting_launcher: "upgradeStartingLauncher",
+  checking_launcher: "upgradeCheckingLauncher",
+  updating_updater: "upgradeUpdatingUpdater",
+  finalizing: "upgradeFinalizing",
+  rolling_back: "upgradeRollingBack",
   swapping: "upgradeSwapping",
   restarting: "upgradeRestarting",
   completed: "upgradeCompleted",
   failed: "upgradeOperationFailed",
 };
-const stages: UpdateStage[] = ["backing_up", "downloading", "verifying", "preflight", "swapping", "restarting"];
+const stages: UpdateStage[] = [
+  "backing_up", "downloading", "verifying", "preflight", "preparing_layout", "swapping",
+  "starting_launcher", "updating_updater", "restarting", "checking_launcher", "finalizing",
+];
+const rollbackLabel: Record<NonNullable<UpdateJob["rollback_status"]>, AdminMessageKey> = {
+  not_needed: "upgradeRollbackNotNeeded",
+  succeeded: "upgradeRollbackSucceeded",
+  failed: "upgradeRollbackFailed",
+};
 
 async function pollJSON<T>(path: string, signal: AbortSignal): Promise<T | null> {
   const response = await fetch(path, {
@@ -54,15 +68,16 @@ export function SystemUpgradePanel({
   const [restartFinished, setRestartFinished] = useState(false);
   const [actionError, setActionError] = useState("");
   const [copyResult, setCopyResult] = useState<"copied" | "failed" | null>(null);
-  const trackedJob = submittedJob ?? status?.active_job;
+  const trackedJob = submittedJob ?? status?.active_job ?? status?.last_job;
   const mode = status?.deploy_mode;
   const manual = mode === "docker_manual";
+  const grouped = mode === "docker_updater";
 
   useEffect(() => {
     if (!trackedJob) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const deadline = Date.now() + 13 * 60_000;
+    const deadline = Date.now() + (grouped ? 32 : 13) * 60_000;
     let latest = trackedJob;
     let timer: number;
 
@@ -86,7 +101,7 @@ export function SystemUpgradePanel({
       } catch {
         if (signal.aborted) return;
       }
-      if (!manual && (latest.stage === "restarting" || latest.stage === "completed")) {
+      if (!manual && (latest.stage === "completed" || (!grouped && latest.stage === "restarting"))) {
         try {
           const health = await pollJSON<{ status: string; version: string }>("/health", signal);
           if (signal.aborted) return;
@@ -107,14 +122,16 @@ export function SystemUpgradePanel({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [trackedJob, manual]);
+  }, [trackedJob, manual, grouped]);
 
   const busy = submitting || restartFinished || (
     !pollExpired && job !== null &&
     job.stage !== "failed" && (job.stage !== "completed" || !manual)
   );
   const actionDisabled = busy || (totpEnabled && totpCode.length !== 6);
-  const canApply = status?.has_update && (status.can_one_click_upgrade || (manual && status.manual_command));
+  const failedJob = (job ?? trackedJob)?.stage === "failed" ? (job ?? trackedJob) : null;
+  const canApply = status?.has_update && failedJob?.rollback_status !== "failed" &&
+    (status.can_one_click_upgrade || (manual && status.manual_command));
   const command = manual && status?.has_update ? status.manual_command : undefined;
 
   async function startOperation(action: "apply" | "rollback") {
@@ -235,7 +252,7 @@ export function SystemUpgradePanel({
             <div className="flex flex-wrap gap-2">
               {canApply ? (
                 <Button disabled={actionDisabled} onClick={() => void startOperation("apply")}>
-                  {ta(manual ? "upgradeManualBackup" : "upgradeApply")}
+                  {ta(manual ? "upgradeManualBackup" : failedJob ? "upgradeRetry" : "upgradeApply")}
                 </Button>
               ) : null}
               {status?.can_rollback ? (
@@ -255,7 +272,7 @@ export function SystemUpgradePanel({
             {actionError ? <p role="alert" className="break-words text-sm text-negative-fg">{actionError}</p> : null}
             {job ? (
               <div className="min-w-0 space-y-1.5" role="status">
-                {job.stage !== "failed" && !pollExpired ? (
+                {job.stage !== "failed" && job.stage !== "rolling_back" && !pollExpired ? (
                   <progress
                     aria-label={ta("upgradeProgress")}
                     className="block h-2 w-full accent-primary"
@@ -266,9 +283,15 @@ export function SystemUpgradePanel({
                 <p className="break-words text-sm">
                   {ta(pollExpired ? "upgradeJobUnavailable"
                     : manual && job.stage === "completed" ? "upgradeBackupCompleted"
-                      : !manual && job.stage === "completed" ? "upgradeRestarting"
-                        : stageLabel[job.stage])}
+                      : !manual && !grouped && job.stage === "completed" ? "upgradeRestarting"
+                        : stageLabel[job.stage] ?? "upgradeOperationFailed")}
                 </p>
+                {job.failed_stage && stageLabel[job.failed_stage] ? (
+                  <p className="break-words text-sm">{ta("upgradeFailedStage")} · {ta(stageLabel[job.failed_stage])}</p>
+                ) : null}
+                {job.rollback_status && rollbackLabel[job.rollback_status] ? (
+                  <p className="break-words text-sm">{ta(rollbackLabel[job.rollback_status])}</p>
+                ) : null}
                 {job.error ? <p className="break-words text-sm text-negative-fg">{job.error}</p> : null}
               </div>
             ) : null}

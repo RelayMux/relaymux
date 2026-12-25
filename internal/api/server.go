@@ -59,6 +59,7 @@ type serverOptions struct {
 	trustedProxies     []netip.Prefix
 	corsAllowedOrigins []string
 	probeBatchTimeout  time.Duration
+	streamTimeouts     StreamTimeouts
 	paymentInbox       *payment.Inbox
 	statusCache        string
 
@@ -167,6 +168,7 @@ type Server struct {
 	proxyProbeURL      string
 	probeSem           chan struct{}
 	probeBatchTimeout  time.Duration
+	streamTimeouts     StreamTimeouts
 	logger             *slog.Logger
 	mux                *http.ServeMux
 
@@ -194,6 +196,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		authActionMaxReq:  30,
 		authActionWindow:  time.Minute,
 		probeBatchTimeout: probeBatchMaxTimeout,
+		streamTimeouts:    StreamTimeouts{MaxDuration: 30 * time.Minute, Write: 30 * time.Second, LeaseTTL: time.Minute},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -219,6 +222,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		proxyProbeURL:      defaultProxyProbeURL,
 		probeSem:           make(chan struct{}, probeBatchMaxConcurrency),
 		probeBatchTimeout:  so.probeBatchTimeout,
+		streamTimeouts:     so.streamTimeouts,
 		logger:             logger,
 		mux:                http.NewServeMux(),
 		registerLimiter:    ratelimit.NewIPLimiter(so.registerMaxReq, so.registerWindow),
@@ -320,6 +324,8 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("GET /v1/models", s.handleDataModels)
 		s.mux.HandleFunc("GET /v1/usage", s.handleDataUsage)
 		s.mux.HandleFunc("GET /v2/usage", s.handleDataUsageV2)
+		s.mux.HandleFunc("GET /v2/usage/{request_id}", s.handleDataUsageByRequestIDV2)
+		s.mux.HandleFunc("GET /v2/usage/{$}", s.handleDataUsageByRequestIDV2)
 		s.mux.HandleFunc("GET /v2/ledger", s.handleDataLedgerV2)
 		s.mux.HandleFunc("POST /v1/images/generations", s.handleImagesGenerations)
 		s.mux.HandleFunc("POST /v1/images/edits", s.handleImagesEdits)

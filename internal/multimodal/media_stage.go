@@ -2,6 +2,7 @@ package multimodal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,17 @@ import (
 )
 
 const pendingMediaStageTimeout = 60 * time.Second
+
+func (s *Service) logMediaStageFailure(ctx context.Context, task domain.AsyncTask, upstream time.Duration, err error) {
+	var stage *media.StageError
+	if !errors.As(err, &stage) {
+		return
+	}
+	s.logger.WarnContext(ctx, "media staging failed", "request_id", task.RequestID, "task_id", task.ID,
+		"asset_id", stage.AssetID, "phase", stage.Phase, "error_category", stage.Category,
+		"upstream_ms", upstream.Milliseconds(), "upload_ms", stage.UploadMS,
+		"mark_ready_ms", stage.MarkReadyMS, "cleanup_pending", stage.CleanupPending)
+}
 
 // ResultAssetID retrieves the internal custody reference for a single media result.
 func ResultAssetID(result map[string]any, key string) string {

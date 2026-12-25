@@ -1,4 +1,5 @@
 import { Badge, Drawer } from "@/components/ui";
+import type { ReactNode } from "react";
 import {
   formatOutputTps,
   requestOutputTps,
@@ -6,12 +7,13 @@ import {
 import { useI18n } from "@/i18n";
 import { usePortalUsageText } from "@/i18n/portal-usage";
 import { useSurfaceText } from "@/i18n/surface";
-import { formatMicroAmount } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { fundingLabel } from "./portal-labels";
+import { formatUsageMoney } from "./portal-format";
 import { portalUsageDurationLabel, portalUsageTtftLabel } from "./PortalUsageUtils";
 import type { PortalUsageRow } from "./types";
 
-function MetaRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+function MetaRow({ label, value, mono = false }: { label: string; value: ReactNode; mono?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-border py-2 text-[14px] last:border-b-0">
       <span className="shrink-0 text-fg-2">{label}</span>
@@ -40,6 +42,16 @@ export function PortalUsageDrawer({
   const { t } = useI18n();
   const tu = usePortalUsageText();
   const tx = useSurfaceText();
+  const referenceMoney = useReferenceMoney();
+  function amount(micro: string | number) {
+    const { value, original } = formatUsageMoney(micro, row?.currency, currency, referenceMoney);
+    return (
+      <span className="tabular-mono">
+        <span>{value}</span>
+        {original && <span className="block text-[12px] text-fg-3">{original}</span>}
+      </span>
+    );
+  }
 
   return (
     <Drawer
@@ -82,10 +94,10 @@ export function PortalUsageDrawer({
               <span className="shrink-0 text-fg-2">{t("portal.usageFunding")}</span>
               <Badge className="text-[12px]">{fundingLabel(row.funding_source || "wallet", tx)}</Badge>
             </div>
-            <MetaRow label={t("portal.usageCharge")} value={formatMicroAmount(row.charge_micro_exact ?? row.charge_micro, row.currency || currency, 4)} mono />
-            <MetaRow label={t("portal.usageWalletDebit")} value={formatMicroAmount(row.wallet_debit_micro ?? 0, row.currency || currency, 4)} mono />
-            <MetaRow label={t("portal.usageAllowance")} value={formatMicroAmount(row.allowance_micro ?? 0, row.currency || currency, 4)} mono />
-            <MetaRow label={t("portal.usageDebt")} value={formatMicroAmount(row.debt_micro ?? 0, row.currency || currency, 4)} mono />
+            <MetaRow label={t("portal.usageCharge")} value={amount(row.charge_micro_exact ?? row.charge_micro)} />
+            <MetaRow label={t("portal.usageWalletDebit")} value={amount(row.wallet_debit_micro ?? 0)} />
+            <MetaRow label={t("portal.usageAllowance")} value={amount(row.allowance_micro ?? 0)} />
+            <MetaRow label={t("portal.usageDebt")} value={amount(row.debt_micro ?? 0)} />
           </div>
         </div>
       ) : null}

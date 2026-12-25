@@ -54,7 +54,9 @@ func (s *Service) Run(ctx context.Context) {
 			}
 			cleanupCounter++
 			if cleanupCounter%30 == 0 && s.media != nil {
-				_, _ = s.media.CleanupExpired(stepCtx)
+				if _, err := s.media.CleanupExpired(stepCtx); err != nil && ctx.Err() == nil {
+					s.logger.Warn("media cleanup incomplete; will retry")
+				}
 				_ = s.SweepStaleTranscriptionInputs(stepCtx)
 			}
 			cancel()
@@ -214,6 +216,8 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 			return
 		}
 	}
+	var upstream time.Duration
+	exec.ObserveHTTP = func(elapsed time.Duration) { upstream += elapsed }
 	pollRes, err := s.plugins.Poll(ctx, bundle.ID, bundle.SourceJS, pluginrt.PollInput{
 		UpstreamTaskID: task.UpstreamTaskID,
 		Model:          task.ModelID,
@@ -228,6 +232,7 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 		Attempts:    task.PollAttempts + 1,
 	}, exec)
 	if err != nil {
+		s.logMediaStageFailure(ctx, task, upstream, err)
 		// Transient poll errors reschedule with bounded backoff until timeout_at.
 		backoffSec := min(30, 2*(task.PollAttempts+1))
 		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(backoffSec)*time.Second), task.LeaseUntil)
@@ -248,6 +253,7 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 	case "completed":
 		result, stageErr := s.stagePendingMedia(ctx, task, prov, egressOpts, pollRes.Result, pollRes.PendingMedia)
 		if stageErr != nil {
+			s.logMediaStageFailure(ctx, task, upstream, stageErr)
 			_ = s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", http.StatusBadGateway)
 			return
 		}

@@ -26,6 +26,15 @@ PYTHON = "/opt/relaymux/venv/bin/python3"
 ENTRY = "/opt/relaymux/tasks/task_entry.py"
 OWNER = "io.relaymux.task.owner"
 RUNNER_HASH = hashlib.sha256(Path(__file__).with_name("relaymux_modal_runner.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+PROTOCOL_VERSION = 1
+
+
+def readiness():
+    version = Path(__file__).with_name("release-version").read_text(encoding="ascii").strip()
+    if not version:
+        raise RuntimeError("launcher release version unavailable")
+    return {"ok": True, "status": "ready", "launcher_version": version,
+            "protocol_version": PROTOCOL_VERSION, "runner_sha256": RUNNER_HASH}
 
 
 class Docker(http.client.HTTPConnection):
@@ -33,6 +42,14 @@ class Docker(http.client.HTTPConnection):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(15)
         self.sock.connect("/var/run/docker.sock")
+
+
+class DockerOperationError(RuntimeError):
+    """Docker status without response details, request data or credentials."""
+
+    def __init__(self, method, resource, status):
+        super().__init__(f"Docker {method} {resource} failed (HTTP {status})")
+        self.status = status
 
 
 def engine(method, path, body=None, *, missing_ok=False):
@@ -44,7 +61,8 @@ def engine(method, path, body=None, *, missing_ok=False):
         if response.status == 404 and missing_ok:
             return None
         if not 200 <= response.status < 300:
-            raise RuntimeError(f"Docker {method} operation failed (HTTP {response.status})")
+            resource = path.split("/", 2)[1].split("?", 1)[0]
+            raise DockerOperationError(method, resource, response.status)
         return json.loads(data) if data else None
 
 
@@ -71,7 +89,17 @@ class Launcher:
 
     @staticmethod
     def remove(cid):
-        engine("DELETE", f"/containers/{cid}?force=1&v=1", missing_ok=True)
+        until = time.monotonic() + 5
+        while True:
+            try:
+                engine("DELETE", f"/containers/{cid}?force=1&v=1", missing_ok=True)
+                return
+            except DockerOperationError as exc:
+                # AutoRemove can be deleting the same task after its reply.
+                # Wait for removal so its private network can also be deleted.
+                if exc.status != 409 or time.monotonic() >= until:
+                    raise
+                time.sleep(0.05)
 
     def config(self, req, directory, network):
         # The frame can never supply a Docker image, executable, mount, or host path.
@@ -208,13 +236,14 @@ class Launcher:
         try:
             req = await asyncio.wait_for(receive(reader), 10)
             if req == {"action": "health"}:
-                reply = {"ok": True, "runner_sha256": RUNNER_HASH}
+                reply = readiness()
             else:
                 reply = await self.dispatch(req)
         except ValueError as exc:
             reply = {"ok": False, "error": str(exc)}
         except Exception as exc:
-            logging.error("task infrastructure failure (%s)", type(exc).__name__)
+            detail = str(exc) if isinstance(exc, DockerOperationError) else type(exc).__name__
+            logging.error("task infrastructure failure (%s)", detail)
             reply = {"ok": False, "uncertain": True, "error": "isolated task interrupted; reconcile remote state"}
         try:
             await send(writer, reply)
@@ -243,7 +272,7 @@ async def healthcheck():
         try:
             await send(writer, {"action": "health"})
             reply = await receive(reader)
-            if reply.get("runner_sha256") != RUNNER_HASH:
+            if reply != readiness():
                 raise RuntimeError("launcher protocol mismatch")
         finally:
             writer.close()

@@ -345,7 +345,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		if timeout <= 0 {
 			timeout = 120 * time.Second
 		}
-		upCtx, cancel := context.WithTimeout(r.Context(), timeout)
+		upCtx, cancel, stream := s.inferenceContext(r.Context(), canonReq.Stream, timeout)
 		upReq, err := http.NewRequestWithContext(upCtx, http.MethodPost, targetURL, bytes.NewReader(outBody))
 		if err != nil {
 			cancel()
@@ -355,7 +355,12 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 		upReq.Header = upHeaders
 
-		pinned, pinErr := s.fullStore.PinRouteCall(r.Context(), reqID, cand.Route.ID, time.Now().Add(timeout+time.Minute))
+		pinMargin := time.Minute
+		if stream != nil {
+			pinMargin = stream.limits.LeaseTTL
+		}
+		pinExpires := time.Now().Add(timeout + pinMargin)
+		pinned, pinErr := s.fullStore.PinRouteCall(r.Context(), reqID, cand.Route.ID, pinExpires)
 		if pinErr != nil {
 			cancel()
 			releaseSlot()
@@ -365,9 +370,12 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		if pinned {
+			if stream != nil {
+				stream.pinnedUntil = pinExpires
+			}
 			releaseProvider := releaseSlot
 			releaseSlot = func() {
-				defer releaseProvider()
+				releaseProvider()
 				done, stop := context.WithTimeout(context.Background(), 5*time.Second)
 				defer stop()
 				if err := s.fullStore.UnpinRouteCall(done, reqID); err != nil {
@@ -400,7 +408,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		if len(vertexBodies) > 1 {
 			resp, err = s.dispatchVertexPredictions(upReq, cand.Provider, opts, vertexBodies)
 		} else {
-			resp, err = s.egress.DoProvider(upReq, cand.Provider, opts)
+			resp, err = s.dispatchInference(upReq, cand.Provider, opts, stream, timeout)
 		}
 		if err != nil {
 			cancel()
@@ -426,7 +434,9 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 		if cls == router.StatusRetryable || cls == router.StatusAuthCircuit {
 			retryAfter := resp.Header.Get("Retry-After")
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			if stream == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			}
 			_ = resp.Body.Close()
 			cancel()
 			releaseSlot()
@@ -435,7 +445,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		}
 
 		if cls == router.StatusClientError {
-			errPayload, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+			errPayload := readInferenceRejection(resp.Body, stream, timeout)
 			_ = resp.Body.Close()
 			cancel()
 			releaseSlot()
@@ -471,10 +481,18 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 
 		// 2xx success: mark healthy & bind sticky affinity, then relay response and settle exact usage.
 		s.router.RecordSuccess(r.Context(), cand, model, bindingHash(sessionHash, session))
-		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, canonReq.Stream, estInputTokens, startedAt, grCfg, session)
-		_ = resp.Body.Close()
-		cancel()
-		releaseSlot()
+		releaseAttempt := func() {
+			cancel()
+			_ = resp.Body.Close()
+			releaseSlot()
+			if stream != nil {
+				lease.Release()
+			}
+		}
+		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, stream, releaseAttempt, estInputTokens, startedAt, grCfg, session)
+		if stream == nil {
+			releaseAttempt()
+		}
 		return
 	}
 

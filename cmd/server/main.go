@@ -190,6 +190,18 @@ func runWithIO(ctx context.Context, args []string, stdout io.Writer, logger *slo
 		return runVersion(args[1:], stdout)
 	case "compute-artifact-digests":
 		return json.NewEncoder(stdout).Encode(compute.ModalArtifactDigests())
+	case "launcher-handshake":
+		if len(args) != 1 {
+			return errors.New("launcher-handshake takes no arguments")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		driver := compute.NewModalDriver(compute.ModalDriverConfig{SocketPath: os.Getenv("RELAYMUX_COMPUTE_LAUNCHER_SOCKET")})
+		readiness, err := driver.LauncherHandshake(ctx, version)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(readiness)
 	case "healthcheck":
 		return runHealthcheck(ctx, args[1:])
 	case "payment-inbox":
@@ -398,6 +410,7 @@ func runHealthcheck(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	urlStr := fs.String("url", defaultHealthcheckURL(os.Getenv("RELAYMUX_ADDR")), "Health endpoint URL")
+	expected := fs.String("expect-version", "", "Required gateway release version")
 	timeout := fs.Duration("timeout", 5*time.Second, "HTTP probe timeout")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -427,13 +440,17 @@ func runHealthcheck(ctx context.Context, args []string) error {
 		return fmt.Errorf("healthcheck %s returned HTTP %d (expected 200)", *urlStr, resp.StatusCode)
 	}
 	var payload struct {
-		Status string `json:"status"`
+		Status  string `json:"status"`
+		Version string `json:"version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, healthcheckBodyLimit)).Decode(&payload); err != nil {
 		return fmt.Errorf("decode healthcheck response from %s: %w", *urlStr, err)
 	}
 	if !strings.EqualFold(payload.Status, "ok") {
 		return fmt.Errorf("healthcheck %s reported status %q (expected \"ok\")", *urlStr, payload.Status)
+	}
+	if *expected != "" && strings.TrimPrefix(payload.Version, "v") != strings.TrimPrefix(*expected, "v") {
+		return errors.New("gateway health reported a different release version")
 	}
 	return nil
 }

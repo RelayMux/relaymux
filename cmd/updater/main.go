@@ -13,8 +13,8 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -34,6 +34,8 @@ type job struct {
 	Stage         string    `json:"stage"`
 	StartedAt     time.Time `json:"started_at"`
 	Error         string    `json:"error,omitempty"`
+	FailedStage   string    `json:"failed_stage,omitempty"`
+	Rollback      string    `json:"rollback_status,omitempty"`
 }
 
 type updater struct {
@@ -44,7 +46,7 @@ type updater struct {
 	probeTimeout  time.Duration
 	mu            sync.Mutex
 	seen          map[[32]byte]time.Time
-	current       job
+	preparing     bool
 }
 
 func main() {
@@ -58,19 +60,28 @@ func main() {
 	}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	u := &updater{docker: client, secret: []byte(secret), project: project, name: project + "-relaymux-1",
 		pinDir: os.Getenv("RELAYMUX_UPDATER_PIN_DIR"), probeTimeout: 30 * time.Second, seen: make(map[[32]byte]time.Time)}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		if err := u.call(r.Context(), http.MethodGet, "/_ping", nil, nil); err != nil {
-			http.Error(w, "Docker unavailable", http.StatusServiceUnavailable)
-			return
+	if len(os.Args) == 2 && os.Args[1] == "probe" {
+		if err := u.probeHTTP(); err != nil {
+			os.Exit(1)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, "{\"status\":\"ok\",\"preserves_compute\":true}\n")
-	})
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "handoff" {
+		if err := u.runHandoff(os.Args[2]); err != nil {
+			log.Fatal("upgrade worker could not persist or recover its state")
+		}
+		return
+	}
+	if len(os.Args) != 1 {
+		log.Fatal("invalid updater command")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", u.health)
 	mux.HandleFunc("POST /update", u.handle)
 	mux.HandleFunc("GET /job", u.handle)
 	srv := &http.Server{Addr: ":8090", Handler: mux, ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 8 << 10}
+	go u.resumePreparation()
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -115,8 +126,13 @@ func (u *updater) handle(w http.ResponseWriter, r *http.Request) {
 	defer u.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	current, err := u.readJob()
+	if err != nil {
+		http.Error(w, "updater state unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if r.Method == http.MethodGet {
-		_ = json.NewEncoder(w).Encode(u.current)
+		_ = json.NewEncoder(w).Encode(current)
 		return
 	}
 	var in struct{ ID, Image string }
@@ -127,31 +143,32 @@ func (u *updater) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid update request", http.StatusBadRequest)
 		return
 	}
-	if u.current.ID == in.ID || (u.current.ID != "" && u.current.Stage != "failed" && u.current.Stage != "completed") {
-		http.Error(w, "update in progress", http.StatusConflict)
+	if !filepath.IsAbs(u.pinDir) {
+		http.Error(w, "durable upgrade state unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	u.current = job{ID: in.ID, TargetVersion: strings.SplitN(in.Image, ":", 2)[1], Stage: "downloading", StartedAt: time.Now().UTC()}
+	_, txErr := os.Stat(filepath.Join(u.pinDir, transactionFile))
+	if txErr != nil && !errors.Is(txErr, os.ErrNotExist) {
+		http.Error(w, "updater state unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if u.preparing || txErr == nil || current.ID == in.ID || current.active() || current.Rollback == "failed" {
+		http.Error(w, "update in progress or rollback needs recovery", http.StatusConflict)
+		return
+	}
+	next := job{ID: in.ID, TargetVersion: strings.SplitN(in.Image, ":", 2)[1], Stage: "downloading", StartedAt: time.Now().UTC()}
+	if err := u.writeJob(next); err != nil {
+		http.Error(w, "could not save upgrade state", http.StatusServiceUnavailable)
+		return
+	}
+	u.preparing = true
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(u.current)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
-		err := u.update(ctx, in.Image)
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		u.current.Stage = "completed"
-		if err != nil {
-			u.current.Stage, u.current.Error = "failed", err.Error()
-			log.Print(err)
-		}
-	}()
+	_ = json.NewEncoder(w).Encode(next)
+	go u.prepareHandoff(next)
 }
 
-func (u *updater) stage(value string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.current.Stage = value
+func (j job) active() bool {
+	return j.ID != "" && j.Stage != "failed" && j.Stage != "completed"
 }
 
 type container struct {
@@ -231,130 +248,4 @@ func (old container) keepAnonymousVolumes() error {
 		old.HostConfig["Mounts"] = data
 	}
 	return nil
-}
-
-func (u *updater) update(ctx context.Context, image string) error {
-	if !gatewayRelease(image) {
-		return errors.New("image outside release allowlist")
-	}
-	old, err := u.target(ctx)
-	if err != nil {
-		return err
-	}
-	if err := old.keepAnonymousVolumes(); err != nil {
-		return err
-	}
-	current, err := u.inspectImage(ctx, old.Image)
-	if err != nil {
-		return err
-	}
-	if current.compute() {
-		image += "-compute"
-	}
-	if err := u.call(ctx, "POST", "/images/create?fromImage="+url.QueryEscape(image), nil, nil); err != nil {
-		return err
-	}
-	pinned, err := u.inspectImage(ctx, image)
-	if err != nil {
-		return err
-	}
-	if pinned.compute() != current.compute() {
-		return errors.New("release image does not match the running gateway variant")
-	}
-	pin, err := stageComposeImage(u.pinDir, image)
-	if err != nil {
-		return err
-	}
-	if pin != "" {
-		defer os.Remove(pin)
-	}
-
-	body := make(map[string]any, len(old.Config)+2)
-	for key, val := range old.Config {
-		body[key] = val
-	}
-	body["Image"] = pinned.ID
-	labels := configValue[map[string]string](old.Config, "Labels")
-	labels["com.docker.compose.image"] = pinned.ID
-	body["Labels"] = labels
-	body["HostConfig"] = old.HostConfig
-	body["NetworkingConfig"] = map[string]any{"EndpointsConfig": old.NetworkSettings.Networks}
-	u.stage("swapping")
-	base := "/containers/" + old.ID
-	if err := u.call(ctx, "POST", base+"/stop", nil, nil); err != nil {
-		return err
-	}
-
-	var replacement struct {
-		ID string `json:"Id"`
-	}
-	restore := func(cause error) error { return errors.Join(cause, u.restore(old.ID, replacement.ID)) }
-	if err := u.call(ctx, "POST", base+"/rename?name="+u.name+"-previous-"+old.ID[:12], nil, nil); err != nil {
-		return restore(err)
-	}
-	if err := u.call(ctx, "POST", "/containers/create?name="+u.name, body, &replacement); err != nil {
-		return restore(err)
-	}
-	if !idPattern.MatchString(replacement.ID) {
-		return restore(errors.New("invalid replacement container ID"))
-	}
-	u.stage("restarting")
-	if err := u.call(ctx, "POST", "/containers/"+replacement.ID+"/start", nil, nil); err != nil {
-		return restore(err)
-	}
-	if err := u.waitHealthy(ctx, replacement.ID); err != nil {
-		return restore(err)
-	}
-	if err := commitComposeImage(pin); err != nil {
-		return restore(err)
-	}
-	return u.call(ctx, "DELETE", base, nil, nil)
-}
-
-func (u *updater) restore(oldID, replacementID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
-	defer cancel()
-	if idPattern.MatchString(replacementID) {
-		if err := u.call(ctx, "DELETE", "/containers/"+replacementID+"?force=true", nil, nil); err != nil {
-			return fmt.Errorf("remove unhealthy replacement: %w", err)
-		}
-	}
-	base := "/containers/" + oldID
-	var state struct{ Name string }
-	if err := u.call(ctx, "GET", base+"/json", nil, &state); err != nil {
-		return err
-	}
-	if state.Name != "/"+u.name {
-		if err := u.call(ctx, "POST", base+"/rename?name="+u.name, nil, nil); err != nil {
-			return err
-		}
-	}
-	if err := u.call(ctx, "POST", base+"/start", nil, nil); err != nil {
-		return err
-	}
-	return u.waitHealthy(ctx, oldID)
-}
-
-func (u *updater) waitHealthy(ctx context.Context, id string) error {
-	ctx, cancel := context.WithTimeout(ctx, u.probeTimeout)
-	defer cancel()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		var check struct {
-			ID string `json:"Id"`
-		}
-		cmd := map[string]any{"Cmd": []string{"/usr/local/bin/relaymux", "healthcheck", "--timeout", "2s"}}
-		if u.call(ctx, "POST", "/containers/"+id+"/exec", cmd, &check) == nil &&
-			idPattern.MatchString(check.ID) &&
-			u.call(ctx, "POST", "/exec/"+check.ID+"/start", map[string]bool{"Detach": true}, nil) == nil &&
-			u.probeSucceeded(ctx, check.ID) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return errors.New("gateway did not pass its health check")
-		case <-ticker.C:
-		}
-	}
 }

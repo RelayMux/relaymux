@@ -41,6 +41,15 @@ func TestModalCatalogContracts(t *testing.T) {
 		if id == "art-modal-ace-step-1-5-v1" && a.ArtifactSHA256 != "f084e37e6fe02e04c157fa473a515e7553b20c578d3e176a3356dbe830f76252" {
 			t.Errorf("unexpected ACE-Step digest %s", a.ArtifactSHA256)
 		}
+		if id == "art-modal-lokarts-cv-onnx-v1" {
+			source := string(bundle.source)
+			for _, alias := range []string{"ben2", "sam2", "depth", "ocr", "{ben2,sam2,depth,ocr}"} {
+				path := "/v1/cv/" + alias
+				if strings.Contains(source, path) {
+					t.Errorf("%s source still advertises unregistered route %q", id, path)
+				}
+			}
+		}
 		if a.Modality == domain.ModalityLLM {
 			if a.ProtocolPluginID != "" || bundle.spec.Endpoint != "/v1/chat/completions" {
 				t.Errorf("invalid chat endpoint for %s", id)
