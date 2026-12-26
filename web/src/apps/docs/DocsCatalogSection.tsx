@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Columns3, Copy } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, type ColumnDef } from "@/components/ui";
+import { Badge, Button, ModelVendorIcon, type ColumnDef } from "@/components/ui";
 import { ModelCatalog, type CatalogView, type ModalityTab } from "@/components/ui/model-catalog";
 import { ModelFlowBadge } from "@/components/ui/model-catalog-card";
 import { catalogModalities } from "@/components/ui/model-catalog-data";
@@ -90,13 +90,16 @@ export function DocsCatalogSection({ models, loading, currency, selectedId, empt
         const copied = copiedKey === `model-${row.id}`;
         return (
           <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="break-all font-medium text-fg tabular-mono">
-                {row.id}
-              </span>
-              {row.displayName && row.displayName !== row.id ? (
-                <span className="text-[12px] text-fg-2">{row.displayName}</span>
-              ) : null}
+            <div className="flex items-center gap-2">
+              <ModelVendorIcon modelId={row.id} series={row.catalog.series} displayName={row.displayName} size="sm" />
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="break-all font-medium text-fg tabular-mono">
+                  {row.id}
+                </span>
+                {row.displayName && row.displayName !== row.id ? (
+                  <span className="text-[12px] text-fg-2">{row.displayName}</span>
+                ) : null}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-1">
               <DocsCompareToggle id={row.id} {...comparisonFor(row.id)} />

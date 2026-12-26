@@ -830,7 +830,7 @@ func TestPortableYuE2BinaryCompletionAudioMSBillingAndZeroLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := env.svc.completeBinaryExecution(ctx, taskRow, storage, execRec, rawResult); err != nil {
+	if _, err := env.svc.completeBinaryExecution(ctx, ctx, false, taskRow, storage, execRec, rawResult); err != nil {
 		t.Fatalf("completeBinaryExecution: %v", err)
 	}
 	doneTask, err := env.st.GetAsyncTask(ctx, taskRow.ID, false)
@@ -850,5 +850,171 @@ func TestPortableYuE2BinaryCompletionAudioMSBillingAndZeroLeak(t *testing.T) {
 	rec, attempts, err := env.st.GetUsageByRequestID(ctx, taskRow.RequestID)
 	if err != nil || rec.ChargeMicro != 423_500 || len(attempts) != 1 || attempts[0].CostMicro != 169_400 {
 		t.Fatalf("unexpected Portable revenue/procurement settlement: rec=%+v attempts=%+v err=%v", rec, attempts, err)
+	}
+}
+
+func TestPreValidationRejectsBeforeAdmissionAndFiltersCandidates(t *testing.T) {
+	env := setupEnv(t, "https://unused.example.test", "", true, 5)
+	ctx := context.Background()
+	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+
+	audioModel, err := env.st.UpsertModel(ctx, domain.Model{
+		ID:             "preval-audio",
+		DisplayName:    "Preval Audio",
+		Modality:       domain.ModalityAudio,
+		AccessMode:     domain.AccessPublic,
+		BillingMode:    domain.BillingItems,
+		MinHoldMicro:   100_000,
+		RetailSpecJSON: `{"v":1,"items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":10000}]}]}`,
+		Enabled:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.st.CreateRoute(ctx, domain.ModelRoute{
+		ModelID:       audioModel.ID,
+		ProviderID:    env.prov.ID,
+		UpstreamModel: "up-audio",
+		PluginID:      "volcengine-audio",
+		CostSpecJSON:  `{"v":1,"currency":"USD","items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":4000}]}]}`,
+		Enabled:       true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = env.svc.Submit(ctx, SubmitRequest{
+		RequestID: "req_preval_bad",
+		Auth:      env.authCtx,
+		Model:     audioModel,
+		Endpoint:  "/v1/audio/generations",
+		Payload:   map[string]any{"model": audioModel.ID, "output_format": "flac"},
+	})
+	var valErr *domain.RequestValidationError
+	if !errors.As(err, &valErr) || valErr.Code != "invalid_audio_request" || !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("expected RequestValidationError invalid_audio_request, got %v", err)
+	}
+	tasks, err := env.st.ListAsyncTasks(ctx, env.user.ID, "", 10)
+	if err != nil || len(tasks) != 0 {
+		t.Fatalf("expected zero persisted tasks after pre-validation failure, got %d err=%v", len(tasks), err)
+	}
+	uAfter, _ := env.st.GetUserByID(ctx, env.user.ID)
+	if uAfter.HeldMicro != 0 || uAfter.BalanceMicro != 50_000_000 {
+		t.Fatalf("expected zero hold after pre-validation failure, got bal=%d held=%d", uAfter.BalanceMicro, uAfter.HeldMicro)
+	}
+
+	// Register a second route with a plugin that accepts the payload -> rejected route is skipped.
+	altJS := `module.exports = {
+		manifest: function(){ return {id:"alt-audio",version:"1.0.0",modality:"audio",endpoints:["/v1/audio/generations"],async:true}; },
+		validate: function(){ return {valid:true}; },
+		submit: function(){ return {status:"in_progress",upstream_task_id:"job_1"}; },
+		poll: function(){ return {status:"in_progress"}; },
+		cancel: function(){ return {cancelled:true}; },
+		normalizeUsage: function(){ return {calls:1}; }
+	};`
+	if _, err := env.st.UpsertPlugin(ctx, actor, domain.PluginBundle{
+		ID: "alt-audio", Version: "1.0.0", Modality: domain.ModalityAudio,
+		ManifestJSON: `{"id":"alt-audio","version":"1.0.0","modality":"audio","endpoints":["/v1/audio/generations"],"async":true}`,
+		SourceJS:     altJS, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.st.CreateRoute(ctx, domain.ModelRoute{
+		ModelID:       audioModel.ID,
+		ProviderID:    env.prov.ID,
+		UpstreamModel: "up-audio-alt",
+		PluginID:      "alt-audio",
+		Priority:      200,
+		CostSpecJSON:  `{"v":1,"currency":"USD","items":[{"meter":"audio_ms","basis":1000,"tiers":[{"price_micro":4000}]}]}`,
+		Enabled:       true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := env.svc.Submit(ctx, SubmitRequest{
+		RequestID: "req_preval_fallback",
+		Auth:      env.authCtx,
+		Model:     audioModel,
+		Endpoint:  "/v1/audio/generations",
+		Payload:   map[string]any{"model": audioModel.ID, "prompt": "legacy shape"},
+	})
+	if err != nil || !resp.Async {
+		t.Fatalf("expected second passing route to be admitted, got resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestInvalidRequestCodesMapTo400InAsyncAndSyncPaths(t *testing.T) {
+	codes := []string{
+		"invalid_image_request",
+		"invalid_video_request",
+		"invalid_audio_request",
+		"invalid_speech_request",
+		"invalid_sound_request",
+	}
+	for _, code := range codes {
+		if !isInvalidRequestErrorCode(code) {
+			t.Fatalf("isInvalidRequestErrorCode(%q) = false, want true", code)
+		}
+		for _, async := range []bool{true, false} {
+			mode := "sync"
+			if async {
+				mode = "async"
+			}
+			t.Run(code+"/"+mode, func(t *testing.T) {
+				env := setupEnv(t, "https://unused.example.test", "", true, 5)
+				ctx := context.Background()
+				actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+				pid := "reject-" + mode
+				js := fmt.Sprintf(`module.exports = {
+					manifest: function(){ return {id:%q,version:"1.0.0",modality:"audio",endpoints:["/v1/audio/generations"],async:%t}; },
+					submit: function(){ return {status:"failed",error_code:%q,error_message:"bad input: "+%q}; },
+					poll: function(){ return {status:"failed"}; },
+					cancel: function(){ return {cancelled:false}; },
+					normalizeUsage: function(){ return {}; }
+				};`, pid, async, code, code)
+				if _, err := env.st.UpsertPlugin(ctx, actor, domain.PluginBundle{
+					ID: pid, Version: "1.0.0", Modality: domain.ModalityAudio,
+					ManifestJSON: fmt.Sprintf(`{"id":%q,"version":"1.0.0","modality":"audio","endpoints":["/v1/audio/generations"],"async":%t}`, pid, async),
+					SourceJS:     js, Enabled: true,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				m, err := env.st.UpsertModel(ctx, domain.Model{
+					ID: "bad-" + code, Modality: domain.ModalityAudio, AccessMode: domain.AccessPublic,
+					BillingMode: domain.BillingPerCall, FixedMicro: 1000, MinHoldMicro: 1000, Enabled: true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := env.st.CreateRoute(ctx, domain.ModelRoute{
+					ModelID: m.ID, ProviderID: env.prov.ID, UpstreamModel: "up", PluginID: pid, Enabled: true,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				reqID := "req_" + code + "_" + mode
+				_, err = env.svc.Submit(ctx, SubmitRequest{
+					RequestID: reqID, Auth: env.authCtx, Model: m, Endpoint: "/v1/audio/generations",
+					Payload: map[string]any{"model": m.ID},
+				})
+				if async {
+					if err != nil {
+						t.Fatalf("async submit: %v", err)
+					}
+					if err := env.svc.ProcessOnce(ctx); err != nil {
+						t.Fatalf("ProcessOnce: %v", err)
+					}
+				} else {
+					var valErr *domain.RequestValidationError
+					if !errors.As(err, &valErr) || valErr.Code != code || !strings.Contains(valErr.Message, code) {
+						t.Fatalf("sync submit expected RequestValidationError %s, got %v", code, err)
+					}
+				}
+				rec, _, err := env.st.GetUsageByRequestID(ctx, reqID)
+				if err != nil {
+					t.Fatalf("GetUsageByRequestID: %v", err)
+				}
+				if rec.StatusCode != http.StatusBadRequest {
+					t.Fatalf("usage status_code = %d, want 400", rec.StatusCode)
+				}
+			})
+		}
 	}
 }

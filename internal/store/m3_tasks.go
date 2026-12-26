@@ -266,11 +266,11 @@ func (s *Store) TransitionTaskInProgress(ctx context.Context, id, upstreamTaskID
 	return n == 1, err
 }
 
-// RenewTaskLease extends only the live submitting lease held by this worker.
+// RenewTaskLease extends only the live submitting or in_progress lease held by this worker.
 func (s *Store) RenewTaskLease(ctx context.Context, id string, expected, next, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, s.rebind(`
 		UPDATE async_tasks SET lease_until = ?, updated_at = ?
-		WHERE id = ? AND status = 'submitting' AND lease_until = ?
+		WHERE id = ? AND status IN ('submitting', 'in_progress') AND lease_until = ?
 		  AND lease_until > ? AND timeout_at > ?
 	`), s.nowParam(next), s.nowParam(now), id, s.nowParam(expected), s.nowParam(now), s.nowParam(now))
 	if err != nil {

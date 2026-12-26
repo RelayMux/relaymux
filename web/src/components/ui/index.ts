@@ -42,3 +42,10 @@ export { TableColumnsMenu } from "./table-columns-menu";
 export { Tooltip } from "./tooltip";
 export { CatalogPriceComparison } from "./catalog-price-comparison";
 export { PriceUnitToggle } from "./price-unit-toggle";
+export { ClientProductIcon, ModelVendorIcon, type BrandIconSize } from "./brand-icon";
+export {
+  resolveClientProductIcon,
+  resolveModelVendorIcon,
+  type ClientProductIconId,
+  type ModelVendorIconId,
+} from "./brand-icon-registry";

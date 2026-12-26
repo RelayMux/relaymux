@@ -67,6 +67,7 @@ export const zhCN: Record<MessageKey, string> = {
   "docs.apiTranscriptHint": "通过 multipart/form-data 上传录音。response_format 支持 json、verbose_json 和 text。纯文本响应请按文本读取。",
   "docs.apiVideoHint": "使用创建响应返回的视频 ID。轮询至 completed 后再下载视频内容。",
   "docs.apiVideoContentHint": "将 VIDEO_ID 替换为已完成的视频 ID。同一地址的 HEAD 请求只返回响应头。",
+  "docs.apiAudioGenerationsHint": "接口返回异步任务。需传入非空 content 数组，可选 output_format 推荐 mp3（支持 mp3、wav、pcm、ogg_opus）。请通过 GET /v1/tasks/{id} 轮询，完成后使用 /v1/media/{id} 下载。",
   "docs.apiNativeAudioHint": "接口返回异步任务。通过 GET /v1/tasks/{id} 轮询，完成后使用返回的 /v1/media/{id} URL 下载。请求字段以所选模型的支持范围为准。",
   "portal.retrievalTab": "向量嵌入与重排",
   "portal.retrievalQuery": "检索查询",

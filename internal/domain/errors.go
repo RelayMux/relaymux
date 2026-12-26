@@ -44,3 +44,26 @@ var (
 	ErrDeploymentNotHealthy = errors.New("deployment has not passed health verification")
 	ErrReconcileRequired    = errors.New("unconfirmed remote state requires reconciliation before retry")
 )
+
+// RequestValidationError represents a client request rejected before task admission or upstream billing.
+type RequestValidationError struct {
+	Code    string
+	Message string
+}
+
+func (e *RequestValidationError) Error() string {
+	if e == nil {
+		return ErrInvalidConfig.Error()
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Code != "" {
+		return e.Code
+	}
+	return ErrInvalidConfig.Error()
+}
+
+func (e *RequestValidationError) Unwrap() error {
+	return ErrInvalidConfig
+}

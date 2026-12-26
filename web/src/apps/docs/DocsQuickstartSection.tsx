@@ -1,4 +1,4 @@
-import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger, Panel, CodeBlock } from "@/components/ui";
+import { Badge, Button, ClientProductIcon, ModelVendorIcon, Tabs, TabsContent, TabsList, TabsTrigger, Panel, CodeBlock } from "@/components/ui";
 import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useI18n } from "@/i18n";
@@ -66,9 +66,12 @@ export function DocsQuickstartSection({
                   {t("docs.requestInspector")}
                 </h2>
                 {activeModel ? (
-                  <Badge tone="accent" className="text-[12px] tabular-mono">
-                    {activeModel.id}
-                  </Badge>
+                  <span className="inline-flex items-center gap-1.5">
+                    <ModelVendorIcon modelId={activeModel.id} series={activeModel.catalog.series} displayName={activeModel.displayName} size="sm" />
+                    <Badge tone="accent" className="text-[12px] tabular-mono">
+                      {activeModel.id}
+                    </Badge>
+                  </span>
                 ) : null}
               </div>
               <span className="text-fg-2 text-[13px]">
@@ -268,12 +271,15 @@ export function DocsQuickstartSection({
                   </div>
                 ))}
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0">
-                    <div className="text-[12px] font-medium text-fg tabular-mono">
-                      POST /mcp
-                    </div>
-                    <div className="mt-0.5 text-[12px] text-fg-3">
-                      {t("docs.mcpTitle")}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <ClientProductIcon clientId="mcp" size="sm" />
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-medium text-fg tabular-mono">
+                        POST /mcp
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-fg-3">
+                        {t("docs.mcpTitle")}
+                      </div>
                     </div>
                   </div>
                   <Badge tone="accent" className="shrink-0 text-[12px]">

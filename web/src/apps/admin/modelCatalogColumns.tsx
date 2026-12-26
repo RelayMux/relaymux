@@ -1,5 +1,5 @@
 import { GitBranch, Pencil, Trash2 } from "lucide-react";
-import { Badge, Button, StatusDot, type ColumnDef } from "@/components/ui";
+import { Badge, Button, ModelVendorIcon, StatusDot, type ColumnDef } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
 import type { PriceUnit } from "@/lib/catalog-pricing";
 import { adminEnumLabel, adminModalityLabel, marginPresentation } from "./adminEnums";
@@ -65,7 +65,10 @@ export function modelCatalogColumns(
       sortValue: (r) => r.id,
       cell: (r) => (
         <div className="min-w-0">
-          <div className="truncate font-medium tabular-mono text-fg" title={r.id}>{r.id}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <ModelVendorIcon modelId={r.id} displayName={r.display_name} size="sm" />
+            <div className="truncate font-medium tabular-mono text-fg" title={r.id}>{r.id}</div>
+          </div>
           {r.display_name && r.display_name !== r.id ? (
             <div className="truncate text-[12px] text-fg-2">{r.display_name}</div>
           ) : null}

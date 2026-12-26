@@ -1,3 +1,4 @@
+import { ClientProductIcon } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
 import { CLIENT_TEMPLATE_LABELS, clientTemplateLabel } from "./m6-clients";
@@ -16,8 +17,9 @@ export function StorefrontEcosystemBar({ onNavigate }: { onNavigate: (path: stri
           {clients.map((id) => (
             <li key={id}>
               <StorefrontLink href={id === "mcp" ? "/docs#mcp" : `/docs?client=${id}#client-config`}
-                onNavigate={onNavigate} className="block rounded px-1 py-1 text-sm font-semibold whitespace-nowrap text-fg-2 hover:text-primary">
-                {clientTemplateLabel(CLIENT_TEMPLATE_LABELS[id], t, ts)}
+                onNavigate={onNavigate} className="inline-flex items-center gap-2 rounded px-1 py-1 text-sm font-semibold whitespace-nowrap text-fg-2 hover:text-primary">
+                <ClientProductIcon clientId={id} size="sm" />
+                <span>{clientTemplateLabel(CLIENT_TEMPLATE_LABELS[id], t, ts)}</span>
               </StorefrontLink>
             </li>
           ))}

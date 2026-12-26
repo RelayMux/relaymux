@@ -1,4 +1,5 @@
 import { modelCatalogEntry, type CatalogModality, type ModelCatalogEntry, type PublicModelProfile } from "@/components/ui/model-catalog-data";
+import { audioExampleIdForModel } from "@/components/ui/model-request-examples";
 import type { MessageKey } from "@/i18n/en";
 import type { SurfaceKey } from "@/i18n/en-surface";
 import type { CatalogPriceModel } from "@/lib/catalog-pricing";
@@ -42,9 +43,11 @@ export interface CatalogRow {
   capabilities: SurfaceKey[];
   params: CatalogParam[];
   catalog: ModelCatalogEntry;
+  inputModalities?: string[];
+  outputModalities?: string[];
 }
 
-function endpointForModality(mod: Modality): string {
+function endpointForModel(mod: Modality, m: PublicModel): string {
   switch (mod) {
     case "Rerank":
       return "POST /v1/rerank";
@@ -54,14 +57,25 @@ function endpointForModality(mod: Modality): string {
       return "POST /v1/images/generations";
     case "Video":
       return "POST /v1/videos";
-    case "Audio":
-      return "POST /v1/audio/transcriptions";
+    case "Audio": {
+      const kind = audioExampleIdForModel({
+        id: m.id,
+        display_name: m.display_name,
+        modality: mod,
+        input_modalities: m.input_modalities,
+        output_modalities: m.output_modalities,
+      });
+      if (kind === "speech") return "POST /v1/audio/speech";
+      if (kind === "music") return "POST /v1/audio/music";
+      if (kind === "transcriptions") return "POST /v1/audio/transcriptions";
+      return "POST /v1/audio/generations";
+    }
     default:
       return "POST /v1/chat/completions";
   }
 }
 
-function paramsForModality(mod: Modality): CatalogParam[] {
+function paramsForModel(mod: Modality, endpoint: string): CatalogParam[] {
   if (mod === "Rerank") {
     return [
       { name: "model", type: "string", descKey: "surface.paramRerankModel" },
@@ -91,6 +105,26 @@ function paramsForModality(mod: Modality): CatalogParam[] {
     ];
   }
   if (mod === "Audio") {
+    if (endpoint === "POST /v1/audio/generations") {
+      return [
+        { name: "model", type: "string", descKey: "surface.paramAudioModel" },
+        { name: "content", type: "array", descKey: "surface.paramAudioContent" },
+        { name: "output_format", type: "string", descKey: "surface.paramAudioOutputFormat" },
+      ];
+    }
+    if (endpoint === "POST /v1/audio/speech") {
+      return [
+        { name: "model", type: "string", descKey: "surface.paramAudioModel" },
+        { name: "input", type: "string", descKey: "surface.paramAudioInput" },
+        { name: "voice", type: "string", descKey: "surface.paramAudioVoice" },
+      ];
+    }
+    if (endpoint === "POST /v1/audio/music") {
+      return [
+        { name: "model", type: "string", descKey: "surface.paramAudioModel" },
+        { name: "prompt", type: "string", descKey: "surface.paramAudioPrompt" },
+      ];
+    }
     return [
       { name: "model", type: "string", descKey: "surface.paramAudioModel" },
       { name: "file", type: "binary", descKey: "surface.paramAudioFile" },
@@ -108,7 +142,7 @@ function paramsForModality(mod: Modality): CatalogParam[] {
 export function toCatalogRow(m: PublicModel): CatalogRow {
   const profile = modelCatalogEntry(m);
   const mod = profile.modality;
-  const endpoint = endpointForModality(mod);
+  const endpoint = endpointForModel(mod, m);
   return {
     id: m.id,
     displayName: m.display_name || m.id,
@@ -122,6 +156,8 @@ export function toCatalogRow(m: PublicModel): CatalogRow {
     pricing: m,
     capabilities: profile.capabilities,
     catalog: { ...profile, searchTerms: [...profile.searchTerms, endpoint] },
-    params: paramsForModality(mod),
+    params: paramsForModel(mod, endpoint),
+    inputModalities: m.input_modalities,
+    outputModalities: m.output_modalities,
   };
 }

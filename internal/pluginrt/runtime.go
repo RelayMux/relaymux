@@ -338,6 +338,10 @@ func (r *Runtime) VerifyContract(ctx context.Context, pluginID, sourceJS string,
 		IOTimeout: time.Duration(manifest.SubmitTimeoutSec) * time.Second,
 	}
 
+	if err := r.verifyContractValidate(ctx, pluginID, sourceJS, fixture, &report); err != nil {
+		return fail(err.Error())
+	}
+
 	subRes, err := r.Submit(ctx, pluginID, sourceJS, SubmitInput{
 		Request:       fixture.Request,
 		Model:         pluginID + "-model",
@@ -516,7 +520,7 @@ func (r *Runtime) callHook(
 	}
 	hookFn, ok := goja.AssertFunction(hookVal)
 	if !ok {
-		return nil, fmt.Errorf("%w: plugin %q missing required hook %q", domain.ErrPluginError, pluginID, hookName)
+		return nil, fmt.Errorf("%w: %w: plugin %q missing required hook %q", domain.ErrPluginError, errMissingHook, pluginID, hookName)
 	}
 
 	var callArgs []goja.Value

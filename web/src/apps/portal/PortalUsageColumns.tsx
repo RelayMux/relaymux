@@ -1,4 +1,4 @@
-import { StatusDot, type ColumnDef } from "@/components/ui";
+import { ModelVendorIcon, StatusDot, type ColumnDef } from "@/components/ui";
 import type { MessageKey } from "@/i18n/en";
 import type { PortalUsageKey } from "@/i18n/en-portal-usage";
 import type { SurfaceKey } from "@/i18n/en-surface";
@@ -50,7 +50,10 @@ export function buildPortalUsageColumns({
       header: t("portal.usageModel"),
       cell: (r) => (
         <div className="flex flex-col items-start gap-0.5">
-          <span className="font-medium text-fg">{r.model_id}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <ModelVendorIcon modelId={r.model_id} size="sm" />
+            <span className="font-medium text-fg">{r.model_id}</span>
+          </div>
           <span className="text-[12px] text-fg-3">
             {fundingLabel(r.funding_source || "wallet", tx)}
           </span>

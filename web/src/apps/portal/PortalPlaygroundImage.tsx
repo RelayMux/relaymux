@@ -1,6 +1,6 @@
 import { Image as ImageIcon, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Button, Input } from "@/components/ui";
+import { Button, Input, ModelVendorIcon } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useI18n } from "@/i18n";
 import type { PortalPublicModel } from "./types";
@@ -119,7 +119,10 @@ export function PortalPlaygroundImage({
           ) : (
             models.map((model) => (
               <SelectOption key={model.id} value={model.id}>
-                {model.id}
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <ModelVendorIcon modelId={model.id} displayName={model.display_name} size="sm" />
+                  <span className="truncate">{model.id}</span>
+                </span>
               </SelectOption>
             ))
           )}

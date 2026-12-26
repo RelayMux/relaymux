@@ -6,7 +6,7 @@ import {
 import { useEffect, useState } from "react";
 import { AppearanceControls, BrandMark, SearchTrigger, Topbar, TopbarIcon } from "@/components/shell/topbar";
 import { useCommandPalette } from "@/components/shell/use-command-palette";
-import { CommandPalette, Drawer, StatusDot, type CommandPaletteItem } from "@/components/ui";
+import { ClientProductIcon, CommandPalette, Drawer, ModelVendorIcon, StatusDot, type CommandPaletteItem } from "@/components/ui";
 import { catalogModalities } from "@/components/ui/model-catalog-data";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
@@ -96,7 +96,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
     [
       { href: "/llms.txt", label: "llms.txt", icon: FileText, hint: "Markdown", external: true },
       { href: "/openapi.json", label: t("docs.openApi"), icon: FileJson, hint: "JSON", external: true },
-      { href: "/docs#mcp", label: ts("sfMcp"), icon: Workflow, hint: "JSON-RPC" },
+      { href: "/docs#mcp", label: ts("sfMcp"), icon: Workflow, iconNode: <ClientProductIcon clientId="mcp" size="sm" />, hint: "JSON-RPC" },
     ],
     [{ href: "/status#latency", label: ts("sfEndpointLatency"), icon: Gauge }],
   ];
@@ -122,7 +122,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
   function asCommand(item: NavEntry, group: string): CommandPaletteItem {
     return {
       id: item.href, label: item.label, group, keywords: [item.href], hint: item.hint,
-      icon: <item.icon className="size-4" />,
+      icon: item.iconNode ?? <item.icon className="size-4" />,
       onSelect: item.external ? () => window.open(item.href, "_blank", "noopener,noreferrer") : () => onNavigate(item.href),
     };
   }
@@ -136,7 +136,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
     ...(portalModules.playground ? [asCommand(playground, navGroup)] : []),
     ...account.map((entry) => asCommand(entry, navGroup)),
     ...Object.entries(CLIENT_TEMPLATE_LABELS).map(([id, label]) => asCommand(
-      { href: `/docs?client=${id}#client-config`, label: clientTemplateLabel(label, t, ts), icon: Terminal },
+      { href: `/docs?client=${id}#client-config`, label: clientTemplateLabel(label, t, ts), icon: Terminal, iconNode: <ClientProductIcon clientId={id} size="sm" /> },
       ts("sfClientSetup"),
     )),
     ...developerGroups[1].map((entry) => asCommand(entry, ts("sfDiscovery"))),
@@ -158,6 +158,7 @@ export function DocsHeader({ brand, route, models, currency, status, announcemen
       const price = rate ? `${referenceMoney(rate.micro, currency)} / ${rate.basis === "tokens" ? "1M" : ts("sfPerCall")}` : ts("sfPerUnit");
       return {
         id: `model-${model.id}`, label: model.displayName, hint: `${modality} · ${price}`,
+        icon: <ModelVendorIcon modelId={model.id} series={model.catalog.series} displayName={model.displayName} size="sm" />,
         group: ts("sfModels"), keywords: [model.id, modality, model.modality, price], onSelect: () => onOpenModel(model.id),
       };
     }),

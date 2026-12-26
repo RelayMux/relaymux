@@ -13,17 +13,25 @@ import (
 	"github.com/RelayMux/relaymux/internal/pluginrt"
 )
 
-const pendingMediaStageTimeout = 60 * time.Second
-
 func (s *Service) logMediaStageFailure(ctx context.Context, task domain.AsyncTask, upstream time.Duration, err error) {
 	var stage *media.StageError
 	if !errors.As(err, &stage) {
 		return
 	}
-	s.logger.WarnContext(ctx, "media staging failed", "request_id", task.RequestID, "task_id", task.ID,
-		"asset_id", stage.AssetID, "phase", stage.Phase, "error_category", stage.Category,
-		"upstream_ms", upstream.Milliseconds(), "upload_ms", stage.UploadMS,
-		"mark_ready_ms", stage.MarkReadyMS, "cleanup_pending", stage.CleanupPending)
+	s.logger.WarnContext(ctx, "media staging failed",
+		"request_id", task.RequestID,
+		"task_id", task.ID,
+		"asset_id", stage.AssetID,
+		"phase", stage.Phase,
+		"error_category", stage.Category,
+		"upstream_ms", upstream.Milliseconds(),
+		"download_ms", stage.DownloadMS,
+		"upload_ms", stage.UploadMS,
+		"mark_ready_ms", stage.MarkReadyMS,
+		"http_status", stage.HTTPStatus,
+		"attempts", stage.Attempts,
+		"cleanup_pending", stage.CleanupPending,
+	)
 }
 
 // ResultAssetID retrieves the internal custody reference for a single media result.
@@ -36,6 +44,7 @@ func ResultAssetID(result map[string]any, key string) string {
 // stagePendingMedia streams large or protected upstream media outputs into S3/R2 custody
 // outside the 5-second Goja hook interrupt window, using the same provider egress options
 // and strict same-origin bearer authentication when requested.
+// Each artifact is timed independently inside internal/media (< stagingGrace), bounded by ctx.
 func (s *Service) stagePendingMedia(
 	ctx context.Context,
 	task domain.AsyncTask,
@@ -58,10 +67,10 @@ func (s *Service) stagePendingMedia(
 		out[k] = v
 	}
 
-	ioCtx, cancel := context.WithTimeout(ctx, pendingMediaStageTimeout)
-	defer cancel()
-
 	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		sourceURL := strings.TrimSpace(item.URL)
 		if sourceURL == "" {
 			return nil, fmt.Errorf("%w: pending_media url is empty", domain.ErrPluginError)
@@ -83,9 +92,9 @@ func (s *Service) stagePendingMedia(
 		var err error
 		outKind, _ := item.Metadata["type"].(string)
 		if task.Endpoint == MusicTranscriptionEndpoint && strings.EqualFold(strings.TrimSpace(outKind), "analysis") {
-			staged, err = s.stageTranscriptionAnalysis(ioCtx, task, req)
+			staged, err = s.stageTranscriptionAnalysis(ctx, task, req)
 		} else {
-			staged, err = s.media.StageFromURL(ioCtx, req)
+			staged, err = s.media.StageFromURL(ctx, req)
 		}
 		if err != nil {
 			return nil, err

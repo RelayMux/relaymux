@@ -6,6 +6,7 @@ import {
   DataTable,
   DateRangePicker,
   Input,
+  ModelVendorIcon,
   Panel,
   SkeletonBar,
   type ColumnDef,
@@ -121,7 +122,12 @@ export function PortalTasksSection() {
       mono: true,
       sortable: true,
       sortValue: (r) => r.model,
-      cell: (r) => <span className="text-fg-2">{r.model}</span>,
+      cell: (r) => (
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <ModelVendorIcon modelId={r.model} size="sm" />
+          <span className="truncate text-fg-2">{r.model}</span>
+        </span>
+      ),
     },
     {
       key: "modality",

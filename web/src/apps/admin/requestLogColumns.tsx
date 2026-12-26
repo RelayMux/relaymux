@@ -1,4 +1,4 @@
-import { Badge, StatusDot, type ColumnDef } from "@/components/ui";
+import { Badge, ModelVendorIcon, StatusDot, type ColumnDef } from "@/components/ui";
 import { formatMicroAmount } from "@/lib/api";
 import type { AdminMessageKey } from "./i18n";
 import { formatCount } from "./telemetry";
@@ -48,8 +48,11 @@ export function buildRequestLogColumns({
       header: ta("logsColModel"),
       cell: (r) => (
         <div className="min-w-0">
-          <div className="max-w-[200px] truncate font-medium text-fg" title={r.model_id}>
-            {r.model_id}
+          <div className="flex max-w-[200px] min-w-0 items-center gap-2">
+            <ModelVendorIcon modelId={r.model_id} size="sm" />
+            <span className="truncate font-medium text-fg" title={r.model_id}>
+              {r.model_id}
+            </span>
           </div>
           <div className="max-w-[200px] truncate text-[12px] text-fg-2 tabular-nums" title={r.request_id}>
             {r.request_id.slice(0, 16)}

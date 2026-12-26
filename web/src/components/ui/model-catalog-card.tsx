@@ -4,6 +4,7 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { cn } from "@/lib/cn";
 import { Badge } from "./badge";
+import { ModelVendorIcon } from "./brand-icon";
 import { Button } from "./button";
 import { flowLabels, modelFlow, type ModelCatalogEntry } from "./model-catalog-data";
 
@@ -37,6 +38,7 @@ export function ModelCatalogCard({ entry, signals, price, actions, detailTestId,
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <ModelVendorIcon modelId={entry.id} series={entry.series} displayName={entry.name} size="md" />
             <Badge tone="accent" className="max-w-28"><span className="truncate">{entry.series}</span></Badge>
             <h3 className="min-w-0 break-words text-base font-semibold">
               <button type="button" aria-haspopup="dialog" className="cursor-pointer rounded-sm text-left hover:text-primary"

@@ -83,8 +83,8 @@ export const API_EXAMPLES: ExampleSpec[] = [
   {
     id: "audio-generations", group: "audio", path: "/audio/generations", labelKey: "docs.apiAudioGenerations",
     model: { modality: "Audio", placeholder: "YOUR_AUDIO_GENERATION_MODEL" },
-    json: (model) => ({ model, content: [{ type: "text", text: "Soft rain on a window" }], output_format: "wav" }),
-    noteKey: "docs.apiNativeAudioHint",
+    json: (model) => ({ model, content: [{ type: "text", text: "Soft rain on a window" }], output_format: "mp3" }),
+    noteKey: "docs.apiAudioGenerationsHint",
   },
   {
     id: "music", group: "audio", path: "/audio/music", labelKey: "docs.apiMusic",
@@ -162,14 +162,44 @@ export function buildOperationSnippets(example: ExampleSpec, baseUrl: string, se
 }
 
 
-export function buildModelRequestSnippets(baseUrl: string, model: { id: string; modality: CatalogModality }) {
-  const operation = model.modality === "LLM" ? {
-    id: "chat", group: "text", path: "/chat/completions", labelKey: "docs.protocolOpenaiChat",
-    model: { modality: "LLM", placeholder: model.id },
-    json: (id: string) => ({ model: id, messages: [{ role: "user", content: "Hello" }] }),
-  } satisfies ExampleSpec : API_EXAMPLES.find((entry) =>
-    entry.model?.modality === model.modality && (model.modality !== "Audio" || entry.id === "transcriptions"),
-  );
+export interface ModelExampleInput {
+  id: string;
+  modality: CatalogModality;
+  display_name?: string;
+  displayName?: string;
+  input_modalities?: string[];
+  output_modalities?: string[];
+}
+
+export function audioExampleIdForModel(model: ModelExampleInput): "speech" | "music" | "transcriptions" | "audio-generations" {
+  const name = `${model.id} ${model.display_name ?? model.displayName ?? ""}`.toLowerCase();
+  const inputs = (model.input_modalities ?? []).map((item) => item.trim().toLowerCase());
+  const outputs = (model.output_modalities ?? []).map((item) => item.trim().toLowerCase());
+
+  if (/whisper|transcri|\basr\b|\bstt\b|speech-to-text/i.test(name)) return "transcriptions";
+  if (/\bmusic\b|\bsong\b|instrumental|melody|\bsuno\b|\budio\b|ace-step|\byue/i.test(name)) return "music";
+  if (/\btts\b|speech|text-to-speech|voice/i.test(name)) return "speech";
+  if (inputs.includes("audio") && outputs.includes("text") && !outputs.includes("audio")) return "transcriptions";
+  return "audio-generations";
+}
+
+export function resolveModelExample(model: ModelExampleInput): ExampleSpec {
+  if (model.modality === "LLM") {
+    return {
+      id: "chat", group: "text", path: "/chat/completions", labelKey: "docs.protocolOpenaiChat",
+      model: { modality: "LLM", placeholder: model.id },
+      json: (id: string) => ({ model: id, messages: [{ role: "user", content: "Hello" }] }),
+    };
+  }
+  const operation = model.modality === "Audio"
+    ? API_EXAMPLES.find((entry) => entry.id === audioExampleIdForModel(model))
+    : API_EXAMPLES.find((entry) => entry.model?.modality === model.modality);
   if (!operation?.model) throw new Error(`Missing request example for ${model.modality}`);
+  return operation;
+}
+
+export function buildModelRequestSnippets(baseUrl: string, model: ModelExampleInput) {
+  const operation = resolveModelExample(model);
+  if (!operation.model) throw new Error(`Missing request example for ${model.modality}`);
   return buildOperationSnippets({ ...operation, model: { ...operation.model, placeholder: model.id } }, baseUrl, model);
 }

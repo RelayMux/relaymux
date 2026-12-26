@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Badge, Drawer } from "@/components/ui";
+import { Badge, Drawer, ModelVendorIcon } from "@/components/ui";
 import { ModelExampleTabs } from "@/components/ui/model-example-tabs";
 import { catalogModality } from "@/components/ui/model-catalog-data";
 import { buildModelRequestSnippets } from "@/components/ui/model-request-examples";
@@ -87,7 +87,10 @@ export function PortalModelDetailDrawer({
             </div>
             <dl className="m-0 rounded-md bg-hover px-3.5 py-1">
               <DetailRow label={t("common.modelId")} mono>
-                {model.id}
+                <span className="inline-flex max-w-full items-center justify-end gap-1.5">
+                  <ModelVendorIcon modelId={model.id} series={model.series} displayName={model.display_name} size="sm" />
+                  <span className="min-w-0 break-all">{model.id}</span>
+                </span>
               </DetailRow>
               <DetailRow label={t("portal.displayName")}>
                 {model.display_name || model.id}
@@ -118,7 +121,13 @@ export function PortalModelDetailDrawer({
             <MarketPrice model={model} currency={currency} unit={unit} align="left" showSource />
           </section>
 
-          <ModelExampleTabs snippets={buildModelRequestSnippets(baseUrl, { id: model.id, modality: catalogModality(model.modality) })} />
+          <ModelExampleTabs snippets={buildModelRequestSnippets(baseUrl, {
+            id: model.id,
+            display_name: model.display_name,
+            modality: catalogModality(model.modality),
+            input_modalities: model.input_modalities,
+            output_modalities: model.output_modalities,
+          })} />
 
           <section>
             <h3 className="mb-1 text-[14px] font-semibold text-fg">

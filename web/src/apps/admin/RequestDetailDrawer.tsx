@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Drawer, MetricStrip, Panel, PanelHeader, SkeletonBar } from "@/components/ui";
+import { Badge, Drawer, MetricStrip, ModelVendorIcon, Panel, PanelHeader, SkeletonBar } from "@/components/ui";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableAdminText } from "./adminStableText";
@@ -128,10 +128,28 @@ export function RequestDetailDrawer({
               />
               <MetaRow label={ta("logsUserId")} value={record.user_id || "--"} />
               <MetaRow label={ta("detailApiKeyId")} value={record.api_key_id || "--"} />
-              <MetaRow label={ta("logsModelId")} value={record.model_id} />
+              <MetaRow
+                label={ta("logsModelId")}
+                value={
+                  <span className="inline-flex max-w-full items-center gap-1.5">
+                    <ModelVendorIcon modelId={record.model_id} size="sm" />
+                    <span className="min-w-0 break-all">{record.model_id}</span>
+                  </span>
+                }
+              />
               <MetaRow label={ta("logsProviderId")} value={record.provider_id || "--"} />
               <MetaRow label={ta("routeIdLabel")} value={record.route_id || "--"} />
-              <MetaRow label={ta("colUpstreamModel")} value={record.upstream_model || "--"} />
+              <MetaRow
+                label={ta("colUpstreamModel")}
+                value={
+                  record.upstream_model ? (
+                    <span className="inline-flex max-w-full items-center gap-1.5">
+                      <ModelVendorIcon modelId={record.upstream_model} size="sm" />
+                      <span className="min-w-0 break-all">{record.upstream_model}</span>
+                    </span>
+                  ) : "--"
+                }
+              />
               <MetaRow label={ta("protocolLabel")} value={record.protocol || "--"} />
               <MetaRow label={ta("endpointLabel")} value={record.endpoint || "--"} />
               <MetaRow label={ta("detailStream")} value={record.is_stream ? ta("yesLabel") : ta("noLabel")} mono={false} />

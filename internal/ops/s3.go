@@ -31,6 +31,18 @@ type ObjectStream struct {
 	AcceptRanges  string
 }
 
+// S3StatusError reports only the storage operation and HTTP status code. Response
+// bodies and raw upstream diagnostics never enter structured errors or logs.
+type S3StatusError struct {
+	Op         string
+	StatusCode int
+}
+
+func (e *S3StatusError) Error() string { return fmt.Sprintf("s3 %s status %d", e.Op, e.StatusCode) }
+
+// Unwrap keeps callers on the white-label media unavailable error contract.
+func (e *S3StatusError) Unwrap() error { return domain.ErrMediaUnavailable }
+
 // S3Client is a pure-Go AWS Signature Version 4 client for S3/R2 object storage.
 // All HTTP calls traverse internal/egress for SSRF protection and credential scrubbing.
 type S3Client struct {
@@ -103,17 +115,19 @@ func (c *S3Client) PutObject(ctx context.Context, key string, body io.Reader, si
 	}
 	c.signRequest(req, payloadSHA256)
 
+	// Streaming uploads must never pass a short per-call ResponseHeaderTimeout:
+	// egress treats it as a whole-request header budget and would abort steady
+	// large uploads while the request body is still being written.
 	resp, err := c.egress.Do(req, egress.RequestOptions{
 		Mode:         domain.EgressDirect,
 		ExtraSecrets: []string{c.cfg.SecretAccessKey, c.cfg.AccessKeyID},
 	})
 	if err != nil {
-		return fmt.Errorf("%w: s3 put failed: %v", domain.ErrMediaUnavailable, err)
+		return fmt.Errorf("%w: s3 put failed: %w", domain.ErrMediaUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("%w: s3 put status %d: %s", domain.ErrMediaUnavailable, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return &S3StatusError{Op: "put", StatusCode: resp.StatusCode}
 	}
 	return nil
 }
@@ -149,7 +163,7 @@ func (c *S3Client) GetObjectRange(ctx context.Context, key, rangeHeader string) 
 		ExtraSecrets: []string{c.cfg.SecretAccessKey, c.cfg.AccessKeyID},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: s3 get failed: %v", domain.ErrMediaUnavailable, err)
+		return nil, fmt.Errorf("%w: s3 get failed: %w", domain.ErrMediaUnavailable, err)
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		_ = resp.Body.Close()
@@ -167,9 +181,8 @@ func (c *S3Client) GetObjectRange(ctx context.Context, key, rangeHeader string) 
 		return out, domain.ErrRangeNotSatisfiable
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("%w: s3 get status %d: %s", domain.ErrMediaUnavailable, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return nil, &S3StatusError{Op: "get", StatusCode: resp.StatusCode}
 	}
 	out := &ObjectStream{
 		Body: resp.Body, ContentType: resp.Header.Get("Content-Type"), ContentLength: resp.ContentLength,
@@ -300,14 +313,13 @@ func (c *S3Client) DeleteObject(ctx context.Context, key string) error {
 		ExtraSecrets: []string{c.cfg.SecretAccessKey, c.cfg.AccessKeyID},
 	})
 	if err != nil {
-		return fmt.Errorf("%w: s3 delete failed: %v", domain.ErrMediaUnavailable, err)
+		return fmt.Errorf("%w: s3 delete failed: %w", domain.ErrMediaUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
 		return nil
 	}
-	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-	return fmt.Errorf("%w: s3 delete status %d: %s", domain.ErrMediaUnavailable, resp.StatusCode, strings.TrimSpace(string(snippet)))
+	return &S3StatusError{Op: "delete", StatusCode: resp.StatusCode}
 }
 
 func (c *S3Client) objectURL(key string) (string, error) {

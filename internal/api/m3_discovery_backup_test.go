@@ -95,6 +95,23 @@ func TestLiveDiscoveryWhiteLabelFirewallAndBackupAdminAPI(t *testing.T) {
 	if !strings.Contains(oaRaw, "aurora-video-2") || !strings.Contains(oaRaw, "/v1/videos") || !strings.Contains(oaRaw, "/v1/media/{id}") {
 		t.Fatalf("openapi missing M3 paths or live model: %s", oaRaw)
 	}
+	oaMap := oaDecoded.(map[string]any)
+	audioPost := oaMap["paths"].(map[string]any)["/v1/audio/generations"].(map[string]any)["post"].(map[string]any)
+	if audioPost["requestBody"] == nil {
+		t.Fatalf("openapi /v1/audio/generations missing requestBody: %+v", audioPost)
+	}
+	audioResponses := audioPost["responses"].(map[string]any)
+	if audioResponses["202"] == nil || audioResponses["400"] == nil {
+		t.Fatalf("openapi /v1/audio/generations missing 202/400 responses: %+v", audioResponses)
+	}
+	audioSchema := oaMap["components"].(map[string]any)["schemas"].(map[string]any)["AudioGenerationRequest"].(map[string]any)
+	audioFormat := audioSchema["properties"].(map[string]any)["output_format"].(map[string]any)
+	if audioFormat["default"] != "mp3" || !strings.Contains(strings.ToLower(audioFormat["description"].(string)), "mp3") {
+		t.Fatalf("openapi AudioGenerationRequest output_format should recommend mp3: %+v", audioFormat)
+	}
+	if !strings.Contains(llmsText, "POST /v1/audio/generations") || !strings.Contains(llmsText, `"content"`) || !strings.Contains(llmsText, `"output_format":"mp3"`) {
+		t.Fatalf("/llms.txt missing audio generations format hint:\n%s", llmsText)
+	}
 	if forbiddenWhiteLabelKeyRe.MatchString(oaRaw) || strings.Contains(oaRaw, secretVendorHost) {
 		t.Fatalf("white-label leak in /openapi.json: %s", oaRaw)
 	}

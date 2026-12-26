@@ -1,6 +1,6 @@
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Badge, SkeletonBar, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
+import { Badge, ModelVendorIcon, SkeletonBar, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { catalogModalities } from "@/components/ui/model-catalog-data";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
@@ -117,6 +117,7 @@ export function StorefrontModelPreview({ models, metrics, currency, loading, onN
                 style={{ "--sf-order": index } as CSSProperties}
                 className="sf-card-glow flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4">
                 <div className="flex min-w-0 items-start gap-2.5">
+                  <ModelVendorIcon modelId={model.id} series={model.catalog.series} displayName={model.displayName} size="md" className="mt-0.5" />
                   <Badge tone="accent" className="max-w-24 shrink-0"><span className="truncate">{model.catalog.series}</span></Badge>
                   <div className="min-w-0 flex-1">
                     <h3 className="break-words font-semibold leading-tight">

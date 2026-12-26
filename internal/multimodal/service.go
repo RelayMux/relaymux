@@ -114,6 +114,8 @@ func WithBeforeAdmitHook(fn func(ctx context.Context, routeID string)) Option {
 type Service struct {
 	dispatch         chan struct{}
 	longSubmit       chan struct{}
+	mediaStage       chan struct{}
+	mediaStageWG     sync.WaitGroup
 	store            *store.Store
 	egress           *egress.Pool
 	catalog          *catalog.Service
@@ -150,6 +152,7 @@ func NewService(
 	s := &Service{
 		dispatch:        make(chan struct{}, 8),
 		longSubmit:      make(chan struct{}, 8),
+		mediaStage:      make(chan struct{}, 8),
 		store:           st,
 		egress:          pool,
 		catalog:         cat,
@@ -242,6 +245,45 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 		return SubmitResponse{}, domain.ErrNoRoutes
 	}
 
+	// Run optional pure validate(ctx) hooks before task admission and balance hold.
+	var validated []eligibleCandidate
+	var firstRejection *domain.RequestValidationError
+	for _, item := range eligible {
+		valRes, err := s.plugins.Validate(ctx, item.bundle.ID, item.bundle.SourceJS, pluginrt.ValidateInput{
+			Request:       req.Payload,
+			Model:         req.Model.ID,
+			UpstreamModel: item.cand.Route.UpstreamModel,
+			Endpoint:      req.Endpoint,
+			RouteConfig:   parseJSONObject(item.cand.Route.PluginConfigJSON),
+		})
+		if err != nil {
+			s.logger.Warn("skip route plugin validate error", "plugin_id", item.bundle.ID, "error", err)
+			continue
+		}
+		if !valRes.Valid {
+			code := strings.TrimSpace(valRes.ErrorCode)
+			if code == "" {
+				code = "invalid_request"
+			}
+			msg := strings.TrimSpace(valRes.ErrorMessage)
+			if msg == "" {
+				msg = "invalid request payload"
+			}
+			if firstRejection == nil {
+				firstRejection = &domain.RequestValidationError{Code: code, Message: msg}
+			}
+			continue
+		}
+		validated = append(validated, item)
+	}
+	if len(validated) == 0 {
+		if firstRejection != nil {
+			return SubmitResponse{}, firstRejection
+		}
+		return SubmitResponse{}, domain.ErrNoRoutes
+	}
+	eligible = validated
+
 	holdMicro := estimateMultimodalHold(req.Model, selectedBook, req.Endpoint, req.Payload, s.ledger.HoldConfig())
 	retailSnap, err := prices.RetailSnapshot(selectedBook)
 	if err != nil {
@@ -289,8 +331,12 @@ func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResponse
 			return SubmitResponse{}, fmt.Errorf("%w: the image route does not support masks", domain.ErrUnsupportedProtocol)
 		case "unsupported_video_size":
 			return SubmitResponse{}, fmt.Errorf("%w: the video route does not support the requested size", domain.ErrUnsupportedProtocol)
-		case "invalid_image_request", "invalid_video_request", "invalid_audio_request", "invalid_speech_request":
-			return SubmitResponse{}, domain.ErrInvalidConfig
+		}
+		if isInvalidRequestErrorCode(updatedTask.ErrorCode) {
+			return SubmitResponse{}, &domain.RequestValidationError{
+				Code:    updatedTask.ErrorCode,
+				Message: updatedTask.ErrorMessage,
+			}
 		}
 		return SubmitResponse{}, fmt.Errorf("%w: %s", domain.ErrPluginError, updatedTask.ErrorMessage)
 	}
