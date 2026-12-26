@@ -1,8 +1,17 @@
 package domain
 
 const (
-	PriceSourceOpenAIStandard = "openai-standard"
-	PriceSourceLiteLLM        = "litellm-discovery"
+	PriceSourceOpenAIStandard  = "openai-standard"
+	PriceSourceLiteLLM         = "litellm-discovery"
+	PriceSourceBuiltinFallback = "builtin-fallback"
+
+	ReferencePricingModeFixed  = "fixed"
+	ReferencePricingModeFollow = "follow_reference"
+
+	BreakerStatusNormal  = "normal"
+	BreakerStatusTripped = "tripped"
+
+	DefaultMultiplierPPM int64 = 1_000_000
 )
 
 // ReferenceKey identifies a source's billing dimensions. The model is the
@@ -44,17 +53,56 @@ type ReferenceVersion struct {
 	ReviewReason  string `json:"review_reason,omitempty"`
 }
 
+type ReferenceBreakerAlert struct {
+	Kind      string `json:"kind"`
+	Model     string `json:"model,omitempty"`
+	Meter     string `json:"meter,omitempty"`
+	Previous  string `json:"previous,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
+	Message   string `json:"message"`
+}
+
 type ReferenceSourceState struct {
-	ID            string `json:"id"`
-	Enabled       bool   `json:"enabled"`
-	LastCheck     int64  `json:"last_check,omitempty"`
-	LastSuccess   int64  `json:"last_success,omitempty"`
-	LastError     string `json:"last_error,omitempty"`
-	LatestID      string `json:"latest_id,omitempty"`
-	PreviousID    string `json:"previous_id,omitempty"`
-	ETag          string `json:"-"`
-	LastModified  string `json:"-"`
-	ParserVersion int    `json:"-"`
+	ID               string                  `json:"id"`
+	Enabled          bool                    `json:"enabled"`
+	LastCheck        int64                   `json:"last_check,omitempty"`
+	LastSuccess      int64                   `json:"last_success,omitempty"`
+	LastError        string                  `json:"last_error,omitempty"`
+	LatestID         string                  `json:"latest_id,omitempty"`
+	PreviousID       string                  `json:"previous_id,omitempty"`
+	ActiveVersionID  string                  `json:"active_version_id,omitempty"`
+	PendingVersionID string                  `json:"pending_version_id,omitempty"`
+	BreakerStatus    string                  `json:"breaker_status"`
+	BreakerReason    string                  `json:"breaker_reason,omitempty"`
+	BreakerAlerts    []ReferenceBreakerAlert `json:"breaker_alerts,omitempty"`
+	ETag             string                  `json:"-"`
+	LastModified     string                  `json:"-"`
+	ParserVersion    int                     `json:"-"`
+}
+
+type UnifiedReferenceModel struct {
+	ReferenceModel       string   `json:"reference_model"`
+	Vendor               string   `json:"vendor"`
+	SourceID             string   `json:"source_id"`
+	SourceLabel          string   `json:"source_label"`
+	VersionID            string   `json:"version_id,omitempty"`
+	InputMicroPer1M      int64    `json:"input_micro_per_1m"`
+	OutputMicroPer1M     int64    `json:"output_micro_per_1m"`
+	CacheReadMicroPer1M  int64    `json:"cache_read_micro_per_1m"`
+	CacheWriteMicroPer1M int64    `json:"cache_write_micro_per_1m"`
+	Currency             Currency `json:"currency"`
+}
+
+type ModelReferencePricing struct {
+	ModelID           string `json:"model_id"`
+	PricingMode       string `json:"pricing_mode"`
+	ReferenceModel    string `json:"reference_model,omitempty"`
+	ReferenceSource   string `json:"reference_source,omitempty"`
+	MultiplierPPM     int64  `json:"multiplier_ppm"`
+	ResolvedSource    string `json:"resolved_source,omitempty"`
+	ResolvedVersionID string `json:"resolved_version_id,omitempty"`
+	LastSyncedAt      int64  `json:"last_synced_at,omitempty"`
+	UpdatedAt         int64  `json:"updated_at,omitempty"`
 }
 
 // ReferenceSelector identifies the billing schedule before its meter, context,

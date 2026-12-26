@@ -39,6 +39,7 @@ var expectedMigrationVersions = []string{
 	"0031_m18_reference_rollouts.sql",
 	"0032_modal_connection_target.sql",
 	"0033_modal_scaledown_override.sql",
+	"0034_reference_auto_sync.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -151,6 +152,22 @@ func TestDialectMigrationParity(t *testing.T) {
 				!strings.Contains(postgres, "scaledown_synced_at TIMESTAMPTZ;") ||
 				strings.Replace(sqlite, "scaledown_synced_at TEXT", "scaledown_synced_at TIMESTAMPTZ", 1) != postgres {
 				t.Fatal("scaledown override migration differs across dialects beyond synced_at timestamp type")
+			}
+		}
+		if want == "0034_reference_auto_sync.sql" {
+			for _, ddl := range []string{
+				"active_version_id TEXT REFERENCES price_reference_versions(id)",
+				"pending_version_id TEXT REFERENCES price_reference_versions(id)",
+				"breaker_status TEXT NOT NULL DEFAULT 'normal' CHECK (breaker_status IN ('normal', 'tripped'))",
+				"breaker_reason TEXT NOT NULL DEFAULT ''",
+				"breaker_alerts_json TEXT NOT NULL DEFAULT '[]'",
+				"CREATE TABLE model_reference_pricing",
+				"CHECK (pricing_mode IN ('fixed', 'follow_reference'))",
+				"CHECK (multiplier_ppm > 0)",
+			} {
+				if !strings.Contains(sqliteFiles[i].SQL, ddl) || !strings.Contains(postgresFiles[i].SQL, ddl) {
+					t.Fatalf("migration %q missing %q in one dialect", want, ddl)
+				}
 			}
 		}
 		if want == "0008_m8_compute.sql" {
