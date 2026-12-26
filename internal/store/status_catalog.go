@@ -53,6 +53,9 @@ func (s *Store) withdrawStatusModel(ctx context.Context, tx *sql.Tx, model strin
 			return err
 		}
 	}
+	if len(updates) > 0 {
+		s.bumpStatusGeneration()
+	}
 	return nil
 }
 

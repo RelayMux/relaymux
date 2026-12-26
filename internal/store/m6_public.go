@@ -96,20 +96,22 @@ func (s *Store) ListPublicModelMetrics(ctx context.Context, now time.Time) ([]do
 	}
 
 	windowStart := now.Add(-publicMetricsHourBuckets * time.Hour)
+	filterClause, filterArgs := publicAvailabilitySQLFilter("u")
+	successSQL := publicAvailabilitySuccessSQL("u")
 	var aggSQL strings.Builder
 	aggSQL.WriteString(`
 		SELECT u.model_id,
 		       COALESCE(CAST(COUNT(*) AS BIGINT), 0),
-		       COALESCE(CAST(SUM(CASE WHEN u.status_code < 400 AND u.error_code = '' THEN 1 ELSE 0 END) AS BIGINT), 0),
+		       COALESCE(CAST(SUM(CASE WHEN ` + successSQL + ` THEN 1 ELSE 0 END) AS BIGINT), 0),
 		       COALESCE(CAST(SUM(u.duration_ms) AS BIGINT), 0),
 		       COALESCE(CAST(SUM(u.output_tokens) AS BIGINT), 0)`)
-	args := make([]any, 0, publicMetricsHourBuckets*4+2)
+	args := make([]any, 0, publicMetricsHourBuckets*4+2+len(filterArgs))
 	for i := 0; i < publicMetricsHourBuckets; i++ {
 		lower := windowStart.Add(time.Duration(i) * time.Hour)
 		upper := lower.Add(time.Hour)
 		aggSQL.WriteString(`,
 		       COALESCE(CAST(SUM(CASE WHEN u.created_at >= ? AND u.created_at < ? THEN 1 ELSE 0 END) AS BIGINT), 0),
-		       COALESCE(CAST(SUM(CASE WHEN u.created_at >= ? AND u.created_at < ? AND u.status_code < 400 AND u.error_code = '' THEN 1 ELSE 0 END) AS BIGINT), 0)`)
+		       COALESCE(CAST(SUM(CASE WHEN u.created_at >= ? AND u.created_at < ? AND ` + successSQL + ` THEN 1 ELSE 0 END) AS BIGINT), 0)`)
 		loParam, hiParam := s.nowParam(lower), s.nowParam(upper)
 		args = append(args, loParam, hiParam, loParam, hiParam)
 	}
@@ -118,8 +120,10 @@ func (s *Store) ListPublicModelMetrics(ctx context.Context, now time.Time) ([]do
 		JOIN models m ON m.id = u.model_id
 		WHERE m.enabled = ` + trueLit + ` AND m.visible_in_storefront = ` + trueLit + `
 		  AND u.created_at >= ? AND u.created_at < ?
+		  AND ` + filterClause + `
 		GROUP BY u.model_id`)
 	args = append(args, s.nowParam(windowStart), s.nowParam(now))
+	args = append(args, filterArgs...)
 
 	rows, err := s.db.QueryContext(ctx, s.rebind(aggSQL.String()), args...)
 	if err != nil {

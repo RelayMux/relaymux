@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -68,25 +69,50 @@ func (s *Server) gatherStatus(ctx context.Context, at time.Time) error {
 		if err != nil {
 			return err
 		}
-		baseline, err := s.fullStore.StatusBaseline(ctx, site.Host, at)
+		baseline, err := s.statusBaseline(ctx, site.Host, at)
 		if err != nil {
 			return err
 		}
-		saved, err := s.fullStore.SaveStatusMinute(ctx, site.Host, at, statusComponents(platform, storefront, samples, baseline))
+		genBefore := s.fullStore.StatusGeneration()
+		saved, snap, err := s.fullStore.SaveStatusMinuteSnapshot(ctx, site.Host, at, statusComponents(platform, storefront, samples, baseline))
 		if err != nil {
 			return err
 		}
-		if saved && s.statusCache != "" {
-			snap, err := s.fullStore.StatusSnapshot(ctx, site.Host)
-			if err != nil {
-				return err
+		if saved {
+			if s.statusMem != nil {
+				if s.fullStore.StatusGeneration() == genBefore+1 {
+					if _, _, _, err := s.statusMem.set(site.Host, snap, s.statusMem.currentTime(), genBefore+1); err != nil {
+						s.logger.Warn("status memory cache update failed", "error", err)
+						s.statusMem.invalidate(site.Host)
+					}
+				} else {
+					s.statusMem.invalidate(site.Host)
+				}
 			}
-			if err := saveStatusCache(s.statusCache, site.Host, snap); err != nil {
-				return err
+			if s.statusCache != "" {
+				if err := saveStatusCache(s.statusCache, site.Host, snap); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+func (s *Server) statusBaseline(ctx context.Context, site string, at time.Time) ([]store.StatusSample, error) {
+	if s.statusMem != nil {
+		if cached, ok := s.statusMem.getBaseline(site, at); ok {
+			return cached, nil
+		}
+	}
+	baseline, err := s.fullStore.StatusBaseline(ctx, site, at)
+	if err != nil {
+		return nil, err
+	}
+	if s.statusMem != nil {
+		s.statusMem.setBaseline(site, baseline, at)
+	}
+	return baseline, nil
 }
 
 func statusProbe(id string, err error) domain.StatusComponent {
@@ -133,6 +159,7 @@ func statusComponents(platform []domain.StatusComponent, models []domain.PublicM
 			id := "group:" + string(group)
 			aggregate := inferenceStatus(id, "", "modality", index[id], history[id])
 			var total, outages, affected int
+			var childFailure bool
 			for _, c := range out {
 				if c.Group != string(group) {
 					continue
@@ -144,6 +171,13 @@ func statusComponents(platform []domain.StatusComponent, models []domain.PublicM
 				if c.State == domain.StatusDegraded || c.State == domain.StatusOutage {
 					affected++
 				}
+				if c.State == domain.StatusDegraded || c.State == domain.StatusOutage || c.Observation.HasFailure {
+					childFailure = true
+				}
+			}
+			if childFailure {
+				aggregate.Observation.HasFailure = true
+				aggregate.Observation.HasCleanSuccess = false
 			}
 			if total > 0 && outages == total {
 				aggregate.State = domain.StatusOutage
@@ -159,6 +193,17 @@ func statusComponents(platform []domain.StatusComponent, models []domain.PublicM
 func inferenceStatus(id, name, group string, samples []store.StatusSample, baseline []int64) domain.StatusComponent {
 	c := domain.StatusComponent{ID: id, Name: name, Group: group, State: domain.StatusUnknown}
 	if len(samples) < statusMinSamples {
+		var failed int
+		for _, sample := range samples {
+			if sample.Failed {
+				failed++
+			}
+		}
+		if failed > 0 {
+			c.Observation.HasFailure = true
+		} else if len(samples) > 0 {
+			c.Observation.HasCleanSuccess = true
+		}
 		return c
 	}
 	var failed int
@@ -212,9 +257,21 @@ func medianStatusMillis(values []int64) *int64 {
 }
 
 func (s *Server) handleStatusTimeline(w http.ResponseWriter, r *http.Request) {
-	snap := s.publicStatusSnapshot(r)
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, snap)
+	payload, err := s.publicStatusPayload(r)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Add("Vary", "Host")
+	w.Header().Set("ETag", payload.etag)
+	if matchIfNoneMatch(r.Header.Get("If-None-Match"), payload.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload.body)
 }
 
 func (s *Server) handleScheduleStatusMaintenance(w http.ResponseWriter, r *http.Request) {
@@ -248,18 +305,106 @@ func (s *Server) handleScheduleStatusMaintenance(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusCreated, window)
 }
 
-func (s *Server) publicStatusSnapshot(r *http.Request) domain.StatusSnapshot {
+func (s *Server) handleAdminListStatusIncidents(w http.ResponseWriter, r *http.Request) {
+	site := strings.TrimSpace(r.URL.Query().Get("site"))
+	if site != "" {
+		site = domain.NormalizeHost(site)
+	}
+	openOnly := false
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("open_only"))) {
+	case "", "false", "0":
+		openOnly = false
+	case "true", "1":
+		openOnly = true
+	default:
+		writeDomainError(w, "", domain.ErrInvalidConfig, "")
+		return
+	}
+	incidents, err := s.fullStore.ListAdminStatusIncidents(r.Context(), site, openOnly)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"incidents": incidents})
+}
+
+func (s *Server) handleAdminResolveStatusIncident(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeDomainError(w, "", domain.ErrInvalidConfig, "")
+		return
+	}
+	incident, err := s.fullStore.ResolveStatusIncident(r.Context(), adminActor(r), id, time.Now().UTC())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	if s.statusMem != nil {
+		s.statusMem.invalidate(incident.Site)
+	}
+	if s.statusCache != "" {
+		if err := os.Remove(statusCachePath(s.statusCache, incident.Site)); err != nil && !os.IsNotExist(err) {
+			s.logger.Warn("status cache invalidation failed", "error", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, incident)
+}
+
+func (s *Server) statusNow() time.Time {
+	if s.statusMem != nil {
+		return s.statusMem.currentTime()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Server) publicStatusSummary(r *http.Request) (string, int64) {
 	site := s.resolveBrandForRequest(r).Host
+	now := s.statusNow()
+	genBefore := s.fullStore.StatusGeneration()
+	if summary, checkedAt, ok := s.statusMem.getSummary(site, now, genBefore); ok {
+		return summary, checkedAt
+	}
 	snap, err := s.fullStore.StatusSnapshot(r.Context(), site)
 	if errors.Is(err, domain.ErrNotFound) {
-		return readStatusCache("", site)
+		return domain.StatusUnknown, 0
 	}
 	if err != nil {
-		return readStatusCache(s.statusCache, site)
+		fallback := readStatusCache(s.statusCache, site)
+		return fallback.Summary, fallback.CheckedAt
 	}
-	snap.Stale = time.Since(time.Unix(snap.CheckedAt, 0)) > statusMaxAge
+	if s.fullStore.StatusGeneration() == genBefore {
+		if summary, checkedAt, _, encErr := s.statusMem.set(site, snap, now, genBefore); encErr == nil {
+			return summary, checkedAt
+		}
+	}
+	if isStatusSnapshotStale(snap.CheckedAt, now) {
+		return domain.StatusUnknown, snap.CheckedAt
+	}
+	return snap.Summary, snap.CheckedAt
+}
+
+func (s *Server) publicStatusPayload(r *http.Request) (statusEncodedPayload, error) {
+	site := s.resolveBrandForRequest(r).Host
+	now := s.statusNow()
+	genBefore := s.fullStore.StatusGeneration()
+	if payload, ok := s.statusMem.getPayload(site, now, genBefore); ok {
+		return payload, nil
+	}
+	snap, err := s.fullStore.StatusSnapshot(r.Context(), site)
+	if errors.Is(err, domain.ErrNotFound) {
+		return encodeStatusSnapshot(readStatusCache("", site))
+	}
+	if err != nil {
+		return encodeStatusSnapshot(readStatusCache(s.statusCache, site))
+	}
+	if s.fullStore.StatusGeneration() == genBefore {
+		if _, _, payload, encErr := s.statusMem.set(site, snap, now, genBefore); encErr == nil {
+			return payload, nil
+		}
+	}
+	snap.Stale = isStatusSnapshotStale(snap.CheckedAt, now)
 	if snap.Stale {
 		snap.Summary = domain.StatusUnknown
 	}
-	return snap
+	return encodeStatusSnapshot(snap)
 }

@@ -32,6 +32,8 @@ func (s *Server) registerCommerceRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.requireAdmin(s.handleAuditLogs))
 	s.mux.HandleFunc("POST /api/v1/admin/status/maintenance", s.requireAdmin(s.handleScheduleStatusMaintenance))
+	s.mux.HandleFunc("GET /api/v1/admin/status/incidents", s.requireAdmin(s.handleAdminListStatusIncidents))
+	s.mux.HandleFunc("POST /api/v1/admin/status/incidents/{id}/resolve", s.requireAdmin(s.handleAdminResolveStatusIncident))
 	s.mux.HandleFunc("POST /api/v1/admin/fx/sync", s.requireAdmin(s.handleSyncFX))
 	s.registerPriceReferenceRoutes()
 	s.mux.HandleFunc("GET /api/v1/admin/brands", s.requireAdmin(s.handleAdminListBrands))

@@ -1,14 +1,16 @@
 package domain
 
 const (
-	StatusUnknown    = "unknown"
-	StatusNormal     = "operational"
-	StatusDegraded   = "degraded"
-	StatusOutage     = "outage"
-	StatusMaintained = "maintenance"
-	StatusBucketSecs = 3 * 60 * 60
-	StatusBucketSize = 56
-	StatusPolicy     = "m18-v1"
+	StatusUnknown                  = "unknown"
+	StatusNormal                   = "operational"
+	StatusDegraded                 = "degraded"
+	StatusOutage                   = "outage"
+	StatusMaintained               = "maintenance"
+	StatusBucketSecs               = 3 * 60 * 60
+	StatusBucketSize               = 56
+	StatusPolicy                   = "m18-v1"
+	StatusLowSampleRecoveryMinutes = 5
+	StatusQuietRecoveryMinutes     = 30
 )
 
 type StatusMetrics struct {
@@ -25,13 +27,21 @@ type StatusBucket struct {
 	EventIDs       []string `json:"event_ids,omitempty"`
 }
 
+// StatusObservation carries per-minute low-sample diagnostics into the incident
+// state machine without altering the serialized public snapshot contract.
+type StatusObservation struct {
+	HasFailure      bool
+	HasCleanSuccess bool
+}
+
 type StatusComponent struct {
-	ID      string         `json:"id"`
-	Name    string         `json:"name,omitempty"`
-	Group   string         `json:"group"`
-	State   string         `json:"state"`
-	Metrics StatusMetrics  `json:"metrics"`
-	Buckets []StatusBucket `json:"buckets"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name,omitempty"`
+	Group       string            `json:"group"`
+	State       string            `json:"state"`
+	Metrics     StatusMetrics     `json:"metrics"`
+	Buckets     []StatusBucket    `json:"buckets"`
+	Observation StatusObservation `json:"-"`
 }
 
 type StatusIncident struct {
@@ -86,21 +96,43 @@ func StatusRank(state string) int {
 }
 
 type StatusProgress struct {
-	LastMinute, FirstAbnormal int64
-	Abnormal, Normal          int
-	Incident                  StatusIncident
+	LastMinute     int64
+	FirstAbnormal  int64
+	LastAbnormal   int64
+	Abnormal       int
+	Normal         int
+	Quiet          int
+	CleanLowSample int
+	Incident       StatusIncident
+}
+
+func (p *StatusProgress) resetRecoveryState() {
+	p.Abnormal, p.Normal, p.FirstAbnormal = 0, 0, 0
+	p.LastAbnormal, p.Quiet, p.CleanLowSample = 0, 0, 0
 }
 
 // Step confirms failures and recoveries using consecutive covered windows.
 // Gaps break the streak and leave any open incident intact.
 func (p *StatusProgress) Step(at int64, observed string) (state string, opened, closed bool) {
-	if p.LastMinute != at-60 || observed == StatusUnknown || observed == StatusMaintained {
+	return p.StepWithObservation(at, observed, StatusObservation{})
+}
+
+// StepWithObservation advances the incident state machine using both the
+// high-confidence status and low-sample observations so quiet or lightly used
+// components do not lock global status into degraded indefinitely.
+func (p *StatusProgress) StepWithObservation(at int64, observed string, obs StatusObservation) (state string, opened, closed bool) {
+	consecutive := p.LastMinute == at-60
+	if !consecutive || observed == StatusUnknown || observed == StatusMaintained {
 		p.Abnormal, p.Normal, p.FirstAbnormal = 0, 0, 0
+	}
+	if !consecutive {
+		p.CleanLowSample = 0
 	}
 	p.LastMinute = at
 	switch observed {
 	case StatusDegraded, StatusOutage:
-		p.Normal = 0
+		p.Normal, p.Quiet, p.CleanLowSample = 0, 0, 0
+		p.LastAbnormal = at
 		if p.Abnormal == 0 {
 			p.FirstAbnormal = at
 		}
@@ -113,11 +145,45 @@ func (p *StatusProgress) Step(at int64, observed string) (state string, opened, 
 		p.Abnormal, p.FirstAbnormal = 0, 0
 		if p.Incident.ID != "" {
 			p.Normal++
-			if p.Normal == 3 {
+			p.CleanLowSample++
+			p.Quiet++
+			if p.Normal == 3 || p.CleanLowSample >= StatusLowSampleRecoveryMinutes || p.Quiet >= StatusQuietRecoveryMinutes {
+				p.resetRecoveryState()
 				return StatusNormal, false, true
 			}
 			return p.Incident.State, false, false
 		}
+		p.resetRecoveryState()
+	case StatusUnknown:
+		if p.Incident.ID != "" {
+			if p.LastAbnormal == 0 && p.Incident.StartsAt > 0 {
+				p.LastAbnormal = p.Incident.StartsAt
+			}
+			if obs.HasFailure {
+				p.Quiet, p.CleanLowSample = 0, 0
+				p.LastAbnormal = at
+				return observed, false, false
+			}
+			if obs.HasCleanSuccess {
+				p.CleanLowSample++
+				p.Quiet++
+				if p.CleanLowSample >= StatusLowSampleRecoveryMinutes || p.Quiet >= StatusQuietRecoveryMinutes {
+					p.resetRecoveryState()
+					return observed, false, true
+				}
+				return observed, false, false
+			}
+			p.CleanLowSample = 0
+			p.Quiet++
+			if p.Quiet >= StatusQuietRecoveryMinutes {
+				p.resetRecoveryState()
+				return observed, false, true
+			}
+			return observed, false, false
+		}
+		p.resetRecoveryState()
+	case StatusMaintained:
+		p.CleanLowSample = 0
 	}
 	return observed, false, false
 }

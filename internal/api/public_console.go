@@ -90,10 +90,10 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	snapshot := s.publicStatusSnapshot(r)
+	summary, checked := s.publicStatusSummary(r)
 	checkedAt := time.Now().UTC()
-	if snapshot.CheckedAt > 0 {
-		checkedAt = time.Unix(snapshot.CheckedAt, 0).UTC()
+	if checked > 0 {
+		checkedAt = time.Unix(checked, 0).UTC()
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -101,7 +101,7 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		"version":         s.versionOrDefault(),
 		"checked_at":      checkedAt,
 		"models":          models,
-		"observed_status": snapshot.Summary,
+		"observed_status": summary,
 	})
 }
 

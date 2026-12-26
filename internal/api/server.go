@@ -156,6 +156,7 @@ type Server struct {
 	payment            *payment.Service
 	paymentInbox       *payment.Inbox
 	statusCache        string
+	statusMem          *statusMemoryCache
 	media              *media.Service
 	plugins            *pluginrt.Runtime
 	multimodal         *multimodal.Service
@@ -217,6 +218,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		exclusivePricing:   so.exclusivePricing,
 		paymentInbox:       so.paymentInbox,
 		statusCache:        so.statusCache,
+		statusMem:          newStatusMemoryCache(),
 		store:              st,
 		brand:              brand.NewResolver(st, logger),
 		webFS:              webFS,

@@ -196,6 +196,17 @@ func exerciseStatusOutcomes(t *testing.T, srv *Server, st *store.Store) {
 	if strings.Contains(w.Body.String(), "Test model") {
 		t.Fatal("withdrawn model in status snapshot")
 	}
+	etag := w.Header().Get("ETag")
+	if etag == "" || w.Header().Get("Cache-Control") != "private, no-cache" || !strings.Contains(w.Header().Get("Vary"), "Host") {
+		t.Fatalf("unexpected cache headers: etag=%q cc=%q vary=%q", etag, w.Header().Get("Cache-Control"), w.Header().Get("Vary"))
+	}
+	r304 := httptest.NewRequest("GET", "/api/v1/public/status/v1", nil)
+	r304.Header.Set("If-None-Match", etag)
+	w304 := httptest.NewRecorder()
+	srv.ServeHTTP(w304, r304)
+	if w304.Code != http.StatusNotModified || w304.Body.Len() != 0 {
+		t.Fatalf("expected 304 Not Modified on matching ETag, got %d len=%d", w304.Code, w304.Body.Len())
+	}
 }
 
 func TestM18StatusReplayThresholds(t *testing.T) {

@@ -3,10 +3,110 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
+
+var (
+	publicAvailabilityExcludedErrorCodes = []string{
+		"client_aborted",
+		"client_canceled",
+		"client_cancelled",
+		"content_blocked",
+		"upstream_client_error",
+		"task_cancelled",
+		"cancelled",
+		"guardrail_blocked",
+	}
+	publicAvailabilityServerFailureErrorCodes = []string{
+		"stream_error",
+		"stream_interrupted",
+		"upstream_stream_error",
+		"upstream_error",
+		"task_timeout",
+	}
+	publicAvailabilityExcludedErrorSet      = newStringSet(publicAvailabilityExcludedErrorCodes)
+	publicAvailabilityServerFailureErrorSet = newStringSet(publicAvailabilityServerFailureErrorCodes)
+)
+
+func newStringSet(items []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		set[item] = struct{}{}
+	}
+	return set
+}
+
+func sqlPlaceholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// classifyPublicAvailabilitySample is the single source of truth shared by
+// /status (StatusSamples) and /api/v1/public/models/metrics
+// (ListPublicModelMetrics). It excludes client-side errors, cancellations, and
+// content/guardrail blocks so only real server outcomes affect public health.
+func classifyPublicAvailabilitySample(statusCode int, errorCode string) (include bool, failed bool) {
+	if _, excluded := publicAvailabilityExcludedErrorSet[errorCode]; excluded {
+		return false, false
+	}
+	if statusCode >= 500 {
+		return true, true
+	}
+	if _, serverFailure := publicAvailabilityServerFailureErrorSet[errorCode]; serverFailure {
+		return true, true
+	}
+	if statusCode >= 200 && statusCode < 300 {
+		if errorCode != "" {
+			return true, true
+		}
+		return true, false
+	}
+	return false, false
+}
+
+// publicAvailabilitySQLFilter returns a parameterized SQL WHERE predicate
+// mirroring classifyPublicAvailabilitySample for both SQLite and PostgreSQL.
+func publicAvailabilitySQLFilter(alias string) (clause string, args []any) {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
+	statusCol := prefix + "status_code"
+	errorCol := prefix + "error_code"
+
+	args = make([]any, 0, len(publicAvailabilityExcludedErrorCodes)+len(publicAvailabilityServerFailureErrorCodes))
+	for _, code := range publicAvailabilityExcludedErrorCodes {
+		args = append(args, code)
+	}
+	for _, code := range publicAvailabilityServerFailureErrorCodes {
+		args = append(args, code)
+	}
+
+	clause = fmt.Sprintf(
+		"(%s NOT IN (%s) AND (%s >= 500 OR %s IN (%s) OR (%s >= 200 AND %s < 300)))",
+		errorCol, sqlPlaceholders(len(publicAvailabilityExcludedErrorCodes)),
+		statusCol,
+		errorCol, sqlPlaceholders(len(publicAvailabilityServerFailureErrorCodes)),
+		statusCol, statusCol,
+	)
+	return clause, args
+}
+
+// publicAvailabilitySuccessSQL returns the SQL boolean expression identifying
+// successful samples within rows already filtered by publicAvailabilitySQLFilter.
+func publicAvailabilitySuccessSQL(alias string) string {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
+	return fmt.Sprintf("(%sstatus_code >= 200 AND %sstatus_code < 300 AND %serror_code = '')", prefix, prefix, prefix)
+}
 
 type statusSiteContextKey struct{}
 
@@ -91,14 +191,12 @@ func (s *Store) StatusSamples(ctx context.Context, site string, at time.Time) ([
 		if err := rows.Scan(&sample.ModelID, &sample.Modality, &code, &failure, &sample.Streaming, &sample.TTFT, &sample.Duration, &sample.Output, &sample.GenerationMS); err != nil {
 			return nil, err
 		}
-		switch failure {
-		case "client_aborted", "content_blocked", "client_canceled", "upstream_client_error", "task_cancelled", "cancelled", "guardrail_blocked":
+		include, failed := classifyPublicAvailabilitySample(code, failure)
+		if !include {
 			continue
 		}
-		sample.Failed = code >= 500 || failure == "stream_error" || failure == "stream_interrupted" || failure == "upstream_stream_error" || failure == "task_timeout"
-		if sample.Failed || code >= 200 && code < 300 && failure == "" {
-			out = append(out, sample)
-		}
+		sample.Failed = failed
+		out = append(out, sample)
 	}
 	return out, rows.Err()
 }

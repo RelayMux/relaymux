@@ -60,8 +60,8 @@ func TestM6PublicMetricsAggregationAndNulls(t *testing.T) {
 	m6SeedPublicUsage(t, st, "u_old", "m_ok", now.Add(-25*time.Hour), 200, "", 9999, 9999)
 	m6SeedPublicUsage(t, st, "u_future", "m_ok", now.Add(time.Minute), 200, "", 9999, 9999)
 
-	// Failed sample with non-empty error_code but HTTP 200 counts as failure, never as no samples.
-	m6SeedPublicUsage(t, st, "u_fail", "m_fail", now.Add(-10*time.Minute), 200, "client_cancelled", 500, 10)
+	// Failed sample with non-empty server error_code but HTTP 200 counts as failure, never as no samples.
+	m6SeedPublicUsage(t, st, "u_fail", "m_fail", now.Add(-10*time.Minute), 200, "upstream_stream_error", 500, 10)
 
 	// Filtered models still receive usage rows but must not appear or shift ordering.
 	m6SeedPublicUsage(t, st, "u_disabled", "m_disabled", now.Add(-5*time.Minute), 200, "", 2000, 100)
@@ -136,6 +136,122 @@ func TestM6PublicMetricsEmptyStore(t *testing.T) {
 	}
 	if got == nil || len(got) != 0 {
 		t.Fatalf("empty metrics = %#v, want non-nil empty slice", got)
+	}
+}
+
+func TestM6PublicMetricsExcludesClientErrorsAndMatchesStatusSamples(t *testing.T) {
+	ctx := t.Context()
+	st := openM5Store(t)
+	site := "metrics.example.test"
+	siteCtx := WithStatusSite(ctx, site)
+
+	for i, id := range []string{"m_mixed", "m_only_excluded"} {
+		if _, err := st.UpsertModel(ctx, domain.Model{
+			ID: id, DisplayName: id, Modality: domain.ModalityLLM, AccessMode: domain.AccessPublic,
+			BillingMode: domain.BillingPerCall, FixedMicro: 1000, Enabled: true,
+			VisibleInStorefront: true, SortOrder: (i + 1) * 10,
+		}); err != nil {
+			t.Fatalf("upsert model %s: %v", id, err)
+		}
+	}
+
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	sampleAt := now.Add(-2 * time.Minute)
+	seq := 0
+	seed := func(modelID string, status int, errorCode string, durationMs, outputTokens int64) {
+		t.Helper()
+		seq++
+		reqID := fmt.Sprintf("%s_%03d", modelID, seq)
+		if err := st.writeStatusRequest(siteCtx, st.db, reqID, modelID, sampleAt, false); err != nil {
+			t.Fatalf("writeStatusRequest %s: %v", reqID, err)
+		}
+		m6SeedPublicUsage(t, st, reqID, modelID, sampleAt, status, errorCode, durationMs, outputTokens)
+	}
+
+	// Included rows for m_mixed: 2 successes + 4 server failures = 6 total.
+	// Duration sum = 100 + 300 + 200*4 = 1200ms -> avg 200ms.
+	// Output tokens sum = 100 + 100 = 200 -> avg TPS 166.67.
+	// Success rate = 2 * 10000 / 6 = 3333 bps.
+	seed("m_mixed", 200, "", 100, 100)
+	seed("m_mixed", 201, "", 300, 100)
+	seed("m_mixed", 500, "", 200, 0)
+	seed("m_mixed", 200, "upstream_error", 200, 0)
+	seed("m_mixed", 499, "stream_error", 200, 0)
+	seed("m_mixed", 200, "custom_server_fault", 200, 0)
+
+	// Excluded rows injected into both models with extreme latency/token values.
+	for _, modelID := range []string{"m_mixed", "m_only_excluded"} {
+		for _, status := range []int{400, 401, 403, 404, 422, 429, 499, 302, 100} {
+			seed(modelID, status, "", 99_999, 99_999)
+		}
+		for _, errCode := range []string{
+			"client_aborted",
+			"client_canceled",
+			"client_cancelled",
+			"content_blocked",
+			"guardrail_blocked",
+			"upstream_client_error",
+			"task_cancelled",
+			"cancelled",
+		} {
+			seed(modelID, 200, errCode, 99_999, 99_999)
+			seed(modelID, 499, errCode, 99_999, 99_999)
+			seed(modelID, 500, errCode, 99_999, 99_999)
+		}
+		seed(modelID, 400, "invalid_request_error", 99_999, 99_999)
+		seed(modelID, 429, "rate_limit_exceeded", 99_999, 99_999)
+	}
+
+	got, err := st.ListPublicModelMetrics(ctx, now)
+	if err != nil {
+		t.Fatalf("ListPublicModelMetrics: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != "m_mixed" || got[1].ID != "m_only_excluded" {
+		t.Fatalf("unexpected models: %+v", got)
+	}
+
+	mixed := got[0]
+	if mixed.SuccessRateBPS == nil || *mixed.SuccessRateBPS != 3333 {
+		t.Fatalf("m_mixed SuccessRateBPS = %v, want 3333", mixed.SuccessRateBPS)
+	}
+	if mixed.AvgLatencyMs == nil || *mixed.AvgLatencyMs != 200 {
+		t.Fatalf("m_mixed AvgLatencyMs = %v, want 200", mixed.AvgLatencyMs)
+	}
+	if mixed.AvgTPS == nil || *mixed.AvgTPS != 166.67 {
+		t.Fatalf("m_mixed AvgTPS = %v, want 166.67", mixed.AvgTPS)
+	}
+	if mixed.Sparkline24h[23] == nil || *mixed.Sparkline24h[23] != 3333 {
+		t.Fatalf("m_mixed sparkline[23] = %v, want 3333", mixed.Sparkline24h[23])
+	}
+
+	excludedOnly := got[1]
+	if excludedOnly.SuccessRateBPS != nil || excludedOnly.AvgLatencyMs != nil || excludedOnly.AvgTPS != nil {
+		t.Fatalf("m_only_excluded fabricated metrics: %+v", excludedOnly)
+	}
+	for i, bucket := range excludedOnly.Sparkline24h {
+		if bucket != nil {
+			t.Fatalf("m_only_excluded sparkline[%d] = %d, want nil", i, *bucket)
+		}
+	}
+
+	samples, err := st.StatusSamples(ctx, site, now)
+	if err != nil {
+		t.Fatalf("StatusSamples: %v", err)
+	}
+	var mixedTotal, mixedFailed, excludedTotal int
+	for _, sample := range samples {
+		switch sample.ModelID {
+		case "m_mixed":
+			mixedTotal++
+			if sample.Failed {
+				mixedFailed++
+			}
+		case "m_only_excluded":
+			excludedTotal++
+		}
+	}
+	if mixedTotal != 6 || mixedFailed != 4 || excludedTotal != 0 {
+		t.Fatalf("StatusSamples mismatch: mixedTotal=%d mixedFailed=%d excludedTotal=%d", mixedTotal, mixedFailed, excludedTotal)
 	}
 }
 

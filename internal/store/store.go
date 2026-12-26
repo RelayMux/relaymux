@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -37,6 +38,7 @@ type Store struct {
 	dsn       string
 	secretKey [32]byte
 	hot       *hotConfig
+	statusGen atomic.Uint64
 }
 
 // ParseDriver normalizes driver names such as "sqlite", "sqlite3", "postgres", "postgresql".
@@ -145,6 +147,22 @@ func (s *Store) DSN() string {
 // SQLDB returns the underlying *sql.DB handle for L0 maintenance operations (backup/restore).
 func (s *Store) SQLDB() *sql.DB {
 	return s.db
+}
+
+// StatusGeneration returns a monotonic generation counter incremented whenever
+// public status snapshots are mutated through this Store.
+func (s *Store) StatusGeneration() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.statusGen.Load()
+}
+
+func (s *Store) bumpStatusGeneration() {
+	if s == nil {
+		return
+	}
+	s.statusGen.Add(1)
 }
 
 // PingContext checks database liveness for /health probes.

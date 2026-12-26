@@ -59,6 +59,9 @@ func readStatusCache(dir, site string) domain.StatusSnapshot {
 }
 
 func (s *Server) invalidatePublicStatusCache(r *http.Request) {
+	if s.statusMem != nil {
+		s.statusMem.invalidateAll()
+	}
 	if s.statusCache == "" {
 		return
 	}
