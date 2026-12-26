@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,9 +16,15 @@ import (
 const referenceAdminPath = "/api/v1/admin/price-reference"
 
 func (s *Server) registerPriceReferenceRoutes() {
+	s.mux.HandleFunc("GET "+referenceAdminPath+"/catalog", s.requireAdmin(s.handleReferenceCatalog))
+	s.mux.HandleFunc("POST "+referenceAdminPath+"/sync", s.requireAdmin(s.handleReferenceSync))
+	s.mux.HandleFunc("PUT "+referenceAdminPath+"/auto-sync", s.requireAdmin(s.handleReferenceAutoSync))
+	s.mux.HandleFunc("GET "+referenceAdminPath+"/match", s.requireAdmin(s.handleReferenceMatch))
 	s.mux.HandleFunc("GET "+referenceAdminPath+"/sources", s.requireAdmin(s.handleReferenceSources))
 	s.mux.HandleFunc("PUT "+referenceAdminPath+"/sources/{id}", s.requireAdmin(s.handleReferenceConfigure))
 	s.mux.HandleFunc("POST "+referenceAdminPath+"/sources/{id}/refresh", s.requireAdmin(s.handleReferenceRefresh))
+	s.mux.HandleFunc("POST "+referenceAdminPath+"/sources/{id}/release", s.requireAdmin(s.handleReferenceRelease))
+	s.mux.HandleFunc("POST "+referenceAdminPath+"/sources/{id}/dismiss", s.requireAdmin(s.handleReferenceDismiss))
 	s.mux.HandleFunc("GET "+referenceAdminPath+"/versions/{id}", s.requireAdmin(s.handleReferencePreview))
 	s.mux.HandleFunc("POST "+referenceAdminPath+"/versions/{id}/verify", s.requireAdmin(s.handleReferenceVerify))
 	s.mux.HandleFunc("GET "+referenceAdminPath+"/bindings", s.requireAdmin(s.handleReferenceBindings))
@@ -32,23 +39,29 @@ type adminReferenceSource struct {
 	Versions []domain.ReferenceVersion   `json:"versions"`
 }
 
-func (s *Server) handleReferenceSources(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+func (s *Server) loadAdminReferenceSources(ctx context.Context) ([]adminReferenceSource, error) {
 	sources := pricingsync.ReferenceSources()
 	out := make([]adminReferenceSource, 0, len(sources))
 	oldest := time.Now().UTC().Add(-pricingsync.ReferenceMaxAge).Unix()
 	for _, src := range sources {
 		state, err := s.fullStore.ReferenceSource(ctx, src.ID)
 		if err != nil {
-			writeDomainError(w, "", err, "")
-			return
+			return nil, err
 		}
 		versions, err := s.fullStore.ReferenceVersions(ctx, src.ID)
 		if err != nil {
-			writeDomainError(w, "", err, "")
-			return
+			return nil, err
 		}
 		out = append(out, adminReferenceSource{src, state, state.LastSuccess < oldest, versions})
+	}
+	return out, nil
+}
+
+func (s *Server) handleReferenceSources(w http.ResponseWriter, r *http.Request) {
+	out, err := s.loadAdminReferenceSources(r.Context())
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": out})
 }
@@ -70,7 +83,7 @@ func (s *Server) handleReferenceConfigure(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleReferenceRefresh(w http.ResponseWriter, r *http.Request) {
-	if err := s.pricingsync.RefreshReference(r.Context(), r.PathValue("id"), s.logger, s.logReferenceIncrease); err != nil {
+	if _, err := s.pricingsync.RefreshReferenceDetailed(r.Context(), r.PathValue("id"), s.logger, s.logReferenceIncrease, s.onReferenceActivated); err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}

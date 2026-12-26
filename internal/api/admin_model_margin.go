@@ -31,7 +31,8 @@ type ModelMarginSummary struct {
 
 type AdminModelResponse struct {
 	domain.Model
-	MarginSummary *ModelMarginSummary `json:"margin_summary,omitempty"`
+	MarginSummary    *ModelMarginSummary           `json:"margin_summary,omitempty"`
+	ReferencePricing *domain.ModelReferencePricing `json:"reference_pricing,omitempty"`
 }
 
 func (s *Server) adminModelsWithMargins(ctx context.Context) ([]AdminModelResponse, error) {
@@ -63,6 +64,14 @@ func (s *Server) adminModelsWithMargins(ctx context.Context) ([]AdminModelRespon
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return nil, err
 	}
+	refList, err := s.fullStore.ListModelReferencePricing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	refByModel := make(map[string]domain.ModelReferencePricing, len(refList))
+	for _, ref := range refList {
+		refByModel[ref.ModelID] = ref
+	}
 
 	// ListAllRoutes orders each model's routes by priority, then by ID.
 	byModel := make(map[string][]domain.ModelRoute, len(models))
@@ -72,7 +81,12 @@ func (s *Server) adminModelsWithMargins(ctx context.Context) ([]AdminModelRespon
 	for _, model := range models {
 		summary := summarizeModelMargin(model, byModel[model.ID], cfg, fx)
 		summary.PrimaryProviderName = providerNames[summary.PrimaryProviderID]
-		out = append(out, AdminModelResponse{Model: model, MarginSummary: &summary})
+		item := AdminModelResponse{Model: model, MarginSummary: &summary}
+		if ref, ok := refByModel[model.ID]; ok {
+			refCopy := ref
+			item.ReferencePricing = &refCopy
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
