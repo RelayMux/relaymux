@@ -1,3 +1,5 @@
+import type { ModelReferencePricing } from "./types-reference-sync";
+
 export type ModelMarginStatus = "healthy" | "low_margin" | "lossy" | "cost_unknown" | "no_routes";
 
 export interface ModelMarginSummary {
@@ -38,6 +40,7 @@ export interface AdminModel {
   enabled: boolean;
   sort_order: number;
   margin_summary?: ModelMarginSummary;
+  reference_pricing?: ModelReferencePricing;
 }
 
 export interface ProviderOutboundProfile {
@@ -213,3 +216,4 @@ export interface AdminBrandConfig {
 }
 
 export * from "./types-ops";
+export * from "./types-reference-sync";
