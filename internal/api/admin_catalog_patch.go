@@ -1,6 +1,10 @@
 package api
 
-import "github.com/RelayMux/relaymux/internal/domain"
+import (
+	"strings"
+
+	"github.com/RelayMux/relaymux/internal/domain"
+)
 
 // modelUpsertRequest mirrors domain.Model with pointer fields for columns whose zero value
 // is a meaningful stored value, so partial updates can preserve omitted fields.
@@ -25,6 +29,10 @@ type modelUpsertRequest struct {
 	VisibleInStorefront  *bool                  `json:"visible_in_storefront"`
 	Enabled              *bool                  `json:"enabled"`
 	SortOrder            *int                   `json:"sort_order"`
+	PricingMode          *string                `json:"pricing_mode"`
+	ReferenceModel       *string                `json:"reference_model"`
+	ReferenceSource      *string                `json:"reference_source"`
+	MultiplierPPM        *int64                 `json:"multiplier_ppm"`
 }
 
 func (req modelUpsertRequest) toDomain(existing *domain.Model) domain.Model {
@@ -83,4 +91,43 @@ func (req modelUpsertRequest) toDomain(existing *domain.Model) domain.Model {
 		m.SortOrder = existing.SortOrder
 	}
 	return m
+}
+
+func (req modelUpsertRequest) referenceBinding(existing *domain.ModelReferencePricing) *domain.ModelReferencePricing {
+	if req.PricingMode == nil && req.ReferenceModel == nil && req.ReferenceSource == nil && req.MultiplierPPM == nil {
+		return nil
+	}
+	out := domain.ModelReferencePricing{
+		ModelID:       req.ID,
+		PricingMode:   domain.ReferencePricingModeFixed,
+		MultiplierPPM: domain.DefaultMultiplierPPM,
+	}
+	if existing != nil {
+		out = *existing
+		out.ModelID = req.ID
+	}
+	if req.PricingMode != nil {
+		mode := strings.TrimSpace(*req.PricingMode)
+		if mode == "" {
+			mode = domain.ReferencePricingModeFixed
+		}
+		out.PricingMode = mode
+	}
+	if req.ReferenceModel != nil {
+		out.ReferenceModel = strings.TrimSpace(*req.ReferenceModel)
+	}
+	if req.ReferenceSource != nil {
+		out.ReferenceSource = strings.TrimSpace(*req.ReferenceSource)
+	}
+	if req.MultiplierPPM != nil {
+		out.MultiplierPPM = *req.MultiplierPPM
+	} else if out.MultiplierPPM == 0 {
+		out.MultiplierPPM = domain.DefaultMultiplierPPM
+	}
+	if out.PricingMode == domain.ReferencePricingModeFixed {
+		out.ResolvedSource = ""
+		out.ResolvedVersionID = ""
+		out.LastSyncedAt = 0
+	}
+	return &out
 }

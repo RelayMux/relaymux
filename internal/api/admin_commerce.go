@@ -78,7 +78,10 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 	fxDone := make(chan struct{})
 	go func() { defer close(fxDone); s.fx.Run(ctx) }()
 	referenceDone := make(chan struct{})
-	go func() { defer close(referenceDone); s.pricingsync.RunReferences(ctx, s.logger, s.logReferenceIncrease) }()
+	go func() {
+		defer close(referenceDone)
+		s.pricingsync.RunReferences(ctx, s.logger, s.logReferenceIncrease, s.onReferenceActivated)
+	}()
 	statusDone := make(chan struct{})
 	go func() { defer close(statusDone); s.runStatusMonitor(ctx) }()
 	mmDone := make(chan struct{})

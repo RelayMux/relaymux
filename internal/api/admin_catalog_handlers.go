@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/pricing"
@@ -272,12 +274,63 @@ func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, "", err, "")
 		return
 	}
+	var existingRef *domain.ModelReferencePricing
+	if curRef, err := s.fullStore.GetModelReferencePricing(r.Context(), mID); err == nil {
+		existingRef = &curRef
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		writeDomainError(w, "", err, "")
+		return
+	}
 	m := req.toDomain(existing)
+	refBinding := req.referenceBinding(existingRef)
+	if refBinding != nil && refBinding.PricingMode == domain.ReferencePricingModeFollow {
+		if m.BillingMode != "" && m.BillingMode != domain.BillingPerToken {
+			writeDomainError(w, "", fmt.Errorf("%w: follow_reference is only supported for per_token billing_mode", domain.ErrInvalidConfig), "")
+			return
+		}
+		if refBinding.ReferenceModel == "" || refBinding.MultiplierPPM <= 0 {
+			writeDomainError(w, "", fmt.Errorf("%w: follow_reference requires reference_model and positive multiplier_ppm", domain.ErrInvalidConfig), "")
+			return
+		}
+		ref, ok, err := pricing.ResolveReferenceForBinding(r.Context(), s.fullStore, *refBinding)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		if !ok {
+			writeDomainError(w, "", fmt.Errorf("%w: reference model %q not found", domain.ErrInvalidConfig, refBinding.ReferenceModel), "")
+			return
+		}
+		cfg, err := s.fullStore.CommerceSettings(r.Context())
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		fx, err := s.fullStore.LatestFX(r.Context())
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		now := time.Now().UTC()
+		computed, err := pricing.ComputeFollowedRetailPrices(ref, refBinding.MultiplierPPM, cfg.BaseCurrency, fx, now)
+		if err != nil {
+			writeDomainError(w, "", err, "")
+			return
+		}
+		m.InputMicroPer1M = computed.InputMicroPer1M
+		m.OutputMicroPer1M = computed.OutputMicroPer1M
+		m.CacheReadMicroPer1M = computed.CacheReadMicroPer1M
+		m.CacheWriteMicroPer1M = computed.CacheWriteMicroPer1M
+		refBinding.ReferenceModel = ref.ReferenceModel
+		refBinding.ResolvedSource = ref.SourceID
+		refBinding.ResolvedVersionID = ref.VersionID
+		refBinding.LastSyncedAt = now.Unix()
+	}
 	if err := s.validateRetail(r.Context(), m); err != nil {
 		priceError(w, err)
 		return
 	}
-	saved, err := s.fullStore.UpsertModel(r.Context(), m)
+	saved, savedRef, err := s.fullStore.UpsertModelWithReferencePricing(r.Context(), m, refBinding)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -285,7 +338,7 @@ func (s *Server) handleAdminUpsertModel(w http.ResponseWriter, r *http.Request) 
 	if !saved.VisibleInStorefront || !saved.Enabled {
 		s.invalidatePublicStatusCache(r)
 	}
-	writeJSON(w, http.StatusOK, saved)
+	writeJSON(w, http.StatusOK, AdminModelResponse{Model: saved, ReferencePricing: &savedRef})
 }
 
 func (s *Server) handleAdminDeleteModel(w http.ResponseWriter, r *http.Request) {
