@@ -1,6 +1,6 @@
-# RelayMux Open Issues 迭代排期与依赖基线（#4–#23、#28–#30）
+# RelayMux Open Issues 迭代排期与依赖基线（#4–#23、#28–#35）
 
-> 更新日期：2026-12-26 · 覆盖范围：`RelayMux/relaymux` 原始 **20 个跟踪 Issues（`#4`–`#23`）** 及线上补充根治单 **`#28`、`#29`**（以及 `v0.4.0` 之后排期的 **`#30`**）。
+> 更新日期：2026-12-26 · 覆盖范围：`RelayMux/relaymux` 原始 **20 个跟踪 Issues（`#4`–`#23`）**、线上补充根治单 **`#28`、`#29`**，以及 `v0.4.0` 之后排期并落地的 **Post-0.4 Wave 1–3（`#30`、`#32`–`#35`）**。
 > 本文件记录已拍板的迭代分组、落地提交、先后依赖及收尾发版基线。
 
 ---
@@ -20,8 +20,12 @@
    - `#5`、`#6`、`#4`、`#10` 全部完成编码、全仓 Go/PG 16/Windows/Docker `amd64+arm64` 隔离容器与前端 E2E CI 验收并合入 `main`（仅 `#10` 含 1 对 `0033_modal_scaledown_override.sql` SQLite/PG 迁移，零新依赖）。
 5. **Wave C（Iter 5 + 线上音频/媒体托管根治 · PR #31 / `7d4e02f` · 已过 CI 合入 `main`，随 `v0.4.0` 统一发布）**：
    - `#28`（多模态媒体托管进度驱动超时、解耦上游/Poller 预算与落盘上传单次 `Seek(0)` 新键重试）、`#29`（`/v1/audio/generations` 插件前置纯函数 `validate(ctx)`、`volcengine-audio v1.1.0`、400 状态码映射与 `/openapi.json` / `/llms.txt` / 示例提示）、`#7`（工作台在线调试新增音频与视频入口，复用播放器且 URL 零 API Key）、`#16`（按需静态引入 `@lobehub/icons-static-svg` MIT，零第三方 CDN，全站统一模型厂商与客户端图标）已全部通过全量 Go（含 Linux `-race` / PG 16 / Windows）、全部插件契约测试、前端 7 项门禁与 Chromium/WebKit 三视口明暗 Playwright E2E 并合入 `main`。
-   - `v0.3.1` / `v0.3.2` 已上线验收的 8 个旧单（`#9, #17–#23`）已关闭；Wave A + Wave B + Wave C 共 14 个单（`#4–#8, #10–#16, #28, #29`）随 **`v0.4.0`** 统一发布并在 OVH01 线上抽测通过后批量关闭；新增协议层增强单 `#30` 排期在 `v0.4.0` 之后处理。
-6. **全局工程红线**：全部迭代严格遵循 [AGENTS.md](../AGENTS.md) 与 [cloud-compute-testing.md](../../.agents/rules/cloud-compute-testing.md) 约束（非生成生产文件 `<= 600 LOC`、零非必要 DB 迁移、金额严格 `int64` 微单位/十进制无损换算、白标防火墙、托管算力测试两级清理与延迟账单 API `>= 120s` 容错）。
+   - `v0.3.1` / `v0.3.2` 已上线验收的 8 个旧单（`#9, #17–#23`）已关闭；Wave A + Wave B + Wave C 共 14 个单（`#4–#8, #10–#16, #28, #29`）已随 **`v0.4.0`** 发布并全部关闭。
+6. **Post-0.4 Wave 1–3（`#30`、`#35`、`#32`、`#33`、`#34` · 已合入 `main`，待 CI 绿灯与 `v0.5.0` 发布验收后关单）**：
+   - **Wave 1**：`#30`（跨协议 `tool_result` 内嵌图片及与图片混排，5 目标协议对称编解码、MIME 规范化、Guardrails 与预扣估算闭环，`fe591d4` / `17d55fb`）+ `#35`（`cmd/server` 受控生产切账 CLI `ledger-maintenance` / `ledger-manifest` / `ledger-cutover` / `ledger-verify`、多币种展示验证与 `docs/DEPLOYMENT.md` Runbook，`db3412a` / `1e9ed0e`）。
+   - **Wave 2**：`#32`（`/status` 方案 A 顶部共享时间尺 + 悬停本地时区轻浮层 + 全局互斥固定、低频组件故障自动收口与管理员手动结案、进程内状态快照缓存/ETag 与低频基线/批量落库，`51dd2a5` / `a83a1f5` / `6e6cf6a`）+ `#33`（模型目录 24h 迷你图重写为纯 SVG、分桶独立着色、固定 `0–100%` 量程、可读时段/百分比 Tooltip 与 `ListPublicModelMetrics` 剔除 4xx/取消对齐 `/status`，`51dd2a5` / `5d65e19` / `bb2bd11`）。
+   - **Wave 3**：`#34`（统一官方一手源优先 + LiteLLM 补齐 + 本地兜底基准价格库、`0034_reference_auto_sync.sql` 双库迁移、手工固定 > 跟随基准价×倍率 > 本地兜底三层优先级、3 类熔断护栏与人工放行/忽略状态机、后台 1 模型 1 行基准价格库与一步到位表单绑定及跨币种汇率参考提示，`8fc7f5d`–`68cde23`）。
+7. **全局工程红线**：全部迭代严格遵循 [AGENTS.md](../AGENTS.md) 与 [cloud-compute-testing.md](../../.agents/rules/cloud-compute-testing.md) 约束（非生成生产文件 `<= 600 LOC`、零非必要 DB 迁移、金额严格 `int64` 微单位/十进制无损换算、白标防火墙、托管算力测试两级清理与延迟账单 API `>= 120s` 容错）。
 
 ---
 
@@ -123,7 +127,13 @@ flowchart LR
 ### Iter 5（Wave C）· 线上音频/媒体托管根治、音视频调试 & 全站品牌图标（已合入 `main`：PR #31 / `7d4e02f`，随 `v0.4.0` 发版）
 
 - `#28`（多模态媒体托管进度驱动超时与预算解耦）→ `#29`（`/v1/audio/generations` 插件前置校验、`volcengine-audio v1.1.0`、400 映射与文档示例）→ `#7`（在线调试增加音频和视频入口）→ `#16`（全站统一模型厂商和接入客户端图标，按需静态引入 `@lobehub/icons-static-svg` MIT，零第三方 CDN）。
-- 合入后与 Wave A（PR #26）、Wave B（PR #27）一起打 **`v0.4.0`** 发版；`#30`（跨协议 `tool_result` 内嵌图片及与图片混排）留在 `v0.4.0` 之后单独处理。
+- 合入后与 Wave A（PR #26）、Wave B（PR #27）一起打 **`v0.4.0`** 发版并全部关闭。
+
+### Post-0.4 Wave 1–3 · 协议多模态工具图、CNY→USD 切账 CLI、服务状态/目录修复与轻量化基准价自动同步（已合入 `main`，拟随 `v0.5.0` 发版）
+
+- **Wave 1**：`#30`（跨协议 `tool_result` 内嵌图片及与图片混排，`17d55fb`）+ `#35`（CNY → USD 受控生产切账 CLI 与 `docs/DEPLOYMENT.md` Runbook，`1e9ed0e`）。
+- **Wave 2**：`#32`（`/status` 方案 A 时间轴交互、低频事件自愈/手动结案与前后端性能优化，`6e6cf6a`）+ `#33`（模型目录 24h 纯 SVG 迷你图、分桶着色、可读 Tooltip 与可用率口径统一，`bb2bd11`）。
+- **Wave 3**：`#34`（统一官方 + LiteLLM 基准价格库、三层优先级、三类熔断护栏与人工放行、后台 1 模型 1 行基准价 UI、表单一步到位绑定与跨币种汇率参考提示，`68cde23`，含 `0034_reference_auto_sync.sql` 双库迁移）。
 
 ---
 
@@ -151,18 +161,22 @@ flowchart LR
 | 6 | **Iter 1b** | [#20](https://github.com/RelayMux/relaymux/issues/20) 协议层 `/v1/responses` 跨协议工具调用 + 预设重置 + `output_text` | 已关闭 (`v0.3.1`/`v0.3.2`) | **P0** | M-L |
 | 7 | **Iter 1b** | [#21](https://github.com/RelayMux/relaymux/issues/21) 流式首包+空闲续期超时 + `responses` 截断终态 | 已关闭 (`v0.3.1`) | **P0** | M-L |
 | 8 | **Iter 1b** | [#23](https://github.com/RelayMux/relaymux/issues/23) 数据面按 `request_id` 精确查询单笔用量结算 | 已关闭 (`v0.3.1`) | **P1** | S-M |
-| 9 | **Wave A** | [#11](https://github.com/RelayMux/relaymux/issues/11) 模型路由逐行启停开关 | 已合入 `main` (PR #26 · `v0.4.0` 待上线关单) | **P1** | S-M |
-| 10 | **Wave A** | [#13](https://github.com/RelayMux/relaymux/issues/13) 后台路由 `allow_lossy_failover` 文案 | 已合入 `main` (PR #26 · `v0.4.0` 待上线关单) | **P1** | XS |
-| 11 | **Wave A** | [#8](https://github.com/RelayMux/relaymux/issues/8) 公开状态页移除顶部旧卡片 | 已合入 `main` (PR #26 · `v0.4.0` 待上线关单) | **P1** | XS |
-| 12 | **Wave A** | [#15](https://github.com/RelayMux/relaymux/issues/15) 快速开始按「你想做什么？」分组 | 已合入 `main` (PR #26 · `v0.4.0` 待上线关单) | **P1** | S |
-| 13 | **Wave A** | [#12](https://github.com/RelayMux/relaymux/issues/12) 用户端模型目录官方参考价对比 | 已合入 `main` (PR #26 · `v0.4.0` 待上线关单) | **P1** | M-L |
-| 14 | **Wave A** | [#14](https://github.com/RelayMux/relaymux/issues/14) 后台模型列表售价与主线路成本对齐 | 已合入 `main` (PR #26 · `v0.4.0` 待上线关单) | **P1** | M |
-| 15 | **Wave B** | [#5](https://github.com/RelayMux/relaymux/issues/5) 简化 Modal 新增连接 | 已合入 `main` (PR #27 · `v0.4.0` 待上线关单) | **P1** | M-L |
-| 16 | **Wave B** | [#6](https://github.com/RelayMux/relaymux/issues/6) 托管算力发布新线路自动匹配已有模型 | 已合入 `main` (PR #27 · `v0.4.0` 待上线关单) | **P1** | M |
-| 17 | **Wave B** | [#4](https://github.com/RelayMux/relaymux/issues/4) 平台连接查看 Modal/RunPod 账单明细 | 已合入 `main` (PR #27 · `v0.4.0` 待上线关单) | **P2** | L |
-| 18 | **Wave B** | [#10](https://github.com/RelayMux/relaymux/issues/10) Modal GPU 保活时间覆盖与热更新 | 已合入 `main` (PR #27 · `v0.4.0` 待上线关单) | **P2** | M-L |
-| 19 | **Wave C** | [#28](https://github.com/RelayMux/relaymux/issues/28) 多模态媒体托管进度超时与预算解耦 | 已合入 `main` (PR #31 · `v0.4.0` 待上线关单) | **P0** | L |
-| 20 | **Wave C** | [#29](https://github.com/RelayMux/relaymux/issues/29) 音频生成插件前置校验、400 与文档提示 | 已合入 `main` (PR #31 · `v0.4.0` 待上线关单) | **P1** | M |
-| 21 | **Wave C** | [#7](https://github.com/RelayMux/relaymux/issues/7) 用户后台在线调试增加音视频入口 | 已合入 `main` (PR #31 · `v0.4.0` 待上线关单) | **P2** | L |
-| 22 | **Wave C** | [#16](https://github.com/RelayMux/relaymux/issues/16) 全站统一模型厂商和接入客户端图标 | 已合入 `main` (PR #31 · `v0.4.0` 待上线关单) | **P2** | M-L |
-| 23 | **Post-0.4** | [#30](https://github.com/RelayMux/relaymux/issues/30) 跨协议 `tool_result` 内嵌图片及混排 | Open（`v0.4.0` 之后处理） | **P1** | M-L |
+| 9 | **Wave A** | [#11](https://github.com/RelayMux/relaymux/issues/11) 模型路由逐行启停开关 | 已关闭 (`v0.4.0`) | **P1** | S-M |
+| 10 | **Wave A** | [#13](https://github.com/RelayMux/relaymux/issues/13) 后台路由 `allow_lossy_failover` 文案 | 已关闭 (`v0.4.0`) | **P1** | XS |
+| 11 | **Wave A** | [#8](https://github.com/RelayMux/relaymux/issues/8) 公开状态页移除顶部旧卡片 | 已关闭 (`v0.4.0`) | **P1** | XS |
+| 12 | **Wave A** | [#15](https://github.com/RelayMux/relaymux/issues/15) 快速开始按「你想做什么？」分组 | 已关闭 (`v0.4.0`) | **P1** | S |
+| 13 | **Wave A** | [#12](https://github.com/RelayMux/relaymux/issues/12) 用户端模型目录官方参考价对比 | 已关闭 (`v0.4.0`) | **P1** | M-L |
+| 14 | **Wave A** | [#14](https://github.com/RelayMux/relaymux/issues/14) 后台模型列表售价与主线路成本对齐 | 已关闭 (`v0.4.0`) | **P1** | M |
+| 15 | **Wave B** | [#5](https://github.com/RelayMux/relaymux/issues/5) 简化 Modal 新增连接 | 已关闭 (`v0.4.0`) | **P1** | M-L |
+| 16 | **Wave B** | [#6](https://github.com/RelayMux/relaymux/issues/6) 托管算力发布新线路自动匹配已有模型 | 已关闭 (`v0.4.0`) | **P1** | M |
+| 17 | **Wave B** | [#4](https://github.com/RelayMux/relaymux/issues/4) 平台连接查看 Modal/RunPod 账单明细 | 已关闭 (`v0.4.0`) | **P2** | L |
+| 18 | **Wave B** | [#10](https://github.com/RelayMux/relaymux/issues/10) Modal GPU 保活时间覆盖与热更新 | 已关闭 (`v0.4.0`) | **P2** | M-L |
+| 19 | **Wave C** | [#28](https://github.com/RelayMux/relaymux/issues/28) 多模态媒体托管进度超时与预算解耦 | 已关闭 (`v0.4.0`) | **P0** | L |
+| 20 | **Wave C** | [#29](https://github.com/RelayMux/relaymux/issues/29) 音频生成插件前置校验、400 与文档提示 | 已关闭 (`v0.4.0`) | **P1** | M |
+| 21 | **Wave C** | [#7](https://github.com/RelayMux/relaymux/issues/7) 用户后台在线调试增加音视频入口 | 已关闭 (`v0.4.0`) | **P2** | L |
+| 22 | **Wave C** | [#16](https://github.com/RelayMux/relaymux/issues/16) 全站统一模型厂商和接入客户端图标 | 已关闭 (`v0.4.0`) | **P2** | M-L |
+| 23 | **Post-0.4 W1** | [#30](https://github.com/RelayMux/relaymux/issues/30) 跨协议 `tool_result` 内嵌图片及混排 | 已合入 `main`（待 `v0.5.0` CI / 验收关单） | **P1** | M-L |
+| 24 | **Post-0.4 W1** | [#35](https://github.com/RelayMux/relaymux/issues/35) CNY → USD 受控生产切账 CLI 与运维指引 | 已合入 `main`（待 `v0.5.0` CI / 验收关单） | **P1** | M |
+| 25 | **Post-0.4 W2** | [#32](https://github.com/RelayMux/relaymux/issues/32) `/status` 时间轴交互、低频事件自愈与性能瓶颈 | 已合入 `main`（待 `v0.5.0` CI / 验收关单） | **P1** | L |
+| 26 | **Post-0.4 W2** | [#33](https://github.com/RelayMux/relaymux/issues/33) 模型目录 24h 迷你图纯 SVG 与可用率口径统一 | 已合入 `main`（待 `v0.5.0` CI / 验收关单） | **P1** | M |
+| 27 | **Post-0.4 W3** | [#34](https://github.com/RelayMux/relaymux/issues/34) 轻量化基准价格库、官方+LiteLLM 自动同步与熔断护栏 | 已合入 `main`（待 `v0.5.0` CI / 验收关单） | **P1** | L |

@@ -17,6 +17,7 @@ test("M18 live source review and independent retail binding", async ({ page, bas
   await page.goto("/admin/models");
   await page.getByRole("button", { name: "Reference prices" }).click();
   const drawer = page.getByRole("dialog", { name: "Reference prices" });
+  await drawer.getByTestId("price-ref-tab-sources").click();
   await expect(drawer.getByRole("button", { name: "Refresh now" })).toBeVisible();
   const refreshed = page.waitForResponse((response) =>
     response.url().endsWith(`${path}/sources/openai-standard/refresh`) && response.request().method() === "POST",
@@ -71,11 +72,15 @@ for (const theme of ["light", "dark"]) {
       id: "fixture-version", digest: "a".repeat(64), parser_version: 1, entry_count: 1,
       observed_at: 1_798_099_200, reviewed_at: 0, effective_at: 0, review_reason: "",
     };
-    await page.route(`**${path}/sources`, (route) => route.fulfill({ json: {
-      data: data.map((src: { official: boolean; state: object }) => src.official ? {
-        ...src, stale: false, state: { ...src.state, latest_id: version.id, last_success: version.observed_at, last_error: "" }, versions: [version],
-      } : src),
-    } }));
+    const patchedSources = data.map((src: { official: boolean; state: object }) => src.official ? {
+      ...src, stale: false, state: { ...src.state, latest_id: version.id, last_success: version.observed_at, last_error: "" }, versions: [version],
+    } : src);
+    await page.route(`**${path}/sources`, (route) => route.fulfill({ json: { data: patchedSources } }));
+    await page.route(`**${path}/catalog?*`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, sources: patchedSources } });
+    });
     await page.route(`**${path}/versions/${version.id}?*`, (route) => route.fulfill({ json: {
       version, total: 1, offset: 0, summary: { raised: 1 }, entries: [{
         status: "raised", key: { vendor: "openai", model: "fixture-model", meter: "input_tokens", unit: "token" },
@@ -93,6 +98,7 @@ for (const theme of ["light", "dark"]) {
 
     await page.getByRole("button", { name: "Reference prices" }).click();
     const drawer = page.getByRole("dialog", { name: "Reference prices" });
+    await drawer.getByTestId("price-ref-tab-sources").click();
     await expect(drawer.getByText("Increased 1")).toBeVisible();
     const row = drawer.getByRole("row", { name: /fixture-model/ });
     await expect(row).toContainText("$8.00");
