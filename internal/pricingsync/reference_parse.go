@@ -159,11 +159,12 @@ func referenceAmount(s string, basis int64) (int64, int64, bool) {
 }
 
 type liteLLMReference struct {
-	Vendor string          `json:"litellm_provider"`
-	Mode   string          `json:"mode"`
-	Input  json.RawMessage `json:"input_cost_per_token"`
-	Output json.RawMessage `json:"output_cost_per_token"`
-	Cache  json.RawMessage `json:"cache_read_input_token_cost"`
+	Vendor     string          `json:"litellm_provider"`
+	Mode       string          `json:"mode"`
+	Input      json.RawMessage `json:"input_cost_per_token"`
+	Output     json.RawMessage `json:"output_cost_per_token"`
+	Cache      json.RawMessage `json:"cache_read_input_token_cost"`
+	CacheWrite json.RawMessage `json:"cache_creation_input_token_cost"`
 }
 
 func parseLiteLLMDiscovery(raw []byte) ([]domain.ReferencePrice, error) {
@@ -205,18 +206,37 @@ func parseLiteLLMDiscovery(raw []byte) ([]domain.ReferencePrice, error) {
 }
 
 func appendLiteLLMReference(prices []domain.ReferencePrice, id string, row liteLLMReference) []domain.ReferencePrice {
-	key := domain.ReferenceKey{Vendor: row.Vendor, Model: id, Modality: row.Mode, Currency: domain.USD}
+	key := domain.ReferenceKey{
+		Vendor:      row.Vendor,
+		Model:       id,
+		Region:      "global",
+		ServiceTier: "standard",
+		Modality:    row.Mode,
+		Currency:    domain.USD,
+	}
 	initial := len(prices)
-	for i, raw := range []json.RawMessage{row.Input, row.Output, row.Cache} {
-		if len(raw) == 0 || string(raw) == "null" {
+	fields := []struct {
+		meter string
+		raw   json.RawMessage
+	}{
+		{meter: "input_tokens", raw: row.Input},
+		{meter: "output_tokens", raw: row.Output},
+		{meter: "cache_read_tokens", raw: row.Cache},
+		{meter: "cache_write_tokens", raw: row.CacheWrite},
+	}
+	for _, field := range fields {
+		trimmed := string(bytes.TrimSpace(field.raw))
+		if trimmed == "" || trimmed == "null" {
 			continue
 		}
-		key.Meter, key.Unit = openAIReferenceColumns[i].meter, "token"
+		key.Meter, key.Unit = field.meter, "token"
 		p := domain.ReferencePrice{ReferenceKey: key, State: "unsupported"}
-		if len(raw) <= 48 && referenceDecimal.Match(raw) {
-			p.Raw = string(raw)
-			if amount, basis, ok := referenceAmount(p.Raw, 1); ok {
-				p.PriceMicro, p.Basis, p.State = amount, basis, "priced"
+		if len(trimmed) <= 48 {
+			p.Raw = trimmed
+			if referenceDecimal.MatchString(trimmed) {
+				if amount, basis, ok := referenceAmount(trimmed, 1); ok {
+					p.PriceMicro, p.Basis, p.State = amount, basis, "priced"
+				}
 			}
 		}
 		prices = append(prices, p)
