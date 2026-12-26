@@ -214,6 +214,14 @@ func runWithIO(ctx context.Context, args []string, stdout io.Writer, logger *slo
 		return runLedgerPreflight(ctx, args[1:], stdout)
 	case "ledger-retail-preview":
 		return runLedgerRetailPreview(args[1:], os.Stdin, stdout)
+	case "ledger-maintenance":
+		return runLedgerMaintenance(ctx, args[1:], stdout)
+	case "ledger-manifest":
+		return runLedgerManifest(ctx, args[1:], stdout)
+	case "ledger-cutover":
+		return runLedgerCutover(ctx, args[1:], stdout)
+	case "ledger-verify":
+		return runLedgerVerify(ctx, args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
