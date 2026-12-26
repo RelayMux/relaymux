@@ -112,6 +112,120 @@ func hasImage(parts []CanonicalPart) bool {
 	return false
 }
 
+func hasToolResult(parts []CanonicalPart) bool {
+	for _, part := range parts {
+		if part.Type == "tool_result" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasToolCall(parts []CanonicalPart) bool {
+	for _, part := range parts {
+		if part.Type == "tool_call" {
+			return true
+		}
+	}
+	return false
+}
+
+func joinTextParts(parts []CanonicalPart) string {
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "text" && p.Text != "" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func decodeOpenAIToolOutput(raw any, proto domain.ProtocolType) (text string, images []CanonicalPart, hasNativeMedia bool, err error) {
+	switch out := raw.(type) {
+	case string:
+		return out, nil, false, nil
+	case []any:
+		var texts []string
+		for _, item := range out {
+			switch blk := item.(type) {
+			case string:
+				if blk != "" {
+					texts = append(texts, blk)
+				}
+			case map[string]any:
+				switch strField(blk["type"]) {
+				case "text", "input_text", "output_text":
+					if txt := strField(blk["text"]); txt != "" {
+						texts = append(texts, txt)
+					}
+				case "image_url", "input_image":
+					parts, err := decodeOpenAIContent([]any{blk}, proto)
+					if err != nil {
+						return "", nil, false, err
+					}
+					images = append(images, parts...)
+				case "input_file", "file":
+					hasNativeMedia = true
+				}
+			}
+		}
+		return strings.Join(texts, "\n"), images, hasNativeMedia, nil
+	default:
+		return "", nil, false, nil
+	}
+}
+
+func toolResultText(p CanonicalPart) string {
+	if p.Text == "" && hasImage(p.ToolImages) {
+		return "[image]"
+	}
+	return p.Text
+}
+
+func toolImageHoistParts(p CanonicalPart) []CanonicalPart {
+	if !hasImage(p.ToolImages) {
+		return nil
+	}
+	label := "Tool output image:"
+	if p.ToolCallID != "" {
+		label = fmt.Sprintf("Tool output image (call_id: %s):", p.ToolCallID)
+	}
+	parts := make([]CanonicalPart, 0, len(p.ToolImages)+1)
+	parts = append(parts, CanonicalPart{Type: "text", Text: label})
+	for _, img := range p.ToolImages {
+		if img.Type == "image" {
+			parts = append(parts, img)
+		}
+	}
+	return parts
+}
+
+func collectDeferredToolUserParts(parts []CanonicalPart) []CanonicalPart {
+	var out []CanonicalPart
+	for _, p := range parts {
+		switch p.Type {
+		case "text":
+			if p.Text != "" {
+				out = append(out, p)
+			}
+		case "image":
+			out = append(out, p)
+		case "tool_result":
+			out = append(out, toolImageHoistParts(p)...)
+		}
+	}
+	return out
+}
+
+func appendMergedUserParts(dst, src []CanonicalPart) []CanonicalPart {
+	for _, p := range src {
+		if (p.Type == "text" && p.Text != "") || p.Type == "image" {
+			dst = append(dst, p)
+		}
+	}
+	return dst
+}
+
 func encodeOpenAIVisionContent(target domain.ProtocolType, m CanonicalMessage, text string) (any, error) {
 	if target == domain.ProtocolOpenAIResponses && m.Role == "assistant" && !hasImage(m.Parts) {
 		return []map[string]any{{"type": "output_text", "text": text}}, nil
@@ -131,6 +245,9 @@ func encodeOpenAIVisionContent(target domain.ProtocolType, m CanonicalMessage, t
 	for _, part := range m.Parts {
 		switch part.Type {
 		case "text":
+			if part.Text == "" {
+				continue
+			}
 			blocks = append(blocks, map[string]any{"type": kind, "text": part.Text})
 		case "image":
 			image, err := encodeImage(target, part)
@@ -144,6 +261,10 @@ func encodeOpenAIVisionContent(target domain.ProtocolType, m CanonicalMessage, t
 }
 
 func inlineImage(mediaType, data string) (CanonicalPart, error) {
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if mediaType == "image/jpg" {
+		mediaType = "image/jpeg"
+	}
 	if !isImageMediaType(mediaType) || data == "" || strings.ContainsAny(data, " \t\r\n") {
 		return CanonicalPart{}, invalidImage()
 	}
@@ -188,7 +309,10 @@ func geminiMedia(blk map[string]any) (CanonicalPart, bool, error) {
 		if !ok {
 			return CanonicalPart{}, true, invalidImage()
 		}
-		media := firstString(source, "mimeType", "mime_type")
+		media := strings.ToLower(strings.TrimSpace(firstString(source, "mimeType", "mime_type")))
+		if media == "image/jpg" {
+			media = "image/jpeg"
+		}
 		if strings.HasPrefix(media, "image/") && !isImageMediaType(media) {
 			return CanonicalPart{}, true, invalidImage()
 		}

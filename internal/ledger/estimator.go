@@ -112,7 +112,7 @@ func walkPayload(val any, st *textStats) {
 				return
 			}
 		}
-		for _, key := range []string{"text", "content", "parts", "prompt", "arguments", "input"} {
+		for _, key := range []string{"text", "content", "parts", "prompt", "arguments", "input", "output"} {
 			if sub, exists := v[key]; exists {
 				walkPayload(sub, st)
 			}

@@ -214,3 +214,34 @@ func TestDynamicPreHoldEstimatorCJKAndMedia(t *testing.T) {
 		t.Fatalf("ComputeDynamicHoldMicro = %d, want 32640", hold)
 	}
 }
+
+func TestEstimateRequestInputTokensResponsesToolOutput(t *testing.T) {
+	strBody := map[string]any{
+		"input": []any{
+			map[string]any{
+				"type":    "function_call_output",
+				"call_id": "call_1",
+				"output":  strings.Repeat("a", 70), // ceil(70*10/35) = 20 tokens
+			},
+		},
+	}
+	if got := EstimateRequestInputTokens(strBody, 0); got != 20 {
+		t.Fatalf("string function_call_output tokens = %d, want 20", got)
+	}
+
+	arrBody := map[string]any{
+		"input": []any{
+			map[string]any{
+				"type":    "function_call_output",
+				"call_id": "call_1",
+				"output": []any{
+					map[string]any{"type": "input_text", "text": strings.Repeat("a", 70)}, // 20 tokens
+					map[string]any{"type": "input_image", "image_url": "data:image/png;base64,YWJj"},
+				},
+			},
+		},
+	}
+	if got := EstimateRequestInputTokens(arrBody, 0); got != 1020 {
+		t.Fatalf("array function_call_output tokens = %d, want 1020 (20 text + 1000 image)", got)
+	}
+}

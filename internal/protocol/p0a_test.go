@@ -212,7 +212,23 @@ func TestVisionWithAnthropicToolResult(t *testing.T) {
 	if err != nil || !strings.Contains(string(chat), "data:image/png;base64,YWJj") || !strings.Contains(string(chat), `"tool_call_id":"t"`) {
 		t.Fatalf("image or tool result lost: %s %v", chat, err)
 	}
-	if _, err := EncodeRequest(domain.ProtocolOpenAIResponses, req, "model"); !errors.Is(err, domain.ErrUnsupportedProtocol) {
-		t.Fatal("unrepresentable image/tool combination accepted", err)
+	respWire, err := EncodeRequest(domain.ProtocolOpenAIResponses, req, "model")
+	if err != nil {
+		t.Fatalf("expected openai_responses encoding to succeed, got %v", err)
+	}
+	var respPayload struct {
+		Input []map[string]any `json:"input"`
+	}
+	if err := json.Unmarshal(respWire, &respPayload); err != nil {
+		t.Fatalf("unmarshal responses payload: %v", err)
+	}
+	if len(respPayload.Input) != 2 {
+		t.Fatalf("expected 2 responses items (function_call_output + user), got %s", respWire)
+	}
+	if respPayload.Input[0]["type"] != "function_call_output" || respPayload.Input[0]["call_id"] != "t" || respPayload.Input[0]["output"] != "tool output" {
+		t.Fatalf("unexpected function_call_output item: %s", respWire)
+	}
+	if respPayload.Input[1]["role"] != "user" || !strings.Contains(string(respWire), "data:image/png;base64,YWJj") {
+		t.Fatalf("expected hoisted user image after tool output: %s", respWire)
 	}
 }

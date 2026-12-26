@@ -35,17 +35,16 @@ func prepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamMode
 // EncodeRequest encodes CanonicalRequest into any of the 4 southbound wire protocols.
 func EncodeRequest(target domain.ProtocolType, req CanonicalRequest, upstreamModel string, policies ...domain.StreamUsagePolicy) ([]byte, error) {
 	for _, message := range req.Messages {
-		seenContent, image := false, hasImage(message.Parts)
 		for _, part := range message.Parts {
 			if part.Type == "native_media" || (part.Type == "image" &&
 				message.Role != "user" && target != domain.ProtocolGemini) {
 				return nil, unsupportedImage()
 			}
-			if image && part.Type == "tool_result" &&
-				(target == domain.ProtocolOpenAIResponses || (target == domain.ProtocolOpenAIChat && seenContent)) {
-				return nil, unsupportedImage()
+			for _, nested := range part.ToolImages {
+				if nested.Type == "native_media" {
+					return nil, unsupportedImage()
+				}
 			}
-			seenContent = seenContent || part.Type != "tool_result"
 		}
 	}
 	switch target {
@@ -67,14 +66,69 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 	if req.System != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": req.System})
 	}
+	var deferredUserParts []CanonicalPart
+	flushDeferredUser := func() error {
+		if len(deferredUserParts) == 0 {
+			return nil
+		}
+		msg := CanonicalMessage{Role: "user", Parts: deferredUserParts}
+		deferredUserParts = nil
+		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIChat, msg, joinTextParts(msg.Parts))
+		if err != nil {
+			return err
+		}
+		msgs = append(msgs, map[string]any{"role": "user", "content": content})
+		return nil
+	}
 	for _, m := range req.Messages {
 		role := m.Role
 		if role == "developer" {
 			role = "system"
 		}
+		if len(deferredUserParts) > 0 && !hasToolResult(m.Parts) {
+			if role == "user" && !hasToolCall(m.Parts) {
+				deferredUserParts = appendMergedUserParts(deferredUserParts, m.Parts)
+				if err := flushDeferredUser(); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if err := flushDeferredUser(); err != nil {
+				return nil, err
+			}
+		}
+		if hasToolResult(m.Parts) {
+			var tcs []map[string]any
+			for _, p := range m.Parts {
+				switch p.Type {
+				case "tool_result":
+					msgs = append(msgs, map[string]any{
+						"role":         "tool",
+						"tool_call_id": p.ToolCallID,
+						"content":      toolResultText(p),
+					})
+				case "tool_call":
+					tcs = append(tcs, map[string]any{
+						"id":   p.ToolCallID,
+						"type": "function",
+						"function": map[string]any{
+							"name":      p.ToolName,
+							"arguments": p.Arguments,
+						},
+					})
+				}
+			}
+			deferredUserParts = append(deferredUserParts, collectDeferredToolUserParts(m.Parts)...)
+			if len(tcs) > 0 {
+				if err := flushDeferredUser(); err != nil {
+					return nil, err
+				}
+				msgs = append(msgs, map[string]any{"role": "assistant", "content": "", "tool_calls": tcs})
+			}
+			continue
+		}
 		var texts []string
 		var tcs []map[string]any
-		var toolResults []CanonicalPart
 		for _, p := range m.Parts {
 			switch p.Type {
 			case "text":
@@ -88,23 +142,6 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 						"arguments": p.Arguments,
 					},
 				})
-			case "tool_result":
-				toolResults = append(toolResults, p)
-			}
-		}
-		if len(toolResults) > 0 {
-			for _, tr := range toolResults {
-				msgs = append(msgs, map[string]any{
-					"role":         "tool",
-					"tool_call_id": tr.ToolCallID,
-					"content":      tr.Text,
-				})
-			}
-			if !hasImage(m.Parts) && strings.Join(texts, "") == "" && len(tcs) == 0 {
-				continue
-			}
-			if role == "tool" {
-				role = "user"
 			}
 		}
 		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIChat, m, strings.Join(texts, "\n"))
@@ -116,6 +153,9 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 			entry["tool_calls"] = tcs
 		}
 		msgs = append(msgs, entry)
+	}
+	if err := flushDeferredUser(); err != nil {
+		return nil, err
 	}
 	payload := map[string]any{
 		"model":    upstreamModel,
@@ -152,7 +192,58 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 
 func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([]byte, error) {
 	input := make([]map[string]any, 0, len(req.Messages))
+	var deferredUserParts []CanonicalPart
+	flushDeferredUser := func() error {
+		if len(deferredUserParts) == 0 {
+			return nil
+		}
+		msg := CanonicalMessage{Role: "user", Parts: deferredUserParts}
+		deferredUserParts = nil
+		content, err := encodeOpenAIVisionContent(domain.ProtocolOpenAIResponses, msg, joinTextParts(msg.Parts))
+		if err != nil {
+			return err
+		}
+		input = append(input, map[string]any{"role": "user", "content": content})
+		return nil
+	}
 	for _, m := range req.Messages {
+		if len(deferredUserParts) > 0 && !hasToolResult(m.Parts) {
+			if m.Role == "user" && !hasToolCall(m.Parts) {
+				deferredUserParts = appendMergedUserParts(deferredUserParts, m.Parts)
+				if err := flushDeferredUser(); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if err := flushDeferredUser(); err != nil {
+				return nil, err
+			}
+		}
+		if hasToolResult(m.Parts) {
+			var toolCalls []CanonicalPart
+			for _, p := range m.Parts {
+				switch p.Type {
+				case "tool_result":
+					input = append(input, map[string]any{
+						"type": "function_call_output", "call_id": p.ToolCallID, "output": toolResultText(p),
+					})
+				case "tool_call":
+					toolCalls = append(toolCalls, p)
+				}
+			}
+			deferredUserParts = append(deferredUserParts, collectDeferredToolUserParts(m.Parts)...)
+			if len(toolCalls) > 0 {
+				if err := flushDeferredUser(); err != nil {
+					return nil, err
+				}
+				for _, p := range toolCalls {
+					input = append(input, map[string]any{
+						"type": "function_call", "call_id": p.ToolCallID, "name": p.ToolName, "arguments": p.Arguments,
+					})
+				}
+			}
+			continue
+		}
 		message := CanonicalMessage{Role: m.Role}
 		if message.Role == "tool" {
 			message.Role = "user"
@@ -183,24 +274,21 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 				}
 			case "image":
 				message.Parts = append(message.Parts, p)
-			case "tool_call", "tool_result":
+			case "tool_call":
 				if err := flush(); err != nil {
 					return nil, err
 				}
-				if p.Type == "tool_call" {
-					input = append(input, map[string]any{
-						"type": "function_call", "call_id": p.ToolCallID, "name": p.ToolName, "arguments": p.Arguments,
-					})
-				} else {
-					input = append(input, map[string]any{
-						"type": "function_call_output", "call_id": p.ToolCallID, "output": p.Text,
-					})
-				}
+				input = append(input, map[string]any{
+					"type": "function_call", "call_id": p.ToolCallID, "name": p.ToolName, "arguments": p.Arguments,
+				})
 			}
 		}
 		if err := flush(); err != nil {
 			return nil, err
 		}
+	}
+	if err := flushDeferredUser(); err != nil {
+		return nil, err
 	}
 	payload := map[string]any{
 		"model":  upstreamModel,
@@ -266,10 +354,28 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 					"input": inp,
 				})
 			case "tool_result":
+				var content any = p.Text
+				if len(p.ToolImages) > 0 {
+					nested := make([]map[string]any, 0, len(p.ToolImages)+1)
+					if p.Text != "" {
+						nested = append(nested, map[string]any{"type": "text", "text": p.Text})
+					}
+					for _, img := range p.ToolImages {
+						if img.Type != "image" {
+							return nil, unsupportedImage()
+						}
+						encodedImg, err := encodeImage(domain.ProtocolAnthropic, img)
+						if err != nil {
+							return nil, err
+						}
+						nested = append(nested, encodedImg)
+					}
+					content = nested
+				}
 				blocks = append(blocks, map[string]any{
 					"type":        "tool_result",
 					"tool_use_id": p.ToolCallID,
-					"content":     p.Text,
+					"content":     content,
 					"is_error":    p.ToolIsError,
 				})
 			}
@@ -323,22 +429,43 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 	contents := make([]map[string]any, 0, len(req.Messages))
 	callNames := make(map[string]string)
+	var userFR, userOther []map[string]any
+	flushUser := func() {
+		if len(userFR) == 0 && len(userOther) == 0 {
+			return
+		}
+		parts := make([]map[string]any, 0, len(userFR)+len(userOther))
+		parts = append(parts, userFR...)
+		parts = append(parts, userOther...)
+		contents = append(contents, map[string]any{"role": "user", "parts": parts})
+		userFR, userOther = nil, nil
+	}
 	for _, m := range req.Messages {
 		role := "user"
 		if m.Role == "assistant" {
 			role = "model"
+			flushUser()
 		}
 		parts := make([]map[string]any, 0, len(m.Parts))
 		for _, p := range m.Parts {
 			switch p.Type {
 			case "text":
-				parts = append(parts, map[string]any{"text": p.Text})
+				node := map[string]any{"text": p.Text}
+				if role == "user" {
+					userOther = append(userOther, node)
+				} else {
+					parts = append(parts, node)
+				}
 			case "image":
 				image, err := encodeImage(domain.ProtocolGemini, p)
 				if err != nil {
 					return nil, err
 				}
-				parts = append(parts, image)
+				if role == "user" {
+					userOther = append(userOther, image)
+				} else {
+					parts = append(parts, image)
+				}
 			case "tool_call":
 				callNames[p.ToolCallID] = p.ToolName
 				parts = append(parts, map[string]any{
@@ -349,21 +476,33 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 				if name == "" {
 					name = callNames[p.ToolCallID]
 				}
+				rawText := toolResultText(p)
 				var result map[string]any
-				if err := json.Unmarshal([]byte(p.Text), &result); err != nil || result == nil {
-					result = map[string]any{"result": p.Text}
+				if err := json.Unmarshal([]byte(rawText), &result); err != nil || result == nil {
+					result = map[string]any{"result": rawText}
 				}
 				fn := map[string]any{"name": name, "response": result}
 				if p.ToolCallID != "" {
 					fn["id"] = p.ToolCallID
 				}
-				parts = append(parts, map[string]any{"functionResponse": fn})
+				userFR = append(userFR, map[string]any{"functionResponse": fn})
+				for _, img := range p.ToolImages {
+					if img.Type != "image" {
+						return nil, unsupportedImage()
+					}
+					encodedImg, err := encodeImage(domain.ProtocolGemini, img)
+					if err != nil {
+						return nil, err
+					}
+					userOther = append(userOther, encodedImg)
+				}
 			}
 		}
-		if len(parts) > 0 {
+		if role == "model" && len(parts) > 0 {
 			contents = append(contents, map[string]any{"role": role, "parts": parts})
 		}
 	}
+	flushUser()
 	payload := map[string]any{"contents": contents}
 	if len(req.Tools) > 0 {
 		declarations := make([]map[string]any, 0, len(req.Tools))
