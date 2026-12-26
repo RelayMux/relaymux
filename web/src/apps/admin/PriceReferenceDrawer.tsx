@@ -1,116 +1,138 @@
-import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Drawer, Input, Select, SelectOption } from "@/components/ui";
+import { RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Badge,
+  Button,
+  Drawer,
+  Input,
+  RadioGroup,
+  RadioGroupItem,
+  Select,
+  SelectOption,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { apiRequest } from "@/lib/api";
 import type { AdminMessageKey } from "./i18n";
-import { ReferencePublicationForm, type ReferenceSelector } from "./ReferencePublicationForm";
+import { PriceReferenceAuditTab } from "./PriceReferenceAuditTab";
+import { PriceReferenceBreakerBanner } from "./PriceReferenceBreakerBanner";
+import { PriceReferenceTable } from "./PriceReferenceTable";
+import type {
+  ReferenceCatalogResponse,
+  ReferenceCatalogScope,
+  ReferenceSourceSummary,
+  ReferenceSyncAllResponse,
+} from "./types-reference-sync";
 
-type Translate = (key: AdminMessageKey) => string;
-type Version = {
-  id: string;
-  digest: string;
-  source_digest: string;
-  parser_version: number;
-  observed_at: number;
-  entry_count: number;
-  reviewed_at?: number;
-  effective_at?: number;
-  review_reason?: string;
-};
-type Source = {
-  id: string;
-  url: string;
-  official: boolean;
-  stale: boolean;
-  state: { enabled: boolean; last_success?: number; last_error?: string; latest_id?: string };
-  versions: Version[];
-};
-type Status = "added" | "removed" | "raised" | "lowered" | "changed" | "unchanged";
-type Price = { raw?: string; state: "priced" | "not_applicable" | "missing" | "unsupported"; source_label?: string };
-type Entry = {
-  key: { vendor: string; model: string; meter: string; context?: string; context_limit?: number; retention_minutes?: number; unit: string; currency: string };
-  status: Status;
-  before?: Price;
-  after?: Price;
-};
-type Risk = { route_id: string; model_id: string; change: string; assessment: string; dispatch_paused?: boolean };
-type Preview = { version: Version; entries: Entry[]; total: number; offset: number; selectors?: ReferenceSelector[]; risk?: Risk[]; discovery_conflicts?: Entry["key"][]; summary: Record<Exclude<Status, "unchanged">, number> & { coverage_changed: boolean } };
+const apiPath = "/api/v1/admin/price-reference";
+const CATALOG_PAGE_SIZE = 50;
 
-const path = "/api/v1/admin/price-reference";
-const statusKeys: Record<Status, AdminMessageKey> = {
-  added: "priceReferenceAdded", removed: "priceReferenceRemoved", raised: "priceReferenceRaised",
-  lowered: "priceReferenceLowered", changed: "priceReferenceChanged", unchanged: "priceReferenceUnchanged",
-};
-const priceKeys: Record<Exclude<Price["state"], "priced">, AdminMessageKey> = {
-  missing: "priceReferenceMissing", not_applicable: "priceReferenceNA", unsupported: "priceReferenceUnsupported",
-};
-const meterKeys: Record<string, AdminMessageKey> = {
-  input_tokens: "priceReferenceInput", output_tokens: "priceReferenceOutput", cache_read_tokens: "priceReferenceCacheRead",
-  cache_write_tokens: "priceReferenceCacheWrite", model: "priceReferenceModel",
-};
-const riskKeys: Partial<Record<string, AdminMessageKey>> = {
-  locked_reference: "referenceRiskLocked", fixed_contract: "referenceRiskFixed",
-  below_margin_floor: "referenceRiskBelowFloor", above_margin_floor: "referenceRiskAboveFloor",
-  unmeasurable: "referenceRiskIncompatible", incompatible_meters: "referenceRiskIncompatible",
-  cost_unavailable: "referenceRiskUnavailable",
+type CatalogPayload = ReferenceCatalogResponse & {
+  total?: number;
+  offset?: number;
+  limit?: number;
+  base_currency?: string;
 };
 
-export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta: Translate }) {
+export function PriceReferenceDrawer({
+  onClose,
+  onCatalogChanged,
+  baseCurrency = "",
+  fxRatePPM = 0,
+  ta,
+}: {
+  onClose: () => void;
+  onCatalogChanged?: () => Promise<void> | void;
+  baseCurrency?: string;
+  fxRatePPM?: number;
+  ta: (key: AdminMessageKey) => string;
+}) {
   const { locale } = useI18n();
-  const [sources, setSources] = useState<Source[]>([]);
-  const [selectedSource, setSelectedSource] = useState("openai-standard");
-  const [selectedVersion, setSelectedVersion] = useState("");
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [model, setModel] = useState("");
-  const [changed, setChanged] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const [reason, setReason] = useState("");
-  const [sourceEffectiveAt, setSourceEffectiveAt] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState("catalog");
+  const [scope, setScope] = useState<ReferenceCatalogScope>("active");
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [vendorFilter, setVendorFilter] = useState("");
+  const [page, setPage] = useState(0);
+  const [catalog, setCatalog] = useState<CatalogPayload | null>(null);
+  const [knownVendors, setKnownVendors] = useState<string[]>([]);
+  const [sources, setSources] = useState<ReferenceSourceSummary[]>([]);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState("");
-  const [previewError, setPreviewError] = useState("");
-  const source = sources.find((item) => item.id === selectedSource);
-  const currentVersion = selectedVersion || source?.state.latest_id || "";
-  const latestVersion = source?.versions.find((version) => version.id === source.state.latest_id);
-  const versions = latestVersion && source ? [latestVersion, ...source.versions.filter((version) => version.id !== latestVersion.id)] : source?.versions ?? [];
-  const selected = preview?.version.id === currentVersion ? preview : null;
-  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
-  const date = (ts: number) => dateFormat.format(ts * 1000);
-
-  const load = useCallback(async () => {
-    const res = await apiRequest<{ data: Source[] }>(`${path}/sources`);
-    setSources(res.data);
-  }, []);
+  const [statusMsg, setStatusMsg] = useState("");
+  const loadSeq = useRef(0);
 
   useEffect(() => {
-    void load().catch((e: Error) => setError(e.message)).finally(() => setLoaded(true));
-  }, [load]);
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query.trim());
+      setPage(0);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const loadCatalog = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const qs = new URLSearchParams({
+      scope,
+      q: debouncedQuery,
+      source: sourceFilter,
+    });
+    if (scope === "all") {
+      qs.set("offset", String(page * CATALOG_PAGE_SIZE));
+      qs.set("limit", String(CATALOG_PAGE_SIZE));
+      if (vendorFilter) qs.set("vendor", vendorFilter);
+    }
+    const res = await apiRequest<CatalogPayload>(`${apiPath}/catalog?${qs}`);
+    if (loadSeq.current !== seq) return;
+    setCatalog(res);
+    setSources(res.sources ?? []);
+    setAutoSyncEnabled(Boolean(res.auto_sync_enabled));
+    if (scope === "all") {
+      const nextVendors = (res.rows ?? [])
+        .map((row) => row.vendor)
+        .filter((v): v is string => Boolean(v));
+      if (nextVendors.length > 0) {
+        setKnownVendors((prev) => {
+          const merged = new Set(prev);
+          let changed = false;
+          for (const v of nextVendors) {
+            if (!merged.has(v)) {
+              merged.add(v);
+              changed = true;
+            }
+          }
+          return changed ? [...merged].sort() : prev;
+        });
+      }
+    }
+  }, [scope, debouncedQuery, sourceFilter, page, vendorFilter]);
 
   useEffect(() => {
-    if (!currentVersion) return;
-    let active = true;
-    const query = new URLSearchParams({ model, changed: String(changed), offset: String(offset) });
-    void apiRequest<Preview>(`${path}/versions/${encodeURIComponent(currentVersion)}?${query}`)
-      .then((res) => {
-        if (!active) return;
-        setPreview(res);
-        setPreviewError("");
-      })
-      .catch((e: Error) => { if (active) setPreviewError(e.message); });
-    return () => { active = false; };
-  }, [currentVersion, model, changed, offset, sources]);
+    void loadCatalog()
+      .then(() => setError(""))
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : ta("commerceLoadFailed")))
+      .finally(() => setLoaded(true));
+  }, [loadCatalog, ta]);
 
-  async function mutate(action: () => Promise<unknown>) {
+  async function mutate(action: () => Promise<unknown>, notifyCatalog = false) {
     setBusy(true);
     setError("");
     try {
       await action();
+      if (notifyCatalog) await onCatalogChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : ta("commerceLoadFailed"));
     }
     try {
-      await load();
+      await loadCatalog();
     } catch (e) {
       setError(e instanceof Error ? e.message : ta("commerceLoadFailed"));
     } finally {
@@ -118,145 +140,292 @@ export function PriceReferenceDrawer({ onClose, ta }: { onClose: () => void; ta:
     }
   }
 
-  function clearPreview() {
-    setPreview(null);
-    setPreviewError("");
-    setReason("");
-    setSourceEffectiveAt("");
-    setOffset(0);
+  async function handleSyncNow() {
+    setSyncing(true);
+    setBusy(true);
+    setError("");
+    setStatusMsg("");
+    try {
+      const res = await apiRequest<ReferenceSyncAllResponse>(`${apiPath}/sync`, { method: "POST" });
+      const tripped = (res.results ?? []).some((item) => item.tripped);
+      const anyError = (res.results ?? []).some((item) => Boolean(item.error));
+      if (tripped) {
+        setStatusMsg(ta("refSyncSyncTrippedMsg"));
+      } else if (anyError) {
+        setError(ta("refSyncSyncFailedMsg"));
+      } else {
+        setStatusMsg(
+          ta("refSyncSyncSuccessMsg").replace("{count}", String(res.recalculated_models ?? 0)),
+        );
+      }
+      await loadCatalog();
+      await onCatalogChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : ta("refSyncSyncFailedMsg"));
+      try {
+        await loadCatalog();
+      } catch {
+        // Keep the sync failure visible.
+      }
+    } finally {
+      setSyncing(false);
+      setBusy(false);
+    }
   }
 
-  const canVerify = source?.official && !source.stale && !source.state.last_error &&
-    selected && selected.version.id === source.state.latest_id && !selected.version.reviewed_at;
+  async function handleToggleAutoSync(next: boolean) {
+    const prev = autoSyncEnabled;
+    setAutoSyncEnabled(next);
+    setError("");
+    setStatusMsg("");
+    setBusy(true);
+    try {
+      await apiRequest(`${apiPath}/auto-sync`, { method: "PUT", body: { enabled: next } });
+      setStatusMsg(ta(next ? "refSyncAutoSyncOn" : "refSyncAutoSyncOff"));
+      await loadCatalog();
+    } catch (e) {
+      setAutoSyncEnabled(prev);
+      setError(e instanceof Error ? e.message : ta("refSyncAutoSyncToggleError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBreakerAction(
+    action: "release" | "dismiss",
+    sourceId: string,
+    versionId: string,
+    reason: string,
+  ) {
+    setBusy(true);
+    setError("");
+    setStatusMsg("");
+    try {
+      const res = await apiRequest<{ recalculated_models?: number }>(
+        `${apiPath}/sources/${encodeURIComponent(sourceId)}/${action}`,
+        { method: "POST", body: { version_id: versionId, reason } },
+      );
+      if (action === "release") {
+        setStatusMsg(
+          ta("refSyncBreakerReleasedMsg").replace("{count}", String(res?.recalculated_models ?? 0)),
+        );
+        await onCatalogChanged?.();
+      } else {
+        setStatusMsg(ta("refSyncBreakerDismissedMsg"));
+      }
+      await loadCatalog();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : ta("refSyncBreakerActionFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const allRows = useMemo(() => catalog?.rows ?? [], [catalog]);
+  const vendors = useMemo(() => {
+    const set = new Set<string>(knownVendors);
+    for (const row of allRows) {
+      if (row.vendor) set.add(row.vendor);
+    }
+    if (vendorFilter) set.add(vendorFilter);
+    return [...set].sort();
+  }, [allRows, knownVendors, vendorFilter]);
+
+  const displayedRows = allRows;
+  const totalRows = typeof catalog?.total === "number" ? catalog.total : displayedRows.length;
+  const effectiveBaseCurrency = baseCurrency || catalog?.base_currency || "";
+
+  const lastSyncedTs = useMemo(() => {
+    let latest = 0;
+    for (const src of sources) {
+      const ts = src.state.last_success ?? 0;
+      if (ts > latest) latest = ts;
+    }
+    return latest;
+  }, [sources]);
+
+  const dateFormat = useMemo(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
+    [locale],
+  );
+  const effectiveFxPPM = fxRatePPM >= 4_000_000 ? fxRatePPM : (catalog?.fx_rate_ppm ?? 0);
+  const trippedCount = sources.filter(
+    (src) => src.state.breaker_status === "tripped" && Boolean(src.state.pending_version_id),
+  ).length;
 
   return (
-    <Drawer open onOpenChange={(open) => { if (!open) onClose(); }} title={ta("priceReferenceTitle")} width="min(820px, 100vw)">
-      <div className="space-y-5" aria-busy={busy || !loaded}>
-        {error || previewError ? <p role="alert" className="text-negative-fg">{error || previewError}</p> : null}
-        {!loaded ? <p role="status">{ta("priceReferenceLoading")}</p> : null}
-        {source ? <>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label={ta("priceReferenceSource")} value={source.id} disabled={busy} onChange={(id) => {
-              setSelectedSource(id);
-              setSelectedVersion("");
-              clearPreview();
-            }}>
-              {sources.map((item) => <SelectOption key={item.id} value={item.id}>{ta(item.official ? "priceReferenceOpenAI" : "priceReferenceLiteLLM")}</SelectOption>)}
-            </Select>
-            <a className="text-accent-fg underline" href={source.url} target="_blank" rel="noreferrer">{ta("priceReferenceSource")}</a>
-            <Button variant="secondary" disabled={busy} onClick={() => void mutate(async () => {
-              await apiRequest(`${path}/sources/${source.id}/refresh`, { method: "POST" });
-              setSelectedVersion("");
-              clearPreview();
-            })}>{ta("priceReferenceRefresh")}</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => void mutate(() => apiRequest(`${path}/sources/${source.id}`, {
-              method: "PUT", body: { enabled: !source.state.enabled },
-            }))}>{ta(source.state.enabled ? "priceReferenceDisable" : "priceReferenceEnable")}</Button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-fg-2">
-            {source.state.last_success ? <span>{ta("priceReferenceLastSuccess")} <time>{date(source.state.last_success)}</time></span> : <span>{ta("priceReferenceNever")}</span>}
-            {source.state.last_success && source.stale ? <Badge tone="warning">{ta("priceReferenceStale")}</Badge> : null}
-          </div>
-          {source.state.last_error ? <p role="status" className="break-words text-negative-fg">{source.state.last_error}</p> : null}
-          {versions.length ? <div className="flex flex-wrap items-center gap-3">
-            <Select aria-label={ta("priceReferenceVersion")} value={currentVersion} onChange={(id) => { setSelectedVersion(id); clearPreview(); }}>
-              {versions.map((version) => <SelectOption key={version.id} value={version.id}>{date(version.observed_at)} · {version.digest.slice(0, 8)}</SelectOption>)}
-            </Select>
-            <Input aria-label={ta("priceReferenceFilter")} placeholder={ta("priceReferenceFilter")} value={model} onChange={(e) => { setModel(e.target.value); setOffset(0); }} />
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={changed} onChange={(e) => { setChanged(e.target.checked); setOffset(0); }} />
-              {ta("priceReferenceChangedOnly")}
+    <Drawer
+      open
+      onOpenChange={(open) => { if (!open) onClose(); }}
+      title={ta("priceReferenceTitle")}
+      subtitle={ta("refSyncDrawerSubtitle")}
+      width="min(1040px, 100vw)"
+    >
+      <div className="space-y-4" aria-busy={busy || !loaded}>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              data-testid="price-ref-sync-now"
+              loading={syncing}
+              disabled={busy}
+              onClick={() => void handleSyncNow()}
+            >
+              {!syncing ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+              <span>{ta(syncing ? "refSyncSyncing" : "refSyncSyncNowBtn")}</span>
+            </Button>
+
+            <label className="flex items-center gap-2 text-xs font-medium text-fg">
+              <Switch
+                data-testid="price-ref-auto-sync"
+                aria-label={ta("refSyncAutoSyncLabel")}
+                checked={autoSyncEnabled}
+                disabled={busy}
+                onCheckedChange={(checked) => void handleToggleAutoSync(checked)}
+              />
+              <span>{ta(autoSyncEnabled ? "refSyncAutoSyncOn" : "refSyncAutoSyncOff")}</span>
             </label>
-          </div> : null}
-        </> : null}
-        {selected ? <>
-          <p className="flex flex-wrap gap-2 text-sm text-fg-2">
-            <span>{selected.version.entry_count} {ta("priceReferenceEntries")}</span>
-            <span>·</span><span>{ta("priceReferenceParser")} {selected.version.parser_version}</span>
-            <Badge tone={selected.version.reviewed_at ? "healthy" : "neutral"}>{ta(selected.version.reviewed_at ? "priceReferenceVerified" : source?.official ? "priceReferenceCandidate" : "priceReferenceDiscovery")}</Badge>
-          </p>
-          {selected.version.review_reason ? <p className="break-words text-sm">{selected.version.review_reason}</p> : null}
-          {selected.version.effective_at ? <p className="text-sm text-fg-2">{ta("referenceSourceEffectiveAt")} · <time>{date(selected.version.effective_at)}</time></p> : null}
-          {selected.summary.coverage_changed ? <p role="status" className="text-sm text-negative-fg">{ta("priceReferenceCoverage")}</p> : null}
-          {selected.discovery_conflicts?.length ? <details className="rounded-md border border-border p-2 text-sm">
-            <summary className="cursor-pointer">{ta("referenceDiscoveryConflict")} · {selected.discovery_conflicts.length}</summary>
-            <ul className="mt-2 space-y-2">
-              {selected.discovery_conflicts.map((key) => <li key={JSON.stringify(key)}>{key.model} · {meterKeys[key.meter] ? ta(meterKeys[key.meter]) : key.meter}</li>)}
-            </ul>
-          </details> : null}
-          <div className="flex flex-wrap gap-2" aria-live="polite">
-            {(["raised", "removed", "lowered", "added", "changed"] as const).map((status) => selected.summary[status] > 0 ? (
-              <Badge key={status} tone={status === "raised" || status === "removed" ? "warning" : "neutral"}>{ta(statusKeys[status])} {selected.summary[status]}</Badge>
-            ) : null)}
           </div>
-          {selected.risk?.length ? <details className="rounded-md border border-border p-2 text-sm">
-            <summary className="cursor-pointer">{ta("referenceRiskTitle")} · {selected.risk.length}</summary>
-            <ul className="mt-2 space-y-2">
-              {selected.risk.map((row) => <li key={row.route_id} className="break-words">
-                {row.model_id} · {row.route_id} · {ta(row.change === "increase" ? "priceReferenceRaised" :
-                  row.change === "decrease" ? "priceReferenceLowered" : "priceReferenceChanged")} ·
-                {" "}{ta(riskKeys[row.assessment] ?? "referenceRiskReview")}
-                {row.dispatch_paused ? <Badge tone="warning">{ta("referenceDispatchPaused")}</Badge> : null}
-              </li>)}
-            </ul>
-          </details> : null}
-          <ReferenceEntries selected={selected} official={!!source?.official} ta={ta} />
-          {selected.total > 50 ? <div className="flex items-center gap-3 text-sm">
-            <Button variant="secondary" disabled={selected.offset === 0} onClick={() => setOffset(Math.max(0, selected.offset - 50))}>{ta("priceReferencePrevious")}</Button>
-            <span>{selected.offset + 1}–{selected.offset + selected.entries.length} / {selected.total}</span>
-            <Button variant="secondary" disabled={selected.offset + 50 >= selected.total} onClick={() => setOffset(selected.offset + 50)}>{ta("priceReferenceNext")}</Button>
-          </div> : null}
-          {canVerify ? <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
-            event.preventDefault();
-            void mutate(async () => {
-              await apiRequest(`${path}/versions/${selected.version.id}/verify`, {
-                method: "POST", body: { digest: selected.version.digest, reason,
-                  effective_at: sourceEffectiveAt ? Math.floor(new Date(sourceEffectiveAt).getTime() / 1000) : 0 },
-              });
-              setReason("");
-            });
-          }}>
-            <label className="min-w-48 flex-1 space-y-1 text-sm">
-              <span>{ta("priceReferenceReason")}</span>
-              <Input value={reason} maxLength={256} onChange={(event) => setReason(event.target.value)} required />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span>{ta("referenceSourceEffectiveAt")}</span>
-              <Input type="datetime-local" value={sourceEffectiveAt} onChange={(event) => setSourceEffectiveAt(event.target.value)} />
-            </label>
-            <Button type="submit" variant="primary" disabled={busy || !reason.trim()}>{ta("priceReferenceVerify")}</Button>
-          </form> : null}
-          {source?.official && selected.version.reviewed_at && selected.selectors?.length ? (
-            <ReferencePublicationForm key={selected.version.id} version={selected.version.id} selectors={selected.selectors} ta={ta} />
-          ) : null}
-        </> : null}
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
+            <span>
+              {ta("refSyncLastSyncedLabel")}:{" "}
+              {lastSyncedTs > 0 ? <time className="tabular-mono">{dateFormat.format(lastSyncedTs * 1000)}</time> : ta("refSyncNeverSynced")}
+            </span>
+            {catalog?.fallback_active ? (
+              <Badge tone="warning">{ta("refSyncFallbackBadge")}</Badge>
+            ) : null}
+          </div>
+        </div>
+
+        <PriceReferenceBreakerBanner
+          sources={sources}
+          busy={busy}
+          ta={ta}
+          onAction={handleBreakerAction}
+        />
+
+        {statusMsg ? (
+          <div role="status" className="rounded-md bg-positive-bg px-3 py-2 text-xs text-positive-fg">
+            {statusMsg}
+          </div>
+        ) : null}
+        {error ? (
+          <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-xs text-negative-fg">
+            {error}
+          </div>
+        ) : null}
+
+        <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="catalog" data-testid="price-ref-tab-catalog">
+              {ta("refSyncTabCatalog")}
+            </TabsTrigger>
+            <TabsTrigger
+              value="sources"
+              data-testid="price-ref-tab-sources"
+              count={trippedCount > 0 ? trippedCount : undefined}
+            >
+              {ta("refSyncTabSources")}
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="catalog" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <RadioGroup
+                orientation="horizontal"
+                data-testid="price-ref-scope-toggle"
+                value={scope}
+                onValueChange={(value) => {
+                  setScope(value === "all" ? "all" : "active");
+                  setVendorFilter("");
+                  setPage(0);
+                }}
+                className="flex-row flex-wrap gap-0.5 rounded-lg border border-border bg-bg p-0.5"
+              >
+                <RadioGroupItem value="active" variant="segmented" data-testid="price-ref-scope-active">
+                  {ta("refSyncScopeActive")}
+                </RadioGroupItem>
+                <RadioGroupItem value="all" variant="segmented" data-testid="price-ref-scope-all">
+                  {ta("refSyncScopeAll")}
+                </RadioGroupItem>
+              </RadioGroup>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  data-testid="price-ref-search"
+                  aria-label={ta("refSyncSearchPlaceholder")}
+                  placeholder={ta("refSyncSearchPlaceholder")}
+                  leadingIcon={<Search className="h-3.5 w-3.5" />}
+                  containerClassName="w-[210px]"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <Select
+                  aria-label={ta("refSyncColSource")}
+                  value={sourceFilter}
+                  onChange={(val) => {
+                    setSourceFilter(val);
+                    setPage(0);
+                  }}
+                  className="w-[150px]"
+                >
+                  <SelectOption value="">{ta("refSyncSourceFilterAll")}</SelectOption>
+                  <SelectOption value="openai-standard">{ta("refSyncSourceOfficial")}</SelectOption>
+                  <SelectOption value="litellm-discovery">{ta("refSyncSourceLiteLLM")}</SelectOption>
+                  <SelectOption value="builtin-fallback">{ta("refSyncSourceFallback")}</SelectOption>
+                </Select>
+                {scope === "all" && (vendors.length > 1 || Boolean(vendorFilter)) ? (
+                  <Select
+                    aria-label={ta("providerLabel")}
+                    value={vendorFilter}
+                    onChange={(val) => {
+                      setVendorFilter(val);
+                      setPage(0);
+                    }}
+                    className="w-[140px]"
+                  >
+                    <SelectOption value="">{ta("modalityAll")}</SelectOption>
+                    {vendors.map((v) => (
+                      <SelectOption key={v} value={v}>{v}</SelectOption>
+                    ))}
+                  </Select>
+                ) : null}
+                <span className="text-xs text-fg-2 tabular-mono">
+                  {ta("refSyncRowCount").replace("{count}", String(totalRows))}
+                </span>
+              </div>
+            </div>
+
+            {!loaded ? (
+              <p role="status" className="py-6 text-center text-sm text-fg-2">{ta("priceReferenceLoading")}</p>
+            ) : (
+              <PriceReferenceTable
+                scope={scope}
+                rows={displayedRows}
+                baseCurrency={effectiveBaseCurrency}
+                fxRatePPM={effectiveFxPPM}
+                page={page}
+                totalCount={totalRows}
+                serverPaginated={scope === "all"}
+                onPageChange={setPage}
+                ta={ta}
+              />
+            )}
+          </TabsContent>
+
+          <TabsContent value="sources">
+            <PriceReferenceAuditTab
+              sources={sources}
+              busy={busy}
+              onMutate={(action) => mutate(action, true)}
+              ta={ta}
+            />
+          </TabsContent>
+        </Tabs>
       </div>
     </Drawer>
-  );
-}
-
-function ReferenceEntries({ selected, official, ta }: { selected: Preview; official: boolean; ta: Translate }) {
-  const price = (entry?: Price) => entry?.state === "priced" ? entry.raw : entry ? ta(priceKeys[entry.state]) : "—";
-  if (!selected.entries.length) return <p className="text-sm text-fg-2">{ta("priceReferenceEmpty")}</p>;
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[520px] text-left text-sm">
-        <thead className="border-b border-border text-fg-2">
-          <tr>{(["priceReferenceModel", "priceReferenceDimension", "priceReferenceBefore", "priceReferenceAfter", "priceReferenceChange"] as const).map((key) =>
-            <th key={key} scope="col" className="px-2 py-2 font-medium">{ta(key)}</th>)}</tr>
-        </thead>
-        <tbody>{selected.entries.map(({ key, before, after, status }) => <tr key={JSON.stringify(key)} className="border-b border-border align-top">
-          <th scope="row" className="max-w-48 break-all px-2 py-2 font-medium" title={after?.source_label ?? before?.source_label}>{key.model}</th>
-          <td className="px-2 py-2 text-fg-2">
-            <div>{ta(meterKeys[key.meter] ?? "priceReferenceModel")}{key.retention_minutes ? ` · ${key.retention_minutes} min` : ""}</div>
-            {key.context ? <div>{key.context === "short" ? "≤" : ">"} {key.context_limit?.toLocaleString()}</div> : null}
-            <div>{key.unit === "token" ? ta(official ? "priceReferenceUSDPerMillion" : "priceReferenceUSDPerToken") : key.vendor}</div>
-          </td>
-          <td className="break-all px-2 py-2 tabular-mono">{price(before)}</td>
-          <td className="break-all px-2 py-2 tabular-mono">{price(after)}</td>
-          <td className="px-2 py-2">{ta(statusKeys[status])}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>
   );
 }
