@@ -30,7 +30,6 @@ export function DocsMetricBadges({
   if (!metric) return null;
   const hasSamples = hasMetricSamples(metric);
   const tone = healthTone(metric.success_rate_bps);
-  const sparkTone = tone === "neutral" ? "accent" : tone;
   const badgeClass = size === "compact" ? "px-1.5 py-0 text-[12px]" : "text-[12px]";
   const sparkWidth = size === "compact" ? 56 : 140;
   const sparkHeight = size === "compact" ? 18 : 30;
@@ -38,7 +37,6 @@ export function DocsMetricBadges({
     showSparkline && hasSparklineSamples(metric) ? (
       <MiniSparkline
         values={sparklineValues(metric)}
-        tone={sparkTone}
         width={sparkWidth}
         height={sparkHeight}
         ariaLabel={`${t("docs.sparkline24hAria")} ${metric.id}`}
