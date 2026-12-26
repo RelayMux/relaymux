@@ -439,3 +439,105 @@ Map the model's malicious label or a calibrated malicious-class score to `flagge
 ### Starting settings and verification
 
 Start in shadow mode with `pre_only`, latest-user-only enabled, a 300-second cache TTL, and a 2,000 ms timeout. Use **Test Moderation** with a benign sample and a known policy fixture, then set enforcement and choose `fail_closed` if moderator outages must block eligible requests. Select `pre_and_post_async` for output auditing or `pre_and_post_sync` for synchronous review of non-stream output. Both post modes audit completed streams asynchronously. The audit queue has 256 slots, four workers, and a 256 KiB input limit per job. Over-limit and saturated submissions increment the dropped counter. Use the performance panel to verify audit outcomes and observe latency on your own deployment.
+
+---
+
+## 9. Production CNY → USD Ledger Cutover Runbook
+
+Use this controlled procedure to migrate a locked `CNY` ledger (generation `1`) to a `USD` ledger (generation `2`) with zero schema migrations. All `ledger-*` subcommands refuse implicit default paths, in-memory databases, and nonexistent SQLite files; pass `--db-driver` and `--db-dsn` (or `RELAYMUX_DB_DSN`) explicitly. Ordinary Admin settings continue to block direct `base_currency` edits on locked ledgers.
+
+### 9.1 Pre-Cutover Backup and `backup_id`
+
+Take an atomic full backup while noting its SHA-256 checksum as `--backup-id`. Also back up `RELAYMUX_SECRET_KEY` / `.relaymux.key` separately.
+
+- **SQLite** (local snapshot via `VACUUM INTO`):
+  ```bash
+  sqlite3 /data/relaymux.db "VACUUM INTO '/backups/relaymux-pre-cutover.db';"
+  sha256sum /backups/relaymux-pre-cutover.db
+  # Example backup_id: sha256:<64-hex>
+  ```
+- **PostgreSQL** (`pg_dump` custom format):
+  ```bash
+  pg_dump -U relaymux -d relaymux -Fc -f /backups/relaymux-pre-cutover.dump
+  sha256sum /backups/relaymux-pre-cutover.dump
+  ```
+
+### 9.2 Read-Only Preflight and Approval Sheet
+
+Run `ledger-preflight` against the backup copy or read-only replica with the proposed `CNY` per `USD` rate in millionths (`--rate-ppm`, e.g., `7200000` for `1 USD = 7.20 CNY`) and rate evidence (`--rate-source`):
+
+```bash
+export RELAYMUX_PREFLIGHT_DSN=/backups/relaymux-pre-cutover.db   # or postgres://...
+relaymux ledger-preflight --db-driver sqlite \
+  --rate-ppm 7200000 --rate-source "boc-spot-2026-12-26"
+```
+
+Confirm before opening the maintenance window:
+- `base_currency` is `"CNY"`, `unknown_attempts` is `0`, and `mixed_currency` / `wallet_and_debt_review` issues are resolved.
+- Check `checks.key_budget_positive_remainder_below_one_micro`: if nonzero, obtain explicit sign-off to pass `--allow-tiny-budgets` during cutover.
+- Record the approval sheet: `batch_id`, `rate_ppm`, `rate_source`, `rate_at` (RFC3339 UTC, not in the future), `operator`, independent `reviewer` (`reviewer != operator`), and `backup_id`.
+
+### 9.3 Maintenance Window: Drain and Freeze
+
+If online payments are enabled, keep the standalone `relaymux payment-inbox` receiver running (`RELAYMUX_PAYMENT_INBOX_FILE`) so signed payment webhooks are safely staged durably while the gateway ledger is frozen and drained once normal mode resumes.
+
+```bash
+# Inspect current maintenance state and ledger generation
+relaymux ledger-maintenance --db-driver sqlite --db-dsn /data/relaymux.db
+
+# 1) Stop admitting new wallet holds / billable requests
+relaymux ledger-maintenance --db-driver sqlite --db-dsn /data/relaymux.db \
+  --to draining --batch-id cutover-2026-12-26 --operator op-alice
+
+# 2) Wait for in-flight requests, holds, supplier attempts, and async tasks to finish, then freeze
+relaymux ledger-maintenance --db-driver sqlite --db-dsn /data/relaymux.db \
+  --to frozen --batch-id cutover-2026-12-26 --operator op-alice
+```
+
+`--to frozen` refuses to proceed if any wallet/key/window hold, pending usage, pending supplier attempt, or active async task remains. You can abort back to `normal` with `--to normal` while in `draining` or `frozen` (before cutover).
+
+### 9.4 Export Frozen Manifest and `source_digest`
+
+```bash
+relaymux ledger-manifest --db-driver sqlite --db-dsn /data/relaymux.db \
+  --rate-ppm 7200000 --rate-source "boc-spot-2026-12-26" > manifest.json
+```
+
+Verify `disposition` is `"inventory_only"`, review `checks` and `totals`, and copy the 64-hex `source_digest` from `manifest.json`. Take a final frozen backup right before executing cutover if traffic drained after Section 9.1.
+
+### 9.5 Atomic Cutover Execution
+
+```bash
+relaymux ledger-cutover --db-driver sqlite --db-dsn /data/relaymux.db \
+  --batch-id cutover-2026-12-26 \
+  --source-digest "<64-hex-source-digest>" \
+  --rate-ppm 7200000 \
+  --rate-source "boc-spot-2026-12-26" \
+  --rate-at "2026-12-26T08:00:00Z" \
+  --operator op-alice \
+  --reviewer rev-bob \
+  --backup-id "sha256:<frozen-backup-sha256>"
+  # Add --allow-tiny-budgets only when explicitly approved in Section 9.2.
+```
+
+`ledger-cutover` runs inside a single atomic transaction: any failure rolls back completely with zero partial commits. Re-running with identical approval parameters is idempotent and returns the stored receipt; changing any parameter returns a conflict error. After commit, the ledger enters `mode="verifying"` at `generation=2` (`USD`).
+
+### 9.6 Read-Only Verification and Release
+
+```bash
+# Read-only conservation & receipt check (keeps mode="verifying")
+relaymux ledger-verify --db-driver sqlite --db-dsn /data/relaymux.db \
+  --batch-id cutover-2026-12-26
+
+# After independent reviewer sign-off, release ledger back to normal mode
+relaymux ledger-verify --db-driver sqlite --db-dsn /data/relaymux.db \
+  --batch-id cutover-2026-12-26 --release --reviewer rev-bob
+```
+
+`ledger-maintenance --to normal` is rejected while in `verifying`; only `ledger-verify --release --reviewer <reviewer>` matching the approval record can reopen traffic.
+
+### 9.7 Post-Cutover Checks and Rollback Boundaries
+
+1. **Smoke checks**: Confirm `GET /api/v1/public/display-currency` returns `"currency":"USD"` and `"generation":"2"`, and `GET /api/v1/public/models` returns `"base_currency":"USD"`. Verify public catalog (`/models`), portal (`/portal/overview`, `/portal/billing`), and admin (`/admin/dashboard`, `/admin/models`) default to `$` and that the topbar `$ / ¥` toggle converts amounts to `≈ ¥...` using the live `USD/CNY` FX quote and persists the preference across reloads. Allow `payment-inbox` to drain queued receipts.
+2. **Rollback before release (`verifying` / `frozen`, zero USD traffic)**: Stop the gateway, restore the verified frozen backup from Section 9.1/9.4, restart the gateway, and replay any staged `payment-inbox` receipts.
+3. **After release (USD traffic active)**: **Never** restore an old `CNY` backup over live `USD` ledger transactions. Any post-release correction must be executed as forward compensating ledger adjustments.
