@@ -117,7 +117,25 @@ func encodeBedrockPart(part CanonicalPart) (map[string]any, error) {
 		}
 		return map[string]any{"toolUse": map[string]any{"toolUseId": part.ToolCallID, "name": part.ToolName, "input": input}}, nil
 	case "tool_result":
-		result := map[string]any{"toolUseId": part.ToolCallID, "content": []map[string]string{{"text": part.Text}}}
+		var content any = []map[string]string{{"text": part.Text}}
+		if len(part.ToolImages) > 0 {
+			blocks := make([]map[string]any, 0, len(part.ToolImages)+1)
+			if part.Text != "" {
+				blocks = append(blocks, map[string]any{"text": part.Text})
+			}
+			for _, img := range part.ToolImages {
+				if img.Type != "image" {
+					return nil, unsupportedImage()
+				}
+				node, err := encodeBedrockPart(img)
+				if err != nil {
+					return nil, err
+				}
+				blocks = append(blocks, node)
+			}
+			content = blocks
+		}
+		result := map[string]any{"toolUseId": part.ToolCallID, "content": content}
 		if part.ToolIsError {
 			result["status"] = "error"
 		}

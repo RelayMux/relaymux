@@ -188,6 +188,9 @@ func (b *inputBuilder) addParts(parts []protocol.CanonicalPart, argsOnly bool) {
 			// File identifiers require upstream authorization and cannot be sent as image URLs.
 			b.images = append(b.images, "")
 		}
+		if len(part.ToolImages) > 0 {
+			b.addParts(part.ToolImages, false)
+		}
 	}
 }
 
@@ -202,8 +205,11 @@ func requestInput(req protocol.CanonicalRequest, latestOnly bool) moderationInpu
 			if req.Messages[i].Role == "user" {
 				b.addParts(req.Messages[i].Parts, false)
 				for _, related := range req.Messages[i+1:] {
-					if related.Role == "assistant" || related.Role == "tool" {
+					switch related.Role {
+					case "assistant":
 						b.addParts(related.Parts, true)
+					case "tool":
+						b.addParts(related.Parts, false)
 					}
 				}
 				break

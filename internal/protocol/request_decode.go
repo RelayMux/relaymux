@@ -61,6 +61,25 @@ func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) error {
 				continue
 			}
 			role := strings.ToLower(strField(mm["role"]))
+			if role == "tool" {
+				txt, images, hasNative, err := decodeOpenAIToolOutput(mm["content"], domain.ProtocolOpenAIChat)
+				if err != nil {
+					return err
+				}
+				if hasNative {
+					images = append(images, CanonicalPart{Type: "native_media"})
+				}
+				req.Messages = append(req.Messages, CanonicalMessage{
+					Role: "tool",
+					Parts: []CanonicalPart{{
+						Type:       "tool_result",
+						ToolCallID: strField(mm["tool_call_id"]),
+						Text:       txt,
+						ToolImages: images,
+					}},
+				})
+				continue
+			}
 			parts, err := decodeOpenAIContent(mm["content"], domain.ProtocolOpenAIChat)
 			if err != nil {
 				return err
@@ -76,17 +95,6 @@ func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) error {
 					}
 					req.System += txt
 				}
-				continue
-			}
-			if role == "tool" {
-				req.Messages = append(req.Messages, CanonicalMessage{
-					Role: "tool",
-					Parts: []CanonicalPart{{
-						Type:       "tool_result",
-						ToolCallID: strField(mm["tool_call_id"]),
-						Text:       extractTextContent(mm["content"]),
-					}},
-				})
 				continue
 			}
 			if tcs, ok := mm["tool_calls"].([]any); ok {
@@ -136,8 +144,15 @@ func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) error
 				}
 				continue
 			case "function_call_output":
+				txt, images, hasNative, err := decodeOpenAIToolOutput(mm["output"], domain.ProtocolOpenAIResponses)
+				if err != nil {
+					return err
+				}
+				if hasNative {
+					images = append(images, CanonicalPart{Type: "native_media"})
+				}
 				req.Messages = append(req.Messages, CanonicalMessage{Role: "tool", Parts: []CanonicalPart{{
-					Type: "tool_result", ToolCallID: strField(mm["call_id"]), Text: extractTextContent(mm["output"]),
+					Type: "tool_result", ToolCallID: strField(mm["call_id"]), Text: txt, ToolImages: images,
 				}}})
 				continue
 			case "reasoning":
@@ -226,14 +241,16 @@ func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) error {
 							Arguments:  string(argsB),
 						})
 					case "tool_result":
+						var toolImages []CanonicalPart
 						if nested, ok := blk["content"].([]any); ok {
 							for _, item := range nested {
 								block, _ := item.(map[string]any)
 								if strField(block["type"]) == "image" {
-									if _, err := anthropicImage(block); err != nil {
+									img, err := anthropicImage(block)
+									if err != nil {
 										return err
 									}
-									parts = append(parts, CanonicalPart{Type: "native_media"})
+									toolImages = append(toolImages, img)
 								}
 							}
 						}
@@ -242,6 +259,7 @@ func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) error {
 							ToolCallID:  strField(blk["tool_use_id"]),
 							Text:        extractTextContent(blk["content"]),
 							ToolIsError: boolField(blk["is_error"]),
+							ToolImages:  toolImages,
 						})
 					}
 				}

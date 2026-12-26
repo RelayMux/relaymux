@@ -16,6 +16,7 @@ type CanonicalPart struct {
 	ToolName    string
 	Arguments   string
 	ToolIsError bool
+	ToolImages  []CanonicalPart // only populated when Type == "tool_result"
 }
 
 // CanonicalMessage represents a role-attributed turn in Canonical IR.
