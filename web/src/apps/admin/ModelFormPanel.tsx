@@ -6,7 +6,9 @@ import { adminEnumLabel } from "./adminEnums";
 import { useAdminCatalogText } from "./catalogText";
 import { CurrencyConversionHint } from "./CurrencyConversionHint";
 import { useAdminText, type AdminMessageKey } from "./i18n";
+import { ModelReferencePricingSection } from "./ModelReferencePricingSection";
 import { ModelUnitPricingSection } from "./ModelUnitPricingSection";
+import type { ReferencePricingMode } from "./types-reference-sync";
 import {
   buildRetailPayload,
   buildRetailSpecJSON,
@@ -65,6 +67,10 @@ export function ModelFormPanel({
   const [strategy, setStrategy] = useState("failover");
   const [sticky, setSticky] = useState(true);
   const [pricing, setPricing] = useState<RetailPricingForm>(() => parseRetailPricingForm(null, "llm"));
+  const [pricingMode, setPricingMode] = useState<ReferencePricingMode>("fixed");
+  const [referenceModel, setReferenceModel] = useState("");
+  const [referenceSource, setReferenceSource] = useState("");
+  const [multiplierPPM, setMultiplierPPM] = useState(1_000_000);
   const [advancedOnOpen, setAdvancedOnOpen] = useState(false);
   const [minHold, setMinHold] = useState("0");
   const [sortOrder, setSortOrder] = useState("0");
@@ -85,6 +91,11 @@ export function ModelFormPanel({
       setStrategy(initial.routing_strategy);
       setSticky(initial.sticky_enabled);
       setPricing(parsed);
+      const refPricing = initial.reference_pricing;
+      setPricingMode(refPricing?.pricing_mode === "follow_reference" ? "follow_reference" : "fixed");
+      setReferenceModel(refPricing?.reference_model ?? "");
+      setReferenceSource(refPricing?.reference_source ?? "");
+      setMultiplierPPM(refPricing?.multiplier_ppm && refPricing.multiplier_ppm > 0 ? refPricing.multiplier_ppm : 1_000_000);
       setAdvancedOnOpen(parsed.isAdvanced);
       setMinHold(String((initial.min_hold_micro ?? 0) / 1_000_000));
       setSortOrder(String(initial.sort_order ?? 0));
@@ -99,6 +110,10 @@ export function ModelFormPanel({
     setStrategy("failover");
     setSticky(true);
     setPricing(parseRetailPricingForm(null, "llm"));
+    setPricingMode("fixed");
+    setReferenceModel("");
+    setReferenceSource("");
+    setMultiplierPPM(1_000_000);
     setAdvancedOnOpen(false);
     setMinHold("0");
     setSortOrder("0");
@@ -157,11 +172,39 @@ export function ModelFormPanel({
       setErrMsg(ta("retailSpecInvalid"));
       return;
     }
+    if (pricing.mode === "per_token" && pricingMode === "follow_reference") {
+      if (!referenceModel.trim() || !Number.isSafeInteger(multiplierPPM) || multiplierPPM <= 0) {
+        setErrMsg(ta("retailSpecInvalid"));
+        return;
+      }
+    }
     setErrMsg("");
     busyRef.current = true;
     setBusy(true);
     try {
       const id = mId.trim();
+      const referencePricingBody = pricing.mode === "per_token"
+        ? pricingMode === "follow_reference"
+          ? {
+              pricing_mode: "follow_reference" as const,
+              reference_model: referenceModel.trim(),
+              reference_source: referenceSource,
+              multiplier_ppm: multiplierPPM,
+            }
+          : {
+              pricing_mode: "fixed" as const,
+              reference_model: "",
+              reference_source: "",
+              multiplier_ppm: 1_000_000,
+            }
+        : initial?.reference_pricing?.pricing_mode === "follow_reference"
+          ? {
+              pricing_mode: "fixed" as const,
+              reference_model: "",
+              reference_source: "",
+              multiplier_ppm: 1_000_000,
+            }
+          : undefined;
       await apiRequest<AdminModel>(
         initial ? `/api/v1/admin/models/${encodeURIComponent(id)}` : "/api/v1/admin/models",
         {
@@ -175,6 +218,7 @@ export function ModelFormPanel({
             sticky_enabled: sticky,
             sticky_ttl_sec: initial?.sticky_ttl_sec ?? 1800,
             ...payload,
+            ...(referencePricingBody ?? {}),
             min_hold_micro: Math.round(Number(minHold || 0) * 1_000_000),
             sort_order: Number(sortOrder || 0),
             retail_revision: initial?.retail_revision ?? 0,
@@ -277,19 +321,47 @@ export function ModelFormPanel({
             <CurrencyConversionHint decimal={pricing.fixedPrice} baseCurrency={currency} fxRatePPM={fxRatePPM} className="block" />
           </div>
         ) : pricing.mode === "per_token" ? (
-          tokenFields.map(({ id, labelKey, field }) => (
-            <div key={id} className="space-y-1">
-              <Input
-                id={id}
-                label={ta(labelKey).replace("{cur}", cur)}
-                inputMode="decimal"
-                value={pricing[field]}
-                onChange={(e) => updatePricing({ [field]: e.target.value })}
-                className="tabular-mono"
-              />
-              <CurrencyConversionHint decimal={pricing[field]} baseCurrency={currency} fxRatePPM={fxRatePPM} className="block" />
-            </div>
-          ))
+          <>
+            <ModelReferencePricingSection
+              open={open}
+              modelId={mId}
+              modality={modality}
+              baseCurrency={currency}
+              fxRatePPM={fxRatePPM}
+              pricingMode={pricingMode}
+              referenceModel={referenceModel}
+              referenceSource={referenceSource}
+              multiplierPPM={multiplierPPM}
+              onModeChange={setPricingMode}
+              onReferenceModelChange={setReferenceModel}
+              onReferenceSourceChange={setReferenceSource}
+              onMultiplierPPMChange={setMultiplierPPM}
+              onApplyPreviewPrices={(next) =>
+                updatePricing({
+                  inputPrice: next.input,
+                  outputPrice: next.output,
+                  cacheReadPrice: next.cacheRead,
+                  cacheWritePrice: next.cacheWrite,
+                })
+              }
+              ta={ta}
+            />
+            {pricingMode === "fixed"
+              ? tokenFields.map(({ id, labelKey, field }) => (
+                  <div key={id} className="space-y-1">
+                    <Input
+                      id={id}
+                      label={ta(labelKey).replace("{cur}", cur)}
+                      inputMode="decimal"
+                      value={pricing[field]}
+                      onChange={(e) => updatePricing({ [field]: e.target.value })}
+                      className="tabular-mono"
+                    />
+                    <CurrencyConversionHint decimal={pricing[field]} baseCurrency={currency} fxRatePPM={fxRatePPM} className="block" />
+                  </div>
+                ))
+              : null}
+          </>
         ) : (
           <ModelUnitPricingSection
             open={open}

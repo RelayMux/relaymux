@@ -188,7 +188,15 @@ export function ModelsRoutesView({
           </>
         }
       />
-      {priceReferenceOpen ? <PriceReferenceDrawer onClose={() => setPriceReferenceOpen(false)} ta={ta} /> : null}
+      {priceReferenceOpen ? (
+        <PriceReferenceDrawer
+          onClose={() => setPriceReferenceOpen(false)}
+          onCatalogChanged={() => catalog.loadCatalog()}
+          baseCurrency={catalog.currency}
+          fxRatePPM={catalog.fxRatePPM}
+          ta={ta}
+        />
+      ) : null}
 
       {catalog.statusMsg ? (
         <div className="rounded-md bg-positive-bg px-3 py-2 text-[13px] text-positive-fg">{catalog.statusMsg}</div>

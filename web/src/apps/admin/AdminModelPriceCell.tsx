@@ -1,8 +1,17 @@
+import { Badge } from "@/components/ui";
 import { priceBasis, priceConditions, type PriceItem, type PriceUnit } from "@/lib/catalog-pricing";
 import { useDisplayCurrency, type DisplayFX } from "@/lib/display-currency-context";
 import { adminPriceUnit, adminRetailItems, formatAdminPrice, parseAdminCost, priceMeterLabel, priceMeters,
   type AdminCostBook, type AdminPriceText } from "./adminCostItems";
 import type { AdminModel } from "./types";
+
+function formatMultiplierPPM(ppm?: number): string {
+  if (!ppm || !Number.isSafeInteger(ppm) || ppm <= 0) return "1×";
+  const exact = BigInt(ppm);
+  const whole = exact / 1_000_000n;
+  const frac = (exact % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return `${whole}${frac ? `.${frac}` : ""}×`;
+}
 
 export type AdminPriceDisplay = { unit: PriceUnit; currency: string; fx?: DisplayFX; ta: AdminPriceText };
 
@@ -40,7 +49,15 @@ export function AdminModelPriceCell({ model, baseCurrency, unit, ta }: {
   return (
     <div data-testid="admin-model-price" className="space-y-1 text-xs">
       <div className={`${priceComparisonGrid} font-medium text-fg-2`}>
-        <span>{currency}</span><span>{ta("modelSitePrice")}</span><span>{ta("modelPrimaryCost")}</span>
+        <span className="flex flex-wrap items-center gap-1">
+          <span>{currency}</span>
+          {model.reference_pricing?.pricing_mode === "follow_reference" ? (
+            <Badge tone="accent" className="px-1 py-0 text-[10px] tabular-mono" data-testid="model-follow-multiplier-badge">
+              {ta("refSyncModeFollowShort")} {formatMultiplierPPM(model.reference_pricing.multiplier_ppm)}
+            </Badge>
+          ) : null}
+        </span>
+        <span>{ta("modelSitePrice")}</span><span>{ta("modelPrimaryCost")}</span>
       </div>
       {(meters.length > 0 ? meters : allMeters).map((meter) => {
         const site = compactRate(retail.items.filter((item) => item.meter === meter), retail, display, missing);
