@@ -34,6 +34,23 @@ type ProviderConfig struct {
 	ExtraHeaders map[string]string `json:"extra_headers"`
 }
 
+// ValidateInput is passed to the optional pure plugin.validate(ctx) hook prior to admission.
+// It intentionally excludes provider credentials and endpoint secrets.
+type ValidateInput struct {
+	Request       map[string]any `json:"request"`
+	Model         string         `json:"model"`
+	UpstreamModel string         `json:"upstream_model"`
+	Endpoint      string         `json:"endpoint"`
+	RouteConfig   map[string]any `json:"route_config"`
+}
+
+// ValidateResult is returned by plugin.validate(ctx).
+type ValidateResult struct {
+	Valid        bool   `json:"valid"`
+	ErrorCode    string `json:"error_code,omitempty"`
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
 // SubmitInput is passed to plugin.submit(ctx).
 type SubmitInput struct {
 	RequestID     string         `json:"request_id,omitempty"`

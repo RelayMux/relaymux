@@ -10,7 +10,7 @@ import (
 )
 
 func (r *Runtime) bindHost(vm *goja.Runtime, ctx context.Context, budget *hookBudget, hookName string, execCtx ExecutionContext) error {
-	pureHook := hookName == "manifest" || hookName == "normalizeUsage"
+	pureHook := hookName == "manifest" || hookName == "normalizeUsage" || hookName == "validate"
 
 	httpExec := execCtx.HTTPExec
 	if httpExec == nil {

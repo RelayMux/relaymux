@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import type { ReactNode } from "react";
-import { Badge, Button, Drawer } from "@/components/ui";
+import { Badge, Button, Drawer, ModelVendorIcon } from "@/components/ui";
 import { ModelFlowBadge } from "@/components/ui/model-catalog-card";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
@@ -64,7 +64,10 @@ export function ModelCompareDrawer({ models, metrics, currency, priceUnit, open,
               <th scope="col" className="min-w-32 p-3 align-top text-fg-2">{ts("sfComparisonMetric")}</th>
               {models.map((model) => (
                 <th key={model.id} scope="col" className="min-w-40 border-l border-border p-3 align-top">
-                  <div className="break-words">{model.displayName}</div>
+                  <div className="flex items-center gap-2">
+                    <ModelVendorIcon modelId={model.id} series={model.catalog.series} displayName={model.displayName} size="md" />
+                    <div className="min-w-0 break-words">{model.displayName}</div>
+                  </div>
                   <div className="mt-1 break-all text-xs font-normal text-fg-2 tabular-mono">{model.id}</div>
                   <Button size="sm" variant="ghost" className="mt-1"
                     aria-label={`${t("docs.copyModelId")} ${model.id}`} onClick={() => void copyText(model.id, model.id)}>

@@ -26,11 +26,7 @@ func (s *Service) submitClaimedTask(ctx context.Context, task domain.AsyncTask, 
 		return domain.AsyncTask{}, err
 	}
 	if claimed {
-		if manifest.SubmitTimeoutSec > 0 {
-			err = s.runLeasedSubmit(ctx, task, bundle, cand, manifest, payload)
-		} else {
-			err = s.runSubmit(ctx, task, bundle, cand, manifest, payload, nil)
-		}
+		err = s.runLeasedSubmit(ctx, task, bundle, cand, manifest, payload)
 		if err != nil {
 			return domain.AsyncTask{}, err
 		}
@@ -84,18 +80,22 @@ func (s *Service) startLongSubmit(tick, workers context.Context, task domain.Asy
 }
 
 func (s *Service) runLeasedSubmit(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest, payload map[string]any) error {
-	ctx, cancel := context.WithTimeout(ctx, task.TimeoutAt.Sub(s.nowFn()))
+	ctx, cancel := context.WithTimeout(ctx, max(0, task.TimeoutAt.Sub(s.nowFn())))
 	defer cancel()
-	stop := make(chan struct{})
-	done := make(chan time.Time, 1)
-	go s.renewSubmitLease(ctx, cancel, task, stop, done)
-	return s.runSubmit(ctx, task, bundle, cand, manifest, payload, func() time.Time {
-		close(stop)
-		return <-done
-	})
+	var finish func() time.Time
+	if task.LeaseUntil != nil {
+		stop := make(chan struct{})
+		done := make(chan time.Time, 1)
+		go s.renewTaskLease(ctx, cancel, task, stop, done)
+		finish = func() time.Time {
+			close(stop)
+			return <-done
+		}
+	}
+	return s.runSubmit(ctx, task, bundle, cand, manifest, payload, finish)
 }
 
-func (s *Service) renewSubmitLease(ctx context.Context, cancel context.CancelFunc, task domain.AsyncTask, stop <-chan struct{}, done chan<- time.Time) {
+func (s *Service) renewTaskLease(ctx context.Context, cancel context.CancelFunc, task domain.AsyncTask, stop <-chan struct{}, done chan<- time.Time) {
 	lease := *task.LeaseUntil
 	ticker := time.NewTicker(s.leaseDuration / 3)
 	defer ticker.Stop()
@@ -114,7 +114,7 @@ func (s *Service) renewSubmitLease(ctx context.Context, cancel context.CancelFun
 			closeRenew()
 			if err != nil || !ok {
 				if err != nil && ctx.Err() == nil {
-					s.logger.Error("renew submit lease failed", "task", task.ID, "error", err)
+					s.logger.Error("renew task lease failed", "task", task.ID, "error", err)
 				}
 				cancel()
 				return
@@ -125,19 +125,48 @@ func (s *Service) renewSubmitLease(ctx context.Context, cancel context.CancelFun
 }
 
 func (s *Service) runSubmit(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest, payload map[string]any, finish func() time.Time) error {
-	budget := task.TimeoutAt.Sub(s.nowFn())
-	if manifest.SubmitTimeoutSec > 0 {
-		budget = min(budget, time.Duration(manifest.SubmitTimeoutSec)*time.Second)
+	remaining := task.TimeoutAt.Sub(s.nowFn())
+	if remaining <= 0 {
+		if finish != nil {
+			lease := finish()
+			task.LeaseUntil = &lease
+		}
+		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancel()
+		return s.finalizeFailed(dbCtx, task, "task_timeout", "submission timed out", http.StatusGatewayTimeout)
 	}
-	submitCtx, stop := context.WithTimeout(ctx, budget)
-	defer stop()
-	result, err := s.invokeSubmit(submitCtx, task, bundle, cand, manifest, payload)
+	taskCtx, stopTask := context.WithTimeout(ctx, remaining)
+	defer stopTask()
+
+	submitBudget := remaining
+	if manifest.SubmitTimeoutSec > 0 {
+		submitBudget = min(submitBudget, time.Duration(manifest.SubmitTimeoutSec)*time.Second)
+	}
+	submitCtx, stopSubmit := context.WithTimeout(taskCtx, submitBudget)
+	result, opts, upstream, err := s.invokeSubmit(submitCtx, task, bundle, cand, manifest, payload)
+	if err == nil && submitCtx.Err() != nil {
+		err = submitCtx.Err()
+	}
+	stopSubmit()
+
+	// Decouple pending_media staging and hosted image dimension verification from
+	// submit_timeout_sec so large outputs can finish within the remaining task.TimeoutAt.
+	if err == nil && result.Status == "completed" && len(result.PendingMedia) > 0 {
+		result.Result, err = s.stagePendingMedia(taskCtx, task, cand.Provider, opts, result.Result, result.PendingMedia)
+		if err != nil {
+			err = errors.Join(domain.ErrMediaUnavailable, err)
+		}
+	}
+	if err != nil {
+		s.logMediaStageFailure(context.WithoutCancel(ctx), task, upstream, err)
+	}
+
 	var imageFailure string
 	if err == nil && result.Status == "completed" && bundle.ID == "gemini-image" {
-		imageFailure = s.checkHostedImageDimensions(submitCtx, task, payload, result.Result)
+		imageFailure = s.checkHostedImageDimensions(taskCtx, task, payload, result.Result)
 	}
-	if submitErr := submitCtx.Err(); submitErr != nil {
-		err = submitErr
+	if err == nil && taskCtx.Err() != nil {
+		err = taskCtx.Err()
 	}
 	if finish != nil {
 		lease := finish()
@@ -201,31 +230,41 @@ func (s *Service) runSubmit(ctx context.Context, task domain.AsyncTask, bundle d
 			msg = "multimodal task submission failed"
 		}
 		status := http.StatusBadGateway
-		if code == "invalid_image_request" {
+		if isInvalidRequestErrorCode(code) {
 			status = http.StatusBadRequest
 		}
 		return s.finalizeFailed(dbCtx, task, code, msg, status)
 	}
 }
 
-func (s *Service) invokeSubmit(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest, payload map[string]any) (pluginrt.SubmitResult, error) {
+func isInvalidRequestErrorCode(code string) bool {
+	switch code {
+	case "invalid_image_request", "invalid_video_request", "invalid_audio_request", "invalid_speech_request", "invalid_sound_request":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) invokeSubmit(ctx context.Context, task domain.AsyncTask, bundle domain.PluginBundle, cand router.Candidate, manifest pluginrt.Manifest, payload map[string]any) (pluginrt.SubmitResult, egress.RequestOptions, time.Duration, error) {
 	proxy, err := s.catalog.ResolveProxy(ctx, cand.Provider)
 	if err != nil {
-		return pluginrt.SubmitResult{}, err
+		return pluginrt.SubmitResult{}, egress.RequestOptions{}, 0, err
 	}
 	opts := egress.RequestOptions{Mode: cand.Provider.EgressMode, ProxyRecord: proxy, ExtraSecrets: []string{cand.Provider.APIKey}}
 	view := pluginrt.ProviderConfig{BaseURL: cand.Provider.BaseURL, APIKey: cand.Provider.APIKey, ExtraHeaders: cand.Provider.ExtraHeaders}
 	exec := pluginrt.ExecutionContext{EgressOpts: opts, MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID)}
 	if cand.Provider.OutboundProfile.CloudProvider != "" {
 		if cand.Provider.OutboundProfile.CloudProvider != domain.CloudAzure || !azurePluginAllows(bundle.ID, task.Endpoint) {
-			return pluginrt.SubmitResult{}, domain.ErrUnsupportedProtocol
+			return pluginrt.SubmitResult{}, opts, 0, domain.ErrUnsupportedProtocol
 		}
 		if task.Endpoint == "/v1/images/edits" {
-			return s.submitAzureImageEdit(ctx, task, cand, payload, opts)
+			res, err := s.submitAzureImageEdit(ctx, task, cand, payload, opts)
+			return res, opts, 0, err
 		}
 		exec, err = s.azurePluginContext(task, cand.Provider, cand.Route.UpstreamModel, opts)
 		if err != nil {
-			return pluginrt.SubmitResult{}, err
+			return pluginrt.SubmitResult{}, opts, 0, err
 		}
 		view = pluginrt.ProviderConfig{BaseURL: azurePluginBase}
 	}
@@ -243,16 +282,9 @@ func (s *Service) invokeSubmit(ctx context.Context, task domain.AsyncTask, bundl
 		RouteConfig: parseJSONObject(cand.Route.PluginConfigJSON),
 	}, exec)
 	if err == nil && cand.Provider.OutboundProfile.CloudProvider != "" && result.Status == "in_progress" {
-		return pluginrt.SubmitResult{}, domain.ErrUnsupportedProtocol
+		return pluginrt.SubmitResult{}, opts, upstream, domain.ErrUnsupportedProtocol
 	}
-	if err == nil && result.Status == "completed" {
-		result.Result, err = s.stagePendingMedia(ctx, task, cand.Provider, opts, result.Result, result.PendingMedia)
-		if err != nil {
-			err = errors.Join(domain.ErrMediaUnavailable, err)
-		}
-	}
-	s.logMediaStageFailure(ctx, task, upstream, err)
-	return result, err
+	return result, opts, upstream, err
 }
 
 const (

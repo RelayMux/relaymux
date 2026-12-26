@@ -1,7 +1,7 @@
 import { useReferenceMoney } from "@/lib/display-currency-context";
 import { useEffect, useRef, useState } from "react";
 import { DonutShareChart, type ChartTone, type DonutSlice } from "@/components/charts";
-import { Button, DataTable, Panel, PanelHeader, SkeletonBar, type ColumnDef } from "@/components/ui";
+import { Button, DataTable, ModelVendorIcon, Panel, PanelHeader, SkeletonBar, type ColumnDef } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -96,7 +96,12 @@ export function PortalModelShare({ currency }: { currency: string }) {
       header: tx("surface.modelShareModel"),
       sortable: true,
       sortValue: (r) => r.model_id,
-      cell: (r) => <span className="font-medium text-fg tabular-mono">{r.model_id}</span>,
+      cell: (r) => (
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <ModelVendorIcon modelId={r.model_id} size="sm" />
+          <span className="truncate font-medium text-fg tabular-mono">{r.model_id}</span>
+        </span>
+      ),
     },
     {
       key: "requests",

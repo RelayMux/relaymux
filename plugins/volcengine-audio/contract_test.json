@@ -10,14 +10,14 @@
         "text": "Rain"
       }
     ],
-    "output_format": "wav"
+    "output_format": "mp3"
   },
   "mock_responses": [
     {
       "method": "POST",
       "url_contains": "/api/v3/contents/generations",
       "status": 200,
-      "body": "{\"output_format\":\"wav\",\"usage\":{\"duration_ms\":2019,\"final_duration_ms\":1991},\"content\":{\"audios\":[{\"url\":\"https://storage.example.test/voice.wav\",\"type\":\"speaker\"},{\"url\":\"https://storage.example.test/bgm.wav\",\"type\":\"bgm\"}],\"videos\":[{\"url\":\"https://storage.example.test/video.mp4\"}]}}"
+      "body": "{\"output_format\":\"mp3\",\"usage\":{\"duration_ms\":2019,\"final_duration_ms\":1991},\"content\":{\"audios\":[{\"url\":\"https://storage.example.test/voice.mp3\",\"type\":\"speaker\"},{\"url\":\"https://storage.example.test/bgm.mp3\",\"type\":\"bgm\"}],\"videos\":[{\"url\":\"https://storage.example.test/video.mp4\"}]}}"
     }
   ],
   "expected_status": "completed",

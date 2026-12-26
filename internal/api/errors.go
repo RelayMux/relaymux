@@ -176,6 +176,15 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 		writeProtocolError(w, proto, http.StatusTooManyRequests, "subscription_quota_exceeded", quotaErr.Error(), reqID)
 		return
 	}
+	var reqValErr *domain.RequestValidationError
+	if errors.As(err, &reqValErr) {
+		code := reqValErr.Code
+		if code == "" {
+			code = "invalid_request"
+		}
+		writeProtocolError(w, proto, http.StatusBadRequest, code, reqValErr.Error(), reqID)
+		return
+	}
 
 	switch {
 	case errors.Is(err, domain.ErrSetupRequired):

@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import type { ReactNode } from "react";
-import { Badge, Button, Drawer } from "@/components/ui";
+import { Badge, Button, Drawer, ModelVendorIcon } from "@/components/ui";
 import { ModelExampleTabs } from "@/components/ui/model-example-tabs";
 import { buildModelRequestSnippets } from "@/components/ui/model-request-examples";
 import { useI18n } from "@/i18n";
@@ -66,6 +66,7 @@ export function DocsModelDrawer({
               {t("common.modelId")}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              <ModelVendorIcon modelId={model.id} series={model.catalog.series} displayName={model.displayName} size="md" />
               <code className="break-all rounded-md bg-hover px-2.5 py-1 text-[12px] text-fg tabular-mono">
                 {model.id}
               </code>
@@ -115,7 +116,13 @@ export function DocsModelDrawer({
             </div>
           </section>
 
-          <ModelExampleTabs snippets={buildModelRequestSnippets(baseUrl, model)} />
+          <ModelExampleTabs snippets={buildModelRequestSnippets(baseUrl, {
+            id: model.id,
+            displayName: model.displayName,
+            modality: model.modality,
+            input_modalities: model.inputModalities,
+            output_modalities: model.outputModalities,
+          })} />
 
           <section className="space-y-2">
             <h2 className="text-base font-semibold text-fg">

@@ -6,7 +6,6 @@ import {
   Drawer,
   EmptyState,
   Input,
-  MetricStrip,
   Panel,
   PriceUnitToggle,
   RadioGroup,
@@ -23,6 +22,7 @@ import type { AdminMessageKey } from "./i18n";
 import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
 import { ModelPriceDetailsDrawer } from "./ModelPriceDetailsDrawer";
+import { ModelRouteInspectorHeader } from "./ModelRouteInspectorHeader";
 import { ModelRoutesTable } from "./ModelRoutesTable";
 import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { PriceSimulatorPanel } from "./PriceSimulatorPanel";
@@ -512,19 +512,12 @@ export function ModelsRoutesView({
       >
         {activeModel ? (
           <div className="space-y-4">
-            <MetricStrip
-              compact
-              items={[
-                {
-                  label: ta("modelsMetricRoutingPolicy"),
-                  value: activeModel.sticky_enabled
-                    ? `${adminEnumLabel(ta, activeModel.routing_strategy)}${ta("routingStickySuffix")}`
-                    : adminEnumLabel(ta, activeModel.routing_strategy),
-                },
-                { label: ta("modelsMetricAttachedRoutes"), value: `${routes.length}` },
-                { label: ta("modelsMetricAccessMode"), value: adminEnumLabel(ta, activeModel.access_mode) },
-                { label: ta("modelsMetricBillingMode"), value: adminEnumLabel(ta, activeModel.billing_mode) },
-              ]}
+            <ModelRouteInspectorHeader
+              model={activeModel}
+              routeCount={routes.length}
+              retailSummary={activeRetailSummary}
+              currency={currency}
+              ta={ta}
             />
 
             {simulateOpen ? (

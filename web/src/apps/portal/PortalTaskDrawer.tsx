@@ -1,4 +1,3 @@
-import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, CodeBlock, Drawer, Panel, SkeletonBar } from "@/components/ui";
 import { useI18n } from "@/i18n";
@@ -6,6 +5,7 @@ import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
 import { formatDurationMs, resolveTaskDurationMs } from "./portal-format";
 import { statusLabel } from "./portal-labels";
+import { PortalMediaResultPlayer } from "./PortalMediaResultPlayer";
 import type { PortalTaskView } from "./types";
 
 function statusTone(status: string): "healthy" | "danger" | "neutral" | "warning" | "accent" {
@@ -14,13 +14,6 @@ function statusTone(status: string): "healthy" | "danger" | "neutral" | "warning
   if (status === "cancelled") return "neutral";
   if (status === "queued") return "warning";
   return "accent";
-}
-
-function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
 }
 
 function prettyResult(raw: unknown): string {
@@ -177,44 +170,20 @@ export function PortalTaskDrawer({
               </div>
             ) : (
               <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
-                {media.map((item) => {
-                  const contentType = item.content_type.toLowerCase();
-                  return (
-                    <figure key={item.id} className="min-w-0 space-y-2 rounded-xl border border-border bg-card p-3">
-                      {contentType.startsWith("image/") ? (
-                        <img
-                          src={item.url}
-                          alt={item.id}
-                          loading="lazy"
-                          className="max-h-72 w-full rounded-md bg-surface object-contain"
-                        />
-                      ) : contentType.startsWith("video/") ? (
-                        <video controls src={item.url} className="w-full rounded-md bg-surface" />
-                      ) : contentType.startsWith("audio/") ? (
-                        <audio controls src={item.url} className="w-full" />
-                      ) : null}
-                      <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-2">
-                        <span className="truncate">
-                          <span className="tabular-mono">{item.content_type}</span> ·{" "}
-                          <span className="tabular-mono">{formatSize(item.size_bytes)}</span>
-                        </span>
-                        <Button
-                          variant="secondary"
-                          href={item.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          download
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>{t("portal.mediaDownload")}</span>
-                        </Button>
-                      </figcaption>
-                      <div className="text-xs text-fg-2">
-                        {t("portal.mediaExpires")}: {item.expires_at ? new Date(item.expires_at).toLocaleString() : "--"}
-                      </div>
-                    </figure>
-                  );
-                })}
+                {media.map((item) => (
+                  <PortalMediaResultPlayer
+                    key={item.id}
+                    id={item.id}
+                    url={item.url}
+                    contentType={item.content_type}
+                    sizeBytes={item.size_bytes}
+                    expiresAt={item.expires_at}
+                    expired={!item.url}
+                    downloadLabel={t("portal.mediaDownload")}
+                    expiresLabel={t("portal.mediaExpires")}
+                    alt={item.id}
+                  />
+                ))}
               </div>
             )}
           </div>

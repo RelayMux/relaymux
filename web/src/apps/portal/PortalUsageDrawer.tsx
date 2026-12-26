@@ -1,4 +1,4 @@
-import { Badge, Drawer } from "@/components/ui";
+import { Badge, Drawer, ModelVendorIcon } from "@/components/ui";
 import type { ReactNode } from "react";
 import {
   formatOutputTps,
@@ -67,7 +67,16 @@ export function PortalUsageDrawer({
           <div>
             <MetaRow label={t("portal.usageRequestId")} value={row.request_id} mono />
             <MetaRow label={t("portal.usageTime")} value={new Date(row.created_at).toLocaleString()} />
-            <MetaRow label={t("portal.usageModel")} value={row.model_id} mono />
+            <MetaRow
+              label={t("portal.usageModel")}
+              value={
+                <span className="inline-flex max-w-full items-center justify-end gap-1.5">
+                  <ModelVendorIcon modelId={row.model_id} size="sm" />
+                  <span className="min-w-0 truncate">{row.model_id}</span>
+                </span>
+              }
+              mono
+            />
             <MetaRow label={t("portal.usageProtocol")} value={row.protocol || "--"} mono />
             <MetaRow label={t("portal.usageEndpoint")} value={row.endpoint || "--"} mono />
             <MetaRow label={t("portal.usageStream")} value={row.is_stream ? "SSE" : "JSON"} mono />

@@ -36,7 +36,10 @@ func (s *Service) Run(ctx context.Context) {
 			}
 		}
 	}()
-	defer func() { <-submissionsDone }()
+	defer func() {
+		<-submissionsDone
+		s.mediaStageWG.Wait()
+	}()
 	ticker := time.NewTicker(s.pollInterval)
 	defer ticker.Stop()
 	cleanupCounter := 0
@@ -46,7 +49,7 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			stepCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			if err := s.processPolling(stepCtx); err != nil && ctx.Err() == nil {
+			if err := s.processPolling(stepCtx, ctx, true); err != nil && ctx.Err() == nil {
 				s.logger.Error("multimodal poller pass failed", "error", err)
 			}
 			if err := s.DeliverWebhooksOnce(stepCtx); err != nil && ctx.Err() == nil {
@@ -74,7 +77,7 @@ func (s *Service) ProcessOnce(ctx context.Context) error {
 func (s *Service) processOnce(ctx, workers context.Context) error {
 	queuedDone := make(chan error, 1)
 	go func() { queuedDone <- s.processQueued(ctx, workers) }()
-	err := s.processPolling(ctx)
+	err := s.processPolling(ctx, workers, false)
 	return errors.Join(err, <-queuedDone)
 }
 
@@ -97,7 +100,7 @@ func (s *Service) processQueued(ctx, workers context.Context) error {
 	return nil
 }
 
-func (s *Service) processPolling(ctx context.Context) error {
+func (s *Service) processPolling(ctx, workers context.Context, asyncStage bool) error {
 	s.pollPass.Lock()
 	defer s.pollPass.Unlock()
 	now := s.nowFn()
@@ -125,7 +128,7 @@ func (s *Service) processPolling(ctx context.Context) error {
 		}
 	}
 	runTaskLane(ctx, polling, s.pollConcurrency, func(task domain.AsyncTask) {
-		s.drivePollingTask(ctx, task)
+		s.drivePollingTask(ctx, workers, asyncStage, task)
 	})
 	return errors.Join(renewErr, s.reconcileExecutions(ctx, now))
 }
@@ -176,7 +179,7 @@ func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.Asyn
 	}
 }
 
-func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
+func (s *Service) drivePollingTask(ctx, workers context.Context, asyncStage bool, task domain.AsyncTask) {
 	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
 	if err != nil {
 		_ = s.finalizeFailed(ctx, task, "plugin_missing", "bound plugin no longer available", http.StatusBadGateway)
@@ -209,8 +212,11 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 
 	exec := pluginrt.ExecutionContext{EgressOpts: egressOpts, MediaStager: pluginrt.DefaultMediaStager(s.media, task.ID, task.UserID)}
 	if durableMediaPlugin(task.PluginID) {
-		var waiting bool
-		exec.HTTPExec, waiting, err = s.executionPoll(ctx, task, &exec)
+		var waiting, detached bool
+		exec.HTTPExec, waiting, detached, err = s.executionPoll(ctx, workers, asyncStage, task, &exec)
+		if detached {
+			return
+		}
 		if err != nil || waiting {
 			_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(2*time.Second), task.LeaseUntil)
 			return
@@ -251,13 +257,71 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 		}
 		_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(time.Duration(delayMs)*time.Millisecond), task.LeaseUntil)
 	case "completed":
-		result, stageErr := s.stagePendingMedia(ctx, task, prov, egressOpts, pollRes.Result, pollRes.PendingMedia)
-		if stageErr != nil {
-			s.logMediaStageFailure(ctx, task, upstream, stageErr)
-			_ = s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", http.StatusBadGateway)
+		if len(pollRes.PendingMedia) == 0 {
+			dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+			defer cancelDB()
+			_ = s.finalizeCompleted(dbCtx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), pollRes.Result, pollRes.Usage)
 			return
 		}
-		_ = s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), result, pollRes.Usage)
+		stageAndFinalize := func(parent context.Context) {
+			remaining := task.TimeoutAt.Sub(s.nowFn())
+			if remaining <= 0 {
+				dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
+				defer cancelDB()
+				_ = s.finalizeFailed(dbCtx, task, "task_timeout", "execution deadline exceeded", http.StatusGatewayTimeout)
+				return
+			}
+			stageCtx, cancelStage := context.WithTimeout(parent, remaining)
+			var finish func() time.Time
+			if task.LeaseUntil != nil {
+				stop := make(chan struct{})
+				done := make(chan time.Time, 1)
+				go s.renewTaskLease(stageCtx, cancelStage, task, stop, done)
+				finish = func() time.Time {
+					close(stop)
+					return <-done
+				}
+			}
+			result, stageErr := s.stagePendingMedia(stageCtx, task, prov, egressOpts, pollRes.Result, pollRes.PendingMedia)
+			if finish != nil {
+				lease := finish()
+				task.LeaseUntil = &lease
+			}
+			stageErrCtx := stageCtx.Err()
+			cancelStage()
+
+			dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
+			defer cancelDB()
+			if stageErr != nil {
+				s.logMediaStageFailure(dbCtx, task, upstream, stageErr)
+				if parent.Err() != nil && s.nowFn().Before(task.TimeoutAt) {
+					return
+				}
+				switch {
+				case errors.Is(stageErr, context.DeadlineExceeded), errors.Is(stageErr, context.Canceled), stageErrCtx != nil:
+					_ = s.finalizeFailed(dbCtx, task, "task_timeout", "execution deadline exceeded", http.StatusGatewayTimeout)
+				case errors.Is(stageErr, domain.ErrEgressBlocked):
+					_ = s.finalizeFailed(dbCtx, task, "egress_proxy_blocked", "isolated egress unavailable", http.StatusServiceUnavailable)
+				default:
+					_ = s.finalizeFailed(dbCtx, task, "media_stage_failed", "failed to custody media output", http.StatusBadGateway)
+				}
+				return
+			}
+			_ = s.finalizeCompleted(dbCtx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), result, pollRes.Usage)
+		}
+		if asyncStage {
+			select {
+			case s.mediaStage <- struct{}{}:
+				s.mediaStageWG.Go(func() {
+					defer func() { <-s.mediaStage }()
+					stageAndFinalize(workers)
+				})
+			default:
+				_ = s.store.UpdateTaskPollProgress(ctx, task.ID, s.nowFn().Add(2*time.Second), task.LeaseUntil)
+			}
+			return
+		}
+		stageAndFinalize(workers)
 	default:
 		code := pollRes.ErrorCode
 		if code == "" {
@@ -267,7 +331,9 @@ func (s *Service) drivePollingTask(ctx context.Context, task domain.AsyncTask) {
 		if msg == "" {
 			msg = "multimodal task failed"
 		}
-		_ = s.finalizeFailed(ctx, task, code, msg, http.StatusBadGateway)
+		dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancelDB()
+		_ = s.finalizeFailed(dbCtx, task, code, msg, http.StatusBadGateway)
 	}
 }
 

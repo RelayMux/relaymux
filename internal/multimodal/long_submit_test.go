@@ -258,21 +258,35 @@ func TestGeminiImageStagingFailuresRecordPhaseAndReleaseHold(t *testing.T) {
 			if err != nil || len(tasks) != 1 || tasks[0].Status != domain.TaskFailed || tasks[0].ErrorCode != tc.code {
 				t.Fatal("failed submission did not reach its expected terminal state", err)
 			}
-			var assetID, status string
-			if err := f.env.st.SQLDB().QueryRowContext(ctx,
-				"SELECT id,status FROM media_assets WHERE task_id=?", tasks[0].ID).Scan(&assetID, &status); err != nil || status != tc.status {
-				t.Fatalf("asset cleanup not recorded: status=%s err=%v", status, err)
+			wantPuts, wantDeletes := int64(1), int64(1)
+			wantAttempts := float64(1)
+			wantHTTP := float64(0)
+			if tc.putStatus == http.StatusServiceUnavailable {
+				// Transient S3 5xx executes exactly one Seek(0) retry with a fresh key and cleans up both attempts.
+				wantPuts, wantDeletes = 2, 2
+				wantAttempts = 2
+				wantHTTP = float64(http.StatusServiceUnavailable)
 			}
-			if f.deletes.Load() != 1 {
-				t.Fatal("detached cleanup did not attempt to delete the uploaded object")
+			var assetCount int
+			if err := f.env.st.SQLDB().QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM media_assets WHERE task_id=? AND status=?", tasks[0].ID, tc.status).Scan(&assetCount); err != nil || int64(assetCount) != wantPuts {
+				t.Fatalf("asset cleanup rows mismatch: count=%d want=%d status=%s err=%v", assetCount, wantPuts, tc.status, err)
+			}
+			var assetID string
+			if err := f.env.st.SQLDB().QueryRowContext(ctx,
+				"SELECT id FROM media_assets WHERE task_id=? ORDER BY rowid DESC LIMIT 1", tasks[0].ID).Scan(&assetID); err != nil {
+				t.Fatalf("query final asset id: %v", err)
+			}
+			if f.puts.Load() != wantPuts || f.deletes.Load() != wantDeletes {
+				t.Fatalf("unexpected put/delete counts: puts=%d (want %d) deletes=%d (want %d)", f.puts.Load(), wantPuts, f.deletes.Load(), wantDeletes)
 			}
 			f.assertBilling(t, 0, tc.usageStatus, tc.code)
-			assertImageStageLog(t, logs.Bytes(), f, tasks[0].ID, assetID, tc.phase, tc.category)
+			assertImageStageLog(t, logs.Bytes(), f, tasks[0].ID, assetID, tc.phase, tc.category, wantAttempts, wantHTTP)
 		})
 	}
 }
 
-func assertImageStageLog(t *testing.T, logs []byte, f imageSubmitFixture, taskID, assetID, phase, category string) {
+func assertImageStageLog(t *testing.T, logs []byte, f imageSubmitFixture, taskID, assetID, phase, category string, wantAttempts, wantHTTP float64) {
 	t.Helper()
 	for _, secret := range []string{"private-fixture-credential", "sig=fixture-signature", "inline-image-canary",
 		"fal-test-secret", "SECRET", base64.StdEncoding.EncodeToString(f.png)} {
@@ -287,13 +301,17 @@ func assertImageStageLog(t *testing.T, logs []byte, f imageSubmitFixture, taskID
 	for k, want := range map[string]string{"msg": "media staging failed", "request_id": f.req.RequestID,
 		"task_id": taskID, "asset_id": assetID, "phase": phase, "error_category": category} {
 		if event[k] != want {
-			t.Fatalf("unexpected staging event field %s", k)
+			t.Fatalf("unexpected staging event field %s: got=%v want=%v", k, event[k], want)
 		}
 	}
-	for field, minimum := range map[string]float64{"upstream_ms": 20, "upload_ms": 30, "mark_ready_ms": 0} {
+	for field, minimum := range map[string]float64{"upstream_ms": 20, "download_ms": 0, "upload_ms": 30, "mark_ready_ms": 0} {
 		if got, ok := event[field].(float64); !ok || got < minimum {
-			t.Fatalf("missing or invalid phase duration %s", field)
+			t.Fatalf("missing or invalid phase duration %s: got=%v", field, event[field])
 		}
+	}
+	if event["attempts"] != wantAttempts || event["http_status"] != wantHTTP {
+		t.Fatalf("unexpected retry/status log fields: attempts=%v (want %v) http_status=%v (want %v)",
+			event["attempts"], wantAttempts, event["http_status"], wantHTTP)
 	}
 }
 
@@ -354,40 +372,88 @@ func TestGeminiImageConcurrentReentrySubmitsAndSettlesOnce(t *testing.T) {
 	f.assertBilling(t, 17, http.StatusOK, "")
 }
 
-func TestImagePendingMediaUsesRemainingSubmitBudget(t *testing.T) {
-	f := newImageSubmitFixture(t, 150*time.Millisecond, 3*time.Second, http.StatusOK)
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(f.png)
-	}))
-	t.Cleanup(source.Close)
-	f.req.Payload["fixture_media_url"] = source.URL
-	bundle, err := f.env.st.GetPlugin(t.Context(), "gemini-image")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle.Version = "pending-budget-fixture"
-	bundle.SourceJS = `
-		module.exports.manifest = function() { return {id:"gemini-image",version:"pending-budget-fixture",
-			modality:"image",endpoints:["/v1/images/generations"],timeout_sec:60,submit_timeout_sec:1}; };
-		module.exports.submit = function(ctx) {
-			host.http.request({url:ctx.provider.base_url});
-			return {status:"completed",pending_media:[{result_key:"image",url:ctx.request.fixture_media_url,content_type:"image/png"}],
-				usage:{images:1}};
-		};
-	`
-	if _, err := f.env.st.UpsertPlugin(t.Context(), domain.Actor{UserID: "fixture"}, bundle); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-	defer cancel()
-	if _, err := f.env.svc.Submit(ctx, f.req); !errors.Is(err, domain.ErrPluginError) {
-		t.Fatalf("expected pending media to exhaust the remaining budget, got %v", err)
-	}
-	if f.puts.Load() != 1 || f.deletes.Load() != 1 {
-		t.Fatal("pending media did not enter custody and detached cleanup")
-	}
-	f.assertBilling(t, 0, http.StatusGatewayTimeout, "task_timeout")
+func TestImagePendingMediaDecoupledFromSubmitTimeout(t *testing.T) {
+	t.Run("succeeds beyond submit_timeout_sec using remaining task budget", func(t *testing.T) {
+		f := newImageSubmitFixture(t, 150*time.Millisecond, 1500*time.Millisecond, http.StatusOK)
+		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(f.png)
+		}))
+		t.Cleanup(source.Close)
+		f.req.Payload["fixture_media_url"] = source.URL
+		bundle, err := f.env.st.GetPlugin(t.Context(), "gemini-image")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle.ID = "pending-decoupled-fixture"
+		bundle.Version = "pending-decoupled-fixture"
+		bundle.SourceJS = `
+			module.exports.manifest = function() { return {id:"pending-decoupled-fixture",version:"pending-decoupled-fixture",
+				modality:"image",endpoints:["/v1/images/generations"],timeout_sec:60,submit_timeout_sec:1}; };
+			module.exports.submit = function(ctx) {
+				host.http.request({url:ctx.provider.base_url});
+				return {status:"completed",pending_media:[{result_key:"image",url:ctx.request.fixture_media_url,content_type:"image/png"}],
+					usage:{images:1}};
+			};
+			module.exports.normalizeUsage = function(ctx) { return ctx.raw_usage; };
+		`
+		if _, err := f.env.st.UpsertPlugin(t.Context(), domain.Actor{UserID: "fixture"}, bundle); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.env.st.SQLDB().ExecContext(t.Context(), `UPDATE model_routes SET plugin_id=? WHERE model_id=?`, bundle.ID, f.req.Model.ID); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		started := time.Now()
+		res, err := f.env.svc.Submit(ctx, f.req)
+		if err != nil || res.Task.Status != domain.TaskCompleted {
+			t.Fatalf("expected pending media to finish beyond submit_timeout_sec=1s: res=%+v err=%v", res, err)
+		}
+		if elapsed := time.Since(started); elapsed <= time.Second {
+			t.Fatalf("fixture did not exceed submit_timeout_sec: %s", elapsed)
+		}
+		if f.puts.Load() != 1 || f.deletes.Load() != 0 {
+			t.Fatalf("unexpected put/delete counts: puts=%d deletes=%d", f.puts.Load(), f.deletes.Load())
+		}
+		f.assertBilling(t, 17, http.StatusOK, "")
+	})
+
+	t.Run("fails with task_timeout when task.TimeoutAt expires", func(t *testing.T) {
+		f := newImageSubmitFixture(t, 150*time.Millisecond, 3*time.Second, http.StatusOK)
+		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(f.png)
+		}))
+		t.Cleanup(source.Close)
+		f.req.Payload["fixture_media_url"] = source.URL
+		bundle, err := f.env.st.GetPlugin(t.Context(), "gemini-image")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle.Version = "pending-task-timeout-fixture"
+		bundle.SourceJS = `
+			module.exports.manifest = function() { return {id:"gemini-image",version:"pending-task-timeout-fixture",
+				modality:"image",endpoints:["/v1/images/generations"],timeout_sec:1,submit_timeout_sec:1}; };
+			module.exports.submit = function(ctx) {
+				host.http.request({url:ctx.provider.base_url});
+				return {status:"completed",pending_media:[{result_key:"image",url:ctx.request.fixture_media_url,content_type:"image/png"}],
+					usage:{images:1}};
+			};
+		`
+		if _, err := f.env.st.UpsertPlugin(t.Context(), domain.Actor{UserID: "fixture"}, bundle); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		if _, err := f.env.svc.Submit(ctx, f.req); !errors.Is(err, domain.ErrPluginError) {
+			t.Fatalf("expected pending media to exhaust task timeout, got %v", err)
+		}
+		if f.puts.Load() != 1 || f.deletes.Load() != 1 {
+			t.Fatalf("pending media did not enter custody and detached cleanup: puts=%d deletes=%d", f.puts.Load(), f.deletes.Load())
+		}
+		f.assertBilling(t, 0, http.StatusGatewayTimeout, "task_timeout")
+	})
 }
 
 func TestLongSubmitRenewsLeaseBeyondPollPass(t *testing.T) {

@@ -1,12 +1,78 @@
+var VALID_OUTPUT_FORMATS = ["mp3", "wav", "pcm", "ogg_opus"];
+
 function manifest() {
-  return {id: "volcengine-audio", version: "1.0.0", modality: "audio",
+  return {id: "volcengine-audio", version: "1.1.0", modality: "audio",
     endpoints: ["/v1/audio/generations"], async: true, long_submit: true,
     submit_timeout_sec: 240, timeout_sec: 360};
 }
 
+function validateAudioRequest(req) {
+  req = req || {};
+  if (!Array.isArray(req.content) || !req.content.length) {
+    return {
+      valid: false,
+      error_code: "invalid_audio_request",
+      error_message: "content must be a non-empty array of content items (for example, [{\"type\":\"text\",\"text\":\"...\"}])."
+    };
+  }
+  for (var i = 0; i < req.content.length; i++) {
+    var item = req.content[i];
+    if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.type !== "string" || !item.type.trim()) {
+      return {
+        valid: false,
+        error_code: "invalid_audio_request",
+        error_message: "each content item must be an object with a non-empty string type (for example, text, audio_url, or video_url)."
+      };
+    }
+    var itemType = item.type.trim();
+    if (itemType === "text" && (typeof item.text !== "string" || !item.text.trim())) {
+      return {
+        valid: false,
+        error_code: "invalid_audio_request",
+        error_message: "content items of type \"text\" must include a non-empty text string."
+      };
+    }
+    if (itemType === "audio_url") {
+      var audioURL = item.audio_url && typeof item.audio_url === "object" ? item.audio_url.url : item.url;
+      if (typeof audioURL !== "string" || !audioURL.trim()) {
+        return {
+          valid: false,
+          error_code: "invalid_audio_request",
+          error_message: "content items of type \"audio_url\" must include audio_url.url."
+        };
+      }
+    }
+    if (itemType === "video_url") {
+      var videoURL = item.video_url && typeof item.video_url === "object" ? item.video_url.url : item.url;
+      if (typeof videoURL !== "string" || !videoURL.trim()) {
+        return {
+          valid: false,
+          error_code: "invalid_audio_request",
+          error_message: "content items of type \"video_url\" must include video_url.url."
+        };
+      }
+    }
+  }
+  if (req.output_format !== undefined) {
+    if (typeof req.output_format !== "string" || VALID_OUTPUT_FORMATS.indexOf(req.output_format) === -1) {
+      return {
+        valid: false,
+        error_code: "invalid_audio_request",
+        error_message: "output_format must be one of mp3, wav, pcm, or ogg_opus (mp3 is recommended)."
+      };
+    }
+  }
+  return {valid: true};
+}
+
+function validate(ctx) {
+  return validateAudioRequest(ctx && ctx.request);
+}
+
 function submit(ctx) {
   var req = ctx.request || {};
-  if (!Array.isArray(req.content) || !req.content.length) return fail("invalid_audio_request");
+  var check = validateAudioRequest(req);
+  if (!check.valid) return fail(check.error_code, check.error_message);
   var body = {model: ctx.upstream_model, content: req.content};
   ["output_format", "audio_config", "dubbing_config", "include", "watermark"].forEach(function (key) {
     if (req[key] !== undefined) body[key] = req[key];
@@ -59,9 +125,13 @@ function submit(ctx) {
   return {status: "completed", result: result, pending_media: pending, usage: {audio_ms: ms}};
 }
 
-function fail(code) { return {status: "failed", error_code: code}; }
+function fail(code, message) {
+  var out = {status: "failed", error_code: code};
+  if (message) out.error_message = message;
+  return out;
+}
 function poll() { return fail("unsupported_poll"); }
 function cancel() { return {cancelled: false}; }
 function normalizeUsage(ctx) { return {audio_ms: ctx.raw_usage.audio_ms}; }
 
-module.exports = {manifest: manifest, submit: submit, poll: poll, cancel: cancel, normalizeUsage: normalizeUsage};
+module.exports = {manifest: manifest, validate: validate, submit: submit, poll: poll, cancel: cancel, normalizeUsage: normalizeUsage};

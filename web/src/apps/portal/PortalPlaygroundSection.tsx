@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Button,
   Input,
+  ModelVendorIcon,
   Panel,
   PanelHeader,
   Tabs,
@@ -13,15 +14,19 @@ import {
 import { Select, SelectOption, TextArea } from "@/components/ui/form-controls";
 import { PageHeader } from "@/components/ui/pro-layout";
 import { useI18n } from "@/i18n";
+import { usePlaygroundText } from "@/i18n/playground";
 import type { MessageKey } from "@/i18n/en";
 import { apiRequest } from "@/lib/api";
 import { modalityKey } from "./PortalMarketUtils";
+import { PortalPlaygroundAudio } from "./PortalPlaygroundAudio";
 import { PortalPlaygroundChat } from "./PortalPlaygroundChat";
 import { PortalPlaygroundImage } from "./PortalPlaygroundImage";
+import { PortalPlaygroundVideo } from "./PortalPlaygroundVideo";
 import type { PortalPublicModel } from "./types";
 
 export function PortalPlaygroundSection() {
   const { t } = useI18n();
+  const tx = usePlaygroundText();
   // The virtual API key is intentionally held only in React state memory.
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<PortalPublicModel[]>([]);
@@ -40,6 +45,8 @@ export function PortalPlaygroundSection() {
 
   const llmModels = models.filter((model) => modalityKey(model.modality) === "llm");
   const imageModels = models.filter((model) => modalityKey(model.modality) === "image");
+  const audioModels = models.filter((model) => modalityKey(model.modality) === "audio");
+  const videoModels = models.filter((model) => modalityKey(model.modality) === "video");
   const rerankModels = models.filter((model) => modalityKey(model.modality) === "rerank");
   const embeddingModels = models.filter((model) => modalityKey(model.modality) === "embedding");
 
@@ -81,6 +88,8 @@ export function PortalPlaygroundSection() {
           <TabsList>
             <TabsTrigger value="chat">{t("portal.playgroundChatTab")}</TabsTrigger>
             <TabsTrigger value="image">{t("portal.playgroundImageTab")}</TabsTrigger>
+            <TabsTrigger value="audio" data-testid="playground-tab-audio">{tx("playground.tabAudio")}</TabsTrigger>
+            <TabsTrigger value="video" data-testid="playground-tab-video">{tx("playground.tabVideo")}</TabsTrigger>
             <TabsTrigger value="retrieval">{t("portal.retrievalTab")}</TabsTrigger>
             <TabsTrigger value="examples">{t("docs.apiExamples")}</TabsTrigger>
           </TabsList>
@@ -89,6 +98,12 @@ export function PortalPlaygroundSection() {
           </TabsContent>
           <TabsContent value="image">
             <PortalPlaygroundImage apiKey={apiKey} models={imageModels} />
+          </TabsContent>
+          <TabsContent value="audio">
+            <PortalPlaygroundAudio apiKey={apiKey} models={audioModels} />
+          </TabsContent>
+          <TabsContent value="video">
+            <PortalPlaygroundVideo apiKey={apiKey} models={videoModels} />
           </TabsContent>
           <TabsContent value="retrieval">
             <PortalRetrievalPlayground apiKey={apiKey} rerankModels={rerankModels} embeddingModels={embeddingModels} />
@@ -182,7 +197,14 @@ function PortalRetrievalPlayground({ apiKey, rerankModels, embeddingModels }: {
         </Select>
         <Select id="playground-retrieval-model" label={t("portal.playgroundModel")} value={selected}
           onChange={setModel} disabled={busy || !models.length} placeholder={t("portal.playgroundNoModels")}>
-          {models.map((item) => <SelectOption key={item.id} value={item.id}>{item.id}</SelectOption>)}
+          {models.map((item) => (
+            <SelectOption key={item.id} value={item.id}>
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <ModelVendorIcon modelId={item.id} displayName={item.display_name} size="sm" />
+                <span className="truncate">{item.id}</span>
+              </span>
+            </SelectOption>
+          ))}
         </Select>
       </div>
       {rerank ? (

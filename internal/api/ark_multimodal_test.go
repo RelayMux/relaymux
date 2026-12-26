@@ -435,6 +435,34 @@ func TestArkAudioLongSubmitAndArtifacts(t *testing.T) {
 		arkCall(t, s, key, "POST", "/v1/audio/generations",
 			`{"model":"seed-audio","content":[{"type":"video_url","video_url":{"url":"`+bad+`"}}]}`, nil, 400)
 	}
+	// Plugin validate(ctx) rejects missing content (even with prompt fallback) and unsupported output_format with HTTP 400 before admission.
+	for _, tc := range []struct {
+		body    string
+		wantSub string
+	}{
+		{`{"model":"seed-audio","prompt":"rain","output_format":"mp3"}`, "content"},
+		{`{"model":"seed-audio","content":[{"type":"text","text":"rain"}],"output_format":"flac"}`, "mp3"},
+	} {
+		badResp := arkJSON(t, arkCall(t, s, key, "POST", "/v1/audio/generations", tc.body, nil, 400))
+		errObj := badResp["error"].(map[string]any)
+		msg, _ := errObj["message"].(string)
+		if errObj["code"] != "invalid_audio_request" || !strings.Contains(msg, tc.wantSub) {
+			t.Fatalf("expected invalid_audio_request containing %q, got %+v", tc.wantSub, badResp)
+		}
+	}
+	// Missing/empty content with no prompt also returns HTTP 400 before task admission.
+	for _, invalidBody := range []string{
+		`{"model":"seed-audio","output_format":"mp3"}`,
+		`{"model":"seed-audio","content":[],"output_format":"mp3"}`,
+	} {
+		arkCall(t, s, key, "POST", "/v1/audio/generations", invalidBody, nil, 400)
+	}
+	if existing, err := st.ListAsyncTasks(t.Context(), owner, "", 10); err != nil || len(existing) != 0 {
+		t.Fatalf("pre-validation leaked async_tasks: count=%d err=%v", len(existing), err)
+	}
+	if u, err := st.GetUserByID(t.Context(), owner); err != nil || u.HeldMicro != 0 {
+		t.Fatalf("pre-validation leaked hold: user=%+v err=%v", u, err)
+	}
 	arkCall(t, s, key, "POST", "/v1/audio/speech", `{"model":"seed-audio","input":"should not route","voice":"alloy"}`, nil, 503)
 	var tasks []string
 	for _, body := range requests {

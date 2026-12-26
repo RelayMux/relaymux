@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -30,8 +29,6 @@ import (
 const (
 	defaultMaxStageBytes int64 = 256 << 20 // 256 MiB
 	defaultSignedTTLSec        = 900       // 15 minutes
-	maxUploadTime              = 4 * time.Minute
-	stagingGrace               = 5 * time.Minute // Longer than a live upload and its cleanup.
 )
 
 // StageURLRequest describes an upstream vendor media URL to stage into private S3/R2 custody.
@@ -64,19 +61,6 @@ type StagedAsset struct {
 	ExpiresUnix int64             `json:"expires_unix"`
 }
 
-// StageError carries only safe diagnostics across the plugin boundary.
-type StageError struct {
-	AssetID, Phase, Category string
-	UploadMS, MarkReadyMS    int64
-	CleanupPending           bool
-}
-
-func (e *StageError) Error() string { return "media staging failed during " + e.Phase }
-func (e *StageError) Unwrap() error { return domain.ErrMediaUnavailable }
-func (e *StageError) Is(target error) bool {
-	return target == context.DeadlineExceeded && e.Category == "timeout"
-}
-
 // OpenedAsset wraps a streaming S3/R2 object ready to write to an HTTP response.
 type OpenedAsset struct {
 	Asset           domain.MediaAsset
@@ -92,22 +76,30 @@ type Service struct {
 	egress          *egress.Pool
 	signKey         []byte
 	nowFn           func() time.Time
+	timeouts        TransferTimeouts
 	transientMu     sync.Mutex
 	transientInputs map[string]time.Time
 }
 
 // NewService constructs a white-label media custody service.
-func NewService(st *store.Store, pool *egress.Pool) *Service {
+func NewService(st *store.Store, pool *egress.Pool, opts ...Option) *Service {
 	if pool == nil {
 		pool = egress.NewPool(egress.Options{})
 	}
-	return &Service{
+	s := &Service{
 		store:           st,
 		egress:          pool,
 		signKey:         st.DeriveSubkey("media-url-v1"),
 		nowFn:           func() time.Time { return time.Now().UTC() },
+		timeouts:        defaultTransferTimeouts(),
 		transientInputs: map[string]time.Time{},
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 // SignPath creates a white-label signed URL path (`/v1/media/{id}?exp=...&sig=...`).
@@ -199,64 +191,20 @@ func (s *Service) StageFromURL(ctx context.Context, req StageURLRequest) (Staged
 			egressOpts.ExtraSecrets = append(egressOpts.ExtraSecrets, tok)
 		}
 	}
-	resp, err := s.egress.Do(httpReq, egressOpts)
+	itemCtx, cancelItem := context.WithTimeout(ctx, s.timeouts.MaxItemStageTime)
+	defer cancelItem()
+
+	tmpFile, tmpPath, written, ct, shaHex, downloadMS, err := s.fetchAndSpool(
+		itemCtx, httpReq, egressOpts, method, req.ContentType, req.FilenameHint, maxBytes,
+	)
 	if err != nil {
 		return StagedAsset{}, err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return StagedAsset{}, fmt.Errorf("%w: upstream media fetch returned status %d", domain.ErrMediaUnavailable, resp.StatusCode)
-	}
-	if resp.ContentLength > maxBytes {
-		return StagedAsset{}, fmt.Errorf("%w: media exceeds %d byte staging cap", domain.ErrInvalidConfig, maxBytes)
-	}
-	if method == http.MethodPost {
-		kind := sanitizeContentType(resp.Header.Get("Content-Type"), "", "")
-		if strings.HasPrefix(kind, "audio/") {
-			req.ContentType = kind
-		} else if kind != "application/octet-stream" {
-			return StagedAsset{}, fmt.Errorf("%w: speech response is not audio", domain.ErrMediaUnavailable)
-		}
-	}
-
-	// Spool to a private temp file so large videos use O(1) memory while producing exact size + SHA-256 for SigV4.
-	tmpFile, err := os.CreateTemp("", "relaymux-media-*")
-	if err != nil {
-		return StagedAsset{}, fmt.Errorf("create temp staging file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
 	defer func() {
 		_ = tmpFile.Close()
 		_ = os.Remove(tmpPath)
 	}()
-
-	hasher := sha256.New()
-	limited := io.LimitReader(resp.Body, maxBytes+1)
-	written, err := io.Copy(io.MultiWriter(tmpFile, hasher), limited)
-	if err != nil {
-		return StagedAsset{}, fmt.Errorf("read upstream media: %w", err)
-	}
-	if written > maxBytes {
-		return StagedAsset{}, fmt.Errorf("%w: media exceeds %d byte staging cap", domain.ErrInvalidConfig, maxBytes)
-	}
-	if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
-		return StagedAsset{}, err
-	}
-
-	ct := sanitizeContentType(req.ContentType, resp.Header.Get("Content-Type"), req.FilenameHint)
-	if ct == "application/octet-stream" && written > 0 {
-		var sniff [512]byte
-		n, _ := tmpFile.Read(sniff[:])
-		if n > 0 {
-			ct = sanitizeContentType(http.DetectContentType(sniff[:n]), "", "")
-		}
-		if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
-			return StagedAsset{}, err
-		}
-	}
-
-	shaHex := hex.EncodeToString(hasher.Sum(nil))
-	return s.uploadAndPersist(ctx, cfg, client, req.TaskID, req.UserID, ct, tmpFile, written, shaHex)
+	return s.uploadAndPersist(itemCtx, cfg, client, req.TaskID, req.UserID, ct, tmpFile, written, shaHex, downloadMS)
 }
 
 // StageBytes uploads already-buffered bytes (e.g. b64_json image or TTS audio) into private S3/R2 custody.
@@ -281,7 +229,7 @@ func (s *Service) StageBytes(ctx context.Context, req StageBytesRequest) (Staged
 	}
 	sum := sha256.Sum256(req.Data)
 	shaHex := hex.EncodeToString(sum[:])
-	return s.uploadAndPersist(ctx, cfg, client, req.TaskID, req.UserID, ct, bytes.NewReader(req.Data), int64(len(req.Data)), shaHex)
+	return s.uploadAndPersist(ctx, cfg, client, req.TaskID, req.UserID, ct, bytes.NewReader(req.Data), int64(len(req.Data)), shaHex, 0)
 }
 
 // VerifyAndOpen validates a signed white-label media request and opens a streaming S3/R2 reader.
@@ -402,78 +350,6 @@ func ParseExpiry(raw string) (int64, error) {
 		return 0, domain.ErrInvalidSignature
 	}
 	return v, nil
-}
-
-func (s *Service) uploadAndPersist(
-	ctx context.Context,
-	cfg domain.S3Config,
-	client *ops.S3Client,
-	taskID string,
-	userID string,
-	contentType string,
-	body io.Reader,
-	sizeBytes int64,
-	shaHex string,
-) (StagedAsset, error) {
-	ctx, cancel := context.WithTimeout(ctx, maxUploadTime)
-	defer cancel()
-	now := s.nowFn()
-	ext := extensionForContentType(contentType)
-	var taskPtr *string
-	if t := strings.TrimSpace(taskID); t != "" {
-		taskPtr = &t
-	}
-	expiresAt := now.Add(time.Duration(cfg.RetentionDays) * 24 * time.Hour)
-	// Workers can upload identical bytes during the same clock tick.
-	relKey := path.Join("assets", now.Format("2006"), now.Format("01"), shaHex[:12]+"-"+rand.Text()+ext)
-	storageKey := client.BuildKey(relKey)
-
-	created, err := s.store.CreateMediaAsset(ctx, domain.MediaAsset{
-		TaskID:      taskPtr,
-		UserID:      userID,
-		StorageKey:  storageKey,
-		ContentType: contentType,
-		SizeBytes:   0,
-		SHA256:      "",
-		Status:      domain.MediaStaging,
-		ExpiresAt:   expiresAt,
-	})
-	if err != nil {
-		return StagedAsset{}, err
-	}
-
-	stage := &StageError{AssetID: created.ID, Phase: "object_upload", Category: "storage"}
-	start := time.Now()
-	err = client.PutObject(ctx, storageKey, body, sizeBytes, contentType, shaHex)
-	stage.UploadMS = time.Since(start).Milliseconds()
-	var ready domain.MediaAsset
-	if err == nil {
-		stage.Phase, stage.Category = "db_mark_ready", "database"
-		start = time.Now()
-		ready, err = s.store.MarkMediaAssetReady(ctx, created.ID, contentType, sizeBytes, shaHex)
-		stage.MarkReadyMS = time.Since(start).Milliseconds()
-	}
-	if err != nil {
-		var timeout net.Error
-		switch {
-		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
-			stage.Category = "timeout"
-		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
-			stage.Category = "cancelled"
-		}
-		retry := stage.Phase == "object_upload"
-		cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer stop()
-		_, cleanupErr := s.deleteAsset(cleanupCtx, client, created, retry)
-		stage.CleanupPending = retry || cleanupErr != nil
-		return StagedAsset{}, stage
-	}
-	signedPath, exp := s.SignPath(ready.ID, time.Duration(cfg.SignedURLTTLSec)*time.Second)
-	return StagedAsset{
-		Asset:       ready,
-		SignedPath:  signedPath,
-		ExpiresUnix: exp,
-	}, nil
 }
 
 func (s *Service) s3Client(ctx context.Context) (domain.S3Config, *ops.S3Client, error) {

@@ -1,12 +1,13 @@
 import { ChevronDown, type LucideIcon } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useRef, type ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 export interface NavEntry {
   href: string;
   label: string;
   icon: LucideIcon;
+  iconNode?: ReactNode;
   hint?: string;
   external?: boolean;
 }
@@ -27,10 +28,10 @@ export function StorefrontLink({ onNavigate, href, target, ...props }: Component
   );
 }
 
-export function NavItemLabel({ item: { icon: Icon, label, hint } }: { item: NavEntry }) {
+export function NavItemLabel({ item: { icon: Icon, iconNode, label, hint } }: { item: NavEntry }) {
   return (
     <>
-      <Icon className="size-4 shrink-0 text-fg-3" aria-hidden="true" />
+      {iconNode ?? <Icon className="size-4 shrink-0 text-fg-3" aria-hidden="true" />}
       <span className="min-w-0 flex-1">{label}</span>
       {hint !== undefined ? <span className="shrink-0 text-xs text-fg-3 tabular-nums">{hint}</span> : null}
     </>

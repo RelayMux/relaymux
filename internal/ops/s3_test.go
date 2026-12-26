@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
@@ -157,5 +158,142 @@ func TestS3ClientBlocksPrivateEndpointByDefault(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "SUPER_SECRET_SHOULD_NOT_LEAK") {
 		t.Fatalf("S3 secret leaked in error: %v", err)
+	}
+}
+
+type slowStreamReader struct {
+	data  []byte
+	pos   int
+	chunk int
+	delay time.Duration
+}
+
+func (r *slowStreamReader) Read(p []byte) (int, error) {
+	if r.pos >= len(r.data) {
+		return 0, io.EOF
+	}
+	time.Sleep(r.delay)
+	end := min(len(r.data), r.pos+r.chunk, r.pos+len(p))
+	n := copy(p, r.data[r.pos:end])
+	r.pos += n
+	return n, nil
+}
+
+func TestS3StatusErrorAndNoBodyLeak(t *testing.T) {
+	const rawBody = "SECRET_STORAGE_DIAGNOSTIC_BODY_XYZ"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, rawBody, http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	pool := egress.NewPool(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: true}})
+	client, err := NewS3Client(domain.S3Config{
+		Enabled:         true,
+		Endpoint:        srv.URL,
+		Region:          "auto",
+		Bucket:          "bucket",
+		AccessKeyID:     "AKIA",
+		SecretAccessKey: "SECRET",
+		ForcePathStyle:  true,
+	}, pool)
+	if err != nil {
+		t.Fatalf("NewS3Client: %v", err)
+	}
+
+	ctx := context.Background()
+	cases := []struct {
+		op  string
+		err error
+	}{
+		{"put", client.PutObject(ctx, "k", bytes.NewReader([]byte("x")), 1, "application/octet-stream", strings.Repeat("a", 64))},
+		{"get", func() error { _, err := client.GetObjectRange(ctx, "k", ""); return err }()},
+		{"delete", client.DeleteObject(ctx, "k")},
+	}
+	for _, tc := range cases {
+		var se *S3StatusError
+		if !errors.As(tc.err, &se) {
+			t.Fatalf("%s: expected *S3StatusError, got %T: %v", tc.op, tc.err, tc.err)
+		}
+		if se.Op != tc.op || se.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("%s: unexpected S3StatusError %+v", tc.op, se)
+		}
+		if !errors.Is(tc.err, domain.ErrMediaUnavailable) {
+			t.Fatalf("%s: expected ErrMediaUnavailable unwrap, got %v", tc.op, tc.err)
+		}
+		if strings.Contains(tc.err.Error(), rawBody) {
+			t.Fatalf("%s: raw response body leaked in error: %v", tc.op, tc.err)
+		}
+	}
+}
+
+func TestS3WrapsTransportErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	pool := egress.NewPool(egress.Options{SSRF: egress.SSRFPolicy{AllowLoopback: true}})
+	client, err := NewS3Client(domain.S3Config{
+		Enabled:         true,
+		Endpoint:        srv.URL,
+		Region:          "auto",
+		Bucket:          "bucket",
+		AccessKeyID:     "AKIA",
+		SecretAccessKey: "SECRET",
+		ForcePathStyle:  true,
+	}, pool)
+	if err != nil {
+		t.Fatalf("NewS3Client: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, err := range map[string]error{
+		"put":    client.PutObject(ctx, "k", bytes.NewReader([]byte("x")), 1, "application/octet-stream", strings.Repeat("a", 64)),
+		"get":    func() error { _, err := client.GetObjectRange(ctx, "k", ""); return err }(),
+		"delete": client.DeleteObject(ctx, "k"),
+	} {
+		if !errors.Is(err, domain.ErrMediaUnavailable) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: expected wrapped ErrMediaUnavailable + context.Canceled, got %v", name, err)
+		}
+	}
+}
+
+func TestS3PutObjectDoesNotUseShortWholeRequestHeaderBudget(t *testing.T) {
+	payload := bytes.Repeat([]byte("S"), 60)
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+
+	var received []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// Pool transport ResponseHeaderTimeout only starts after request body EOF, whereas
+	// egress.doWithHeaderBudget starts before body upload. Streaming over ~280ms must pass.
+	pool := egress.NewPool(egress.Options{
+		SSRF:                  egress.SSRFPolicy{AllowLoopback: true},
+		ResponseHeaderTimeout: 120 * time.Millisecond,
+	})
+	client, err := NewS3Client(domain.S3Config{
+		Enabled:         true,
+		Endpoint:        srv.URL,
+		Region:          "auto",
+		Bucket:          "bucket",
+		AccessKeyID:     "AKIA",
+		SecretAccessKey: "SECRET",
+		ForcePathStyle:  true,
+	}, pool)
+	if err != nil {
+		t.Fatalf("NewS3Client: %v", err)
+	}
+	slow := &slowStreamReader{data: payload, chunk: 10, delay: 45 * time.Millisecond}
+	if err := client.PutObject(context.Background(), "slow.bin", slow, int64(len(payload)), "application/octet-stream", hexSum); err != nil {
+		t.Fatalf("steady streaming PutObject failed: %v", err)
+	}
+	if !bytes.Equal(received, payload) {
+		t.Fatalf("uploaded payload mismatch: got=%d want=%d", len(received), len(payload))
 	}
 }

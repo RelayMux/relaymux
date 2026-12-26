@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Panel } from "@/components/ui";
+import { Badge, Button, ModelVendorIcon, Panel } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
 import { useOnboardingText } from "@/i18n/onboarding";
 import { apiRequest } from "@/lib/api";
@@ -225,7 +225,10 @@ export function PortalOnboarding({
                   </SelectOption>
                   {models.map((model) => (
                     <SelectOption key={model.id} value={model.id}>
-                      {model.id}
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <ModelVendorIcon modelId={model.id} displayName={model.display_name} size="sm" />
+                        <span className="truncate">{model.id}</span>
+                      </span>
                     </SelectOption>
                   ))}
                 </Select>
@@ -240,9 +243,10 @@ export function PortalOnboarding({
               </div>
             ) : null}
             {modelDone ? (
-              <div className="truncate text-[12px] text-fg-2">
-                {tx("onboardingSelectedModel")}{" "}
-                <span className="tabular-mono text-fg">{selectedModel}</span>
+              <div className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-fg-2">
+                <span>{tx("onboardingSelectedModel")}</span>
+                <ModelVendorIcon modelId={selectedModel} size="sm" />
+                <span className="truncate tabular-mono text-fg">{selectedModel}</span>
               </div>
             ) : null}
           </StepCard>

@@ -65,6 +65,7 @@ export const en = {
   "docs.apiTranscriptHint": "Upload the recording as multipart/form-data. response_format supports json, verbose_json, and text. Read a plain-text response as text.",
   "docs.apiVideoHint": "Use the video ID from the creation response. Poll status until completed before downloading the content.",
   "docs.apiVideoContentHint": "Replace VIDEO_ID with the completed video ID. HEAD on the same URL retrieves headers without the video body.",
+  "docs.apiAudioGenerationsHint": "The response is an asynchronous task. Pass a non-empty content array and optional output_format (mp3 recommended; wav, pcm, and ogg_opus supported). Poll GET /v1/tasks/{id} and download the result via /v1/media/{id}.",
   "docs.apiNativeAudioHint": "The response is an asynchronous task. Poll GET /v1/tasks/{id}. Once completed, download the result using its /v1/media/{id} URL. Use the fields supported by your selected model.",
   "portal.retrievalTab": "Embeddings and rerank",
   "portal.retrievalQuery": "Search query",

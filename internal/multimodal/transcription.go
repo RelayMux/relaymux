@@ -258,11 +258,13 @@ func (s *Service) stageTranscriptionAnalysis(ctx context.Context, task domain.As
 	if s.egress == nil || s.media == nil {
 		return media.StagedAsset{}, domain.ErrMediaUnavailable
 	}
+	itemCtx, cancelItem := context.WithTimeout(ctx, media.MaxItemStageTime)
+	defer cancelItem()
 	parsedSrc, err := url.Parse(strings.TrimSpace(req.SourceURL))
 	if err != nil || parsedSrc.Scheme == "" || parsedSrc.Host == "" {
 		return media.StagedAsset{}, fmt.Errorf("%w: invalid analysis source URL", domain.ErrPluginError)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedSrc.String(), nil)
+	httpReq, err := http.NewRequestWithContext(itemCtx, http.MethodGet, parsedSrc.String(), nil)
 	if err != nil {
 		return media.StagedAsset{}, err
 	}
@@ -283,7 +285,11 @@ func (s *Service) stageTranscriptionAnalysis(ctx context.Context, task domain.As
 			httpReq.Header.Set(hdrName, req.AuthHeader)
 		}
 	}
-	resp, err := s.egress.Do(httpReq, req.EgressOpts)
+	egressOpts := req.EgressOpts
+	if egressOpts.ResponseHeaderTimeout <= 0 {
+		egressOpts.ResponseHeaderTimeout = 30 * time.Second
+	}
+	resp, err := s.egress.Do(httpReq, egressOpts)
 	if err != nil {
 		return media.StagedAsset{}, err
 	}
@@ -313,7 +319,7 @@ func (s *Service) stageTranscriptionAnalysis(ctx context.Context, task domain.As
 		return media.StagedAsset{}, err
 	}
 	cleanBytes = append(cleanBytes, '\n')
-	return s.media.StageBytes(ctx, media.StageBytesRequest{
+	return s.media.StageBytes(itemCtx, media.StageBytesRequest{
 		TaskID:      task.ID,
 		UserID:      task.UserID,
 		Data:        cleanBytes,

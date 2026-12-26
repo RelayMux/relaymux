@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
-import { Button, CodeBlock, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
+import { Button, ClientProductIcon, CodeBlock, Panel, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import type { BrandConfig } from "@/lib/brand";
 
@@ -53,9 +53,18 @@ export function PortalQuickConnectPanel({
         </div>
         <Tabs defaultValue="openai">
           <TabsList>
-            <TabsTrigger value="openai">OpenAI SDK</TabsTrigger>
-            <TabsTrigger value="claude">Claude Code</TabsTrigger>
-            <TabsTrigger value="curl">cURL</TabsTrigger>
+            <TabsTrigger value="openai">
+              <ClientProductIcon clientId="openai-sdk" size="sm" />
+              <span>OpenAI SDK</span>
+            </TabsTrigger>
+            <TabsTrigger value="claude">
+              <ClientProductIcon clientId="claude-code" size="sm" />
+              <span>Claude Code</span>
+            </TabsTrigger>
+            <TabsTrigger value="curl">
+              <ClientProductIcon clientId="curl" size="sm" />
+              <span>cURL</span>
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="openai">
             <CodeBlock code={openAiSnippet} copyLabel={t("common.copy")} copiedLabel={t("common.copied")} />

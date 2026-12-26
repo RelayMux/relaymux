@@ -1,4 +1,4 @@
-import { Tabs, TabsContent, TabsList, TabsTrigger, Panel, CodeBlock } from "@/components/ui";
+import { ClientProductIcon, Tabs, TabsContent, TabsList, TabsTrigger, Panel, CodeBlock } from "@/components/ui";
 import { useEffect, useMemo, useRef } from "react";
 import { useI18n } from "@/i18n";
 import { useStorefrontText } from "@/i18n/storefront";
@@ -55,7 +55,8 @@ export function ClientQuickConfig({
           <TabsList ref={tabsRef} aria-label={t("docs.clientConfigTitle")}>
             {templates.map((template) => (
               <TabsTrigger key={template.id} value={template.id}>
-                {clientTemplateLabel(template.labelKey, t, ts)}
+                <ClientProductIcon clientId={template.id} size="sm" />
+                <span>{clientTemplateLabel(template.labelKey, t, ts)}</span>
               </TabsTrigger>
             ))}
           </TabsList>

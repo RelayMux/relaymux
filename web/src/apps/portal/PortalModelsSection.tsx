@@ -4,6 +4,7 @@ import {
   Alert,
   Badge,
   Button,
+  ModelVendorIcon,
   PriceUnitToggle,
   type ColumnDef,
 } from "@/components/ui";
@@ -96,7 +97,10 @@ export function PortalModelsSection({ baseUrl, userId }: { baseUrl: string; user
       sortValue: (r) => r.id,
       cell: (r) => (
         <div className="flex flex-col items-start gap-1">
-          <span className="break-all font-medium text-fg tabular-mono">{r.id}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <ModelVendorIcon modelId={r.id} series={byId.get(r.id)?.series} displayName={r.display_name} size="sm" />
+            <span className="break-all font-medium text-fg tabular-mono">{r.id}</span>
+          </div>
           <CopyModelIdButton modelId={r.id} />
         </div>
       ),

@@ -117,6 +117,7 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range discoveryOperations {
 		fmt.Fprintf(&b, "- `%s %s` - %s\n", strings.ToUpper(entry.Method), entry.Path, entry.Description)
 	}
+	fmt.Fprintf(&b, "  - `POST /v1/audio/generations` JSON body: `{\"model\":\"<id>\",\"content\":[{\"type\":\"text\",\"text\":\"...\"}],\"output_format\":\"mp3\"}` (`content` must be a non-empty array; `output_format` recommends `mp3` and supports `mp3`, `wav`, `pcm`, `ogg_opus`; poll `GET /v1/tasks/{id}`).\n")
 	fmt.Fprintf(&b, "- `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` — Async job lifecycle\n")
 	fmt.Fprintf(&b, "- `GET /v2/usage?request_id=<id>` — Account balance and a single usage record\n")
 	fmt.Fprintf(&b, "- `GET /v2/usage/{request_id}` — Single usage record with its original ledger currency and exact micro amounts\n")
@@ -213,6 +214,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		methods[entry.Method] = map[string]any{"summary": entry.Description}
 	}
+	addAudioGenerationsOpenAPI(paths, spec["components"].(map[string]any)["schemas"].(map[string]any))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, spec)
 }

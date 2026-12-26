@@ -1,5 +1,5 @@
 import { Pencil, Trash2 } from "lucide-react";
-import { Badge, Button, DataTable, StatusDot, Switch, type ColumnDef } from "@/components/ui";
+import { Badge, Button, DataTable, ModelVendorIcon, StatusDot, Switch, type ColumnDef } from "@/components/ui";
 import type { AdminMessageKey } from "./i18n";
 import { routeOwnership } from "./computeOwnership";
 import { ProviderOwnershipBadge } from "./ProviderOwnershipBadge";
@@ -84,7 +84,10 @@ export function ModelRoutesTable({
       cell: (r) => (
         <div className="min-w-0">
           <div className="truncate font-medium text-fg">{r.providerName}</div>
-          <div className="truncate text-[12px] text-fg-2 tabular-mono">{r.upstreamModel}</div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ModelVendorIcon modelId={r.upstreamModel} size="sm" />
+            <div className="truncate text-[12px] text-fg-2 tabular-mono">{r.upstreamModel}</div>
+          </div>
           <div className="mt-1.5 flex items-center gap-2 text-[12px] text-fg-2">
             <Switch
               checked={r.rawRoute.enabled}

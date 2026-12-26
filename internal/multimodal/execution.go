@@ -145,36 +145,37 @@ func (s *Service) sendWorkflow(parent context.Context, d ops.Dispatch, lease tim
 	}
 }
 
-func (s *Service) executionPoll(ctx context.Context, t domain.AsyncTask, exec *pluginrt.ExecutionContext) (pluginrt.HTTPExecutor, bool, error) {
+func (s *Service) executionPoll(ctx, workers context.Context, asyncStage bool, t domain.AsyncTask, exec *pluginrt.ExecutionContext) (pluginrt.HTTPExecutor, bool, bool, error) {
 	_, target, err := s.store.ManagedTarget(ctx, t.RouteID, "")
 	if err != nil || !target.Durable() {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	e, err := s.store.Execution(ctx, t.RequestID)
 	if err != nil {
-		return nil, true, err
+		return nil, true, false, err
 	}
 	c, err := ops.ExecutionStorage(ctx, s.store, s.egress, target.DeliveryRoot)
 	if err != nil {
-		return nil, true, err
+		return nil, true, false, err
 	}
 	raw, err := c.ObserveExecution(ctx, s.store, e)
 	if err != nil || raw == nil {
-		return nil, true, err
+		return nil, true, false, err
 	}
 	if binaryMediaPlugin(t.PluginID) {
-		return nil, true, s.completeBinaryExecution(ctx, t, c, e, raw)
+		detached, err := s.completeBinaryExecution(ctx, workers, asyncStage, t, c, e, raw)
+		return nil, true, detached, err
 	}
 	var out struct {
 		Status string
 		Result durableMediaResult
 	}
 	if json.Unmarshal(raw, &out) != nil {
-		return nil, true, domain.ErrConflict
+		return nil, true, false, domain.ErrConflict
 	}
 	if out.Status == "completed" {
 		if err = out.Result.stage(ctx, exec, t.PluginID); err != nil {
-			return nil, true, err
+			return nil, true, false, err
 		}
 	}
 	return func(_ context.Context, r pluginrt.HTTPRequestInput, _ egress.RequestOptions) (pluginrt.HTTPResponseOutput, error) {
@@ -182,7 +183,7 @@ func (s *Service) executionPoll(ctx context.Context, t domain.AsyncTask, exec *p
 			return pluginrt.HTTPResponseOutput{}, domain.ErrInvalidConfig
 		}
 		return pluginrt.HTTPResponseOutput{Status: 200, Body: string(raw)}, nil
-	}, false, nil
+	}, false, false, nil
 }
 
 func binaryCustomerFields(r domain.PortableMedia, plugin, model string) (string, map[string]any) {
@@ -225,7 +226,7 @@ func binaryCustomerFields(r domain.PortableMedia, plugin, model string) (string,
 	return "audio", fields
 }
 
-func (s *Service) completeBinaryExecution(ctx context.Context, task domain.AsyncTask, storage *ops.S3Client, e store.Execution, raw []byte) error {
+func (s *Service) completeBinaryExecution(ctx, workers context.Context, asyncStage bool, task domain.AsyncTask, storage *ops.S3Client, e store.Execution, raw []byte) (bool, error) {
 	var out struct {
 		Status    string
 		RequestID string `json:"request_id"`
@@ -233,7 +234,7 @@ func (s *Service) completeBinaryExecution(ctx context.Context, task domain.Async
 		Result    domain.PortableMedia
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return domain.ErrConflict
+		return false, domain.ErrConflict
 	}
 	if out.Status != "completed" {
 		if task.PluginID == "managed-music" && task.Endpoint == "/v1/audio/music" {
@@ -250,65 +251,131 @@ func (s *Service) completeBinaryExecution(ctx context.Context, task domain.Async
 						out.RequestID, out.ErrorCode = result.RequestID, result.ErrorCode
 					}
 				} else if !errors.Is(err, domain.ErrNotFound) {
-					return err
+					return false, err
 				}
 			}
 			if out.RequestID == e.Request && out.ErrorCode == "reference_processing_failed" {
-				return s.finalizeFailed(ctx, task, out.ErrorCode, "reference transcription failed", 502)
+				dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+				defer cancelDB()
+				return true, s.finalizeFailed(dbCtx, task, out.ErrorCode, "reference transcription failed", 502)
 			}
 		}
-		return s.finalizeFailed(ctx, task, "media_job_failed", "media request failed", 502)
+		dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancelDB()
+		return true, s.finalizeFailed(dbCtx, task, "media_job_failed", "media request failed", 502)
 	}
 	if !s.nowFn().Before(task.TimeoutAt) {
-		return s.finalizeFailed(ctx, task, "task_timeout", "execution deadline exceeded", 504)
+		dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancelDB()
+		return true, s.finalizeFailed(dbCtx, task, "task_timeout", "execution deadline exceeded", 504)
 	}
 	mime, err := out.Result.ContentType(task.PluginID)
 	if err != nil || s.media == nil || out.RequestID != e.Request || e.Request != task.RequestID || e.Owner != task.ID || e.Route != task.RouteID {
-		return s.finalizeFailed(ctx, task, "media_result_invalid", "worker returned invalid media", 502)
+		dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancelDB()
+		return true, s.finalizeFailed(dbCtx, task, "media_result_invalid", "worker returned invalid media", 502)
 	}
 	route, err := s.store.GetRoute(ctx, task.RouteID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if task.PluginID == "managed-music" && !out.Result.MatchesMusicModel(route.UpstreamModel) {
-		return s.finalizeFailed(ctx, task, "media_result_invalid", "worker returned invalid media attribution", 502)
+		dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancelDB()
+		return true, s.finalizeFailed(dbCtx, task, "media_result_invalid", "worker returned invalid media attribution", 502)
 	}
 	grant, err := storage.ExecutionMediaURL(e)
 	if err != nil {
-		return err
+		return false, err
 	}
-	stageCtx, cancel := context.WithTimeout(ctx, pendingMediaStageTimeout)
-	defer cancel()
-	staged, err := s.media.StageFromURL(stageCtx, media.StageURLRequest{TaskID: task.ID, UserID: task.UserID,
-		SourceURL: grant, ContentType: mime, MaxBytes: out.Result.Size,
-		EgressOpts: egress.RequestOptions{Mode: domain.EgressDirect, ExtraSecrets: []string{grant}}})
-	if err != nil && stageCtx.Err() != nil {
-		return err
-	}
-	if err != nil || staged.Asset.SizeBytes != out.Result.Size || staged.Asset.SHA256 != out.Result.SHA256 {
-		return s.finalizeFailed(ctx, task, "media_stage_failed", "failed to custody media output", 502)
-	}
-	kind, fields := binaryCustomerFields(out.Result, task.PluginID, task.ModelID)
-	fields[kind] = map[string]any{"asset_id": staged.Asset.ID, "url": staged.SignedPath, "content_type": staged.Asset.ContentType,
-		"size_bytes": staged.Asset.SizeBytes, "sha256": staged.Asset.SHA256}
-	bundle, err := s.store.RoutePlugin(ctx, task.RouteID, task.PluginID)
-	if err != nil {
-		return err
-	}
-	if !s.nowFn().Before(task.TimeoutAt) {
-		return s.finalizeFailed(ctx, task, "task_timeout", "execution deadline exceeded", 504)
-	}
-	usage := map[string]any{"calls": 1}
-	if task.Modality == domain.ModalityAudio {
-		audioMS := out.Result.DurationMS
-		if audioMS <= 0 && out.Result.Duration > 0 {
-			audioMS = int64(math.Round(out.Result.Duration * 1000))
+
+	stageAndFinalize := func(parent context.Context) error {
+		remaining := task.TimeoutAt.Sub(s.nowFn())
+		if remaining <= 0 {
+			dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
+			defer cancelDB()
+			return s.finalizeFailed(dbCtx, task, "task_timeout", "execution deadline exceeded", 504)
 		}
-		if audioMS > 0 {
-			usage["audio_ms"] = audioMS
+		stageCtx, cancelStage := context.WithTimeout(parent, remaining)
+		var finish func() time.Time
+		if task.LeaseUntil != nil {
+			stop := make(chan struct{})
+			done := make(chan time.Time, 1)
+			go s.renewTaskLease(stageCtx, cancelStage, task, stop, done)
+			finish = func() time.Time {
+				close(stop)
+				return <-done
+			}
+		}
+		staged, err := s.media.StageFromURL(stageCtx, media.StageURLRequest{
+			TaskID: task.ID, UserID: task.UserID,
+			SourceURL: grant, ContentType: mime, MaxBytes: out.Result.Size,
+			EgressOpts: egress.RequestOptions{Mode: domain.EgressDirect, ExtraSecrets: []string{grant}},
+		})
+		if finish != nil {
+			lease := finish()
+			task.LeaseUntil = &lease
+		}
+		stageErrCtx := stageCtx.Err()
+		cancelStage()
+
+		dbCtx, cancelDB := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
+		defer cancelDB()
+		if err != nil {
+			s.logMediaStageFailure(dbCtx, task, 0, err)
+			if parent.Err() != nil && s.nowFn().Before(task.TimeoutAt) {
+				return err
+			}
+			if stageErrCtx != nil || errors.Is(err, context.DeadlineExceeded) {
+				if !s.nowFn().Before(task.TimeoutAt) {
+					return s.finalizeFailed(dbCtx, task, "task_timeout", "execution deadline exceeded", 504)
+				}
+				return err
+			}
+			return s.finalizeFailed(dbCtx, task, "media_stage_failed", "failed to custody media output", 502)
+		}
+		if staged.Asset.SizeBytes != out.Result.Size || staged.Asset.SHA256 != out.Result.SHA256 {
+			return s.finalizeFailed(dbCtx, task, "media_stage_failed", "failed to custody media output", 502)
+		}
+		kind, fields := binaryCustomerFields(out.Result, task.PluginID, task.ModelID)
+		fields[kind] = map[string]any{"asset_id": staged.Asset.ID, "url": staged.SignedPath, "content_type": staged.Asset.ContentType,
+			"size_bytes": staged.Asset.SizeBytes, "sha256": staged.Asset.SHA256}
+		bundle, err := s.store.RoutePlugin(dbCtx, task.RouteID, task.PluginID)
+		if err != nil {
+			return err
+		}
+		if !s.nowFn().Before(task.TimeoutAt) {
+			return s.finalizeFailed(dbCtx, task, "task_timeout", "execution deadline exceeded", 504)
+		}
+		usage := map[string]any{"calls": 1}
+		if task.Modality == domain.ModalityAudio {
+			audioMS := out.Result.DurationMS
+			if audioMS <= 0 && out.Result.Duration > 0 {
+				audioMS = int64(math.Round(out.Result.Duration * 1000))
+			}
+			if audioMS > 0 {
+				usage["audio_ms"] = audioMS
+			}
+		}
+		return s.finalizeCompleted(dbCtx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), fields, usage)
+	}
+
+	if asyncStage {
+		select {
+		case s.mediaStage <- struct{}{}:
+			s.mediaStageWG.Go(func() {
+				defer func() { <-s.mediaStage }()
+				if err := stageAndFinalize(workers); err != nil && workers.Err() == nil {
+					s.logger.Error("binary execution staging failed", "task", task.ID, "error", err)
+				}
+			})
+			return true, nil
+		default:
+			return false, nil
 		}
 	}
-	return s.finalizeCompleted(ctx, task, bundle, route.UpstreamModel, parseJSONObject(task.RequestJSON), fields, usage)
+	err = stageAndFinalize(workers)
+	return err == nil, err
 }
 
 type durableImage struct {
@@ -425,7 +492,7 @@ func (s *Service) reconcileExecutions(ctx context.Context, now time.Time) error 
 }
 
 func pollLease(t domain.AsyncTask) *time.Time {
-	if t.Status == domain.TaskSubmitting || (durableMediaPlugin(t.PluginID) && t.Status == domain.TaskInProgress) {
+	if t.Status == domain.TaskSubmitting || t.Status == domain.TaskInProgress {
 		return t.LeaseUntil
 	}
 	return nil

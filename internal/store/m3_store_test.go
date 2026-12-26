@@ -115,4 +115,63 @@ func exerciseM3Foundation(t *testing.T, st *Store) {
 	if ready.Status != domain.MediaReady || ready.SizeBytes != 1234 || ready.SHA256 != "deadbeef" {
 		t.Fatalf("unexpected ready asset: %+v", ready)
 	}
+
+	// RenewTaskLease supports CAS renewal for both submitting and in_progress tasks.
+	key, err := st.CreateAPIKey(ctx, domain.APIKey{UserID: u.ID, KeyPrefix: "m3", KeyHash: newID("hash")})
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	lease1 := now.Add(30 * time.Second)
+	lease2 := now.Add(60 * time.Second)
+	admitted, _, err := st.AdmitAsyncTask(ctx, AdmitTaskRequest{
+		Task: domain.AsyncTask{
+			UserID:     u.ID,
+			APIKeyID:   key.ID,
+			ModelID:    modelID,
+			ProviderID: prov.ID,
+			RouteID:    route.ID,
+			PluginID:   "fal-video",
+			Modality:   domain.ModalityVideo,
+			Endpoint:   "/v1/videos",
+			TimeoutAt:  now.Add(5 * time.Minute),
+		},
+		Hold: HoldRequest{
+			RequestID: newID("req"),
+			UserID:    u.ID,
+			APIKeyID:  key.ID,
+			ModelID:   modelID,
+			Endpoint:  "/v1/videos",
+			HoldMicro: 0,
+			Now:       now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("AdmitAsyncTask: %v", err)
+	}
+	ok, err := st.TransitionTaskSubmitting(ctx, admitted.ID, lease1)
+	if err != nil || !ok {
+		t.Fatalf("TransitionTaskSubmitting: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.RenewTaskLease(ctx, admitted.ID, lease1, lease2, now); err != nil || !ok {
+		t.Fatalf("RenewTaskLease submitting failed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.RenewTaskLease(ctx, admitted.ID, lease1, lease2.Add(time.Second), now); err != nil || ok {
+		t.Fatalf("RenewTaskLease stale submitting should fail: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.TransitionTaskInProgress(ctx, admitted.ID, "up-1", now, &lease2); err != nil || !ok {
+		t.Fatalf("TransitionTaskInProgress: ok=%v err=%v", ok, err)
+	}
+	leased, err := st.LeaseDueTasks(ctx, now, 30*time.Second, 10)
+	if err != nil || len(leased) != 1 || leased[0].ID != admitted.ID || leased[0].LeaseUntil == nil {
+		t.Fatalf("LeaseDueTasks in_progress: len=%d err=%v", len(leased), err)
+	}
+	gotLease := *leased[0].LeaseUntil
+	nextLease := gotLease.Add(30 * time.Second)
+	if ok, err := st.RenewTaskLease(ctx, admitted.ID, gotLease, nextLease, now); err != nil || !ok {
+		t.Fatalf("RenewTaskLease in_progress failed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.RenewTaskLease(ctx, admitted.ID, gotLease, nextLease.Add(time.Second), now); err != nil || ok {
+		t.Fatalf("RenewTaskLease stale in_progress should fail: ok=%v err=%v", ok, err)
+	}
 }
