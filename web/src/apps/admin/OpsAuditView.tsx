@@ -19,6 +19,7 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
 import { AuditDetailDrawer } from "./AuditDetailDrawer";
+import { StatusIncidentsPanel } from "./StatusIncidentsPanel";
 import { SystemUpgradePanel } from "./SystemUpgradePanel";
 import { useStableAdminText } from "./adminStableText";
 import type { AdminBackupRun, AdminSettingsPayload, AuditLogEntry, AuditLogResponse } from "./types";
@@ -35,10 +36,14 @@ export function OpsAuditView({
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>
           <TabsTrigger value="backups">{ta("upgradeBackupsTab")}</TabsTrigger>
+          <TabsTrigger value="status">{ta("opsStatusTab")}</TabsTrigger>
           <TabsTrigger value="upgrade">{ta("upgradeTitle")}</TabsTrigger>
         </TabsList>
         <TabsContent value="backups">
           <BackupsAuditPanel />
+        </TabsContent>
+        <TabsContent value="status">
+          <StatusIncidentsPanel />
         </TabsContent>
         <TabsContent value="upgrade">
           <SystemUpgradePanel {...upgradeProps} />
