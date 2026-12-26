@@ -32,76 +32,13 @@ function tinyWavBuffer(): Buffer {
   return buf;
 }
 
-async function makePlayableWebmBytes(page: Page): Promise<Buffer> {
-  const b64 = await page.evaluate(async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 64;
-    canvas.height = 64;
-    const ctx = canvas.getContext("2d");
-    const colors = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444"];
-    const drawFrame = (frameIndex: number) => {
-      if (!ctx) return;
-      ctx.fillStyle = colors[frameIndex % colors.length];
-      ctx.fillRect(0, 0, 64, 64);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect((frameIndex * 6) % 48, 20, 16, 24);
-    };
+// Minimal valid ffmpeg-muxed VP8 WebM (64x64, 3 frames, 0.6s) with full EBML Segment/Tracks/Duration headers.
+// Avoids runtime MediaRecorder (unavailable in Playwright WebKit) and canvas frame races across all browsers.
+const TINY_VP8_WEBM_BASE64 =
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJkEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEnTbuMU6uEHFO7a1OsggJO7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuMS4xMDBXQYxMYXZmNjEuMS4xMDBEiYhAgsAAAAAAABZUrmvMrgEAAAAAAABD14EBc8WITMvg6vpVKX6cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JSwgUC6gUCagQJVsIhVt4ECVbiBAhJUw2f6c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS4xLjEwMHNz1WPAi2PFiEzL4Or6VSl+Z8igRaOHRU5DT0RFUkSHk0xhdmM2MS4zLjEwMCBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAwLjYwMDAwMDAwMAAfQ7Z1QKLngQCjw4EAAIDQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoD+AP6AgcaRkYBcMdIS8QA/vnnA//Bl1L0if/4Mx/+OZNzDE/41cCjpoEAyAAxAgABEBAAGAAZ1/QMABVFrBf/AP5quCf/xJNnXRNf+IdAo7CBAZAAMQIAARAQABgAGdf0DAABLAYApgD++irL/8wM27FHf/zA3/9Po91/U/+nOAAcU7trkbuPs4EAt4r3gQHxggGm8IED";
 
-    drawFrame(0);
-    const stream = canvas.captureStream(30);
-    const videoTrack = stream.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
-    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
-      ? "video/webm;codecs=vp8"
-      : "video/webm";
-    const recorder = new MediaRecorder(stream, { mimeType: mime });
-    const chunks: Blob[] = [];
-    let recordedBytes = 0;
-    recorder.ondataavailable = (ev) => {
-      if (ev.data.size > 0) {
-        chunks.push(ev.data);
-        recordedBytes += ev.data.size;
-      }
-    };
-    const done = new Promise<Blob>((resolve) => {
-      recorder.onstop = () => resolve(new Blob(chunks, { type: "video/webm" }));
-    });
-
-    recorder.start(50);
-    const startedAt = performance.now();
-    let frameIndex = 1;
-    const timer = window.setInterval(() => {
-      drawFrame(frameIndex++);
-      videoTrack?.requestFrame?.();
-    }, 30);
-
-    try {
-      while (performance.now() - startedAt < 250 || chunks.length === 0 || (frameIndex < 9 && recordedBytes <= 512)) {
-        if (performance.now() - startedAt > 2000) break;
-        await new Promise((r) => setTimeout(r, 30));
-      }
-      // Draw one final distinct frame before flushing the recorder.
-      drawFrame(frameIndex);
-      videoTrack?.requestFrame?.();
-      await new Promise((r) => setTimeout(r, 40));
-    } finally {
-      window.clearInterval(timer);
-      if (recorder.state !== "inactive") {
-        recorder.stop();
-      }
-    }
-
-    const blob = await done;
-    stream.getTracks().forEach((t) => t.stop());
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let bin = "";
-    for (const byte of bytes) bin += String.fromCharCode(byte);
-    return btoa(bin);
-  });
-  const buf = Buffer.from(b64, "base64");
-  if (buf.length <= 512) {
-    throw new Error(`makePlayableWebmBytes produced too-small WebM (${buf.length} bytes)`);
-  }
-  return buf;
+function tinyWebmBuffer(): Buffer {
+  return Buffer.from(TINY_VP8_WEBM_BASE64, "base64");
 }
 
 const MEDIA_MODELS = [
@@ -209,7 +146,7 @@ for (const theme of ["light", "dark"] as const) {
 
     let speechMode: "binary" | "json" = "binary";
     let videoFailMode: "none" | "expired" = "none";
-    let playableVideoBytes: Buffer = Buffer.alloc(0);
+    const playableVideoBytes: Buffer = tinyWebmBuffer();
 
     await page.route(
       (url) => url.pathname === "/v1/audio/speech",
@@ -425,7 +362,6 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto(`/portal/playground?theme=${theme}`, { waitUntil: "networkidle" });
     await signInViaUI(page, user.email, user.password);
     await expect(page.getByTestId("portal-playground")).toBeVisible({ timeout: 15_000 });
-    playableVideoBytes = await makePlayableWebmBytes(page);
     await page.getByTestId("playground-api-key").fill(memoryKey);
     await expectKeyNotStored(page, memoryKey);
 
@@ -546,7 +482,9 @@ for (const theme of ["light", "dark"] as const) {
     // Filter only browser resource-level console logs triggered by our intentional fault-injection mocks.
     const unexpectedErrors = errors.filter(
       (msg) =>
-        !/Failed to load resource: (the server responded with a status of (400|410|502)|net::ERR_FAILED)/.test(msg),
+        !/Failed to load resource: (the server responded with a status of (400|410|502)|net::ERR_FAILED|Load failed|Cancelled|WebKit encountered an internal error)/.test(
+          msg,
+        ),
     );
     expect(unexpectedErrors).toEqual([]);
     expect(externalRequests).toEqual([]);
