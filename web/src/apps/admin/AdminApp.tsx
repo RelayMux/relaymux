@@ -55,7 +55,7 @@ const ADMIN_SECTIONS = [
 ] as const;
 
 const SETTINGS_TABS = ["brand", "announcements", "commerce", "security"] as const;
-const OPS_TABS = ["backups", "upgrade"] as const;
+const OPS_TABS = ["backups", "status", "upgrade"] as const;
 export default function AdminApp({
   brand,
   pathname,
@@ -330,7 +330,7 @@ export default function AdminApp({
       ) : section === "ops" ? (
         <OpsAuditView
           tab={opsTab}
-          onTabChange={(next) => onNavigate(next === "backups" ? "/admin/ops" : "/admin/ops/upgrade")}
+          onTabChange={(next) => onNavigate(next === "backups" ? "/admin/ops" : `/admin/ops/${next}`)}
           status={updateStatus}
           checkState={updateCheck}
           onCheckForUpdate={checkForUpdate}
