@@ -11,6 +11,11 @@ function manifest() {
   };
 }
 
+function positiveInt(v) {
+  var n = Number(v);
+  return isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
 function submit(ctx) {
   var req = ctx.request || {};
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
@@ -90,12 +95,17 @@ function poll(ctx) {
 
   var fmt = String(data.audio_format || "mp3").toLowerCase();
   var mime = String(data.mime_type || (fmt === "wav" ? "audio/wav" : fmt === "flac" ? "audio/flac" : "audio/mpeg"));
-  var duration = Number(data.duration_seconds || 30);
+  var duration = Number(data.duration_seconds || 0);
+  var durMs = positiveInt(data.duration_ms) || positiveInt(duration * 1000);
+  if (duration <= 0 && durMs > 0) duration = Math.round(durMs) / 1000;
+  if (duration <= 0) duration = Number((ctx.request && ctx.request.duration) || 30);
+  if (durMs <= 0 && duration > 0) durMs = positiveInt(duration * 1000);
   var resultObj = {
     model: ctx.model,
     audio_format: fmt,
     duration_seconds: duration
   };
+  if (durMs > 0) resultObj.duration_ms = durMs;
   if (data.observation && typeof data.observation === "object") {
     resultObj.observation = {
       gpu_elapsed_sec: Number(data.observation.gpu_elapsed_sec || 0)
@@ -105,6 +115,9 @@ function poll(ctx) {
       gpu_elapsed_sec: Number(data.usage.gpu_seconds || data.usage.total_seconds || data.usage.elapsed_seconds || 0)
     };
   }
+
+  var usage = { calls: 1 };
+  if (durMs > 0) usage.audio_ms = durMs;
 
   // Defer large protected audio streaming to Go (outside the 5s Goja hook interrupt window).
   return {
@@ -119,9 +132,7 @@ function poll(ctx) {
         auth_mode: "provider_bearer"
       }
     ],
-    usage: {
-      calls: 1
-    }
+    usage: usage
   };
 }
 
@@ -141,9 +152,18 @@ function cancel(ctx) {
   };
 }
 
-function normalizeUsage() {
-  // M8 V1 uses fixed per-call retail pricing; worker GPU elapsed seconds are observation only.
-  return { calls: 1 };
+function normalizeUsage(ctx) {
+  var raw = (ctx && ctx.raw_usage) || {};
+  var res = (ctx && ctx.result) || {};
+  var req = (ctx && ctx.request) || {};
+  var ms = positiveInt(raw.audio_ms) ||
+    positiveInt(raw.duration_ms) ||
+    positiveInt(res.duration_ms) ||
+    positiveInt(Number(res.duration_seconds || 0) * 1000) ||
+    positiveInt(Number(req.duration || req.seconds || 0) * 1000);
+  var out = { calls: 1 };
+  if (ms > 0) out.audio_ms = ms;
+  return out;
 }
 
 module.exports = {

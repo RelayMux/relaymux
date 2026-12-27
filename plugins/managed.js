@@ -32,6 +32,7 @@ function submit(ctx) {
   keys.forEach(function(k) {
     if (ctx.request[k] !== undefined) payload[k] = ctx.request[k];
   });
+  if (typeof transformPayload === "function") payload = transformPayload(ctx, payload);
   // Private volume handles belong to the worker. No user-provided upload destinations.
   if (/(?:volume|staged|file):\/\//i.test(JSON.stringify(payload))) return failure("private_input");
   var resp = request(ctx, "POST", ctx.endpoint, payload);

@@ -715,3 +715,82 @@ func TestM14OpenAIVideosRejectsInvalidRoutingAndNormalizesFallback(t *testing.T)
 		}
 	}
 }
+
+func TestManagedVideoAndAceStepDurationUsageAnd720pMapping(t *testing.T) {
+	ctx := t.Context()
+	rt := NewRuntime(nil)
+	builtin, err := plugins.ListBuiltin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]plugins.BuiltinPlugin{}
+	for _, b := range builtin {
+		byID[b.ID] = b
+	}
+
+	// 1. ace-step-music emits audio_ms alongside calls for per-second audio billing.
+	ace := byID["ace-step-music"]
+	acePoll, err := rt.Poll(ctx, ace.ID, ace.SourceJS, PollInput{
+		Provider:       ProviderConfig{BaseURL: "https://ace.example.test", APIKey: "wk.ws"},
+		Model:          "ace-step-1.5",
+		UpstreamTaskID: "ace_01",
+	}, ExecutionContext{HTTPExec: func(_ context.Context, _ HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+		return HTTPResponseOutput{Status: 200, Body: `{"id":"ace_01","status":"completed","audio_format":"mp3","duration_seconds":29.5,"observation":{"gpu_elapsed_sec":12.3}}`}, nil
+	}})
+	if err != nil || acePoll.Status != "completed" {
+		t.Fatalf("ace-step poll failed: %+v err=%v", acePoll, err)
+	}
+	aceNorm, err := rt.NormalizeUsage(ctx, ace.ID, ace.SourceJS, UsageInput{
+		RawUsage: acePoll.Usage, Result: acePoll.Result, Request: map[string]any{"duration": 30}, Modality: domain.ModalityAudio,
+	})
+	if err != nil || !reflect.DeepEqual(aceNorm, NormalizedUsage{"calls": 1, "audio_ms": 29500}) {
+		t.Fatalf("ace-step usage = %+v err=%v", aceNorm, err)
+	}
+
+	// 2. managed-video maps 720p -> 768p for minimax-h3* only, leaving flashvsr-video untouched.
+	mv := byID["managed-video"]
+	for _, tc := range []struct {
+		upstream string
+		wantRes  string
+	}{
+		{"minimax-h3", "768p"},
+		{"minimax-h3-lite", "768p"},
+		{"flashvsr-video", "720p"},
+	} {
+		var sent map[string]any
+		sub, err := rt.Submit(ctx, mv.ID, mv.SourceJS, SubmitInput{
+			Provider:      ProviderConfig{BaseURL: "https://vid.example.test", APIKey: "wk.ws"},
+			Model:         tc.upstream,
+			UpstreamModel: tc.upstream,
+			Endpoint:      "/v1/videos",
+			Request:       map[string]any{"prompt": "ocean", "seconds": 10, "resolution": "720p"},
+		}, ExecutionContext{HTTPExec: func(_ context.Context, in HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+			_ = json.Unmarshal([]byte(in.Body), &sent)
+			return HTTPResponseOutput{Status: 202, Body: `{"id":"vid_01","status":"queued"}`}, nil
+		}})
+		if err != nil || sub.Status != "in_progress" {
+			t.Fatalf("%s submit failed: %+v err=%v", tc.upstream, sub, err)
+		}
+		if sent["resolution"] != tc.wantRes {
+			t.Fatalf("%s sent resolution=%v want %s", tc.upstream, sent["resolution"], tc.wantRes)
+		}
+	}
+
+	// 3. managed-video emits output_video_ms alongside calls from poll and normalizeUsage.
+	vidPoll, err := rt.Poll(ctx, mv.ID, mv.SourceJS, PollInput{
+		Provider:       ProviderConfig{BaseURL: "https://vid.example.test", APIKey: "wk.ws"},
+		Model:          "minimax-h3-lite",
+		UpstreamTaskID: "vid_01",
+	}, ExecutionContext{HTTPExec: func(_ context.Context, _ HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+		return HTTPResponseOutput{Status: 200, Body: `{"id":"vid_01","status":"completed","seconds":"10","usage":{"duration_seconds":10}}`}, nil
+	}})
+	if err != nil || vidPoll.Status != "completed" {
+		t.Fatalf("managed-video poll failed: %+v err=%v", vidPoll, err)
+	}
+	vidNorm, err := rt.NormalizeUsage(ctx, mv.ID, mv.SourceJS, UsageInput{
+		RawUsage: vidPoll.Usage, Result: vidPoll.Result, Request: map[string]any{"seconds": 10}, Modality: domain.ModalityVideo,
+	})
+	if err != nil || !reflect.DeepEqual(vidNorm, NormalizedUsage{"calls": 1, "output_video_ms": 10000}) {
+		t.Fatalf("managed-video usage = %+v err=%v", vidNorm, err)
+	}
+}
