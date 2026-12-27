@@ -1,5 +1,5 @@
 import { Plus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   DataTable,
@@ -26,7 +26,7 @@ import { ComputeDeploymentsTable, type DeploymentJobAction } from "./ComputeDepl
 import { ComputeWorkloads, TrialDrawer } from "./ComputeWorkloads";
 import { ComputeScaledownDrawer } from "./ComputeScaledownDrawer";
 import { ComputeJobDrawer } from "./ComputeJobDrawer";
-import { ipCollision, lifecycleTone } from "./computeOwnership";
+import { hasActiveComputeWork, ipCollision, lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import type { AdminProxy } from "./types";
 import type {
@@ -66,6 +66,12 @@ export function ComputeView() {
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [warnMsg, setWarnMsg] = useState("");
+  const inspectDepIdRef = useRef<string | null>(null);
+  const pollInFlightRef = useRef(false);
+
+  useEffect(() => {
+    inspectDepIdRef.current = inspectDep?.id ?? null;
+  }, [inspectDep?.id]);
 
   const loadAll = useCallback(async () => {
     try {
@@ -93,18 +99,68 @@ export function ComputeView() {
     }
   }, [ta]);
 
+  const refreshProgress = useCallback(async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
+    try {
+      const openDepId = inspectDepIdRef.current;
+      const [dRes, jRes, detail] = await Promise.all([
+        apiRequest<{ data: ComputeDeployment[] }>("/api/v1/admin/compute/deployments"),
+        apiRequest<{ data: ComputeJob[] }>("/api/v1/admin/compute/jobs?limit=50"),
+        openDepId
+          ? apiRequest<{
+              deployment: ComputeDeployment;
+              revisions: ComputeRevision[];
+              jobs: ComputeJob[];
+            }>(`/api/v1/admin/compute/deployments/${encodeURIComponent(openDepId)}`).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      setDeployments(dRes.data ?? []);
+      setJobs(jRes.data ?? []);
+      if (detail && inspectDepIdRef.current === openDepId) {
+        setInspectDep(detail.deployment);
+        setInspectRevs(detail.revisions ?? []);
+        setInspectJobs(detail.jobs ?? []);
+      }
+    } catch {
+      // Transient polling errors should not disrupt active view state; next tick retries.
+    } finally {
+      pollInFlightRef.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  async function runAction(id: string, fn: () => Promise<string>) {
+  const activeWork = hasActiveComputeWork(deployments, jobs);
+  useEffect(() => {
+    if (!activeWork) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        void refreshProgress();
+      }
+    }, 3000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        void refreshProgress();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [activeWork, refreshProgress]);
+
+  async function runAction(id: string, fn: () => Promise<string>, rawMessage = false) {
     setBusyId(id);
     setErrMsg("");
     setMsg("");
     setWarnMsg("");
     try {
       const detail = await fn();
-      setMsg(ta("computeActionSucceeded").replace("{detail}", detail));
+      setMsg(rawMessage ? detail : ta("computeActionSucceeded").replace("{detail}", detail));
       await loadAll();
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("computeActionFailed"));
@@ -115,17 +171,28 @@ export function ComputeView() {
   }
 
   function runJob(row: ComputeDeployment, action: DeploymentJobAction, label: string) {
-    return runAction(row.id, async () => {
-      const path = `/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/${action}`;
-      const { job } = await apiRequest<{ job: ComputeJob }>(path, {
-        method: "POST",
-        body: { idempotency_key: `${action}:${row.id}:r${row.revision}:${Date.now()}` },
-      });
-      if (job.status !== "succeeded") {
-        throw new ApiError(409, "unconfirmed", ta("computeUnconfirmed"));
-      }
-      return label;
-    });
+    return runAction(
+      row.id,
+      async () => {
+        const path = `/api/v1/admin/compute/deployments/${encodeURIComponent(row.id)}/${action}`;
+        const { job } = await apiRequest<{ job: ComputeJob }>(path, {
+          method: "POST",
+          body: { idempotency_key: `${action}:${row.id}:r${row.revision}:${Date.now()}` },
+        });
+        if (job.status === "running" || job.status === "queued") {
+          return action === "deploy"
+            ? ta("computeDeployStarted")
+            : action === "drain-stop"
+              ? ta("computeDrainStopStarted")
+              : ta("computeActionSucceeded").replace("{detail}", label);
+        }
+        if (job.status !== "succeeded") {
+          throw new ApiError(409, "unconfirmed", ta("computeUnconfirmed"));
+        }
+        return ta("computeActionSucceeded").replace("{detail}", label);
+      },
+      true,
+    );
   }
 
   async function openInspect(dep: ComputeDeployment) {
@@ -254,6 +321,7 @@ export function ComputeView() {
             <ComputeDeploymentsTable
               deployments={deployments}
               connections={connections}
+              jobs={jobs}
               inventory={inventory}
               busyId={busyId}
               enabled={status.enabled}

@@ -1,16 +1,17 @@
-import { Activity, FileText, Play, RotateCcw, Square, Upload } from "lucide-react";
+import { Activity, FileText, Loader2, Play, RotateCcw, Square, Upload } from "lucide-react";
 import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
 import { ComputeScaledownSummary } from "./ComputeScaledownDrawer";
 import { billingAllocation } from "./computeBilling";
-import { lifecycleTone } from "./computeOwnership";
+import { deploymentJobPhase, isJobLeaseActive, latestMutatingJob, lifecycleTone } from "./computeOwnership";
 import { useAdminText } from "./i18n";
-import type { ComputeConnection, ComputeDeployment, WorkloadInventory } from "./types-compute";
+import type { ComputeConnection, ComputeDeployment, ComputeJob, WorkloadInventory } from "./types-compute";
 
 export type DeploymentJobAction = "deploy" | "drain-stop" | "reconcile";
 
 export function ComputeDeploymentsTable({
   deployments,
   connections,
+  jobs = [],
   inventory,
   busyId,
   enabled,
@@ -23,6 +24,7 @@ export function ComputeDeploymentsTable({
 }: {
   deployments: ComputeDeployment[];
   connections: ComputeConnection[];
+  jobs?: ComputeJob[];
   inventory?: WorkloadInventory;
   busyId: string;
   enabled: boolean;
@@ -71,7 +73,39 @@ export function ComputeDeploymentsTable({
     {
       key: "lifecycle",
       header: ta("computeColLifecycle"),
-      cell: (row) => <StatusDot tone={lifecycleTone(row.lifecycle_state)} label={row.lifecycle_state} />,
+      cell: (row) => {
+        const phase = deploymentJobPhase(row, jobs);
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <StatusDot
+              tone={phase === "needs_reconcile" ? "danger" : lifecycleTone(row.lifecycle_state)}
+              label={row.lifecycle_state}
+            />
+            {phase === "running" ? (
+              <span className="inline-flex items-center gap-1 text-[11px] text-fg-2">
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                <span>{ta("computeJobRunningHint")}</span>
+              </span>
+            ) : null}
+            {phase === "needs_reconcile" ? (
+              <>
+                <Badge tone="warning">{ta("computeNeedsReconcileBadge")}</Badge>
+                <span
+                  className="max-w-[220px] truncate text-[11px] text-negative-fg"
+                  title={row.last_error || ta("computeNeedsReconcileHint")}
+                >
+                  {row.last_error || ta("computeNeedsReconcileHint")}
+                </span>
+              </>
+            ) : null}
+            {row.lifecycle_state === "failed" && row.last_error ? (
+              <span className="max-w-[220px] truncate text-[11px] text-negative-fg" title={row.last_error}>
+                {row.last_error}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: "billing",
@@ -105,6 +139,8 @@ export function ComputeDeploymentsTable({
       header: ta("actionsCol"),
       cell: (row) => {
         const busy = busyId === row.id || !enabled;
+        const phase = deploymentJobPhase(row, jobs);
+        const activeLease = phase === "running" && isJobLeaseActive(latestMutatingJob(row.id, jobs));
         return (
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -116,7 +152,12 @@ export function ComputeDeploymentsTable({
               <Play className="mr-1 h-3.5 w-3.5" />
               {ta("computeDeployBtn")}
             </Button>
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => onRunJob(row, "reconcile", ta("computeReconcileBtn"))}>
+            <Button
+              size="sm"
+              variant={phase === "needs_reconcile" ? "primary" : "secondary"}
+              disabled={busy || activeLease}
+              onClick={() => onRunJob(row, "reconcile", ta("computeReconcileBtn"))}
+            >
               <RotateCcw className="mr-1 h-3.5 w-3.5" />
               {ta("computeReconcileBtn")}
             </Button>
@@ -145,7 +186,12 @@ export function ComputeDeploymentsTable({
             <Button
               size="sm"
               variant="secondary"
-              disabled={busy || (!row.remote_app_id && !row.lease_id) || row.lifecycle_state === "stopped"}
+              disabled={
+                busy ||
+                activeLease ||
+                (!row.remote_app_id && !row.lease_id) ||
+                row.lifecycle_state === "stopped"
+              }
               onClick={() => onRunJob(row, "drain-stop", ta("computeDrainStopBtn"))}
             >
               <Square className="mr-1 h-3.5 w-3.5" />

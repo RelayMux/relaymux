@@ -299,6 +299,13 @@ func (s *Server) AuthService() *auth.Service {
 	return s.auth
 }
 
+// Close cancels and drains in-flight background compute operations before closing the store.
+func (s *Server) Close() {
+	if s.compute != nil {
+		s.compute.Close()
+	}
+}
+
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.allowInitialSetupDataPlane(w, r) {

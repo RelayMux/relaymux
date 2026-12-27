@@ -112,6 +112,38 @@ export interface ArtifactGroups {
   supersededBy: Map<string, string>;
 }
 
+export type DeploymentJobPhase = "running" | "needs_reconcile" | "idle";
+
+export function latestMutatingJob(deploymentId: string, jobs: ComputeJob[]): ComputeJob | undefined {
+  return jobs.find((j) => j.deployment_id === deploymentId && (j.action === "deploy" || j.action === "stop"));
+}
+
+export function isJobLeaseActive(job: ComputeJob | undefined, nowMs = Date.now()): boolean {
+  if (!job) return false;
+  if (job.status === "queued") return true;
+  if (job.status !== "running") return false;
+  if (!job.lease_until) return true;
+  const until = Date.parse(job.lease_until);
+  return Number.isNaN(until) || until > nowMs;
+}
+
+export function deploymentJobPhase(dep: ComputeDeployment, jobs: ComputeJob[]): DeploymentJobPhase {
+  const job = latestMutatingJob(dep.id, jobs);
+  if (job?.status === "needs_reconcile") return "needs_reconcile";
+  if (job && (job.status === "running" || job.status === "queued")) return "running";
+  if (dep.lifecycle_state === "deploying" || dep.lifecycle_state === "draining") {
+    return dep.last_error ? "needs_reconcile" : "running";
+  }
+  return "idle";
+}
+
+export function hasActiveComputeWork(deployments: ComputeDeployment[], jobs: ComputeJob[]): boolean {
+  if (jobs.some((j) => j.status === "running" || j.status === "queued")) {
+    return true;
+  }
+  return deployments.some((d) => deploymentJobPhase(d, jobs) === "running");
+}
+
 export function groupArtifactVersions(artifacts: ComputeArtifact[]): ArtifactGroups {
   const newest = new Map<string, ComputeArtifact>();
   for (const a of artifacts) {

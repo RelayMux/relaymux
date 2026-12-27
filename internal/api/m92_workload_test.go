@@ -163,6 +163,7 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer svc.Close()
 	pass := rand.Text() + "a1!"
 	admin, err := svc.auth.CreateUser(ctx, "admin-m92@example.test", pass, domain.RoleAdmin, 0)
 	if err != nil {
@@ -238,7 +239,33 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 	var dep domain.ComputeDeployment
 	call("deployments", map[string]any{"connection_id": conn.ID, "artifact_id": plan.Artifact.ID, "slug": "lake"}, 201, &dep)
 	prefix := "deployments/" + dep.ID + "/"
-	call(prefix+"deploy", map[string]any{}, 200, nil)
+	waitJob := func(jobID string, want domain.ComputeDeploymentState) {
+		t.Helper()
+		for until := time.Now().Add(3 * time.Second); ; {
+			var detail struct {
+				Deployment domain.ComputeDeployment `json:"deployment"`
+				Jobs       []domain.ComputeJob      `json:"jobs"`
+			}
+			call("deployments/"+dep.ID, nil, 200, &detail)
+			for _, j := range detail.Jobs {
+				if j.ID == jobID && j.Status == domain.ComputeJobSucceeded && detail.Deployment.LifecycleState == want {
+					return
+				}
+				if j.ID == jobID && (j.Status == domain.ComputeJobFailed || j.Status == domain.ComputeJobNeedsReconcile) {
+					t.Fatalf("job %s failed: status=%s err=%s", jobID, j.Status, j.ErrorMessage)
+				}
+			}
+			if time.Now().After(until) {
+				t.Fatalf("timed out waiting for %s -> %s (got %s)", jobID, want, detail.Deployment.LifecycleState)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	var deployResp struct {
+		Job domain.ComputeJob `json:"job"`
+	}
+	call(prefix+"deploy", map[string]any{}, 202, &deployResp)
+	waitJob(deployResp.Job.ID, domain.ComputeStateDeployed)
 	call(prefix+"health", map[string]any{}, 200, nil)
 	var trial compute.TrialResult
 	checkRevision := func(status string) {
@@ -473,5 +500,9 @@ func testColdDelivery(t *testing.T, delay time.Duration) {
 			t.Fatalf("late settlement %d %d %d %d %v %v", len(usage), u.HeldMicro, u.BalanceMicro, hits.Load(), err, e)
 		}
 	}
-	call(prefix+"drain-stop", map[string]any{}, 200, nil)
+	var stopResp struct {
+		Job domain.ComputeJob `json:"job"`
+	}
+	call(prefix+"drain-stop", map[string]any{}, 202, &stopResp)
+	waitJob(stopResp.Job.ID, domain.ComputeStateStopped)
 }

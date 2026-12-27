@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/catalog"
@@ -85,6 +86,11 @@ type Service struct {
 	stopWait     time.Duration
 	stopPoll     time.Duration
 	nowFn        func() time.Time
+	bgCtx        context.Context
+	bgCancel     context.CancelFunc
+	bgMu         sync.Mutex
+	bgClosed     bool
+	bgWG         sync.WaitGroup
 }
 
 // NewService constructs the L4 compute control plane. Compute is disabled by default unless enabled explicitly.
@@ -95,6 +101,7 @@ func NewService(st *store.Store, pool *egress.Pool, cat *catalog.Service, logger
 	if logger == nil {
 		logger = slog.Default()
 	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Service{
 		trials:       make(chan struct{}, 4),
 		store:        st,
@@ -108,6 +115,8 @@ func NewService(st *store.Store, pool *egress.Pool, cat *catalog.Service, logger
 		stopWait:     defaultStopWait,
 		stopPoll:     defaultStopPoll,
 		nowFn:        func() time.Time { return time.Now().UTC() },
+		bgCtx:        bgCtx,
+		bgCancel:     bgCancel,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -177,134 +186,6 @@ func (s *Service) VerifyConnection(ctx context.Context, actor domain.Actor, conn
 	}
 
 	return s.finishVerified(ctx, actor, conn, job, res, cleanLog, dctx.Secrets)
-}
-
-// Deploy submits an idempotent deployment job. It refuses blind retries whenever unconfirmed
-// remote state exists and never auto-publishes a deployment into the customer catalog.
-func (s *Service) Deploy(ctx context.Context, actor domain.Actor, deploymentID, idempotencyKey string) (domain.ComputeJob, domain.ComputeDeployment, error) {
-	if !s.enabled {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, domain.ErrComputeDisabled
-	}
-	dep, err := s.store.GetComputeDeployment(ctx, deploymentID, true)
-	if err != nil {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, err
-	}
-	if strings.TrimSpace(idempotencyKey) == "" {
-		idempotencyKey = fmt.Sprintf("deploy:%s:rev%d", dep.ID, dep.Revision)
-	}
-
-	if job, found, err := s.priorMutation(ctx, dep, idempotencyKey, domain.ComputeActionDeploy); found || err != nil {
-		return job, dep, err
-	}
-	if dep.PublishedRouteID != nil || dep.LifecycleState != domain.ComputeStateDraft && dep.LifecycleState != domain.ComputeStateFailed {
-		return domain.ComputeJob{}, dep, domain.ErrConflict
-	}
-
-	artifact, err := s.store.GetComputeArtifact(ctx, dep.ArtifactID)
-	if err != nil {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, err
-	}
-	if !artifact.Enabled {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, fmt.Errorf("%w: artifact %s is disabled", domain.ErrInvalidConfig, artifact.ID)
-	}
-	_, dctx, drv, err := s.resolveDriverContext(ctx, dep.ConnectionID)
-	if err != nil {
-		return domain.ComputeJob{}, domain.ComputeDeployment{}, err
-	}
-	if dep.InferenceSecret != "" {
-		dctx.Secrets = append(dctx.Secrets, dep.InferenceSecret)
-	}
-
-	spec, err := s.prepareDeployment(ctx, dep, artifact, dctx, drv)
-	if err != nil {
-		return domain.ComputeJob{}, dep, err
-	}
-	depID := dep.ID
-	job, created, err := s.store.CreateOrGetComputeJob(ctx, domain.ComputeJob{
-		DeploymentID:   &depID,
-		ConnectionID:   dep.ConnectionID,
-		Revision:       dep.Revision,
-		Action:         domain.ComputeActionDeploy,
-		IdempotencyKey: idempotencyKey,
-		Status:         domain.ComputeJobQueued,
-	})
-	if err != nil || !created {
-		latestDep, _ := s.store.GetComputeDeployment(ctx, dep.ID, false)
-		return job, latestDep, err
-	}
-
-	lease := defaultJobLease
-	if timed, ok := drv.(interface{ DeploymentTimeout() time.Duration }); ok {
-		lease = max(lease, timed.DeploymentTimeout()+5*time.Minute)
-	}
-	if err = s.store.ClaimMutation(ctx, job, dep, s.nowFn().Add(lease)); err != nil {
-		finishErr := s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, "", "", "{}", "revision already changed or busy")
-		return job, dep, errors.Join(err, finishErr)
-	}
-
-	dep.LifecycleState = domain.ComputeStateDeploying
-	dep.LastError = ""
-	started, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.start", dep)
-	if err != nil {
-		return job, dep, err
-	}
-
-	dep.ScaledownWindowOverride = started.ScaledownWindowOverride
-	spec.JobID = job.ID
-	dctx.JobID = job.ID
-	spec.Deployment = dep
-	res, deployErr := drv.Deploy(ctx, dctx, spec)
-	if res.InferenceSecret != "" {
-		dctx.Secrets = append(dctx.Secrets, res.InferenceSecret)
-	}
-	cleanLog := scrubLog(res.Logs, dctx.Secrets...)
-
-	if deployErr != nil {
-		cleanErr := scrubLog(deployErr.Error(), dctx.Secrets...)
-		if errors.Is(deployErr, ErrUncertainOutcome) || errors.Is(deployErr, context.DeadlineExceeded) || errors.Is(deployErr, context.Canceled) {
-			// The caller may have disconnected after the cloud accepted the deployment.
-			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := s.store.MarkComputeJobNeedsReconcile(saveCtx, job.ID, res.RemoteAppID, cleanLog, cleanErr); err != nil {
-				return job, dep, errors.Join(ErrUncertainOutcome, err)
-			}
-			dep.LastError = cleanErr
-			updatedDep, updateErr := s.store.UpdateComputeDeployment(saveCtx, actor, "compute.deployment.deploy.unconfirmed", dep)
-			finalJob, readErr := s.store.GetComputeJob(saveCtx, job.ID)
-			return finalJob, updatedDep, errors.Join(fmt.Errorf("%w: %s", ErrUncertainOutcome, cleanErr), updateErr, readErr)
-		}
-		_ = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobFailed, res.RemoteAppID, cleanLog, "{}", cleanErr)
-		dep.LifecycleState = domain.ComputeStateFailed
-		dep.LastError = cleanErr
-		updatedDep, _ := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.failed", dep)
-		finalJob, _ := s.store.GetComputeJob(ctx, job.ID)
-		return finalJob, updatedDep, deployErr
-	}
-
-	// Deployment succeeded remotely: stay in `deployed` (never auto-publish or auto-sell).
-	dep.RemoteAppID = strings.TrimSpace(res.RemoteAppID)
-	if dep.RemoteAppID == "" {
-		dep.RemoteAppID = dep.AppName
-	}
-	dep.BaseURL = strings.TrimRight(strings.TrimSpace(res.BaseURL), "/")
-	if strings.TrimSpace(res.InferenceSecret) != "" {
-		dep.InferenceSecret = strings.TrimSpace(res.InferenceSecret)
-	}
-	dep.LifecycleState = domain.ComputeStateDeployed
-	dep.HealthStatus = "pending"
-	dep.LastError = ""
-
-	updatedDep, err := s.store.UpdateComputeDeployment(ctx, actor, "compute.deployment.deploy.succeeded", dep)
-	if err != nil {
-		return job, dep, err
-	}
-	resJSON, _ := json.Marshal(map[string]any{"remote_app_id": dep.RemoteAppID, "base_url": dep.BaseURL})
-	if err = s.store.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, dep.RemoteAppID, cleanLog, string(resJSON), ""); err != nil {
-		return job, updatedDep, errors.Join(ErrUncertainOutcome, err)
-	}
-	updatedDep = s.confirmScaledownAfterDeploy(ctx, actor, updatedDep)
-	finalJob, err := s.store.GetComputeJob(ctx, job.ID)
-	return finalJob, updatedDep, err
 }
 
 // Reconcile queries actual remote platform state to safely resolve unconfirmed/crashed jobs before any retry.

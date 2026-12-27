@@ -186,6 +186,7 @@ export interface ComputeJob {
   sanitized_log: string;
   result_json: string;
   error_message: string;
+  lease_until?: string | null;
   created_at: string;
   updated_at: string;
   completed_at?: string | null;

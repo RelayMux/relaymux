@@ -99,6 +99,13 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 		}
 	}()
 	defer func() {
+		if s.compute != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := s.compute.Shutdown(shutdownCtx); err != nil {
+				s.logger.Warn("compute background shutdown timed out", "error", err)
+			}
+		}
 		<-fxDone
 		<-referenceDone
 		<-statusDone

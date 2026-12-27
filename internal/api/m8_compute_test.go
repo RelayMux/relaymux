@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -157,6 +158,7 @@ func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrain
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer srv.Close()
 
 	adminPass := rand.Text() + "A1!"
 	admin, err := srv.AuthService().CreateUser(ctx, "m8-admin@example.test", adminPass, domain.RoleAdmin, 0)
@@ -225,6 +227,41 @@ func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrain
 		"slug": "ace-step-1-5", "connection_id": conn.ID, "artifact_id": fakeArt.ID, "app_name": "rm-ace-e2e",
 	}, http.StatusCreated), &dep)
 
+	waitDeploymentJob := func(depID, jobID string, wantState domain.ComputeDeploymentState) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			raw := adminCall(http.MethodGet, "/api/v1/admin/compute/deployments/"+depID, nil, http.StatusOK)
+			var detail struct {
+				Deployment domain.ComputeDeployment `json:"deployment"`
+				Jobs       []domain.ComputeJob      `json:"jobs"`
+			}
+			_ = json.Unmarshal(raw, &detail)
+			for _, j := range detail.Jobs {
+				if j.ID == jobID && j.Status == domain.ComputeJobSucceeded && detail.Deployment.LifecycleState == wantState {
+					return
+				}
+				if j.ID == jobID && (j.Status == domain.ComputeJobFailed || j.Status == domain.ComputeJobNeedsReconcile) {
+					t.Fatalf("job %s ended unexpectedly: status=%s err=%s", jobID, j.Status, j.ErrorMessage)
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for deployment %s job %s -> %s (got %s)", depID, jobID, wantState, detail.Deployment.LifecycleState)
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+
+	var deployAccepted struct {
+		Job        domain.ComputeJob        `json:"job"`
+		Deployment domain.ComputeDeployment `json:"deployment"`
+	}
+	_ = json.Unmarshal(adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "e2e-dep-1"}, http.StatusAccepted), &deployAccepted)
+	if deployAccepted.Job.ID == "" || deployAccepted.Deployment.LifecycleState != domain.ComputeStateDeploying {
+		t.Fatalf("expected accepted deploying response, got %+v", deployAccepted)
+	}
+	waitDeploymentJob(dep.ID, deployAccepted.Job.ID, domain.ComputeStateDeployed)
+	// Replaying the same idempotency_key after completion returns 200 OK with the succeeded job.
 	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "e2e-dep-1"}, http.StatusOK)
 	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/health", map[string]any{}, http.StatusOK)
 	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/publish", map[string]any{
@@ -358,9 +395,142 @@ func TestM8ACEStep15ClosedLoopAdminPublishMusicInvokeMediaCustodyBillingAndDrain
 		t.Fatal("replacement still enabled", err)
 	}
 	// Step G: Admin executes Drain & Stop cleanly.
-	adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "e2e-stop-1"}, http.StatusOK)
+	var stopAccepted struct {
+		Job domain.ComputeJob `json:"job"`
+	}
+	_ = json.Unmarshal(adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "e2e-stop-1"}, http.StatusAccepted), &stopAccepted)
+	waitDeploymentJob(dep.ID, stopAccepted.Job.ID, domain.ComputeStateStopped)
 	finalDep, _ := st.GetComputeDeployment(ctx, dep.ID, false)
 	if finalDep.LifecycleState != domain.ComputeStateStopped {
 		t.Fatalf("expected stopped deployment, got %s", finalDep.LifecycleState)
+	}
+}
+
+type slowAPIDeployDriver struct {
+	*compute.FakeDriver
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (d *slowAPIDeployDriver) Deploy(ctx context.Context, dctx compute.DriverContext, spec compute.DeploySpec) (compute.DeployResult, error) {
+	d.once.Do(func() { close(d.started) })
+	select {
+	case <-d.release:
+		return d.FakeDriver.Deploy(ctx, dctx, spec)
+	case <-ctx.Done():
+		return compute.DeployResult{}, ctx.Err()
+	}
+}
+
+func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
+	ctx := t.Context()
+	drv := &slowAPIDeployDriver{
+		FakeDriver: compute.NewFakeDriver("https://slow-api.fake.test", "wk-slow.ws-secret"),
+		started:    make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	st, err := store.Open(ctx, store.Config{
+		Driver:    store.DriverSQLite,
+		DSN:       ":memory:",
+		SecretKey: "test-m8-async-http-disconnect-32",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	srv, err := NewServer(st, nil, "test-m8-async", nil,
+		WithComputeOptions(compute.WithEnabled(true), compute.WithDrivers(drv)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	adminPass := rand.Text() + "A1!"
+	admin, err := srv.AuthService().CreateUser(ctx, "async-admin@example.test", adminPass, domain.RoleAdmin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, adminTok, adminSess, err := srv.AuthService().Login(ctx, admin.Email, adminPass, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeArt, err := st.UpsertComputeArtifact(ctx, domain.ComputeArtifact{
+		ID: "art-fake-async", Name: "Async Fake", Version: "1.0.0",
+		Driver: domain.ComputeDriverFake, Modality: domain.ModalityAudio,
+		ProtocolPluginID: "ace-step-music", RuntimeSpecJSON: `{"gpu":"L4"}`,
+		ArtifactSHA256: strings.Repeat("b", 64), Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doReq := func(reqCtx context.Context, method, path string, body any) *httptest.ResponseRecorder {
+		var rBody io.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			rBody = bytes.NewReader(raw)
+		}
+		req := httptest.NewRequest(method, path, rBody).WithContext(reqCtx)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminTok})
+		req.Header.Set(auth.CSRFHeaderName, adminSess.CSRFToken)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	var conn domain.ComputeConnection
+	_ = json.Unmarshal(doReq(ctx, http.MethodPost, "/api/v1/admin/compute/connections", map[string]any{
+		"name": "fake-async", "driver": "fake",
+		"credential_json": `{"token_id":"ak-1","token_secret":"as-1"}`, "egress_mode": "direct",
+	}).Body.Bytes(), &conn)
+	var dep domain.ComputeDeployment
+	_ = json.Unmarshal(doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments", map[string]any{
+		"slug": "ace-async", "connection_id": conn.ID, "artifact_id": fakeArt.ID, "app_name": "rm-ace-async",
+	}).Body.Bytes(), &dep)
+
+	// Trigger deploy with a request context that cancels immediately after HTTP 202 (browser reload).
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	w := doReq(reqCtx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "http-async-1"})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted, got %d body=%s", w.Code, w.Body.String())
+	}
+	var accepted struct {
+		Job domain.ComputeJob `json:"job"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &accepted)
+	select {
+	case <-drv.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background deploy never reached driver")
+	}
+	cancelReq()
+
+	// Replay with same key returns 202 while running; a new key returns 409 Conflict.
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "http-async-1"}); r.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 on in-flight idempotent replay, got %d body=%s", r.Code, r.Body.String())
+	}
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "http-async-2"}); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on concurrent blind retry, got %d body=%s", r.Code, r.Body.String())
+	}
+
+	// Unblock driver and confirm background deploy finishes to deployed + succeeded.
+	close(drv.release)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		r := doReq(ctx, http.MethodGet, "/api/v1/admin/compute/deployments/"+dep.ID, nil)
+		var detail struct {
+			Deployment domain.ComputeDeployment `json:"deployment"`
+			Jobs       []domain.ComputeJob      `json:"jobs"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &detail)
+		if detail.Deployment.LifecycleState == domain.ComputeStateDeployed && len(detail.Jobs) > 0 && detail.Jobs[0].Status == domain.ComputeJobSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deploy did not converge after caller disconnect: %s", r.Body.String())
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 }

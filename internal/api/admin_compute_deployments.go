@@ -100,24 +100,32 @@ func (s *Server) handleAdminDeployCompute(w http.ResponseWriter, r *http.Request
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	}
-	job, dep, err := s.compute.Deploy(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
+	job, dep, err := s.compute.StartDeploy(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
 	if err != nil {
-		if errors.Is(err, domain.ErrReconcileRequired) {
-			writeJSON(w, http.StatusConflict, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+		if errors.Is(err, domain.ErrReconcileRequired) || (job.ID != "" && errors.Is(err, domain.ErrConflict)) {
+			writeJSON(w, http.StatusConflict, map[string]any{"job": job, "deployment": s.scaledownDeployment(r, dep), "error": err.Error()})
 			return
 		}
 		if errors.Is(err, compute.ErrUncertainOutcome) {
-			writeJSON(w, http.StatusAccepted, map[string]any{"job": job, "deployment": dep, "error": err.Error()})
+			writeJSON(w, http.StatusAccepted, map[string]any{"job": job, "deployment": s.scaledownDeployment(r, dep), "error": err.Error()})
 			return
 		}
 		if job.ID != "" {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": dep, "error": job.ErrorMessage})
+			msg := job.ErrorMessage
+			if msg == "" {
+				msg = err.Error()
+			}
+			writeJSON(w, http.StatusBadGateway, map[string]any{"job": job, "deployment": s.scaledownDeployment(r, dep), "error": msg})
 			return
 		}
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"job": job, "deployment": dep})
+	status := http.StatusAccepted
+	if job.Status == domain.ComputeJobSucceeded {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"job": job, "deployment": s.scaledownDeployment(r, dep)})
 }
 
 func (s *Server) handleAdminReconcileCompute(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +228,7 @@ func (s *Server) handleAdminDrainStopCompute(w http.ResponseWriter, r *http.Requ
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	}
-	job, dep, err := s.compute.DrainAndStop(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
+	job, dep, err := s.compute.StartDrainAndStop(r.Context(), adminActor(r), r.PathValue("id"), idemKey)
 	if err != nil {
 		if job.ID != "" {
 			status := http.StatusBadGateway
@@ -230,13 +238,21 @@ func (s *Server) handleAdminDrainStopCompute(w http.ResponseWriter, r *http.Requ
 			if errors.Is(err, domain.ErrReconcileRequired) || errors.Is(err, domain.ErrRouteDraining) || errors.Is(err, domain.ErrConflict) {
 				status = http.StatusConflict
 			}
-			writeJSON(w, status, map[string]any{"job": job, "deployment": dep, "error": job.ErrorMessage})
+			msg := job.ErrorMessage
+			if msg == "" {
+				msg = err.Error()
+			}
+			writeJSON(w, status, map[string]any{"job": job, "deployment": s.scaledownDeployment(r, dep), "error": msg})
 			return
 		}
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"job": job, "deployment": dep})
+	status := http.StatusAccepted
+	if job.Status == domain.ComputeJobSucceeded {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"job": job, "deployment": s.scaledownDeployment(r, dep)})
 }
 
 func (s *Server) scaledownDeployment(r *http.Request, d domain.ComputeDeployment) any {

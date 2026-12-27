@@ -106,6 +106,7 @@ func TestM8ModalLiveClosedLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer srv.Close()
 
 	adminPass := rand.Text() + "A1!"
 	admin, err := srv.AuthService().CreateUser(ctx, "m8-live-admin@example.test", adminPass, domain.RoleAdmin, 0)
@@ -196,10 +197,31 @@ func TestM8ModalLiveClosedLoop(t *testing.T) {
 	// 2. Deploy (prewarm weights on CPU, then deploy the two-tier app). Never auto-publishes.
 	deployStart := time.Now()
 	code, raw := adminCall(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/deploy", map[string]any{"idempotency_key": "live-deploy-" + appName})
-	logf("deploy returned %d after %s", code, time.Since(deployStart).Round(time.Second))
-	if code != http.StatusOK {
+	logf("deploy submit returned %d after %s", code, time.Since(deployStart).Round(time.Second))
+	if code != http.StatusAccepted && code != http.StatusOK {
 		t.Fatalf("deploy failed: %d %s", code, string(raw))
 	}
+	var deploySubmit struct {
+		Job domain.ComputeJob `json:"job"`
+	}
+	_ = json.Unmarshal(raw, &deploySubmit)
+	for deadline := time.Now().Add(20 * time.Minute); ; {
+		j, err := st.GetComputeJob(ctx, deploySubmit.Job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Status == domain.ComputeJobSucceeded {
+			break
+		}
+		if j.Status == domain.ComputeJobFailed || j.Status == domain.ComputeJobNeedsReconcile {
+			t.Fatalf("deploy job %s ended in %s: %s", j.ID, j.Status, j.ErrorMessage)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deploy job %s timed out in %s", j.ID, j.Status)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	logf("deploy completed after %s", time.Since(deployStart).Round(time.Second))
 	depNow, _ := st.GetComputeDeployment(ctx, dep.ID, false)
 	if depNow.PublishedModelID != nil || depNow.LifecycleState != domain.ComputeStateDeployed {
 		t.Fatalf("deploy must stop at deployed without auto-publish: %+v", depNow)
@@ -316,7 +338,27 @@ func TestM8ModalLiveClosedLoop(t *testing.T) {
 	}
 
 	// 8. Drain & Stop through the transactional fence, then confirm remote state via Runner inspect.
-	mustAdmin(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "live-stop-" + appName}, http.StatusOK)
+	stopRaw := mustAdmin(http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "live-stop-" + appName}, http.StatusAccepted)
+	var stopSubmit struct {
+		Job domain.ComputeJob `json:"job"`
+	}
+	_ = json.Unmarshal(stopRaw, &stopSubmit)
+	for deadline := time.Now().Add(3 * time.Minute); ; {
+		j, err := st.GetComputeJob(ctx, stopSubmit.Job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Status == domain.ComputeJobSucceeded {
+			break
+		}
+		if j.Status == domain.ComputeJobFailed || j.Status == domain.ComputeJobNeedsReconcile {
+			t.Fatalf("drain-stop job %s ended in %s: %s", j.ID, j.Status, j.ErrorMessage)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("drain-stop job %s timed out in %s", j.ID, j.Status)
+		}
+		time.Sleep(time.Second)
+	}
 	final, _ := st.GetComputeDeployment(ctx, dep.ID, false)
 	logf("deployment lifecycle=%s", final.LifecycleState)
 	if final.LifecycleState != domain.ComputeStateStopped {
