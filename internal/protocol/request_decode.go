@@ -54,6 +54,7 @@ func DecodeRequest(proto domain.ProtocolType, raw []byte, pathModel string, path
 
 func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) error {
 	req.MaxTokens = firstPosInt64(m["max_completion_tokens"], m["max_tokens"])
+	req.Reasoning = decodeOpenAIChatReasoning(m)
 	if msgs, ok := m["messages"].([]any); ok {
 		for _, item := range msgs {
 			mm, ok := item.(map[string]any)
@@ -121,6 +122,7 @@ func decodeOpenAIChatRequest(m map[string]any, req *CanonicalRequest) error {
 
 func decodeOpenAIResponsesRequest(m map[string]any, req *CanonicalRequest) error {
 	req.MaxTokens = firstPosInt64(m["max_output_tokens"], m["max_tokens"])
+	req.Reasoning = decodeOpenAIResponsesReasoning(m)
 	req.System = strField(m["instructions"])
 	switch inp := m["input"].(type) {
 	case string:
@@ -203,6 +205,7 @@ func responsesCallID(item map[string]any) string {
 
 func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) error {
 	req.MaxTokens = firstPosInt64(m["max_tokens"])
+	req.Reasoning = decodeAnthropicReasoning(m)
 	req.System = extractTextContent(m["system"])
 	if msgs, ok := m["messages"].([]any); ok {
 		for _, item := range msgs {
@@ -286,6 +289,7 @@ func decodeAnthropicRequest(m map[string]any, req *CanonicalRequest) error {
 func decodeGeminiRequest(m map[string]any, req *CanonicalRequest) error {
 	if gc, ok := m["generationConfig"].(map[string]any); ok {
 		req.MaxTokens = firstPosInt64(gc["maxOutputTokens"])
+		req.Reasoning = decodeGeminiReasoning(gc)
 		if t, ok := floatPtr(gc["temperature"]); ok {
 			req.Temperature = t
 		}

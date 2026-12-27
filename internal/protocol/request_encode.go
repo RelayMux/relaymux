@@ -172,6 +172,7 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 	if req.TopP != nil {
 		payload["top_p"] = *req.TopP
 	}
+	applyOpenAIChatReasoning(payload, req)
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -307,6 +308,7 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 	if req.TopP != nil {
 		payload["top_p"] = *req.TopP
 	}
+	applyOpenAIResponsesReasoning(payload, req)
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -407,6 +409,7 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 	if req.Temperature != nil {
 		payload["temperature"] = *req.Temperature
 	}
+	applyAnthropicReasoning(payload, req, maxTok)
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -530,6 +533,7 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 	if req.TopP != nil {
 		gc["topP"] = *req.TopP
 	}
+	applyGeminiReasoning(gc, req)
 	if len(gc) > 0 {
 		payload["generationConfig"] = gc
 	}

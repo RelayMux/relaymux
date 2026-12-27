@@ -47,6 +47,7 @@ export interface UsageTpsRow {
   ttft_ms?: number | null;
   duration_ms?: number | null;
   output_tokens?: number | null;
+  reasoning_tokens?: number | null;
 }
 
 export function usageWindowQuery(window: UsageWindow): URLSearchParams {
@@ -83,7 +84,8 @@ export function rollingUsageWindow(
 /**
  * Per-request generation speed for measured streaming generation rows.
  * Matches backend eligibility: 2xx success with exact empty `error_code`,
- * positive measured TTFT, `duration > TTFT`, and positive output tokens.
+ * positive measured TTFT, `duration > TTFT`, and positive generated tokens
+ * (`output_tokens + reasoning_tokens`).
  */
 export function requestOutputTps(row: UsageTpsRow): number | null {
   if (row.is_stream !== true) return null;
@@ -106,11 +108,27 @@ export function requestOutputTps(row: UsageTpsRow): number | null {
   ) {
     return null;
   }
-  const output = row.output_tokens;
-  if (typeof output !== "number" || !Number.isFinite(output) || output <= 0) {
+  const outputRaw = row.output_tokens;
+  if (
+    outputRaw != null &&
+    (typeof outputRaw !== "number" || !Number.isFinite(outputRaw) || outputRaw < 0)
+  ) {
     return null;
   }
-  return output / ((duration - ttft) / 1000);
+  const reasoningRaw = row.reasoning_tokens;
+  if (
+    reasoningRaw != null &&
+    (typeof reasoningRaw !== "number" ||
+      !Number.isFinite(reasoningRaw) ||
+      reasoningRaw < 0)
+  ) {
+    return null;
+  }
+  const totalTokens = (outputRaw ?? 0) + (reasoningRaw ?? 0);
+  if (totalTokens <= 0) {
+    return null;
+  }
+  return totalTokens / ((duration - ttft) / 1000);
 }
 
 function trimDecimal(value: number, digits: number): string {

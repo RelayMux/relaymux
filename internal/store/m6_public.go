@@ -104,7 +104,7 @@ func (s *Store) ListPublicModelMetrics(ctx context.Context, now time.Time) ([]do
 		       COALESCE(CAST(COUNT(*) AS BIGINT), 0),
 		       COALESCE(CAST(SUM(CASE WHEN ` + successSQL + ` THEN 1 ELSE 0 END) AS BIGINT), 0),
 		       COALESCE(CAST(SUM(u.duration_ms) AS BIGINT), 0),
-		       COALESCE(CAST(SUM(u.output_tokens) AS BIGINT), 0)`)
+		       COALESCE(CAST(SUM(u.output_tokens + u.reasoning_tokens) AS BIGINT), 0)`)
 	args := make([]any, 0, publicMetricsHourBuckets*4+2+len(filterArgs))
 	for i := 0; i < publicMetricsHourBuckets; i++ {
 		lower := windowStart.Add(time.Duration(i) * time.Hour)

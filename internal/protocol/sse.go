@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,19 +76,22 @@ func ReadSSEFrames(r io.Reader, onFrame func(SSEFrame) error) error {
 
 // StreamMetrics captures exact accounting and diagnostics accumulated during an SSE stream.
 type StreamMetrics struct {
-	Usage            Usage
-	TTFTMs           int
-	GenerationMS     int
-	Finished         bool
-	ToolCalls        map[int]*ToolCallState
-	EmittedText      strings.Builder
-	EmittedThinking  strings.Builder
-	EmittedToolArgs  strings.Builder
-	ClientAborted    bool
-	GuardrailBlocked bool
-	DoneSeen         bool
-	UpstreamTerminal bool
-	UpstreamFailed   bool
+	Usage               Usage
+	TTFTMs              int
+	GenerationMS        int
+	Finished            bool
+	ToolCalls           map[int]*ToolCallState
+	EmittedText         strings.Builder
+	EmittedThinking     strings.Builder
+	EmittedToolArgs     strings.Builder
+	ClientAborted       bool
+	GuardrailBlocked    bool
+	DoneSeen            bool
+	UpstreamTerminal    bool
+	UpstreamFailed      bool
+	LastEvent           string
+	BytesRead           int64
+	OpenAnthropicBlocks []int
 }
 
 // RelayStream streams upstream SSE to w, handling both same-protocol pass-through (with canonical
@@ -158,6 +163,7 @@ func RelaySessionStreamWithActivity(
 	var firstDelta time.Time
 	geminiTools := make(map[string]int)
 	nextGeminiTool := 0
+	var sameProtoAnthropicOpen map[int]struct{}
 	markTTFT := func() {
 		now := time.Now()
 		if firstDelta.IsZero() {
@@ -174,7 +180,8 @@ func RelaySessionStreamWithActivity(
 		}
 	}
 
-	err := ReadSSEFrames(upstreamBody, func(frame SSEFrame) error {
+	counter := &byteCountReader{r: upstreamBody}
+	err := ReadSSEFrames(counter, func(frame SSEFrame) error {
 		if ctx.Err() != nil {
 			metrics.ClientAborted = true
 			return ctx.Err()
@@ -183,6 +190,7 @@ func RelaySessionStreamWithActivity(
 			return io.ErrUnexpectedEOF
 		}
 		if strings.TrimSpace(frame.Data) == "[DONE]" {
+			metrics.LastEvent = "[DONE]"
 			metrics.DoneSeen = true
 			if sameProto {
 				if _, werr := io.WriteString(w, "data: [DONE]\n\n"); werr != nil {
@@ -205,6 +213,11 @@ func RelaySessionStreamWithActivity(
 		var events []CanonicalEvent
 		if decodeResponseObject(upstreamProto, []byte(frame.Data), &obj) != nil {
 			obj = nil
+		}
+		if evType := strField(obj["type"]); evType != "" {
+			metrics.LastEvent = evType
+		} else if frame.Event != "" {
+			metrics.LastEvent = frame.Event
 		}
 		var terminal string
 		if upstreamProto == domain.ProtocolOpenAIResponses {
@@ -301,6 +314,23 @@ func RelaySessionStreamWithActivity(
 		}
 
 		if sameProto {
+			if clientProto == domain.ProtocolAnthropic && obj != nil {
+				evType := strField(obj["type"])
+				if evType == "" {
+					evType = frame.Event
+				}
+				switch evType {
+				case "content_block_start":
+					if sameProtoAnthropicOpen == nil {
+						sameProtoAnthropicOpen = make(map[int]struct{})
+					}
+					sameProtoAnthropicOpen[int(int64Field(obj["index"]))] = struct{}{}
+				case "content_block_stop":
+					delete(sameProtoAnthropicOpen, int(int64Field(obj["index"])))
+				case "message_stop":
+					clear(sameProtoAnthropicOpen)
+				}
+			}
 			outData := restoreModelInSSEObject(frame.Data, obj, canonicalModel, session)
 			writeSSEFrame(&frameBuffer, frame.Event, outData)
 			if _, werr := w.Write(frameBuffer.Bytes()); werr != nil {
@@ -338,6 +368,7 @@ func RelaySessionStreamWithActivity(
 		return nil
 	})
 
+	metrics.BytesRead = counter.n
 	if errors.Is(err, errStreamTerminal) {
 		err = nil
 	}
@@ -349,6 +380,11 @@ func RelaySessionStreamWithActivity(
 		if err = writer.finish(metrics.Usage); err != nil {
 			metrics.ClientAborted = true
 		}
+	}
+	if !sameProto && writer != nil && !writer.finished {
+		metrics.OpenAnthropicBlocks = writer.openAnthropicBlockIndices()
+	} else if sameProto && len(sameProtoAnthropicOpen) > 0 {
+		metrics.OpenAnthropicBlocks = slices.Sorted(maps.Keys(sameProtoAnthropicOpen))
 	}
 	return metrics, err
 }

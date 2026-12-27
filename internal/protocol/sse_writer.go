@@ -264,6 +264,34 @@ func (cw *crossStreamWriter) closeAnthropicBlock() error {
 	return err
 }
 
+func (cw *crossStreamWriter) openAnthropicBlockIndices() []int {
+	if cw.clientProto != domain.ProtocolAnthropic {
+		return nil
+	}
+	var indices []int
+	if cw.openBlockType != "" {
+		indices = append(indices, cw.blockIndex)
+	}
+	for _, index := range cw.anthropicTools {
+		indices = append(indices, index)
+	}
+	slices.Sort(indices)
+	return slices.Compact(indices)
+}
+
+func (cw *crossStreamWriter) closeAllAnthropicBlocks() error {
+	if err := cw.closeAnthropicBlock(); err != nil {
+		return err
+	}
+	for _, index := range slices.Sorted(maps.Values(cw.anthropicTools)) {
+		if err := cw.writeSSE("content_block_stop", map[string]any{"type": "content_block_stop", "index": index}); err != nil {
+			return err
+		}
+	}
+	clear(cw.anthropicTools)
+	return nil
+}
+
 func (cw *crossStreamWriter) finish(u Usage) error {
 	if cw.finished {
 		return nil
@@ -304,20 +332,15 @@ func (cw *crossStreamWriter) finish(u Usage) error {
 		return cw.finishResponses(u)
 
 	case domain.ProtocolAnthropic:
-		if err := cw.closeAnthropicBlock(); err != nil {
+		if err := cw.closeAllAnthropicBlocks(); err != nil {
 			return err
-		}
-		for _, index := range slices.Sorted(maps.Values(cw.anthropicTools)) {
-			if err := cw.writeSSE("content_block_stop", map[string]any{"type": "content_block_stop", "index": index}); err != nil {
-				return err
-			}
 		}
 		if err := cw.writeSSE("message_delta", map[string]any{
 			"type":  "message_delta",
 			"delta": map[string]any{"stop_reason": anthropicStopReason(cw.stopReason)},
 			"usage": map[string]any{
 				"input_tokens":                u.InputTokens,
-				"output_tokens":               u.OutputTokens,
+				"output_tokens":               u.OutputTokens + u.ReasoningTokens,
 				"cache_read_input_tokens":     u.CachedInputTokens,
 				"cache_creation_input_tokens": u.CacheWriteTokens,
 			},
@@ -360,7 +383,26 @@ func (cw *crossStreamWriter) failResponsesUpstream() error {
 	cw.finished = true
 	event := ""
 	if cw.clientProto == domain.ProtocolAnthropic {
+		if err := cw.closeAllAnthropicBlocks(); err != nil {
+			return err
+		}
 		event = "error"
 	}
 	return cw.writeSSE(event, responsesFailurePayload(cw.clientProto))
+}
+
+// WriteStreamErrorFrame emits a protocol-compliant SSE error frame after an unexpected stream break.
+// For Anthropic clients, any unclosed content blocks are closed with content_block_stop first.
+func WriteStreamErrorFrame(w io.Writer, flusher http.Flusher, clientProto domain.ProtocolType, openAnthropicBlocks []int, code, message string) error {
+	cw := &crossStreamWriter{w: w, flusher: flusher, clientProto: clientProto}
+	if clientProto == domain.ProtocolAnthropic && len(openAnthropicBlocks) > 0 {
+		sorted := slices.Clone(openAnthropicBlocks)
+		slices.Sort(sorted)
+		for _, idx := range slices.Compact(sorted) {
+			if err := cw.writeSSE("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx}); err != nil {
+				return err
+			}
+		}
+	}
+	return cw.writeSSE("error", streamErrorPayload(clientProto, code, message))
 }

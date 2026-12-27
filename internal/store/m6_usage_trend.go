@@ -31,7 +31,7 @@ const usageTrendLatencySuccessExpr = `(u.status_code >= 200 AND u.status_code < 
 const usageTrendSyncExpr = `NOT ` + usageTrendAsyncExpr
 const usageTrendDurationElig = `(` + usageTrendLatencySuccessExpr + ` AND ` + usageTrendSyncExpr + ` AND u.duration_ms > 0)`
 const usageTrendTTFTElig = `(` + usageTrendLatencySuccessExpr + ` AND ` + usageTrendSyncExpr + ` AND u.is_stream AND u.ttft_ms > 0)`
-const usageTrendTPSElig = `(` + usageTrendLatencySuccessExpr + ` AND ` + usageTrendSyncExpr + ` AND u.is_stream AND u.ttft_ms > 0 AND u.duration_ms > u.ttft_ms AND u.output_tokens > 0)`
+const usageTrendTPSElig = `(` + usageTrendLatencySuccessExpr + ` AND ` + usageTrendSyncExpr + ` AND u.is_stream AND u.ttft_ms > 0 AND u.duration_ms > u.ttft_ms AND (u.output_tokens + u.reasoning_tokens) > 0)`
 const usageTrendAsyncDurElig = `(` + usageTrendAsyncExpr + ` AND u.duration_ms > 0)`
 
 const usageTrendAggColumns = `COUNT(*),
@@ -43,7 +43,7 @@ const usageTrendAggColumns = `COUNT(*),
 	COALESCE(SUM(u.cache_write_tokens), 0),
 	COALESCE(SUM(CASE WHEN ` + usageTrendAsyncExpr + ` THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN ` + usageTrendAsyncExpr + ` AND ` + usageTrendErrorExpr + ` THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN ` + usageTrendTPSElig + ` THEN u.output_tokens ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN ` + usageTrendTPSElig + ` THEN u.output_tokens + u.reasoning_tokens ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN ` + usageTrendTPSElig + ` THEN u.duration_ms - u.ttft_ms ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN ` + usageTrendTPSElig + ` THEN 1 ELSE 0 END), 0)`
 

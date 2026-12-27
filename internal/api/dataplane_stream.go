@@ -12,7 +12,20 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/protocol"
+	"github.com/RelayMux/relaymux/internal/router"
 )
+
+const defaultNonStreamHeaderTimeout = 90 * time.Second
+
+// WithNonStreamHeaderTimeout caps how long a non-streaming inference attempt waits
+// for upstream response headers before cancelling and failing over.
+func WithNonStreamHeaderTimeout(d time.Duration) Option {
+	return func(o *serverOptions) {
+		if d > 0 {
+			o.nonStreamHeaderTimeout = d
+		}
+	}
+}
 
 // StreamTimeouts configures LLM stream body limits. A zero Idle uses the
 // provider's timeout. The other zero values use the server defaults.
@@ -63,9 +76,50 @@ func (s *Server) inferenceContext(ctx context.Context, stream bool, budget time.
 	return ctx, func() { cancel(nil) }, &inferenceStream{ctx: ctx, cancel: cancel, limits: limits}
 }
 
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnCloseBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
+}
+
 func (s *Server) dispatchInference(req *http.Request, provider domain.Provider, opts egress.RequestOptions, stream *inferenceStream, budget time.Duration) (*http.Response, error) {
 	if stream == nil {
-		return s.egress.DoProvider(req, provider, opts)
+		headerBudget := budget
+		if s.nonStreamHeaderTimeout > 0 && s.nonStreamHeaderTimeout < headerBudget {
+			headerBudget = s.nonStreamHeaderTimeout
+		}
+		opts.ResponseHeaderTimeout = headerBudget
+		if provider.OutboundProfile.CloudProvider == "" {
+			return s.egress.DoProvider(req, provider, opts)
+		}
+		// Bound cloud authentication + response headers without shortening body reading.
+		ctx, cancel := context.WithCancel(req.Context())
+		expired := make(chan struct{})
+		timer := time.AfterFunc(headerBudget, func() {
+			cancel()
+			close(expired)
+		})
+		resp, err := s.egress.DoProvider(req.WithContext(ctx), provider, opts)
+		if !timer.Stop() {
+			<-expired
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if parentErr := req.Context().Err(); parentErr != nil {
+				return nil, parentErr
+			}
+			return nil, context.DeadlineExceeded
+		}
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
+		return resp, nil
 	}
 	opts.ResponseHeaderTimeout = budget
 	if provider.OutboundProfile.CloudProvider == "" {
@@ -221,9 +275,9 @@ func (w *streamResponseWriter) Write(data []byte) (n int, err error) {
 
 func (s *Server) relayInferenceStream(
 	w http.ResponseWriter, r *http.Request, wire io.Reader, stream *inferenceStream, release func(),
-	reqID string, clientProto, upstreamProto domain.ProtocolType, model string, startedAt time.Time,
-	onDelta func(string) error, session protocol.OutboundSession, responseGuard func(string) bool,
-) (protocol.StreamMetrics, int, string) {
+	reqID string, cand router.Candidate, clientProto, upstreamProto domain.ProtocolType, model string, startedAt time.Time,
+	onDelta func(string) error, session protocol.OutboundSession, responseGuard func(string) bool, scrubSecrets []string,
+) (protocol.StreamMetrics, int, string, error) {
 	idle := newStreamIdleWatch(stream.limits.Idle, stream.cancel)
 	duration := time.AfterFunc(stream.limits.MaxDuration, func() { stream.cancel(errStreamDuration) })
 	waitLease := s.renewInferenceStreamLease(stream, reqID)
@@ -247,38 +301,75 @@ func (s *Server) relayInferenceStream(
 	waitLease()
 	release()
 
-	if writer.failure != nil {
+	var (
+		statusCode int
+		errCode    string
+		failureErr error
+	)
+	switch {
+	case writer.failure != nil:
 		var netErr net.Error
 		if errors.As(writer.failure, &netErr) && netErr.Timeout() {
-			return metrics, http.StatusGatewayTimeout, "downstream_write_timeout"
+			statusCode, errCode, failureErr = http.StatusGatewayTimeout, "downstream_write_timeout", writer.failure
+		} else {
+			statusCode, errCode = 499, "client_aborted"
 		}
-		return metrics, 499, "client_aborted"
-	}
-	if metrics.GuardrailBlocked {
-		return metrics, http.StatusBadRequest, "content_blocked"
-	}
-	if err == nil && (metrics.DoneSeen || metrics.Finished) {
+	case metrics.GuardrailBlocked:
+		statusCode, errCode = http.StatusBadRequest, "content_blocked"
+	case err == nil && (metrics.DoneSeen || metrics.Finished):
 		if metrics.UpstreamFailed {
-			return metrics, http.StatusBadGateway, "upstream_terminal_error"
+			statusCode, errCode, failureErr = http.StatusBadGateway, "upstream_terminal_error", errors.New("upstream terminal failure")
+		} else {
+			statusCode = http.StatusOK
 		}
-		return metrics, http.StatusOK, ""
-	}
-	if r.Context().Err() != nil {
-		return metrics, 499, "client_aborted"
+	case r.Context().Err() != nil:
+		statusCode, errCode = 499, "client_aborted"
+	default:
+		// No error frame is needed when the upstream already sent its terminal.
+		if !metrics.UpstreamTerminal {
+			_ = protocol.WriteStreamErrorFrame(writer, nil, clientProto, metrics.OpenAnthropicBlocks, "upstream_stream_error", "upstream stream ended unexpectedly")
+		}
+		switch cause {
+		case errStreamIdle:
+			statusCode, errCode, failureErr = http.StatusGatewayTimeout, "upstream_idle_timeout", errStreamIdle
+		case errStreamDuration:
+			statusCode, errCode, failureErr = http.StatusGatewayTimeout, "upstream_stream_duration", errStreamDuration
+		case errStreamRoutePin:
+			statusCode, errCode, failureErr = http.StatusBadGateway, "upstream_route_lease_error", errStreamRoutePin
+		default:
+			failureErr = err
+			if failureErr == nil {
+				failureErr = io.ErrUnexpectedEOF
+			}
+			statusCode, errCode = http.StatusBadGateway, "upstream_stream_error"
+		}
 	}
 
-	// No error frame is needed when the upstream already sent its terminal.
-	if !metrics.UpstreamTerminal {
-		_, _ = io.WriteString(writer, "event: error\ndata: {\"error\":{\"code\":\"upstream_stream_error\",\"message\":\"upstream stream ended unexpectedly\"}}\n\n")
+	if errCode != "" && statusCode >= http.StatusInternalServerError {
+		causeStr := ""
+		if cause != nil {
+			causeStr = egress.ScrubCredentials(cause.Error(), scrubSecrets...)
+		}
+		errStr := ""
+		if err != nil {
+			errStr = egress.ScrubCredentials(err.Error(), scrubSecrets...)
+		}
+		s.logger.Warn("upstream inference stream interrupted",
+			"request_id", reqID,
+			"provider_id", cand.Provider.ID,
+			"route_id", cand.Route.ID,
+			"model_id", model,
+			"client_proto", string(clientProto),
+			"upstream_proto", string(upstreamProto),
+			"error_code", errCode,
+			"cause", causeStr,
+			"err", errStr,
+			"last_event", metrics.LastEvent,
+			"bytes_read", metrics.BytesRead,
+			"ttft_ms", metrics.TTFTMs,
+			"generation_ms", metrics.GenerationMS,
+			"duration_ms", int(time.Since(startedAt).Milliseconds()),
+		)
 	}
-	switch cause {
-	case errStreamIdle:
-		return metrics, http.StatusGatewayTimeout, "upstream_idle_timeout"
-	case errStreamDuration:
-		return metrics, http.StatusGatewayTimeout, "upstream_stream_duration"
-	case errStreamRoutePin:
-		return metrics, http.StatusBadGateway, "upstream_route_lease_error"
-	default:
-		return metrics, http.StatusBadGateway, "upstream_stream_error"
-	}
+	return metrics, statusCode, errCode, failureErr
 }

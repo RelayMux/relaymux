@@ -136,3 +136,55 @@ func TestWeightedDistributionRespectsWeights(t *testing.T) {
 		t.Fatalf("weighted distribution = (%d, %d), want (70, 30)", p1Count, p2Count)
 	}
 }
+
+func TestRecordFailureEvictsProviderStickyEntries(t *testing.T) {
+	ctx := context.Background()
+	st, rt, m, _ := openRouterFixture(t)
+	m.RoutingStrategy = domain.RoutingWeighted
+	if _, err := st.UpsertModel(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	rt.nowFn = func() time.Time { return now }
+	rt.randFloat = func() float64 { return 0.9 } // normally picks p2 when no sticky lock exists
+
+	sess1 := ExtractSessionHash(http.Header{"X-Session-Id": []string{"s-p1"}}, "", "", "key_1")
+	sess2 := ExtractSessionHash(http.Header{"X-Session-Id": []string{"s-p2"}}, "", "", "key_1")
+
+	cands, err := rt.SelectCandidates(ctx, SelectRequest{Model: m})
+	if err != nil || len(cands) != 2 {
+		t.Fatalf("SelectCandidates: %+v %v", cands, err)
+	}
+	var p1Cand, p2Cand Candidate
+	for _, c := range cands {
+		if c.Provider.Name == "p1" {
+			p1Cand = c
+		} else {
+			p2Cand = c
+		}
+	}
+
+	rt.RecordSuccess(ctx, p1Cand, m, sess1)
+	rt.RecordSuccess(ctx, p2Cand, m, sess2)
+
+	// Confirm sess1 is sticky-pinned to p1 despite randFloat favoring p2.
+	pinned, err := rt.SelectCandidates(ctx, SelectRequest{Model: m, SessionHash: sess1})
+	if err != nil || pinned[0].Provider.ID != p1Cand.Provider.ID {
+		t.Fatalf("expected sess1 sticky on p1, got %+v %v", pinned, err)
+	}
+
+	// Failure on p1 must both cool p1 and evict its sticky entries, leaving p2's sticky intact.
+	rt.RecordFailure(ctx, p1Cand.Provider, http.StatusBadGateway, "", nil)
+	rt.mu.Lock()
+	_, p1StillSticky := rt.sticky[m.ID+":"+sess1]
+	_, p2StillSticky := rt.sticky[m.ID+":"+sess2]
+	rt.mu.Unlock()
+	if p1StillSticky || !p2StillSticky {
+		t.Fatalf("sticky eviction mismatch: p1StillSticky=%t p2StillSticky=%t", p1StillSticky, p2StillSticky)
+	}
+
+	next, err := rt.SelectCandidates(ctx, SelectRequest{Model: m, SessionHash: sess1})
+	if err != nil || next[0].Provider.ID != p2Cand.Provider.ID || !next[1].IsCooling {
+		t.Fatalf("expected immediate failover to p2 with p1 cooling, got %+v %v", next, err)
+	}
+}

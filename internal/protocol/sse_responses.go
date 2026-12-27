@@ -4,9 +4,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 
 	"github.com/RelayMux/relaymux/internal/domain"
 )
+
+type byteCountReader struct {
+	r io.Reader
+	n int64
+}
+
+func (b *byteCountReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.n += int64(n)
+	return n, err
+}
 
 var errStreamTerminal = errors.New("explicit stream terminal")
 
@@ -76,7 +88,7 @@ func parseResponsesSSE(event string, obj map[string]any, events []CanonicalEvent
 		if d := strField(obj["delta"]); d != "" {
 			events = append(events, CanonicalEvent{Kind: EventTextDelta, Text: d})
 		}
-	case "response.reasoning_summary_text.delta":
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		if d := strField(obj["delta"]); d != "" {
 			events = append(events, CanonicalEvent{Kind: EventThinkingDelta, Text: d})
 		}
@@ -131,14 +143,23 @@ func geminiStopReason(stop string) string {
 	}
 }
 
-func responsesFailurePayload(target domain.ProtocolType) map[string]any {
-	const message = "upstream response failed"
+func streamErrorPayload(target domain.ProtocolType, code, message string) map[string]any {
+	if code == "" {
+		code = "upstream_error"
+	}
+	if message == "" {
+		message = "upstream response failed"
+	}
 	switch target {
 	case domain.ProtocolAnthropic:
 		return map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": message}}
 	case domain.ProtocolGemini:
 		return map[string]any{"error": map[string]any{"code": 502, "status": "UNAVAILABLE", "message": message}}
 	default:
-		return map[string]any{"error": map[string]any{"code": "upstream_error", "type": "upstream_error", "message": message}}
+		return map[string]any{"error": map[string]any{"code": code, "type": code, "message": message}}
 	}
+}
+
+func responsesFailurePayload(target domain.ProtocolType) map[string]any {
+	return streamErrorPayload(target, "upstream_error", "upstream response failed")
 }

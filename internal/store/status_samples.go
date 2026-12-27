@@ -170,7 +170,7 @@ func (s *Store) StatusBaseline(ctx context.Context, site string, at time.Time) (
 
 func (s *Store) StatusSamples(ctx context.Context, site string, at time.Time) ([]StatusSample, error) {
 	from := at.Add(-5 * time.Minute)
-	q := s.rebind(`SELECT m.id, m.modality, u.status_code, u.error_code, u.is_stream, u.ttft_ms, u.duration_ms, CASE WHEN u.estimated_fields_json LIKE '%output_tokens%' THEN 0 ELSE u.output_tokens END, r.generation_ms
+	q := s.rebind(`SELECT m.id, m.modality, u.status_code, u.error_code, u.is_stream, u.ttft_ms, u.duration_ms, CASE WHEN u.estimated_fields_json LIKE '%output_tokens%' OR u.estimated_fields_json LIKE '%reasoning_tokens%' THEN 0 ELSE u.output_tokens + u.reasoning_tokens END, r.generation_ms
 		FROM usage_records u JOIN public_status_requests r ON r.request_id = u.request_id
 		JOIN models m ON m.id = r.model_id
 		WHERE r.site = ? AND m.enabled AND m.visible_in_storefront AND u.created_at >= ? AND u.created_at < ?

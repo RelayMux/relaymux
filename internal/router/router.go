@@ -89,8 +89,9 @@ type cooldownEntry struct {
 }
 
 type stickyEntry struct {
-	routeID   string
-	expiresAt time.Time
+	routeID    string
+	providerID string
+	expiresAt  time.Time
 }
 
 // Router implements Model-First route selection, zone affinity, sticky cache locality,
@@ -408,8 +409,9 @@ func (r *Router) RecordSuccess(ctx context.Context, cand Candidate, model domain
 		}
 		now := r.nowFn()
 		r.sticky[model.ID+":"+sessionHash] = stickyEntry{
-			routeID:   cand.Route.ID,
-			expiresAt: now.Add(ttl),
+			routeID:    cand.Route.ID,
+			providerID: cand.Provider.ID,
+			expiresAt:  now.Add(ttl),
 		}
 		if len(r.sticky) > maxStickyEntries {
 			for k, v := range r.sticky {
@@ -451,6 +453,11 @@ func (r *Router) RecordFailure(ctx context.Context, provider domain.Provider, st
 
 	r.mu.Lock()
 	r.cooldowns[provider.ID] = cooldownEntry{until: until, status: statusCode, reason: reason}
+	for k, v := range r.sticky {
+		if v.providerID == provider.ID {
+			delete(r.sticky, k)
+		}
+	}
 	r.mu.Unlock()
 
 	_ = r.store.RecordProviderHealth(ctx, provider.ID, "circuit_open", reason, &until)

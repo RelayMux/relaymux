@@ -210,6 +210,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		writeProtocolError(w, clientProto, http.StatusForbidden, "model_not_allowed", "key or access tier is not permitted to invoke this model", reqID)
 		return
 	}
+	canonReq.ModelSupportsReasoning = protocol.ModelSupportsReasoning(model.CapabilitiesJSON)
 
 	// 4. 3-layer rate & concurrency limits (honoring bypass_rate_limits).
 	lease, err := s.ratelimit.Acquire(ac.User.ID, ac.Limits, ac.Key)
@@ -479,8 +480,13 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			return
 		}
 
-		// 2xx success: mark healthy & bind sticky affinity, then relay response and settle exact usage.
-		s.router.RecordSuccess(r.Context(), cand, model, bindingHash(sessionHash, session))
+		// Relay response and settle exact usage; router health & sticky affinity are recorded after outcome is known.
+		scrubSecrets := []string{cand.Provider.APIKey}
+		if proxyRec != nil {
+			if info, perr := egress.BuildProxyURL(*proxyRec); perr == nil {
+				scrubSecrets = append(scrubSecrets, info.Secrets...)
+			}
+		}
 		releaseAttempt := func() {
 			cancel()
 			_ = resp.Body.Close()
@@ -489,7 +495,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 				lease.Release()
 			}
 		}
-		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, stream, releaseAttempt, estInputTokens, startedAt, grCfg, session)
+		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, stream, releaseAttempt, estInputTokens, startedAt, grCfg, session, bindingHash(sessionHash, session), scrubSecrets)
 		if stream == nil {
 			releaseAttempt()
 		}

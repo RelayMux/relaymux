@@ -32,22 +32,31 @@ type CanonicalTool struct {
 	Parameters  any
 }
 
+// ReasoningConfig holds normalized cross-protocol thinking / reasoning controls.
+type ReasoningConfig struct {
+	Mode         string // "", "enabled", "disabled", "adaptive"
+	Effort       string // "", "low", "medium", "high"
+	BudgetTokens int64
+}
+
 // CanonicalRequest is the normalized multi-protocol inference request.
 type CanonicalRequest struct {
-	session        OutboundSession
-	Model          string
-	Stream         bool
-	System         string
-	Messages       []CanonicalMessage
-	Tools          []CanonicalTool
-	MaxTokens      int64
-	Temperature    *float64
-	TopP           *float64
-	PromptCacheKey string
-	MetadataUserID string
-	RawBodyMap     map[string]any
-	SourceProtocol domain.ProtocolType
-	Embedding      *EmbeddingRequest
+	session                OutboundSession
+	Model                  string
+	Stream                 bool
+	System                 string
+	Messages               []CanonicalMessage
+	Tools                  []CanonicalTool
+	MaxTokens              int64
+	Temperature            *float64
+	TopP                   *float64
+	Reasoning              *ReasoningConfig
+	ModelSupportsReasoning bool
+	PromptCacheKey         string
+	MetadataUserID         string
+	RawBodyMap             map[string]any
+	SourceProtocol         domain.ProtocolType
+	Embedding              *EmbeddingRequest
 }
 
 // CanonicalResponse is the normalized non-streaming response.

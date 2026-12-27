@@ -102,6 +102,10 @@ func DecodeResponse(proto domain.ProtocolType, raw []byte) (CanonicalResponse, e
 					continue
 				}
 				switch strField(om["type"]) {
+				case "reasoning":
+					for _, text := range extractResponsesReasoningTexts(om) {
+						resp.Parts = append(resp.Parts, CanonicalPart{Type: "thinking", Text: text})
+					}
 				case "message":
 					if content, ok := om["content"].([]any); ok {
 						for _, cRaw := range content {
@@ -334,7 +338,7 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 			"stop_reason": anthropicStopReason(resp.StopReason),
 			"usage": map[string]any{
 				"input_tokens":                resp.Usage.InputTokens,
-				"output_tokens":               resp.Usage.OutputTokens,
+				"output_tokens":               resp.Usage.OutputTokens + resp.Usage.ReasoningTokens,
 				"cache_read_input_tokens":     resp.Usage.CachedInputTokens,
 				"cache_creation_input_tokens": resp.Usage.CacheWriteTokens,
 			},
@@ -370,6 +374,42 @@ func EncodeResponse(clientProto domain.ProtocolType, resp CanonicalResponse, can
 		})
 	}
 	return nil, fmt.Errorf("%w: %s", domain.ErrUnsupportedProtocol, clientProto)
+}
+
+func extractResponsesReasoningTexts(om map[string]any) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		if _, dup := seen[s]; dup {
+			return
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	collect := func(v any) {
+		switch items := v.(type) {
+		case string:
+			add(items)
+		case []any:
+			for _, raw := range items {
+				switch item := raw.(type) {
+				case string:
+					add(item)
+				case map[string]any:
+					add(strField(item["text"]))
+				}
+			}
+		}
+	}
+	collect(om["summary"])
+	collect(om["content"])
+	if len(out) == 0 {
+		add(strField(om["text"]))
+	}
+	return out
 }
 
 func normalizeStopReason(raw string) string {
