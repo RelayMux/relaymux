@@ -77,6 +77,7 @@ func TestM15SheetSage2ModalArtifact(t *testing.T) {
 		`"HF_HUB_OFFLINE": "1"`,
 		`"TRANSFORMERS_OFFLINE": "1"`,
 		`INFERENCE_HARD_TIMEOUT_SEC = min(240,`,
+		`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
 		`WEIGHTS_DIR = "/models/sheetsage2"`,
 		`def download_weights()`,
 		`def parse_beats_and_downbeats(`,
@@ -86,6 +87,9 @@ func TestM15SheetSage2ModalArtifact(t *testing.T) {
 		if !strings.Contains(src, required) {
 			t.Errorf("sheetsage2 assembled source missing %q", required)
 		}
+	}
+	if strings.Count(src, `secrets=[auth_secret]`) < 3 {
+		t.Errorf("sheetsage2 must attach secrets=[auth_secret] to download_weights, SheetSage2Worker, and web_app")
 	}
 }
 

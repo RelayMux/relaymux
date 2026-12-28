@@ -125,6 +125,7 @@ SHEETSAGE2_IGNORE_PATTERNS = (
 runtime_names = modal.Secret.from_dict({
     "RELAYMUX_APP_NAME": APP_NAME,
     "RELAYMUX_AUTH_SECRET_NAME": AUTH_SECRET_NAME,
+    "RELAYMUX_SHARED_VOLUME": VOLUME_NAME,
 })
 app = modal.App(APP_NAME, secrets=[runtime_names])
 weights_vol = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)

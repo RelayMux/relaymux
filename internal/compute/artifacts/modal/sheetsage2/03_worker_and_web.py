@@ -18,6 +18,7 @@ def _cleanup_path(path: Optional[Union[Path, str]]) -> None:
     cpu=WORKER_CPU,
     memory=WORKER_MEMORY_MIB,
     volumes={WEIGHTS_ROOT: weights_vol},
+    secrets=[auth_secret],
     enable_memory_snapshot=ENABLE_GPU_SNAPSHOT,
     experimental_options={"enable_gpu_snapshot": ENABLE_GPU_SNAPSHOT},
     scaledown_window=SCALEDOWN_WINDOW,
@@ -177,6 +178,11 @@ class SheetSage2Worker:
                     break
             if isinstance(exc, TimeoutError):
                 code = "task_timeout"
+            safe_err = re.sub(r"/(?:models|tmp|opt|root)/\S+", "", raw_msg)[:300]
+            print(
+                f"[sheetsage2][error] job={job_id} stage={stage['name']} code={code} err={safe_err}",
+                flush=True,
+            )
             fail_rec = {
                 "id": job_id,
                 "object": "audio.music.transcription",
@@ -184,7 +190,7 @@ class SheetSage2Worker:
                 "status": "failed",
                 "created_at": int((rec or {}).get("created_at") or time.time()),
                 "completed_at": int(time.time()),
-                "error": {"code": code, "message": re.sub(r"/(?:models|tmp|opt|root)/\S+", "", raw_msg)[:300]},
+                "error": {"code": code, "message": safe_err},
             }
             jobs_dict[job_id] = fail_rec
             return fail_rec

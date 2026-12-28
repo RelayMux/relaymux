@@ -341,10 +341,11 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")):
         for entry in CATALOG:
             is_v2 = str(entry.get("artifact_id", "")).endswith("-v2")
-            env = {"RELAYMUX_APP_NAME": ("m16iso-" if is_v2 else "rm-") + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "m16iso-auth",
+            uses_iso_vol = is_v2 or entry["slug"] == "sheetsage2"
+            env = {"RELAYMUX_APP_NAME": ("m16iso-" if uses_iso_vol else "rm-") + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "m16iso-auth",
                    "RELAYMUX_PROXY_AUTH": "true", **entry["runtime"].get("deploy_env", {})}
             expected_vol = "relaymux-shared-models"
-            if is_v2:
+            if uses_iso_vol:
                 expected_vol = "m16iso-models"
                 env["RELAYMUX_SHARED_VOLUME"] = expected_vol
             with patch.dict(os.environ, env):
