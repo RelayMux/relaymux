@@ -32,9 +32,11 @@ func (e *LimitError) Unwrap() error { return e.Err }
 
 // Lease represents active concurrency slots that must be released once the request completes.
 type Lease struct {
-	Bypassed bool
-	release  func()
-	once     sync.Once
+	Bypassed     bool
+	release      func()
+	once         sync.Once
+	recordTokens func(actualTotalTokens int64)
+	tokensOnce   sync.Once
 }
 
 // Release frees all held concurrency slots idempotently.
@@ -49,14 +51,38 @@ func (l *Lease) Release() {
 	})
 }
 
+// RecordActualTokens reconciles estimated input tokens against final actual total tokens in the TPM ring.
+// Safe to invoke after Release() (e.g. streaming settlement).
+func (l *Lease) RecordActualTokens(actualTotalTokens int64) {
+	if l == nil || l.Bypassed {
+		return
+	}
+	l.tokensOnce.Do(func() {
+		if l.recordTokens != nil {
+			l.recordTokens(actualTotalTokens)
+		}
+	})
+}
+
+type concWaiter struct {
+	ch chan struct{}
+}
+
+type tokenRing struct {
+	buckets [60]int64
+	lastSec int64
+}
+
 type limitShard struct {
 	mu       sync.Mutex
 	inFlight map[string]int
 	windows  map[string][]time.Time
+	tpmRings map[string]*tokenRing
+	waiters  map[string][]*concWaiter
 	ops      uint64
 }
 
-// Enforcer applies 3-layer local quotas (User Concurrency, Key Concurrency, User RPM, Key RPM, Async cap)
+// Enforcer applies multi-layer local quotas (Model, User Default, User Ceiling, Key, TPM, Async cap)
 // while honoring user_tier_overrides.bypass_rate_limits.
 type Enforcer struct {
 	shards [enforcerShardCount]limitShard
@@ -69,6 +95,8 @@ func NewEnforcer() *Enforcer {
 	for i := range e.shards {
 		e.shards[i].inFlight = make(map[string]int)
 		e.shards[i].windows = make(map[string][]time.Time)
+		e.shards[i].tpmRings = make(map[string]*tokenRing)
+		e.shards[i].waiters = make(map[string][]*concWaiter)
 	}
 	return e
 }
@@ -233,13 +261,20 @@ func (e *Enforcer) CheckAsyncTasks(limits domain.EffectiveUserLimits, activeCoun
 
 func (s *limitShard) maybeCleanupLocked(now time.Time) {
 	s.ops++
-	if s.ops%windowCleanupInterval != 0 || len(s.windows) == 0 {
+	if s.ops%windowCleanupInterval != 0 {
 		return
 	}
 	cutoff := now.Add(-windowStaleTTL)
 	for bucket, entries := range s.windows {
 		if len(entries) == 0 || !entries[len(entries)-1].After(cutoff) {
 			delete(s.windows, bucket)
+		}
+	}
+	nowSec := now.Unix()
+	staleSec := int64(windowStaleTTL.Seconds())
+	for bucket, ring := range s.tpmRings {
+		if nowSec-ring.lastSec >= staleSec {
+			delete(s.tpmRings, bucket)
 		}
 	}
 }
@@ -280,4 +315,44 @@ func (s *limitShard) decrementLocked(bucket string) {
 	} else {
 		s.inFlight[bucket] = next
 	}
+	s.wakeNextWaiterLocked(bucket)
+}
+
+func (s *limitShard) wakeNextWaiterLocked(bucket string) {
+	q := s.waiters[bucket]
+	if len(q) == 0 {
+		return
+	}
+	head := q[0]
+	if len(q) == 1 {
+		delete(s.waiters, bucket)
+	} else {
+		copy(q, q[1:])
+		q[len(q)-1] = nil
+		s.waiters[bucket] = q[:len(q)-1]
+	}
+	select {
+	case head.ch <- struct{}{}:
+	default:
+	}
+}
+
+func (s *limitShard) removeWaiter(bucket string, target *concWaiter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := s.waiters[bucket]
+	for i, w := range q {
+		if w == target {
+			if len(q) == 1 {
+				delete(s.waiters, bucket)
+			} else {
+				copy(q[i:], q[i+1:])
+				q[len(q)-1] = nil
+				s.waiters[bucket] = q[:len(q)-1]
+			}
+			return
+		}
+	}
+	// Target was already popped by a concurrent release; forward wakeup to the next waiter.
+	s.wakeNextWaiterLocked(bucket)
 }

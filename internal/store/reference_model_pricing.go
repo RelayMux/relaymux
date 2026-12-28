@@ -182,6 +182,12 @@ func (s *Store) UpsertModelWithReferencePricing(ctx context.Context, m domain.Mo
 		}
 	}
 
+	tpJSON, err := domain.NormalizeTrafficPolicyJSON(m.TrafficPolicyJSON)
+	if err != nil {
+		return domain.Model{}, domain.ModelReferencePricing{}, err
+	}
+	m.TrafficPolicyJSON = tpJSON
+
 	now := time.Now().UTC()
 	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
@@ -193,15 +199,15 @@ func (s *Store) UpsertModelWithReferencePricing(ctx context.Context, m domain.Mo
 		INSERT INTO models (
 			id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 			billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-			fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, traffic_policy_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			display_name = excluded.display_name, modality = excluded.modality, access_mode = excluded.access_mode,
 			routing_strategy = excluded.routing_strategy, sticky_enabled = excluded.sticky_enabled, sticky_ttl_sec = excluded.sticky_ttl_sec,
 			billing_mode = excluded.billing_mode, input_micro_per_1m = excluded.input_micro_per_1m, output_micro_per_1m = excluded.output_micro_per_1m,
 			cache_read_micro_per_1m = excluded.cache_read_micro_per_1m, cache_write_micro_per_1m = excluded.cache_write_micro_per_1m,
 			fixed_micro = excluded.fixed_micro, min_hold_micro = excluded.min_hold_micro, retail_spec_json = excluded.retail_spec_json,
-			capabilities_json = excluded.capabilities_json,
+			capabilities_json = excluded.capabilities_json, traffic_policy_json = excluded.traffic_policy_json,
 			retail_revision = models.retail_revision + 1, visible_in_storefront = excluded.visible_in_storefront,
 			enabled = excluded.enabled, sort_order = excluded.sort_order, updated_at = excluded.updated_at
 		WHERE models.retail_revision = ?
@@ -210,7 +216,7 @@ func (s *Store) UpsertModelWithReferencePricing(ctx context.Context, m domain.Mo
 		m.ID, m.DisplayName, string(m.Modality), string(m.AccessMode), string(m.RoutingStrategy),
 		m.StickyEnabled, m.StickyTTLSec, string(m.BillingMode), m.InputMicroPer1M, m.OutputMicroPer1M,
 		m.CacheReadMicroPer1M, m.CacheWriteMicroPer1M, m.FixedMicro, m.MinHoldMicro, m.RetailSpecJSON,
-		m.CapabilitiesJSON, m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
+		m.CapabilitiesJSON, m.TrafficPolicyJSON, m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
 	)
 	if err != nil {
 		return domain.Model{}, domain.ModelReferencePricing{}, classifyDBErr(err)
@@ -248,7 +254,7 @@ func (s *Store) UpsertModelWithReferencePricing(ctx context.Context, m domain.Mo
 	if err := tx.Commit(); err != nil {
 		return domain.Model{}, domain.ModelReferencePricing{}, err
 	}
-	s.invalidateHot(hotModel)
+	s.invalidateHot(hotModel, hotTierTrafficCeilings)
 	saved, err := s.GetModel(ctx, m.ID)
 	if err != nil {
 		return domain.Model{}, domain.ModelReferencePricing{}, err

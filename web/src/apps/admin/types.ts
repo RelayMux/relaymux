@@ -37,6 +37,7 @@ export interface AdminModel {
   retail_revision: number;
   retail_spec_json: string;
   capabilities_json?: string;
+  traffic_policy_json?: string;
   visible_in_storefront: boolean;
   enabled: boolean;
   sort_order: number;
@@ -83,6 +84,10 @@ export interface AdminProvider extends ProviderOwnership {
   proxy_id: string | null;
   timeout_ms: number;
   max_concurrency: number;
+  rpm_limit?: number;
+  tpm_limit?: number;
+  max_queue_wait_ms?: number;
+  max_queue_depth?: number;
   health_status: string;
   last_error: string;
   pricing_sync_json: string;

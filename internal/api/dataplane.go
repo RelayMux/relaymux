@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -12,12 +11,10 @@ import (
 
 	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
-	"github.com/RelayMux/relaymux/internal/egress"
 	"github.com/RelayMux/relaymux/internal/guardrails"
 	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/protocol"
-	"github.com/RelayMux/relaymux/internal/router"
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
@@ -217,9 +214,17 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 	}
 	protocol.ApplyModelReasoningPolicy(&canonReq, model.CapabilitiesJSON, forceNoThinking)
 
-	// 4. 3-layer rate & concurrency limits (honoring bypass_rate_limits).
-	lease, err := s.ratelimit.Acquire(ac.User.ID, ac.Limits, ac.Key)
+	estInputTokens := ledger.EstimateRequestInputTokens(canonReq.RawBodyMap, len(rawBody))
+	if canonReq.Embedding != nil {
+		estInputTokens = canonReq.Embedding.EstimateInputTokens()
+	}
+
+	// 4. Multi-layer model/tier/key rate & concurrency limits with bounded wait queue.
+	lease, modelPolicy, remainingWaitBudget, err := s.acquireModelRateLimit(r.Context(), ac, model, estInputTokens)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
@@ -257,10 +262,6 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
-	estInputTokens := ledger.EstimateRequestInputTokens(canonReq.RawBodyMap, len(rawBody))
-	if canonReq.Embedding != nil {
-		estInputTokens = canonReq.Embedding.EstimateInputTokens()
-	}
 	holdMicro, err := ledger.ComputeDynamicHoldMicro(model, book, canonReq.RawBodyMap, estInputTokens, s.ledger.HoldConfig())
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
@@ -297,237 +298,26 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 		w.Header().Set("X-RelayMux-Billing-Notice", "subscription_overage_wallet")
 	}
 
-	// 7. Failover dispatch across ordered candidates.
-	var (
-		lastBlockedErr error
-		last           router.Candidate
-		incompatible   error
-		dispatched     bool
-		badEmbedding   bool
-	)
-	for idx, cand := range candidates {
-		if !dispatched {
-			last = cand
-		}
-		releaseSlot := s.router.AcquireProviderSlot(cand.Provider.ID, cand.Provider.MaxConcurrency)
-		if releaseSlot == nil {
-			continue
-		}
-
-		proxyRec, proxyErr := s.catalog.ResolveProxy(r.Context(), cand.Provider)
-		if proxyErr != nil {
-			releaseSlot()
-			lastBlockedErr = proxyErr
-			s.router.RecordFailure(r.Context(), cand.Provider, http.StatusServiceUnavailable, "", proxyErr)
-			continue
-		}
-
-		var (
-			session      protocol.OutboundSession
-			outBody      []byte
-			targetURL    string
-			upHeaders    http.Header
-			upOp         domain.OutboundOperation
-			vertexBodies [][]byte
-		)
-		if canonReq.Embedding != nil {
-			outBody, targetURL, upHeaders, upOp, err = protocol.EncodeEmbeddingUpstream(cand.Provider, canonReq, cand.Route.UpstreamModel)
-			if err == nil && upOp == domain.OpVertexPredict {
-				vertexBodies, err = protocol.VertexPredictionRequests(canonReq)
-			}
-		} else {
-			session = seeds.ForProvider(cand.Provider, canonReq.RawBodyMap)
-			outBody, targetURL, upHeaders, err = protocol.PrepareInferenceUpstream(cand.Provider, canonReq, rawBody, cand.Route.UpstreamModel, session)
-		}
-		if err != nil {
-			releaseSlot()
-			if errors.Is(err, domain.ErrUnsupportedProtocol) {
-				incompatible = err
-			}
-			continue
-		}
-
-		timeout := time.Duration(cand.Provider.TimeoutMs) * time.Millisecond
-		if timeout <= 0 {
-			timeout = 120 * time.Second
-		}
-		upCtx, cancel, stream := s.inferenceContext(r.Context(), canonReq.Stream, timeout)
-		upReq, err := http.NewRequestWithContext(upCtx, http.MethodPost, targetURL, bytes.NewReader(outBody))
-		if err != nil {
-			cancel()
-			releaseSlot()
-			s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", err)
-			continue
-		}
-		upReq.Header = upHeaders
-
-		pinMargin := time.Minute
-		if stream != nil {
-			pinMargin = stream.limits.LeaseTTL
-		}
-		pinExpires := time.Now().Add(timeout + pinMargin)
-		pinned, pinErr := s.fullStore.PinRouteCall(r.Context(), reqID, cand.Route.ID, pinExpires)
-		if pinErr != nil {
-			cancel()
-			releaseSlot()
-			if !errors.Is(pinErr, domain.ErrRouteDraining) {
-				s.logger.Error("route admission failed", "error", pinErr)
-			}
-			continue
-		}
-		if pinned {
-			if stream != nil {
-				stream.pinnedUntil = pinExpires
-			}
-			releaseProvider := releaseSlot
-			releaseSlot = func() {
-				releaseProvider()
-				done, stop := context.WithTimeout(context.Background(), 5*time.Second)
-				defer stop()
-				if err := s.fullStore.UnpinRouteCall(done, reqID); err != nil {
-					s.logger.Error("route release failed", "error", err)
-				}
-			}
-		}
-		dispatch, err := s.startAttempt(r.Context(), reqID, idx+1, cand.Route, prices, book, reqOpts)
-		if err != nil {
-			cancel()
-			releaseSlot()
-			if errors.Is(err, domain.ErrReferenceIncrease) {
-				lastBlockedErr = err
-				continue
-			}
-			s.logger.Error("cannot record purchase attempt", "request_id", reqID, "error", err)
-			s.releaseAndRecordFailure(reqID, ac, model, last, clientProto, r.URL.Path, canonReq.Stream, startedAt, 503, "purchase_unavailable")
-			writeProtocolError(w, clientProto, 503, "purchase_unavailable", "unable to process request", reqID)
-			return
-		}
-		cand.SessionSource = session.Source
-		last = cand
-		dispatched = true
-		opts := egress.RequestOptions{
-			Mode:         cand.Provider.EgressMode,
-			ProxyRecord:  proxyRec,
-			ExtraSecrets: []string{cand.Provider.APIKey},
-		}
-		var resp *http.Response
-		if len(vertexBodies) > 1 {
-			resp, err = s.dispatchVertexPredictions(upReq, cand.Provider, opts, vertexBodies)
-		} else {
-			resp, err = s.dispatchInference(upReq, cand.Provider, opts, stream, timeout)
-		}
-		if err != nil {
-			cancel()
-			releaseSlot()
-			if r.Context().Err() != nil {
-				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, 499, "client_aborted")
-				return
-			}
-			if egress.IsBlocked(err) {
-				lastBlockedErr = err
-			}
-			s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", err)
-			continue
-		}
-
-		cls := router.ClassifyStatus(resp.StatusCode)
-		if cand.Provider.OutboundProfile.CloudProvider != "" && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			_ = resp.Body.Close()
-			cancel()
-			releaseSlot()
-			s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", nil)
-			continue
-		}
-		if cls == router.StatusRetryable || cls == router.StatusAuthCircuit {
-			retryAfter := resp.Header.Get("Retry-After")
-			if stream == nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			}
-			_ = resp.Body.Close()
-			cancel()
-			releaseSlot()
-			s.router.RecordFailure(r.Context(), cand.Provider, resp.StatusCode, retryAfter, nil)
-			continue
-		}
-
-		if cls == router.StatusClientError {
-			errPayload := readInferenceRejection(resp.Body, stream, timeout)
-			_ = resp.Body.Close()
-			cancel()
-			releaseSlot()
-			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, resp.StatusCode, "upstream_client_error")
-			message := "upstream rejected the request"
-			if cand.Provider.OutboundProfile.CloudProvider == "" {
-				message = sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, requestedModel, session.ID)
-			}
-			writeProtocolError(w, clientProto, resp.StatusCode, "upstream_invalid_request", message, reqID)
-			return
-		}
-
-		if canonReq.Embedding != nil {
-			body, usage, responseErr := readEmbeddingResponse(resp, canonReq, upOp, dispatch, cand.Provider)
-			_ = resp.Body.Close()
-			cancel()
-			releaseSlot()
-			if responseErr != nil {
-				badEmbedding = true
-				s.router.RecordFailure(r.Context(), cand.Provider, http.StatusBadGateway, "", responseErr)
-				continue
-			}
-			if !s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, false, startedAt, usage, 0, 0, http.StatusOK, "") {
-				writeProtocolError(w, clientProto, http.StatusBadGateway, "upstream_error", "embedding settlement failed", reqID)
-				return
-			}
-			s.router.RecordSuccess(r.Context(), cand, model, sessionHash)
-			w.Header().Set("X-RelayMux-Request-Id", reqID)
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			_, _ = w.Write(body)
-			return
-		}
-
-		// Relay response and settle exact usage; router health & sticky affinity are recorded after outcome is known.
-		scrubSecrets := []string{cand.Provider.APIKey}
-		if proxyRec != nil {
-			if info, perr := egress.BuildProxyURL(*proxyRec); perr == nil {
-				scrubSecrets = append(scrubSecrets, info.Secrets...)
-			}
-		}
-		releaseAttempt := func() {
-			cancel()
-			_ = resp.Body.Close()
-			releaseSlot()
-			if stream != nil {
-				lease.Release()
-			}
-		}
-		s.relayAndSettle(w, r, resp, reqID, ac, model, requestedModel, dispatch, cand, clientProto, stream, releaseAttempt, estInputTokens, startedAt, grCfg, session, bindingHash(sessionHash, session), scrubSecrets)
-		if stream == nil {
-			releaseAttempt()
-		}
-		return
-	}
-
-	// Release the hold before returning the most specific client-safe failure.
-	status, code := http.StatusServiceUnavailable, "upstream_unavailable"
-	if badEmbedding {
-		status, code = http.StatusBadGateway, "invalid_embedding_response"
-	} else if !dispatched && lastBlockedErr == nil && incompatible != nil {
-		status, code = http.StatusBadRequest, "unsupported_protocol"
-	}
-	s.releaseAndRecordFailure(reqID, ac, model, last, clientProto, r.URL.Path, canonReq.Stream, startedAt, status, code)
-
-	if badEmbedding {
-		writeProtocolError(w, clientProto, status, code, "upstream did not return valid metered embeddings", reqID)
-		return
-	}
-	if code == "unsupported_protocol" {
-		writeDomainError(w, clientProto, incompatible, reqID)
-		return
-	}
-
-	if lastBlockedErr != nil && egress.IsBlocked(lastBlockedErr) {
-		writeDomainError(w, clientProto, lastBlockedErr, reqID)
-		return
-	}
-	writeDomainError(w, clientProto, domain.ErrUpstreamUnavailable, reqID)
+	// 7. Priority-tiered failover dispatch with proactive shaping, bounded wait queue, and pre-first-byte retry.
+	s.dispatchInferenceCandidates(w, r, inferenceDispatchInput{
+		reqID:          reqID,
+		ac:             ac,
+		model:          model,
+		requestedModel: requestedModel,
+		clientProto:    clientProto,
+		rawBody:        rawBody,
+		canonReq:       canonReq,
+		lease:          lease,
+		grCfg:          grCfg,
+		prices:         prices,
+		book:           book,
+		reqOpts:        reqOpts,
+		candidates:     candidates,
+		seeds:          seeds,
+		sessionHash:    sessionHash,
+		estInputTokens: estInputTokens,
+		startedAt:      startedAt,
+		modelPolicy:    modelPolicy,
+		waitBudget:     remainingWaitBudget,
+	})
 }

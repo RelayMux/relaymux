@@ -173,6 +173,10 @@ type Provider struct {
 	ProxyID          *string           `json:"proxy_id"`
 	TimeoutMs        int               `json:"timeout_ms"`
 	MaxConcurrency   int               `json:"max_concurrency"`
+	RPMLimit         int               `json:"rpm_limit"`
+	TPMLimit         int               `json:"tpm_limit"`
+	MaxQueueWaitMs   int               `json:"max_queue_wait_ms"`
+	MaxQueueDepth    int               `json:"max_queue_depth"`
 	HealthStatus     string            `json:"health_status"`
 	CircuitOpenUntil *time.Time        `json:"circuit_open_until"`
 	LastError        string            `json:"last_error"`
@@ -203,6 +207,7 @@ type Model struct {
 	RetailRevision       int64           `json:"retail_revision"`
 	RetailSpecJSON       string          `json:"retail_spec_json"`
 	CapabilitiesJSON     string          `json:"capabilities_json"`
+	TrafficPolicyJSON    string          `json:"traffic_policy_json"`
 	VisibleInStorefront  bool            `json:"visible_in_storefront"`
 	Enabled              bool            `json:"enabled"`
 	SortOrder            int             `json:"sort_order"`

@@ -22,7 +22,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/store"
 )
 
-var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(session_source|commandcode|provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token|paymux)`)
+var forbiddenWhiteLabelKeyRe = regexp.MustCompile(`(?i)(session_source|commandcode|provider|upstream|cost|route|proxy|margin|storage_key|webhook_url|webhook_secret|token_hash|csrf_token|code_hash|key_ciphertext|credential_enc|inference_secret|auth_config|outbound_profile|sanitized_log|modal_token|compute_connection|compute_job|runner|supplier|secret_access_key|session_token|private_key|oauth_token|entra_token|paymux|traffic_policy|tpm_limit|max_queue_wait_ms|max_queue_depth)`)
 
 func walkJSONKeys(t *testing.T, endpoint string, v any, path string) {
 	t.Helper()

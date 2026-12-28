@@ -8,6 +8,8 @@ import { CurrencyConversionHint } from "./CurrencyConversionHint";
 import { useAdminText, type AdminMessageKey } from "./i18n";
 import { ModelReasoningSection } from "./ModelReasoningSection";
 import { detectKnownReasoningModelId, mergeCapabilitiesJSON, parseModelReasoningForm, type ReasoningFormState } from "./modelReasoningForm";
+import { ModelTrafficPolicySection } from "./ModelTrafficPolicySection";
+import { buildTrafficPolicyJSON, parseModelTrafficPolicyForm, type ModelTrafficPolicyFormState } from "./modelTrafficPolicyForm";
 import { ModelReferencePricingSection } from "./ModelReferencePricingSection";
 import { ModelUnitPricingSection } from "./ModelUnitPricingSection";
 import type { ReferencePricingMode } from "./types-reference-sync";
@@ -68,6 +70,7 @@ export function ModelFormPanel({
   const [modality, setModality] = useState("llm");
   const [reasoning, setReasoning] = useState<ReasoningFormState>(() => parseModelReasoningForm());
   const [reasoningAutoDetected, setReasoningAutoDetected] = useState(false);
+  const [trafficPolicy, setTrafficPolicy] = useState<ModelTrafficPolicyFormState>(() => parseModelTrafficPolicyForm());
   const [accessMode, setAccessMode] = useState("public");
   const [strategy, setStrategy] = useState("failover");
   const [sticky, setSticky] = useState(true);
@@ -95,6 +98,7 @@ export function ModelFormPanel({
       setDisplayName(initial.display_name);
       setModality(initial.modality);
       setReasoning(parseModelReasoningForm(initial.capabilities_json));
+      setTrafficPolicy(parseModelTrafficPolicyForm(initial.traffic_policy_json));
       setAccessMode(initial.access_mode);
       setStrategy(initial.routing_strategy);
       setSticky(initial.sticky_enabled);
@@ -115,6 +119,7 @@ export function ModelFormPanel({
     setDisplayName("");
     setModality("llm");
     setReasoning(parseModelReasoningForm());
+    setTrafficPolicy(parseModelTrafficPolicyForm());
     setAccessMode("public");
     setStrategy("failover");
     setSticky(true);
@@ -187,6 +192,11 @@ export function ModelFormPanel({
         return;
       }
     }
+    const builtTraffic = buildTrafficPolicyJSON(trafficPolicy);
+    if (!builtTraffic.valid) {
+      setErrMsg(tc("modelTrafficInvalid"));
+      return;
+    }
     setErrMsg("");
     busyRef.current = true;
     setBusy(true);
@@ -229,6 +239,7 @@ export function ModelFormPanel({
             ...payload,
             ...(referencePricingBody ?? {}),
             ...(modality === "llm" ? { capabilities_json: mergeCapabilitiesJSON(initial?.capabilities_json, reasoning) } : {}),
+            traffic_policy_json: builtTraffic.json,
             min_hold_micro: Math.round(Number(minHold || 0) * 1_000_000),
             sort_order: Number(sortOrder || 0),
             retail_revision: initial?.retail_revision ?? 0,
@@ -430,6 +441,12 @@ export function ModelFormPanel({
             }}
           />
         ) : null}
+
+        <ModelTrafficPolicySection
+          key={open ? (initial?.id ?? "new") : "closed"}
+          value={trafficPolicy}
+          onChange={setTrafficPolicy}
+        />
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border pt-3 sm:col-span-2">
           <Checkbox checked={sticky} onChange={(e) => setSticky(e.target.checked)}>{ta("stickyCacheAffinity")}</Checkbox>

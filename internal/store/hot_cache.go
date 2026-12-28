@@ -35,6 +35,7 @@ const (
 	hotComputeRouteSet
 	hotAuthKey
 	hotAuthUser
+	hotTierTrafficCeilings
 	hotKindCount
 )
 

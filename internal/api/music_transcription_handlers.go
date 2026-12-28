@@ -88,7 +88,7 @@ func (s *Server) handleCreateMusicTranscription(w http.ResponseWriter, r *http.R
 		}
 	}()
 
-	lease, err := s.ratelimit.Acquire(ac.User.ID, ac.Limits, ac.Key)
+	lease, _, _, err := s.acquireModelRateLimit(r.Context(), ac, prep.Model, 0)
 	if err != nil {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return

@@ -48,7 +48,7 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, rerankProtocol, 403, "model_not_allowed", "key or access tier is not permitted to invoke this model", id)
 		return
 	}
-	lease, err := s.ratelimit.Acquire(ac.User.ID, ac.Limits, ac.Key)
+	lease, _, remainingWait, err := s.acquireModelRateLimit(ctx, ac, model, 0)
 	if err != nil {
 		fail(err)
 		return
@@ -105,11 +105,17 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 	var last router.Candidate
 	for i, cand := range candidates {
 		last = cand
-		cfg := rerankDispatch{req, id, i + 1, book, prices, options}
+		cfg := rerankDispatch{req, id, i + 1, book, prices, options, remainingWait}
+		waitStart := time.Now()
 		body, usage, d, err := s.callRerank(ctx, cand, cfg)
+		remainingWait -= time.Since(waitStart)
+		if remainingWait < 0 {
+			remainingWait = 0
+		}
 		if err != nil {
 			if ctx.Err() != nil {
-				break
+				s.releaseAndRecordFailure(id, ac, model, cand, rerankProtocol, rerankEndpoint, false, started, 499, "client_aborted")
+				return
 			}
 			continue
 		}
@@ -128,12 +134,13 @@ func (s *Server) handleRerank(w http.ResponseWriter, r *http.Request) {
 }
 
 type rerankDispatch struct {
-	request protocol.RerankRequest
-	id      string
-	attempt int
-	book    pricing.Book
-	prices  priceContext
-	options pricing.Options
+	request    protocol.RerankRequest
+	id         string
+	attempt    int
+	book       pricing.Book
+	prices     priceContext
+	options    pricing.Options
+	waitBudget time.Duration
 }
 
 func (s *Server) callRerank(ctx context.Context, c router.Candidate, in rerankDispatch) ([]byte, protocol.RerankUsage, dispatchPrice, error) {
@@ -143,11 +150,14 @@ func (s *Server) callRerank(ctx context.Context, c router.Candidate, in rerankDi
 	if err != nil {
 		return nil, usage, d, err
 	}
-	release := s.router.AcquireProviderSlot(c.Provider.ID, c.Provider.MaxConcurrency)
-	if release == nil {
+	permit, status := s.router.AcquireProviderPermitWait(ctx, c.Provider, 0, in.waitBudget)
+	if status != router.PermitAcquired {
+		if status == router.PermitCanceled {
+			return nil, usage, d, ctx.Err()
+		}
 		return nil, usage, d, domain.ErrUpstreamUnavailable
 	}
-	defer release()
+	defer permit.Release()
 	proxy, err := s.catalog.ResolveProxy(ctx, c.Provider)
 	if err != nil {
 		s.router.RecordFailure(ctx, c.Provider, 503, "", err)

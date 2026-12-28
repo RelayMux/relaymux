@@ -1,6 +1,6 @@
 # 并发热路径加固、细粒度流控与有界削峰（P0 + P1）实施规格
 
-> **状态**：**Batch A（P0）已完成并验证通过；待启动 Batch B（P1）**  
+> **状态**：**Batch A（P0，commit `85c67a8`）与 Batch B（P1）均已完成并验收通过**  
 > **目标仓库**：`relaymux`（基线 `main@5ecb2dd`）  
 > **治理分级**：**Red Tier（CODEOWNERS 必审）**——涉及 `internal/store/`、`internal/auth/`、`internal/egress/`、`internal/router/` 与双库增量迁移 `migrations/{sqlite,postgres}/0035_concurrency_shaping.sql`。  
 > **交付节奏**：按 **Batch A（P0 · Zero-Migration 热路径去读去锁扩池）** → **Batch B（P1 · `0035` 迁移 + 模型级限流 + 有界排队 + 上游整形 + 重试）** 两批顺序交付与独立验收。

@@ -26,6 +26,7 @@ type modelUpsertRequest struct {
 	RetailRevision       int64                  `json:"retail_revision"`
 	RetailSpecJSON       *string                `json:"retail_spec_json"`
 	CapabilitiesJSON     *string                `json:"capabilities_json"`
+	TrafficPolicyJSON    *string                `json:"traffic_policy_json"`
 	VisibleInStorefront  *bool                  `json:"visible_in_storefront"`
 	Enabled              *bool                  `json:"enabled"`
 	SortOrder            *int                   `json:"sort_order"`
@@ -74,6 +75,11 @@ func (req modelUpsertRequest) toDomain(existing *domain.Model) domain.Model {
 		m.CapabilitiesJSON = *req.CapabilitiesJSON
 	} else if existing != nil {
 		m.CapabilitiesJSON = existing.CapabilitiesJSON
+	}
+	if req.TrafficPolicyJSON != nil {
+		m.TrafficPolicyJSON = *req.TrafficPolicyJSON
+	} else if existing != nil {
+		m.TrafficPolicyJSON = existing.TrafficPolicyJSON
 	}
 	if req.VisibleInStorefront != nil {
 		m.VisibleInStorefront = *req.VisibleInStorefront

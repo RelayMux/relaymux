@@ -96,27 +96,33 @@ type stickyEntry struct {
 }
 
 // Router implements Model-First route selection, zone affinity, sticky cache locality,
-// per-provider concurrency caps, circuit breakers, and Retry-After cooldowns.
+// per-provider concurrency caps, proactive RPM/TPM shaping, circuit breakers, and Retry-After cooldowns.
 type Router struct {
-	store     *store.Store
-	mu        sync.Mutex
-	cooldowns map[string]cooldownEntry
-	sticky    map[string]stickyEntry
-	slotMu    sync.Mutex
-	inFlight  map[string]int
-	nowFn     func() time.Time
-	randFloat func() float64
+	store       *store.Store
+	mu          sync.Mutex
+	cooldowns   map[string]cooldownEntry
+	sticky      map[string]stickyEntry
+	slotMu      sync.Mutex
+	inFlight    map[string]int
+	slotWaiters map[string][]*providerWaiter
+	rpmRings    map[string]*minuteRing
+	tpmRings    map[string]*minuteRing
+	nowFn       func() time.Time
+	randFloat   func() float64
 }
 
 // New creates a Model-First Router backed by Store.
 func New(st *store.Store) *Router {
 	return &Router{
-		store:     st,
-		cooldowns: make(map[string]cooldownEntry),
-		inFlight:  make(map[string]int),
-		sticky:    make(map[string]stickyEntry),
-		nowFn:     time.Now,
-		randFloat: rand.Float64,
+		store:       st,
+		cooldowns:   make(map[string]cooldownEntry),
+		inFlight:    make(map[string]int),
+		slotWaiters: make(map[string][]*providerWaiter),
+		rpmRings:    make(map[string]*minuteRing),
+		tpmRings:    make(map[string]*minuteRing),
+		sticky:      make(map[string]stickyEntry),
+		nowFn:       time.Now,
+		randFloat:   rand.Float64,
 	}
 }
 
@@ -374,13 +380,8 @@ func (r *Router) AcquireProviderSlot(providerID string, maxConcurrency int) func
 	return func() {
 		once.Do(func() {
 			r.slotMu.Lock()
-			defer r.slotMu.Unlock()
-			next := r.inFlight[providerID] - 1
-			if next <= 0 {
-				delete(r.inFlight, providerID)
-			} else {
-				r.inFlight[providerID] = next
-			}
+			r.releaseSlotLocked(providerID)
+			r.slotMu.Unlock()
 		})
 	}
 }

@@ -29,6 +29,9 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 	if p.MaxConcurrency <= 0 {
 		p.MaxConcurrency = 20
 	}
+	if err := domain.ValidateProviderShaping(p.RPMLimit, p.TPMLimit, p.MaxQueueWaitMs, p.MaxQueueDepth); err != nil {
+		return domain.Provider{}, err
+	}
 	if p.HealthStatus == "" {
 		p.HealthStatus = "unknown"
 	}
@@ -55,13 +58,13 @@ func (s *Store) CreateProvider(ctx context.Context, p domain.Provider) (domain.P
 	q := s.rebind(`
 		INSERT INTO providers (
 			id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
-			egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
+			egress_mode, proxy_id, timeout_ms, max_concurrency, rpm_limit, tpm_limit, max_queue_wait_ms, max_queue_depth, health_status,
 			circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc, compute_connection_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, COALESCE(?, ''), ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, COALESCE(?, ''), ?)
 	`)
 	if _, err := tx.ExecContext(ctx, q,
 		p.ID, p.Name, string(p.ProtocolType), p.BaseURL, encKey, marshalStringMap(p.ExtraHeaders),
-		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, p.HealthStatus,
+		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, p.RPMLimit, p.TPMLimit, p.MaxQueueWaitMs, p.MaxQueueDepth, p.HealthStatus,
 		p.PricingSyncJSON, p.Enabled, s.nowParam(now), s.nowParam(now), profile, auth, nullableString(p.ComputeConnectionID),
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
@@ -99,6 +102,9 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	if p.MaxConcurrency <= 0 {
 		p.MaxConcurrency = 20
 	}
+	if err := domain.ValidateProviderShaping(p.RPMLimit, p.TPMLimit, p.MaxQueueWaitMs, p.MaxQueueDepth); err != nil {
+		return domain.Provider{}, err
+	}
 	apiKey := p.APIKey
 	if keepAPIKey {
 		apiKey = existing.APIKey
@@ -133,13 +139,15 @@ func (s *Store) UpdateProvider(ctx context.Context, p domain.Provider, keepAPIKe
 	q := s.rebind(`
 		UPDATE providers
 		SET name = ?, protocol_type = ?, base_url = ?, api_key_enc = ?, extra_headers_json = ?,
-		    egress_mode = ?, proxy_id = ?, timeout_ms = ?, max_concurrency = ?, pricing_sync_json = ?, enabled = ?, updated_at = ?,
+		    egress_mode = ?, proxy_id = ?, timeout_ms = ?, max_concurrency = ?, rpm_limit = ?, tpm_limit = ?, max_queue_wait_ms = ?, max_queue_depth = ?,
+		    pricing_sync_json = ?, enabled = ?, updated_at = ?,
 		    outbound_profile_json = ?, auth_config_enc = COALESCE(?, auth_config_enc), compute_connection_id = ?
 		WHERE id = ?
 	`)
 	if _, err := tx.ExecContext(ctx, q,
 		p.Name, string(p.ProtocolType), p.BaseURL, encKey, marshalStringMap(p.ExtraHeaders),
-		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, pricingSync, p.Enabled, s.nowParam(now), profile, auth,
+		string(p.EgressMode), p.ProxyID, p.TimeoutMs, p.MaxConcurrency, p.RPMLimit, p.TPMLimit, p.MaxQueueWaitMs, p.MaxQueueDepth,
+		pricingSync, p.Enabled, s.nowParam(now), profile, auth,
 		nullableString(p.ComputeConnectionID), p.ID,
 	); err != nil {
 		return domain.Provider{}, classifyDBErr(err)
@@ -170,7 +178,7 @@ func (s *Store) GetProvider(ctx context.Context, id string, includeSecret bool) 
 func (s *Store) getProvider(ctx context.Context, id string, includeSecret bool) (domain.Provider, error) {
 	q := s.rebind(`
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
-		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
+		       egress_mode, proxy_id, timeout_ms, max_concurrency, rpm_limit, tpm_limit, max_queue_wait_ms, max_queue_depth, health_status,
 		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc,
 		       ` + providerGateSQL("providers") + `
 		FROM providers WHERE id = ?
@@ -181,7 +189,7 @@ func (s *Store) getProvider(ctx context.Context, id string, includeSecret bool) 
 func (s *Store) ListProviders(ctx context.Context, includeSecret bool) ([]domain.Provider, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,
-		       egress_mode, proxy_id, timeout_ms, max_concurrency, health_status,
+		       egress_mode, proxy_id, timeout_ms, max_concurrency, rpm_limit, tpm_limit, max_queue_wait_ms, max_queue_depth, health_status,
 		       circuit_open_until, last_error, pricing_sync_json, enabled, created_at, updated_at, outbound_profile_json, auth_config_enc,
 		       `+providerGateSQL("providers")+`
 		FROM providers ORDER BY name ASC
@@ -240,7 +248,7 @@ func (s *Store) scanProvider(sc rowScanner, includeSecret bool) (domain.Provider
 	)
 	err := sc.Scan(append([]any{
 		&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
-		&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
+		&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.RPMLimit, &p.TPMLimit, &p.MaxQueueWaitMs, &p.MaxQueueDepth, &p.HealthStatus,
 		&cu, &p.LastError, &p.PricingSyncJSON, &p.Enabled, &ca, &ua, &profile, &auth,
 	}, gate.targets()...)...)
 	if err == sql.ErrNoRows {
@@ -345,6 +353,11 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 		return domain.Model{}, err
 	}
 	m.CapabilitiesJSON = capsJSON
+	tpJSON, err := domain.NormalizeTrafficPolicyJSON(m.TrafficPolicyJSON)
+	if err != nil {
+		return domain.Model{}, err
+	}
+	m.TrafficPolicyJSON = tpJSON
 	if m.MinHoldMicro < 0 || m.InputMicroPer1M < 0 || m.OutputMicroPer1M < 0 || m.CacheReadMicroPer1M < 0 || m.CacheWriteMicroPer1M < 0 || m.FixedMicro < 0 {
 		return domain.Model{}, fmt.Errorf("%w: pricing micro values cannot be negative", domain.ErrInvalidConfig)
 	}
@@ -353,15 +366,15 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 		INSERT INTO models (
 			id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 			billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-			fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, traffic_policy_json, visible_in_storefront, enabled, sort_order, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			display_name = excluded.display_name, modality = excluded.modality, access_mode = excluded.access_mode,
 			routing_strategy = excluded.routing_strategy, sticky_enabled = excluded.sticky_enabled, sticky_ttl_sec = excluded.sticky_ttl_sec,
 			billing_mode = excluded.billing_mode, input_micro_per_1m = excluded.input_micro_per_1m, output_micro_per_1m = excluded.output_micro_per_1m,
 			cache_read_micro_per_1m = excluded.cache_read_micro_per_1m, cache_write_micro_per_1m = excluded.cache_write_micro_per_1m,
 			fixed_micro = excluded.fixed_micro, min_hold_micro = excluded.min_hold_micro, retail_spec_json = excluded.retail_spec_json,
-			capabilities_json = excluded.capabilities_json,
+			capabilities_json = excluded.capabilities_json, traffic_policy_json = excluded.traffic_policy_json,
 			retail_revision = models.retail_revision + 1, visible_in_storefront = excluded.visible_in_storefront,
 			enabled = excluded.enabled, sort_order = excluded.sort_order, updated_at = excluded.updated_at
 		WHERE models.retail_revision = ?
@@ -375,7 +388,7 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 		m.ID, m.DisplayName, string(m.Modality), string(m.AccessMode), string(m.RoutingStrategy),
 		m.StickyEnabled, m.StickyTTLSec, string(m.BillingMode), m.InputMicroPer1M, m.OutputMicroPer1M,
 		m.CacheReadMicroPer1M, m.CacheWriteMicroPer1M, m.FixedMicro, m.MinHoldMicro, m.RetailSpecJSON,
-		m.CapabilitiesJSON, m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
+		m.CapabilitiesJSON, m.TrafficPolicyJSON, m.VisibleInStorefront, m.Enabled, m.SortOrder, s.nowParam(now), s.nowParam(now), m.RetailRevision,
 	)
 	if err != nil {
 		return domain.Model{}, classifyDBErr(err)
@@ -395,7 +408,7 @@ func (s *Store) UpsertModel(ctx context.Context, m domain.Model) (domain.Model, 
 	if err := tx.Commit(); err != nil {
 		return domain.Model{}, err
 	}
-	s.invalidateHot(hotModel)
+	s.invalidateHot(hotModel, hotTierTrafficCeilings)
 	return s.GetModel(ctx, m.ID)
 }
 
@@ -414,7 +427,7 @@ func (s *Store) getModelFrom(ctx context.Context, db rowReader, id string) (doma
 	q := s.rebind(`
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
+		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, traffic_policy_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models WHERE id = ?
 	`)
 	return scanModel(db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
@@ -424,7 +437,7 @@ func (s *Store) ListModels(ctx context.Context, enabledOnly bool) ([]domain.Mode
 	q := `
 		SELECT id, display_name, modality, access_mode, routing_strategy, sticky_enabled, sticky_ttl_sec,
 		       billing_mode, input_micro_per_1m, output_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m,
-		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
+		       fixed_micro, min_hold_micro, retail_spec_json, capabilities_json, traffic_policy_json, visible_in_storefront, enabled, sort_order, created_at, updated_at, retail_revision
 		FROM models
 	`
 	if enabledOnly {
@@ -456,7 +469,7 @@ func (s *Store) DeleteModel(ctx context.Context, id string) error {
 	if err := s.deleteCatalogWithMonthly(ctx, q, strings.TrimSpace(id), s.withdrawStatusModel); err != nil {
 		return err
 	}
-	s.invalidateHot(hotModel, hotRoutes)
+	s.invalidateHot(hotModel, hotRoutes, hotTierTrafficCeilings)
 	return nil
 }
 
@@ -469,7 +482,7 @@ func scanModel(sc rowScanner) (domain.Model, error) {
 	err := sc.Scan(
 		&m.ID, &m.DisplayName, &modality, &accessMode, &strategy, &m.StickyEnabled, &m.StickyTTLSec,
 		&billMode, &m.InputMicroPer1M, &m.OutputMicroPer1M, &m.CacheReadMicroPer1M, &m.CacheWriteMicroPer1M,
-		&m.FixedMicro, &m.MinHoldMicro, &m.RetailSpecJSON, &m.CapabilitiesJSON, &m.VisibleInStorefront, &m.Enabled, &m.SortOrder, &ca, &ua, &m.RetailRevision,
+		&m.FixedMicro, &m.MinHoldMicro, &m.RetailSpecJSON, &m.CapabilitiesJSON, &m.TrafficPolicyJSON, &m.VisibleInStorefront, &m.Enabled, &m.SortOrder, &ca, &ua, &m.RetailRevision,
 	)
 	if err == sql.ErrNoRows {
 		return domain.Model{}, domain.ErrNotFound

@@ -6,6 +6,7 @@ import { useAdminCatalogText } from "./catalogText";
 import { connectionOptionLabel, isManagedComputeHost } from "./computeOwnership";
 import { useAdminText } from "./i18n";
 import { ProviderProfileFields } from "./ProviderProfileFields";
+import { ProviderShapingFields, type ProviderShapingState } from "./ProviderShapingFields";
 import { ReferenceContractDraft } from "./ReferenceContractDraft";
 import { PROVIDER_PRESETS, readJsonObject, resolvePresetProtocol } from "./providerProfiles";
 import type { AdminProvider, AdminProxy, ProviderOutboundProfile } from "./types";
@@ -62,6 +63,12 @@ export function ProviderFormDrawer({
   const [connectionId, setConnectionId] = useState("");
   const [timeoutMs, setTimeoutMs] = useState("120000");
   const [maxConc, setMaxConc] = useState("20");
+  const [shaping, setShaping] = useState<ProviderShapingState>({
+    rpmLimit: "0",
+    tpmLimit: "0",
+    maxQueueWaitMs: "0",
+    maxQueueDepth: "0",
+  });
   const [extraHeaders, setExtraHeaders] = useState("");
   const [pricingSyncJSON, setPricingSyncJSON] = useState('{"currency":"USD"}');
   const [enabled, setEnabled] = useState(true);
@@ -86,6 +93,12 @@ export function ProviderFormDrawer({
       setProxyId(editing.proxy_id ?? "");
       setTimeoutMs(String(editing.timeout_ms || 120000));
       setMaxConc(String(editing.max_concurrency || 20));
+      setShaping({
+        rpmLimit: String(editing.rpm_limit ?? 0),
+        tpmLimit: String(editing.tpm_limit ?? 0),
+        maxQueueWaitMs: String(editing.max_queue_wait_ms ?? 0),
+        maxQueueDepth: String(editing.max_queue_depth ?? 0),
+      });
       setExtraHeaders(headersToText(editing.extra_headers));
       setPricingSyncJSON(editing.pricing_sync_json || "{}");
       setEnabled(editing.enabled);
@@ -98,6 +111,7 @@ export function ProviderFormDrawer({
     setProxyId("");
     setTimeoutMs("120000");
     setMaxConc("20");
+    setShaping({ rpmLimit: "0", tpmLimit: "0", maxQueueWaitMs: "0", maxQueueDepth: "0" });
     setExtraHeaders("");
     setPricingSyncJSON('{"currency":"USD"}');
     setEnabled(true);
@@ -181,6 +195,10 @@ export function ProviderFormDrawer({
         ...(connectionChanged ? { compute_connection_id: connectionId } : {}),
         timeout_ms: Number(timeoutMs || 120000),
         max_concurrency: Number(maxConc || 20),
+        rpm_limit: Number(shaping.rpmLimit || 0),
+        tpm_limit: Number(shaping.tpmLimit || 0),
+        max_queue_wait_ms: Number(shaping.maxQueueWaitMs || 0),
+        max_queue_depth: Number(shaping.maxQueueDepth || 0),
         pricing_sync_json: pricingSyncJSON.trim() || "{}",
         enabled,
         outbound_profile: {
@@ -347,6 +365,7 @@ export function ProviderFormDrawer({
           onChange={(e) => setMaxConc(e.target.value)}
           className="tabular-mono"
         />
+        <ProviderShapingFields value={shaping} onChange={setShaping} />
         <div className="sm:col-span-2">
           <TextArea
             id="provider-extra-headers"

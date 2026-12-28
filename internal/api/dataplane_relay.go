@@ -30,6 +30,7 @@ func (s *Server) relayAndSettle(
 	clientProto domain.ProtocolType,
 	stream *inferenceStream,
 	releaseAttempt func(),
+	onTokens func(int64),
 	estInputTokens int64,
 	startedAt time.Time,
 	grCfg domain.GuardrailsSettings,
@@ -142,6 +143,9 @@ func (s *Server) relayAndSettle(
 		_, _ = w.Write(outBytes)
 	}
 
+	if onTokens != nil {
+		onTokens(usageTotalTokens(finalUsage))
+	}
 	s.recordRelayOutcome(cand, model, stickyHash, statusCode, errCode, failureErr, scrubSecrets)
 	s.settleInference(r, reqID, ac, model, dispatch, cand, clientProto, isStream, startedAt, finalUsage, ttftMs, generationMs, statusCode, errCode)
 }

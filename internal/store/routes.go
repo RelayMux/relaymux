@@ -260,7 +260,7 @@ func (s *Store) listRoutesForModel(ctx context.Context, modelID string, includeS
 		SELECT r.id, r.model_id, r.provider_id, r.upstream_model, r.priority, r.weight, r.zone,
 		       r.cost_spec_json, r.plugin_id, r.plugin_config_json, r.allow_lossy_failover, r.drain_state, r.enabled, r.created_at, r.updated_at, r.cost_revision, r.monthly_contract_id,
 		       p.id, p.name, p.protocol_type, p.base_url, p.api_key_enc, p.extra_headers_json,
-		       p.egress_mode, p.proxy_id, p.timeout_ms, p.max_concurrency, p.health_status,
+		       p.egress_mode, p.proxy_id, p.timeout_ms, p.max_concurrency, p.rpm_limit, p.tpm_limit, p.max_queue_wait_ms, p.max_queue_depth, p.health_status,
 		       p.circuit_open_until, p.last_error, p.enabled, p.created_at, p.updated_at, p.outbound_profile_json, p.auth_config_enc,
 		       ` + providerGateSQL("p") + `
 		FROM model_routes r
@@ -294,7 +294,7 @@ func (s *Store) listRoutesForModel(ctx context.Context, modelID string, includeS
 			&r.ID, &r.ModelID, &r.ProviderID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Zone,
 			&r.CostSpecJSON, &r.PluginID, &r.PluginConfigJSON, &r.AllowLossyFailover, &drainState, &r.Enabled, &rca, &rua, &r.CostRevision, &r.MonthlyContractID,
 			&p.ID, &p.Name, &protoType, &p.BaseURL, &keyEnc, &headersRaw,
-			&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.HealthStatus,
+			&egressMode, &proxyID, &p.TimeoutMs, &p.MaxConcurrency, &p.RPMLimit, &p.TPMLimit, &p.MaxQueueWaitMs, &p.MaxQueueDepth, &p.HealthStatus,
 			&pcu, &p.LastError, &p.Enabled, &pca, &pua, &profile, &auth,
 		}, gate.targets()...)...); err != nil {
 			return nil, err

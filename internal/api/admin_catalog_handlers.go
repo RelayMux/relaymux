@@ -109,6 +109,10 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		ProxyID         *string                `json:"proxy_id"`
 		TimeoutMs       int                    `json:"timeout_ms"`
 		MaxConcurrency  int                    `json:"max_concurrency"`
+		RPMLimit        int                    `json:"rpm_limit"`
+		TPMLimit        int                    `json:"tpm_limit"`
+		MaxQueueWaitMs  int                    `json:"max_queue_wait_ms"`
+		MaxQueueDepth   int                    `json:"max_queue_depth"`
 		PricingSyncJSON string                 `json:"pricing_sync_json"`
 		Enabled         *bool                  `json:"enabled"`
 		ComputeConnID   *string                `json:"compute_connection_id"`
@@ -134,6 +138,10 @@ func (s *Server) handleAdminCreateProvider(w http.ResponseWriter, r *http.Reques
 		ProxyID:             body.ProxyID,
 		TimeoutMs:           body.TimeoutMs,
 		MaxConcurrency:      body.MaxConcurrency,
+		RPMLimit:            body.RPMLimit,
+		TPMLimit:            body.TPMLimit,
+		MaxQueueWaitMs:      body.MaxQueueWaitMs,
+		MaxQueueDepth:       body.MaxQueueDepth,
 		PricingSyncJSON:     body.PricingSyncJSON,
 		Enabled:             enabled,
 	})
@@ -158,6 +166,10 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		ProxyID         *string                 `json:"proxy_id"`
 		TimeoutMs       int                     `json:"timeout_ms"`
 		MaxConcurrency  int                     `json:"max_concurrency"`
+		RPMLimit        *int                    `json:"rpm_limit"`
+		TPMLimit        *int                    `json:"tpm_limit"`
+		MaxQueueWaitMs  *int                    `json:"max_queue_wait_ms"`
+		MaxQueueDepth   *int                    `json:"max_queue_depth"`
 		PricingSyncJSON string                  `json:"pricing_sync_json"`
 		Enabled         *bool                   `json:"enabled"`
 		ComputeConnID   optionalNullableString  `json:"compute_connection_id"`
@@ -176,7 +188,10 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		keyVal = *body.APIKey
 	}
 	extraHeaders := body.ExtraHeaders
-	if extraHeaders == nil || body.OutboundProfile == nil {
+	var rpmLimit, tpmLimit, maxQueueWaitMs, maxQueueDepth int
+	needExisting := extraHeaders == nil || body.OutboundProfile == nil ||
+		body.RPMLimit == nil || body.TPMLimit == nil || body.MaxQueueWaitMs == nil || body.MaxQueueDepth == nil
+	if needExisting {
 		existing, err := s.fullStore.GetProvider(r.Context(), id, false)
 		if err != nil {
 			writeDomainError(w, "", err, "")
@@ -188,6 +203,22 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		if body.OutboundProfile == nil {
 			body.OutboundProfile = &existing.OutboundProfile
 		}
+		rpmLimit = existing.RPMLimit
+		tpmLimit = existing.TPMLimit
+		maxQueueWaitMs = existing.MaxQueueWaitMs
+		maxQueueDepth = existing.MaxQueueDepth
+	}
+	if body.RPMLimit != nil {
+		rpmLimit = *body.RPMLimit
+	}
+	if body.TPMLimit != nil {
+		tpmLimit = *body.TPMLimit
+	}
+	if body.MaxQueueWaitMs != nil {
+		maxQueueWaitMs = *body.MaxQueueWaitMs
+	}
+	if body.MaxQueueDepth != nil {
+		maxQueueDepth = *body.MaxQueueDepth
 	}
 	var computeConnID *string
 	if body.ComputeConnID.Set {
@@ -212,6 +243,10 @@ func (s *Server) handleAdminUpdateProvider(w http.ResponseWriter, r *http.Reques
 		ProxyID:             body.ProxyID,
 		TimeoutMs:           body.TimeoutMs,
 		MaxConcurrency:      body.MaxConcurrency,
+		RPMLimit:            rpmLimit,
+		TPMLimit:            tpmLimit,
+		MaxQueueWaitMs:      maxQueueWaitMs,
+		MaxQueueDepth:       maxQueueDepth,
 		PricingSyncJSON:     body.PricingSyncJSON,
 		Enabled:             enabled,
 	}, keepKey)

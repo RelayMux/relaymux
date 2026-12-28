@@ -159,11 +159,12 @@ func (s *Service) driveQueuedTask(ctx, workers context.Context, task domain.Asyn
 		_ = s.finalizeFailed(ctx, task, "plugin_error", err.Error(), http.StatusBadGateway)
 		return
 	}
-	slot := s.router.AcquireProviderSlot(prov.ID, prov.MaxConcurrency)
-	if slot == nil {
+	permit, status := s.router.AcquireProviderPermit(prov, 0)
+	if status != router.PermitAcquired {
 		s.releaseQueuedLease(ctx, task)
 		return
 	}
+	slot := permit.Release
 	cand := router.Candidate{Route: route, Provider: prov}
 	if s.dispatchManaged(ctx, task, bundle, cand, slot) {
 		return

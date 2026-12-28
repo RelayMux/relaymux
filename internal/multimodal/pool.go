@@ -46,17 +46,18 @@ func (s *Service) admitCandidate(ctx context.Context, req SubmitRequest, eligibl
 	for _, item := range eligible {
 		var release func()
 		if item.async(req) {
-			if !s.router.ProviderSlotAvailable(item.cand.Provider.ID, item.cand.Provider.MaxConcurrency) {
+			if !s.router.ProviderShapingAvailable(item.cand.Provider, 0) {
 				backlogged = append(backlogged, item)
 				continue
 			}
 			release = func() {}
 		} else {
-			release = s.router.AcquireProviderSlot(item.cand.Provider.ID, item.cand.Provider.MaxConcurrency)
-			if release == nil {
+			permit, status := s.router.AcquireProviderPermit(item.cand.Provider, 0)
+			if status != router.PermitAcquired {
 				sawSaturated = true
 				continue
 			}
+			release = permit.Release
 		}
 
 		admitted, err := func() (taskAdmission, error) {

@@ -84,8 +84,8 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// 4. Rate limit & concurrency check (honoring bypass_rate_limits).
-	lease, err := s.ratelimit.Acquire(ac.User.ID, ac.Limits, ac.Key)
+	// 4. Rate limit & concurrency check (honoring model policy & bypass_rate_limits).
+	lease, _, _, err := s.acquireModelRateLimit(r.Context(), ac, model, 0)
 	if err != nil {
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return

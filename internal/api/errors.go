@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -153,6 +154,9 @@ func geminiErrorStatus(status int) string {
 }
 
 func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err error, reqID string) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	var limErr *ratelimit.LimitError
 	if errors.As(err, &limErr) {
 		if limErr.RetryAfterSec > 0 {
