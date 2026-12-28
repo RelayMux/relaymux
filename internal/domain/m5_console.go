@@ -17,10 +17,9 @@ type ConsoleConfig struct {
 	RedeemPurchaseURL   string              `json:"redeem_purchase_url,omitempty"`
 	// Pointer fields keep ConsoleConfig comparable while distinguishing an
 	// omitted patch from an explicit empty list ([] clears stored entries).
-	FAQItems           *[]FAQItem         `json:"faq_items,omitempty"`
-	GatewayEndpoints   *[]GatewayEndpoint `json:"gateway_endpoints,omitempty"`
-	FooterLinks        *FooterLinksConfig `json:"footer_links,omitempty"`
-	CORSAllowedOrigins *[]string          `json:"cors_allowed_origins,omitempty"`
+	FAQItems         *[]FAQItem         `json:"faq_items,omitempty"`
+	GatewayEndpoints *[]GatewayEndpoint `json:"gateway_endpoints,omitempty"`
+	FooterLinks      *FooterLinksConfig `json:"footer_links,omitempty"`
 }
 
 func DefaultConsoleConfig() ConsoleConfig {
@@ -47,9 +46,6 @@ func (c ConsoleConfig) Validate() error {
 		return err
 	}
 	if err := c.validateFooterLinks(); err != nil {
-		return err
-	}
-	if err := c.validateCORSAllowedOrigins(); err != nil {
 		return err
 	}
 	return c.validateRedeemPurchaseURL()
@@ -122,7 +118,6 @@ type ConsoleConfigPatch struct {
 	FAQItems            *[]FAQItem          `json:"faq_items"`
 	GatewayEndpoints    *[]GatewayEndpoint  `json:"gateway_endpoints"`
 	FooterLinks         *FooterLinksConfig  `json:"footer_links"`
-	CORSAllowedOrigins  *[]string           `json:"cors_allowed_origins"`
 }
 
 type SettingsAtomicPatch struct {

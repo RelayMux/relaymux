@@ -46,8 +46,12 @@ func TestTrustedProxyConfigAtStartup(t *testing.T) {
 
 func TestCORSAllowedOriginsConfigAtStartup(t *testing.T) {
 	t.Setenv("RELAYMUX_CORS_ALLOWED_ORIGINS", "")
-	if cfg, err := parseArgs(nil); err != nil || len(cfg.CORSAllowedOrigins) != 0 {
+	if cfg, err := parseArgs(nil); err != nil || len(cfg.CORSAllowedOrigins) != 1 || cfg.CORSAllowedOrigins[0] != "*" {
 		t.Fatalf("default CORS origins: %v, %v", cfg.CORSAllowedOrigins, err)
+	}
+	t.Setenv("RELAYMUX_CORS_ALLOWED_ORIGINS", "none")
+	if cfg, err := parseArgs(nil); err != nil || cfg.CORSAllowedOrigins == nil || len(cfg.CORSAllowedOrigins) != 0 {
+		t.Fatalf("disabled CORS origins: %#v, %v", cfg.CORSAllowedOrigins, err)
 	}
 	t.Setenv("RELAYMUX_CORS_ALLOWED_ORIGINS", "https://Studio.Example.Test/, http://localhost:5173")
 	if cfg, err := parseArgs(nil); err != nil || len(cfg.CORSAllowedOrigins) != 2 ||

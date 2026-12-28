@@ -272,7 +272,6 @@ export interface AdminConsoleConfig {
   portal_modules?: Record<string, boolean>;
   footer_links?: AdminFooterLinks;
   redeem_purchase_url?: string;
-  cors_allowed_origins?: string[];
 }
 
 export interface AdminGuardrailEndpoint {

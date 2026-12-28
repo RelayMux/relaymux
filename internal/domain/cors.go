@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	MaxConsoleCORSOrigins  = 32
+	MaxCORSAllowedOrigins  = 32
 	maxExtensionHostLength = 128
 )
 
@@ -98,8 +98,8 @@ func NormalizeCORSOrigin(raw string) (string, error) {
 
 // NormalizeCORSOrigins validates, canonicalizes, and deduplicates a list of allowed CORS origins.
 func NormalizeCORSOrigins(items []string) ([]string, error) {
-	if len(items) > MaxConsoleCORSOrigins {
-		return nil, fmt.Errorf("%w: cors_allowed_origins allows at most %d entries", ErrInvalidConfig, MaxConsoleCORSOrigins)
+	if len(items) > MaxCORSAllowedOrigins {
+		return nil, fmt.Errorf("%w: RELAYMUX_CORS_ALLOWED_ORIGINS allows at most %d entries", ErrInvalidConfig, MaxCORSAllowedOrigins)
 	}
 	out := make([]string, 0, len(items))
 	seen := make(map[string]bool, len(items))
@@ -116,11 +116,16 @@ func NormalizeCORSOrigins(items []string) ([]string, error) {
 	return out, nil
 }
 
-// ParseCORSAllowedOriginsEnv parses a comma-separated environment variable of CORS origins.
+// ParseCORSAllowedOriginsEnv parses RELAYMUX_CORS_ALLOWED_ORIGINS.
+// Blank/unset defaults to ["*"] (open data-plane CORS). Explicit "none", "off",
+// or "disabled" returns an empty non-nil slice to disable cross-origin data-plane CORS.
 func ParseCORSAllowedOriginsEnv(raw string) ([]string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return nil, nil
+		return []string{"*"}, nil
+	}
+	if strings.EqualFold(trimmed, "none") || strings.EqualFold(trimmed, "off") || strings.EqualFold(trimmed, "disabled") {
+		return []string{}, nil
 	}
 	parts := strings.Split(trimmed, ",")
 	cleaned := make([]string, 0, len(parts))
@@ -132,21 +137,4 @@ func ParseCORSAllowedOriginsEnv(raw string) ([]string, error) {
 		cleaned = append(cleaned, s)
 	}
 	return NormalizeCORSOrigins(cleaned)
-}
-
-// CORSAllowedOriginsList returns a non-nil copy of configured allowed CORS origins.
-func (c ConsoleConfig) CORSAllowedOriginsList() []string {
-	out := make([]string, 0)
-	if c.CORSAllowedOrigins != nil {
-		out = append(out, (*c.CORSAllowedOrigins)...)
-	}
-	return out
-}
-
-func (c ConsoleConfig) validateCORSAllowedOrigins() error {
-	if c.CORSAllowedOrigins == nil {
-		return nil
-	}
-	_, err := NormalizeCORSOrigins(*c.CORSAllowedOrigins)
-	return err
 }

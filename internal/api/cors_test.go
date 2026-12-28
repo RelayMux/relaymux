@@ -11,36 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
 	"modernc.org/sqlite"
 )
 
-func TestBrowserExtensionCORSWildcardAndExactMatching(t *testing.T) {
+func TestDataPlaneCORSDefaultWildcardZeroDBAndSecurityRedlines(t *testing.T) {
 	ctx := t.Context()
 	srv, st := openM1TestServer(t)
-
-	adminPass := rand.Text() + "A1!"
-	admin, err := srv.AuthService().CreateUser(ctx, "cors-ext-admin@example.test", adminPass, domain.RoleAdmin, 0)
-	if err != nil {
+	if _, err := srv.AuthService().CreateUser(ctx, "cors-init-admin@example.test", rand.Text()+"A1!", domain.RoleAdmin, 0); err != nil {
 		t.Fatal(err)
-	}
-	_, adminTok, adminSess, err := srv.AuthService().Login(ctx, admin.Email, adminPass, "127.0.0.1", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	putOrigins := func(originsJSON string) {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings",
-			strings.NewReader(`{"console_config":{"cors_allowed_origins":`+originsJSON+`}}`))
-		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminTok})
-		req.Header.Set(auth.CSRFHeaderName, adminSess.CSRFToken)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("PUT settings (%s) failed: %d %s", originsJSON, w.Code, w.Body.String())
-		}
 	}
 
 	preflight := func(targetPath, origin string) *httptest.ResponseRecorder {
@@ -54,8 +33,31 @@ func TestBrowserExtensionCORSWildcardAndExactMatching(t *testing.T) {
 		return w
 	}
 
-	// 1. Wildcard "*" allows browser extensions and web origins across /v1/*, /v1beta/*, and /v2/*.
-	putOrigins(`["*"]`)
+	// Warm one-time lazy server initialization check so subsequent OPTIONS preflights prove 0 DB SELECTs.
+	if w := preflight("/v1/chat/completions", "https://app.immersivetranslate.com"); w.Code != http.StatusNoContent {
+		t.Fatalf("warmup preflight got %d, want 204", w.Code)
+	}
+
+	// Register SQLite authorizer to prove OPTIONS preflights perform ZERO DB SELECTs.
+	var selects atomic.Int64
+	conn, err := st.SQLDB().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.Raw(func(raw any) error {
+		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, _, _, _, _ string) sqlite.AuthorizerReturnCode {
+			if action == sqlite.AuthSelect {
+				selects.Add(1)
+			}
+			return sqlite.AuthorizerOK
+		})
+	})
+	_ = conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Default zero-config server opens /v1/*, /v1beta/*, and /v2/* with "*" for browser extensions & web origins.
 	allowedCases := []struct {
 		path   string
 		origin string
@@ -66,6 +68,7 @@ func TestBrowserExtensionCORSWildcardAndExactMatching(t *testing.T) {
 		{"/v2/ledger", "moz-extension://12345678-1234-1234-1234-123456789abc"},
 		{"/v1/messages", "https://app.immersivetranslate.com"},
 	}
+	before := selects.Load()
 	for _, tc := range allowedCases {
 		w := preflight(tc.path, tc.origin)
 		if w.Code != http.StatusNoContent {
@@ -85,16 +88,19 @@ func TestBrowserExtensionCORSWildcardAndExactMatching(t *testing.T) {
 			t.Fatalf("OPTIONS %s leaked private header: %q", tc.path, allowHeaders)
 		}
 	}
+	if got := selects.Load() - before; got != 0 {
+		t.Fatalf("data-plane OPTIONS preflights executed %d DB SELECTs, want 0", got)
+	}
 
-	// 2. Wildcard "*" still rejects invalid/opaque origins (null, file://, bare *, extension with port).
+	// 2. Wildcard default still rejects invalid/opaque origins (null, file://, bare *, extension with port).
 	for _, badOrigin := range []string{"null", "file:///etc/passwd", "*", "chrome-extension://bpoadfkcbjbfhfodiogcnhhhpibjhbnh:443"} {
 		w := preflight("/v1/chat/completions", badOrigin)
 		if w.Code != http.StatusForbidden || w.Header().Get("Access-Control-Allow-Origin") != "" {
-			t.Fatalf("bad origin %q was not rejected under *: code=%d headers=%v", badOrigin, w.Code, w.Header())
+			t.Fatalf("bad origin %q was not rejected under default *: code=%d headers=%v", badOrigin, w.Code, w.Header())
 		}
 	}
 
-	// 3. Control-plane /api/v1/* and traversal paths NEVER receive CORS headers even with "*".
+	// 3. Control-plane /api/v1/* and traversal paths NEVER receive CORS headers even under default "*".
 	for _, blockedPath := range []string{"/api/v1/admin/settings", "/api/v1/portal/keys", "/v1/../api/v1/admin/settings", "/health"} {
 		w := preflight(blockedPath, "chrome-extension://bpoadfkcbjbfhfodiogcnhhhpibjhbnh")
 		if w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
@@ -102,96 +108,92 @@ func TestBrowserExtensionCORSWildcardAndExactMatching(t *testing.T) {
 		}
 	}
 
-	// 4. Edge alias "extension://<id>" stored in settings is folded and matches Chromium "chrome-extension://<id>" immediately (cache invalidated).
-	putOrigins(`["extension://amkbmndfnliijdhojkpoglbnaaahippg"]`)
-	edgeMatched := preflight("/v1/chat/completions", "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg")
-	if edgeMatched.Code != http.StatusNoContent ||
-		edgeMatched.Header().Get("Access-Control-Allow-Origin") != "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg" {
-		t.Fatalf("Edge alias did not match chrome-extension origin: code=%d headers=%v", edgeMatched.Code, edgeMatched.Header())
+	// 4. Legacy DB console_config rows containing obsolete cors_allowed_origins decode cleanly and do not narrow runtime CORS.
+	legacyJSON := `{"registration_enabled":true,"portal_modules":{"overview":true,"models":true,"keys":true,"usage":true,"tasks":true,"billing":true,"plans":true,"playground":true},"cors_allowed_origins":["https://legacy-only.example.test"]}`
+	if _, err := st.SQLDB().ExecContext(ctx,
+		`INSERT INTO settings (key, value_json, revision, updated_by, updated_at) VALUES ('console_config', ?, 1, 'admin', ?)`,
+		legacyJSON, time.Now().UTC().Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("insert legacy console_config: %v", err)
 	}
-	unmatched := preflight("/v1/chat/completions", "chrome-extension://bpoadfkcbjbfhfodiogcnhhhpibjhbnh")
-	if unmatched.Code != http.StatusForbidden {
-		t.Fatalf("unlisted extension origin was not rejected after cache invalidation: code=%d", unmatched.Code)
+	cfg, err := st.ConsoleConfig(ctx)
+	if err != nil || !cfg.RegistrationEnabled {
+		t.Fatalf("legacy console_config failed to load: cfg=%+v err=%v", cfg, err)
 	}
-
-	// 5. Verify 5s hot cache avoids repeated DB SELECTs on OPTIONS floods and invalidates on PUT settings.
-	var selects atomic.Int64
-	conn, err := st.SQLDB().Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
+	pubW := httptest.NewRecorder()
+	srv.ServeHTTP(pubW, httptest.NewRequest(http.MethodGet, "/api/v1/public/console-config", nil))
+	if pubW.Code != http.StatusOK || strings.Contains(pubW.Body.String(), "cors_allowed_origins") || strings.Contains(pubW.Body.String(), "legacy-only.example.test") {
+		t.Fatalf("public console-config invalid or leaked legacy CORS: code=%d body=%s", pubW.Code, pubW.Body.String())
 	}
-	err = conn.Raw(func(raw any) error {
-		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, _, _, _, _ string) sqlite.AuthorizerReturnCode {
-			if action == sqlite.AuthSelect {
-				selects.Add(1)
-			}
-			return sqlite.AuthorizerOK
-		})
-	})
-	_ = conn.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Warm cache (already populated by edgeMatched above), then send 20 OPTIONS requests: expect 0 SELECTs.
-	before := selects.Load()
-	for range 20 {
-		w := preflight("/v1/chat/completions", "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg")
-		if w.Code != http.StatusNoContent {
-			t.Fatalf("cached preflight failed: %d", w.Code)
-		}
-	}
-	if got := selects.Load() - before; got != 0 {
-		t.Fatalf("20 cached OPTIONS requests executed %d DB SELECTs, want 0", got)
-	}
-
-	// Empty DB cors_allowed_origins should also cache cleanly and fall back to startup origins without DB hits.
-	srv.corsAllowedOrigins = []string{"https://fallback.example.test"}
-	putOrigins(`[]`)
-	if w := preflight("/v1/chat/completions", "https://fallback.example.test"); w.Code != http.StatusNoContent {
-		t.Fatalf("fallback origin failed after clearing DB list: %d", w.Code)
-	}
-	beforeEmpty := selects.Load()
-	for range 10 {
-		if w := preflight("/v1/chat/completions", "https://fallback.example.test"); w.Code != http.StatusNoContent {
-			t.Fatalf("cached fallback preflight failed: %d", w.Code)
-		}
-	}
-	if got := selects.Load() - beforeEmpty; got != 0 {
-		t.Fatalf("10 cached empty-DB OPTIONS requests executed %d DB SELECTs, want 0", got)
+	if w := preflight("/v1/chat/completions", "chrome-extension://bpoadfkcbjbfhfodiogcnhhhpibjhbnh"); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("legacy DB cors_allowed_origins unexpectedly narrowed default CORS: code=%d headers=%v", w.Code, w.Header())
 	}
 }
 
-func TestCORSOriginsCacheGenerationPreventsStaleRepopulation(t *testing.T) {
-	var cache corsOriginsCache
-	now := time.Now()
-	_, gen, ok := cache.get(now)
-	if ok {
-		t.Fatal("expected initial cache miss")
+func TestDataPlaneCORSEnvRestrictedAndDisabled(t *testing.T) {
+	ctx := t.Context()
+	newSrvWithCORS := func(origins []string) *Server {
+		t.Helper()
+		_, st := openM1TestServer(t)
+		srv, err := NewServer(st, nil, "test", nil, WithCORSAllowedOrigins(origins))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := srv.AuthService().CreateUser(ctx, "cors-env-admin@example.test", rand.Text()+"A1!", domain.RoleAdmin, 0); err != nil {
+			t.Fatal(err)
+		}
+		return srv
 	}
-	cache.invalidate()
-	cache.setIfGeneration(gen, []string{"https://stale.example.test"}, now)
-	if _, _, ok := cache.get(now); ok {
-		t.Fatal("stale generation unexpectedly populated cache after invalidation")
+	preflight := func(srv *Server, origin string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodOptions, "/v1/chat/completions", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
 	}
-	_, gen2, ok := cache.get(now)
-	if ok {
-		t.Fatal("expected cache miss after stale write rejected")
+
+	// 1. Restricted env allowlist supports Edge extension alias folding and rejects unlisted origins.
+	restricted := newSrvWithCORS([]string{"extension://amkbmndfnliijdhojkpoglbnaaahippg", "https://studio.example.test"})
+	if w := preflight(restricted, "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg"); w.Code != http.StatusNoContent ||
+		w.Header().Get("Access-Control-Allow-Origin") != "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg" {
+		t.Fatalf("Edge alias did not match chrome-extension origin: code=%d headers=%v", w.Code, w.Header())
 	}
-	cache.setIfGeneration(gen2, []string{"https://fresh.example.test"}, now)
-	got, _, ok := cache.get(now)
-	if !ok || len(got) != 1 || got[0] != "https://fresh.example.test" {
-		t.Fatalf("fresh generation write failed: ok=%v got=%v", ok, got)
+	if w := preflight(restricted, "https://studio.example.test"); w.Code != http.StatusNoContent ||
+		w.Header().Get("Access-Control-Allow-Origin") != "https://studio.example.test" {
+		t.Fatalf("exact web origin failed: code=%d headers=%v", w.Code, w.Header())
 	}
-	if _, _, ok := cache.get(now.Add(corsOriginsCacheTTL)); ok {
-		t.Fatal("expected cache entry to expire after TTL")
+	if w := preflight(restricted, "chrome-extension://bpoadfkcbjbfhfodiogcnhhhpibjhbnh"); w.Code != http.StatusForbidden ||
+		w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("unlisted origin was not rejected: code=%d headers=%v", w.Code, w.Header())
+	}
+
+	// 2. Non-nil empty slice (from RELAYMUX_CORS_ALLOWED_ORIGINS=none) explicitly disables cross-origin CORS.
+	disabled := newSrvWithCORS([]string{})
+	if w := preflight(disabled, "https://studio.example.test"); w.Code != http.StatusForbidden ||
+		w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disabled CORS failed to reject origin: code=%d headers=%v", w.Code, w.Header())
+	}
+
+	// 3. Invalid startup slice fails closed rather than silently falling back to "*".
+	invalid := newSrvWithCORS([]string{"ftp://bad.example.test"})
+	if w := preflight(invalid, "https://studio.example.test"); w.Code != http.StatusForbidden ||
+		w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("invalid CORS config did not fail closed: code=%d headers=%v", w.Code, w.Header())
+	}
+
+	// 4. Nil slice preserves default wildcard "*".
+	nilDefault := newSrvWithCORS(nil)
+	if w := preflight(nilDefault, "https://studio.example.test"); w.Code != http.StatusNoContent ||
+		w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("nil CORS option did not keep default *: code=%d headers=%v", w.Code, w.Header())
 	}
 }
 
 func TestBrowserExtensionEndToEndCORSAndThinkingDisabledCrossProtocol(t *testing.T) {
 	ctx := t.Context()
 	srv, st := openM1TestServer(t)
-	srv.corsAllowedOrigins = []string{"*"}
 
 	var sawEffort string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

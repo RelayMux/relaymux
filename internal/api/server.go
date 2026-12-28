@@ -148,7 +148,6 @@ type Server struct {
 	loginGuard             *ratelimit.LoginGuard
 	trustedProxies         []netip.Prefix
 	corsAllowedOrigins     []string
-	corsCache              corsOriginsCache
 	catalog                *catalog.Service
 	router                 *router.Router
 	ledger                 *ledger.Service
@@ -204,6 +203,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		probeBatchTimeout:      probeBatchMaxTimeout,
 		streamTimeouts:         StreamTimeouts{MaxDuration: 30 * time.Minute, Write: 30 * time.Second, LeaseTTL: time.Minute},
 		nonStreamHeaderTimeout: defaultNonStreamHeaderTimeout,
+		corsAllowedOrigins:     []string{"*"},
 	}
 	for _, opt := range opts {
 		if opt != nil {

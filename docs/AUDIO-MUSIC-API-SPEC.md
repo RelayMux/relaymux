@@ -39,12 +39,12 @@
 - 相同 API Key + 相同 `Idempotency-Key` + **不同请求体**：返回 `409 Conflict`。
 
 ### 2.3 浏览器 CORS 行为
-- 平台默认关闭跨站 CORS；管理员可在 **Admin → 设置 → 公告与模块（CORS 白名单来源）** 热更新配置，或通过环境变量 `RELAYMUX_CORS_ALLOWED_ORIGINS` 配置（Admin 非空时优先）。
-- 命中白名单来源的请求仅对 `/v1/*` 返回：
-  - `Access-Control-Allow-Origin: <origin>`（或显式配置 `*` 时返回 `*`），**绝不返回 `Access-Control-Allow-Credentials: true`**。
+- 平台数据面（`/v1/*`、`/v1beta/*`、`/v2/*`）**默认开箱放开跨站 CORS（`Access-Control-Allow-Origin: *`）**，支持标准 `http(s)://` 及主流浏览器扩展来源；控制面 `/api/v1/*` 永远禁止跨站 CORS 且绝不输出 `Access-Control-Allow-Credentials: true`。企业/私有化部署如需收窄来源或关闭跨站 CORS，可通过启动环境变量 `RELAYMUX_CORS_ALLOWED_ORIGINS` 配置指定 Origin 列表或设为 `none`。
+- 放行来源的请求对 `/v1/*` 返回：
+  - `Access-Control-Allow-Origin: *`（配置了精确白名单时返回匹配 `<origin>`），**绝不返回 `Access-Control-Allow-Credentials: true`**。
   - API 端点（`/v1/audio/music*`、`/v1/tasks/*`）`OPTIONS` 预检返回 `204 No Content`：
     - `Access-Control-Allow-Methods: GET, POST, DELETE, HEAD, OPTIONS`
-    - `Access-Control-Allow-Headers: Authorization, Content-Type, Idempotency-Key, X-RelayMux-Zone`
+    - `Access-Control-Allow-Headers: Authorization, Content-Type, Accept, X-API-Key, anthropic-version, x-goog-api-key, HTTP-Referer, X-Title, X-Requested-With, Idempotency-Key, X-RelayMux-Zone, Session-Id, X-Session-Id, X-Session-Affinity, X-Conversation-Id`
   - 媒体端点（`/v1/media/{id}`）`OPTIONS` 返回 `204`（允许 `GET, HEAD, OPTIONS` 及 `Range, Content-Type`），`GET`/`HEAD` 同时返回 `Content-Type`、`Accept-Ranges: bytes` 与 `Access-Control-Expose-Headers: X-RelayMux-Request-Id, Content-Type, Content-Length, Content-Range, Accept-Ranges`，可直接用于 `fetch()`、`Audio` 标签及 `AudioContext.decodeAudioData()`。
 
 ---

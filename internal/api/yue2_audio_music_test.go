@@ -580,7 +580,7 @@ func TestAudioMusicLiveResignRetentionExpiryAndDiscovery(t *testing.T) {
 
 func TestTieredCORSDataPlaneAllowedAndControlPlaneBlocked(t *testing.T) {
 	ctx := t.Context()
-	srv, st, adminTok, adminCSRF, _ := setupYuE2APITestEnv(t, "https://unused.example.test", "sec",
+	srv, _, _, _, _ := setupYuE2APITestEnv(t, "https://unused.example.test", "sec",
 		WithCORSAllowedOrigins([]string{"https://env-game.example.test"}))
 
 	cust, _ := srv.AuthService().CreateUser(ctx, "cors-user@example.test", rand.Text()+"U1!", domain.RoleUser, 1_000_000)
@@ -628,44 +628,30 @@ func TestTieredCORSDataPlaneAllowedAndControlPlaneBlocked(t *testing.T) {
 		t.Fatalf("disallowed origin was not rejected: code=%d headers=%v", badPreW.Code, badPreW.Header())
 	}
 
-	// 2. Admin Settings hot-update overrides env allowlist immediately, without leaking to /api/v1/public/console-config.
-	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings",
-		strings.NewReader(`{"console_config":{"cors_allowed_origins":["https://studio.example.test"]}}`))
-	putReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: adminTok})
-	putReq.Header.Set(auth.CSRFHeaderName, adminCSRF)
-	putW := httptest.NewRecorder()
-	srv.ServeHTTP(putW, putReq)
-	if putW.Code != http.StatusOK {
-		t.Fatalf("PUT admin settings cors_allowed_origins failed: %d %s", putW.Code, putW.Body.String())
+	// Public console-config MUST NOT expose CORS settings.
+	pubW := httptest.NewRecorder()
+	srv.ServeHTTP(pubW, httptest.NewRequest(http.MethodGet, "/api/v1/public/console-config", nil))
+	if strings.Contains(pubW.Body.String(), "cors_allowed_origins") || strings.Contains(pubW.Body.String(), "env-game.example.test") {
+		t.Fatalf("public console-config leaked CORS config: %s", pubW.Body.String())
 	}
+
+	// 2. Default zero-config server opens /v1/* with "*" while keeping /api/v1/* permanently blocked.
+	defaultSrv, _, _, _, _ := setupYuE2APITestEnv(t, "https://unused.example.test", "sec")
 	studioPre := httptest.NewRequest(http.MethodOptions, "/v1/audio/music/tsk_1", nil)
 	studioPre.Header.Set("Origin", "https://studio.example.test")
 	studioPreW := httptest.NewRecorder()
-	srv.ServeHTTP(studioPreW, studioPre)
-	if studioPreW.Code != http.StatusNoContent || studioPreW.Header().Get("Access-Control-Allow-Origin") != "https://studio.example.test" {
-		t.Fatalf("Admin Settings CORS override did not take effect: code=%d headers=%v", studioPreW.Code, studioPreW.Header())
-	}
-	// Public console-config MUST NOT leak cors_allowed_origins.
-	pubW := httptest.NewRecorder()
-	srv.ServeHTTP(pubW, httptest.NewRequest(http.MethodGet, "/api/v1/public/console-config", nil))
-	if strings.Contains(pubW.Body.String(), "cors_allowed_origins") || strings.Contains(pubW.Body.String(), "studio.example.test") {
-		t.Fatalf("public console-config leaked cors_allowed_origins: %s", pubW.Body.String())
+	defaultSrv.ServeHTTP(studioPreW, studioPre)
+	if studioPreW.Code != http.StatusNoContent || studioPreW.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("default data-plane CORS did not allow *: code=%d headers=%v", studioPreW.Code, studioPreW.Header())
 	}
 
-	// 3. SECURITY RED LINE: /api/v1/* (Admin & Portal cookie endpoints) NEVER permit cross-site CORS, even with "*"!
-	actor := domain.Actor{UserID: "admin-test"}
-	star := []string{"*"}
-	if _, err := st.SaveSettingsAtomic(ctx, actor, domain.SettingsAtomicPatch{
-		ConsoleConfig: &domain.ConsoleConfigPatch{CORSAllowedOrigins: &star},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// 3. SECURITY RED LINE: /api/v1/* (Admin & Portal cookie endpoints) NEVER permit cross-site CORS, even with default "*"!
 	for _, apiPath := range []string{"/api/v1/admin/settings", "/api/v1/portal/tasks", "/api/v1/auth/me"} {
 		for _, method := range []string{http.MethodOptions, http.MethodGet} {
 			req := httptest.NewRequest(method, apiPath, nil)
 			req.Header.Set("Origin", "https://studio.example.test")
 			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, req)
+			defaultSrv.ServeHTTP(w, req)
 			if w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
 				t.Fatalf("SECURITY VIOLATION: %s %s emitted CORS headers: %v", method, apiPath, w.Header())
 			}

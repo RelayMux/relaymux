@@ -100,3 +100,35 @@ func TestNormalizeCORSOriginsDeduplicatesEdgeAlias(t *testing.T) {
 		t.Fatalf("NormalizeCORSOrigins = %v, want %v", got, want)
 	}
 }
+
+func TestParseCORSAllowedOriginsEnv(t *testing.T) {
+	// Blank/unset defaults to wildcard "*".
+	for _, raw := range []string{"", "   "} {
+		got, err := ParseCORSAllowedOriginsEnv(raw)
+		if err != nil || !slices.Equal(got, []string{"*"}) {
+			t.Fatalf("ParseCORSAllowedOriginsEnv(%q) = (%v, %v), want ([\"*\"], nil)", raw, got, err)
+		}
+	}
+
+	// Explicit disable keywords return a non-nil empty slice.
+	for _, raw := range []string{"none", "NONE", " off ", "Disabled"} {
+		got, err := ParseCORSAllowedOriginsEnv(raw)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("ParseCORSAllowedOriginsEnv(%q) = (%#v, %v), want (non-nil empty slice, nil)", raw, got, err)
+		}
+	}
+
+	// Comma-separated origins normalize and fold Edge extension aliases.
+	got, err := ParseCORSAllowedOriginsEnv("https://Studio.Example.Test/, extension://amkbmndfnliijdhojkpoglbnaaahippg")
+	want := []string{"https://studio.example.test", "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("ParseCORSAllowedOriginsEnv valid list = (%v, %v), want (%v, nil)", got, err, want)
+	}
+
+	// Mixing disable sentinel with origins or invalid entries fails closed.
+	for _, bad := range []string{"none, https://a.example.test", "https://a.example.test,", "https://a.example.test/path"} {
+		if _, err := ParseCORSAllowedOriginsEnv(bad); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("ParseCORSAllowedOriginsEnv(%q) err = %v, want ErrInvalidConfig", bad, err)
+		}
+	}
+}

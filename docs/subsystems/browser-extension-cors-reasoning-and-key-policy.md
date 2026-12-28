@@ -1,6 +1,6 @@
 # 浏览器扩展 CORS 与 OpenAI 思考参数兼容设计方案
 
-> **状态**：已实施（`v0.5.7`，已移除过度设计的 Key 客户端限制模块）  
+> **状态**：已实施（`v0.5.7` 修复扩展 CORS 与思考参数兼容；`v0.5.8` 进一步在产品层面将 data-plane CORS 升级为默认开箱放开 `*`、移除 Admin UI 配置项与 DB 查库，仅保留部署级 `RELAYMUX_CORS_ALLOWED_ORIGINS` 逃生舱）  
 > **目标仓库**：`relaymux`（基线版本 `v0.5.6`）  
 > **关联背景**：沉浸式翻译（Immersive Translate）等浏览器扩展 / Web 客户端对接 WanFlux / RelayMux 现网实测排障
 
@@ -74,11 +74,10 @@
    ```
    仍严格排除 `/api/v1/*`、`/health`、`/mcp` 与 SPA 前端路径。
 
-2. **5 秒内存热缓存 + 后台改配置主动失效**：
-   * 在 `internal/api/cors.go` 中实现并发安全的 `corsOriginsCache`（`TTL = 5 * time.Second`）：
-     * 缓存未过期时直接返回已加载的 `[]string`，避免高频未鉴权 `OPTIONS` 预检产生数据库查询与 JSON 解析开销；
-     * 若 `ConsoleConfig` 读取返回空列表，则回退至启动参数 `s.corsAllowedOrigins`（`RELAYMUX_CORS_ALLOWED_ORIGINS`）；
-     * 在 [internal/api/admin_settings_m5.go](../../internal/api/admin_settings_m5.go) 处理 `PUT /api/v1/admin/settings` 保存成功后调用 `s.invalidateCORSCache()`，确保管理员修改白名单后立即生效（测试中零等待）。
+2. **默认开箱放开 `*` + 纯内存零 DB 查询（`v0.5.8` 产品级演进）**：
+   * 移除 Admin UI「数据面 API 跨域白名单来源（CORS）」输入框及 `console_config.cors_allowed_origins` 配置链路（兼容静默忽略历史库中的旧字段，零数据库迁移），彻底消除未鉴权 `OPTIONS` 预检对 `settings` 表的查询与缓存失效复杂度；
+   * 启动环境变量 `RELAYMUX_CORS_ALLOWED_ORIGINS` 未配置/留空时默认解析为 `["*"]`，对所有合法 `http(s)://` 与浏览器扩展来源开箱即用；
+   * 企业/内网私有部署如需收窄白名单或关闭数据面 CORS，可通过 `RELAYMUX_CORS_ALLOWED_ORIGINS` 填入指定 Origin 列表（逗号分隔），或设为 `none` / `off` / `disabled` 显式关闭。
 
 3. **精确白名单与通配符 `*` 匹配规则**：
    * `matchCORSOrigin(requestOrigin, allowed)` 调用更新后的 `domain.NormalizeCORSOrigin(requestOrigin)`：
@@ -94,10 +93,8 @@
      ```
    * 同步更新 [internal/api/whitelabel_firewall_test.go](../../internal/api/whitelabel_firewall_test.go) 中的期望头字符串，同时保留「`CommandCode-Session-Id` 绝对不可出现在响应头中」的断言。
 
-5. **Admin 控制台 CORS 提示文案更新**：
-   * 更新 [web/src/apps/admin/i18n/zh-ops.ts](../../web/src/apps/admin/i18n/zh-ops.ts) 与 [web/src/apps/admin/i18n/en-ops.ts](../../web/src/apps/admin/i18n/en-ops.ts) 中的 `corsAllowedOriginsLabel`、`corsAllowedOriginsPlaceholder`、`corsAllowedOriginsHint`：
-     * 标注覆盖 `/v1/*`、`/v1beta/*`、`/v2/*` 数据面接口（`/api/v1/*` 永远禁止跨站 CORS）；
-     * 示例中补充 `chrome-extension://bpoadfkcbjbfhfodiogcnhhhpibjhbnh` 与 `*` 说明（若需同时兼容网页客户端及 Safari/Firefox 等多浏览器插件，可直接填 `*`）。
+5. **Admin 控制台界面精简（`v0.5.8`）**：
+   * 从 [ConsoleModulesPanel.tsx](../../web/src/apps/admin/ConsoleModulesPanel.tsx)、[types-ops.ts](../../web/src/apps/admin/types-ops.ts) 及 [zh-ops.ts](../../web/src/apps/admin/i18n/zh-ops.ts) / [en-ops.ts](../../web/src/apps/admin/i18n/en-ops.ts) 彻底移除数据面 CORS 白名单文本框与对应 i18n 文案，实现零配置开箱即用。
 
 ---
 
@@ -192,7 +189,7 @@
 
 ### 5.2 现网沉浸式翻译实测验收（上线后）
 
-1. 在 Admin → 设置 → CORS 白名单中配置 `*`（同时兼容 Chrome/Edge/Safari/Firefox 扩展及 `https://app.immersivetranslate.com` 网页版 PDF/文档翻译）；
+1. 零配置生效：无需在 Admin 后台填写任何 CORS 白名单，公网 `OPTIONS /v1/chat/completions`（带 Chrome/Edge/Safari/Firefox 扩展或 `https://app.immersivetranslate.com` Origin）默认直接返回 `204` + `Access-Control-Allow-Origin: *`；
 2. 按需创建翻译用虚拟 API Key（使用现有 `allowed_models = ["deepseek-v4.1-flash"]`、`budget_micro`、`rpm_limit`、`max_concurrency`、`expires_at` 控制成本与并发）；
 3. 在沉浸式翻译「OpenAI / 自定义 API 接口地址」中填入完整路径 **`https://www.wanflux.com/v1/chat/completions`**，保持扩展默认请求体（含 `{"thinking": {"type": "disabled"}}`）：
    * 点击「测试服务」、网页双语翻译与流式翻译均正常返回译文；
