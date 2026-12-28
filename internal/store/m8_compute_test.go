@@ -170,3 +170,119 @@ func TestM8RouteDrainFenceBlocksAdmitAtomically(t *testing.T) {
 		t.Fatalf("expected 0 held balance after rejected admission, got %d", reloadedUser.HeldMicro)
 	}
 }
+
+func TestDeleteStoppedComputeDeployment(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, Config{Driver: DriverSQLite, DSN: ":memory:"})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	actor := domain.Actor{UserID: "admin", IP: "127.0.0.1"}
+	conn, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
+		Name: "del-conn", Driver: domain.ComputeDriverModal,
+		CredentialJSON: `{"token_id":"ak","token_secret":"as"}`, EgressMode: domain.EgressDirect, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	art, err := st.UpsertComputeArtifact(ctx, domain.ComputeArtifact{
+		ID: "art-del-test", Name: "Del Test", Version: "1.0.0", Driver: domain.ComputeDriverModal,
+		Modality: domain.ModalityAudio, ProtocolPluginID: "managed-transcription",
+		RuntimeSpecJSON: `{}`, ArtifactSHA256: "abc123", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov, err := st.CreateProvider(ctx, domain.Provider{
+		Name: "del-prov", ProtocolType: domain.ProtocolOpenAIChat, BaseURL: "https://worker.invalid", APIKey: "k", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertModel(ctx, domain.Model{
+		ID: "del-model", DisplayName: "Del", Modality: domain.ModalityAudio, BillingMode: domain.BillingPerCall, FixedMicro: 1000, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	route, err := st.CreateRoute(ctx, domain.ModelRoute{
+		ModelID: "del-model", ProviderID: prov.ID, UpstreamModel: "del-model", PluginID: "managed-transcription", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dep, err := st.CreateComputeDeployment(ctx, actor, domain.ComputeDeployment{
+		Slug: "del-dep", ConnectionID: conn.ID, ArtifactID: art.ID, Driver: domain.ComputeDriverModal, AppName: "rm-del-dep",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-stopped deployment cannot be deleted.
+	if err := st.DeleteComputeDeployment(ctx, actor, dep.ID); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected ErrConflict deleting draft deployment, got %v", err)
+	}
+
+	// Transition to published, then stopped while route is still enabled -> blocked.
+	dep.LifecycleState = domain.ComputeStatePublished
+	dep.PublishedProviderID = &prov.ID
+	dep.PublishedModelID = &route.ModelID
+	dep.PublishedRouteID = &route.ID
+	dep, err = st.UpdateComputeDeployment(ctx, actor, "", dep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep.LifecycleState = domain.ComputeStateStopped
+	dep, err = st.UpdateComputeDeployment(ctx, actor, "", dep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteComputeDeployment(ctx, actor, dep.ID); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected ErrConflict while route is enabled, got %v", err)
+	}
+
+	// Drain route to disabled/drained, then add an unconfirmed job -> blocked.
+	if _, err := st.BeginRouteDrain(ctx, actor, route.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteRouteDrain(ctx, actor, route.ID); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := st.CreateOrGetComputeJob(ctx, domain.ComputeJob{
+		DeploymentID: &dep.ID, ConnectionID: conn.ID, Revision: dep.Revision,
+		Action: domain.ComputeActionStop, IdempotencyKey: "stop-del-1", Status: domain.ComputeJobQueued,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteComputeDeployment(ctx, actor, dep.ID); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected ErrConflict with queued compute job, got %v", err)
+	}
+	if err := st.FinishComputeJob(ctx, job.ID, domain.ComputeJobSucceeded, "ap-1", "", "{}", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now deletion succeeds, cleans up child compute records, preserves route & provider, and audits deletion.
+	if err := st.DeleteComputeDeployment(ctx, actor, dep.ID); err != nil {
+		t.Fatalf("DeleteComputeDeployment failed: %v", err)
+	}
+	if _, err := st.GetComputeDeployment(ctx, dep.ID, false); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+	}
+	if _, err := st.GetRoute(ctx, route.ID); err != nil {
+		t.Fatalf("historical route should be preserved: %v", err)
+	}
+	var auditCount int
+	if err := st.SQLDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_audit_logs WHERE action = 'compute.deployment.delete' AND target = ?`, dep.ID).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("expected 1 delete audit record, count=%d err=%v", auditCount, err)
+	}
+
+	// Recreating with the same slug & app_name succeeds cleanly.
+	if _, err := st.CreateComputeDeployment(ctx, actor, domain.ComputeDeployment{
+		Slug: "del-dep", ConnectionID: conn.ID, ArtifactID: art.ID, Driver: domain.ComputeDriverModal, AppName: "rm-del-dep",
+	}); err != nil {
+		t.Fatalf("recreate deployment with freed slug/app_name failed: %v", err)
+	}
+}

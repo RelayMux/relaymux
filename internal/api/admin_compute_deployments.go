@@ -39,6 +39,14 @@ func (s *Server) handleAdminGetComputeDeployment(w http.ResponseWriter, r *http.
 	})
 }
 
+func (s *Server) handleAdminDeleteComputeDeployment(w http.ResponseWriter, r *http.Request) {
+	if err := s.fullStore.DeleteComputeDeployment(r.Context(), adminActor(r), r.PathValue("id")); err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) handleAdminCreateComputeDeployment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Slug         string `json:"slug"`

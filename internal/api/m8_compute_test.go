@@ -533,4 +533,33 @@ func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
+
+	// DELETE while still deployed returns 409 Conflict; after drain-stop (stopped), DELETE returns 200 OK and removes the record.
+	if r := doReq(ctx, http.MethodDelete, "/api/v1/admin/compute/deployments/"+dep.ID, nil); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting deployed deployment, got %d body=%s", r.Code, r.Body.String())
+	}
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "http-stop-del-1"}); r.Code != http.StatusAccepted && r.Code != http.StatusOK {
+		t.Fatalf("drain-stop failed: %d body=%s", r.Code, r.Body.String())
+	}
+	stopDeadline := time.Now().Add(3 * time.Second)
+	for {
+		r := doReq(ctx, http.MethodGet, "/api/v1/admin/compute/deployments/"+dep.ID, nil)
+		var detail struct {
+			Deployment domain.ComputeDeployment `json:"deployment"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &detail)
+		if detail.Deployment.LifecycleState == domain.ComputeStateStopped {
+			break
+		}
+		if time.Now().After(stopDeadline) {
+			t.Fatalf("deployment never reached stopped: %s", r.Body.String())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if r := doReq(ctx, http.MethodDelete, "/api/v1/admin/compute/deployments/"+dep.ID, nil); r.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting stopped deployment, got %d body=%s", r.Code, r.Body.String())
+	}
+	if r := doReq(ctx, http.MethodGet, "/api/v1/admin/compute/deployments/"+dep.ID, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after delete, got %d body=%s", r.Code, r.Body.String())
+	}
 }

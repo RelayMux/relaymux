@@ -188,6 +188,94 @@ func (s *Store) UpdateComputeDeployment(ctx context.Context, actor domain.Actor,
 	return s.GetComputeDeployment(ctx, d.ID, false)
 }
 
+// DeleteComputeDeployment permanently removes a confirmed stopped deployment record and its
+// compute child history while preserving historical model routes, providers, and billing records.
+func (s *Store) DeleteComputeDeployment(ctx context.Context, actor domain.Actor, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.ErrNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	lockQ := `SELECT slug, app_name, artifact_id, remote_app_id, lifecycle_state, published_route_id FROM compute_deployments WHERE id = ?`
+	if s.driver == DriverPostgres {
+		lockQ += ` FOR UPDATE`
+	}
+	var (
+		slug, appName, artifactID, remoteAppID, state string
+		pubRouteID                                    sql.NullString
+	)
+	if err := tx.QueryRowContext(ctx, s.rebind(lockQ), id).Scan(&slug, &appName, &artifactID, &remoteAppID, &state, &pubRouteID); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if domain.ComputeDeploymentState(state) != domain.ComputeStateStopped {
+		return fmt.Errorf("%w: only stopped deployments can be deleted", domain.ErrConflict)
+	}
+	var activeJobs int
+	if err := tx.QueryRowContext(ctx, s.rebind(`
+		SELECT COUNT(*) FROM compute_jobs
+		WHERE deployment_id = ? AND status IN ('queued', 'running', 'needs_reconcile')
+	`), id).Scan(&activeJobs); err != nil {
+		return err
+	}
+	if activeJobs > 0 {
+		return fmt.Errorf("%w: deployment still has active or unconfirmed jobs", domain.ErrConflict)
+	}
+	var activeExecs int
+	if err := tx.QueryRowContext(ctx, s.rebind(`
+		SELECT COUNT(*) FROM compute_executions
+		WHERE deployment_id = ? AND phase NOT IN ('completed', 'failed')
+	`), id).Scan(&activeExecs); err != nil {
+		return err
+	}
+	if activeExecs > 0 {
+		return fmt.Errorf("%w: deployment still has active executions", domain.ErrConflict)
+	}
+	if pubRouteID.Valid && strings.TrimSpace(pubRouteID.String) != "" {
+		var activeRoutes int
+		if err := tx.QueryRowContext(ctx, s.rebind(`
+			SELECT COUNT(*) FROM model_routes
+			WHERE id = ? AND (enabled = ? OR drain_state = 'draining')
+		`), strings.TrimSpace(pubRouteID.String), true).Scan(&activeRoutes); err != nil {
+			return err
+		}
+		if activeRoutes > 0 {
+			return fmt.Errorf("%w: published route is still active or draining", domain.ErrConflict)
+		}
+	}
+
+	for _, stmt := range []string{
+		`DELETE FROM compute_executions WHERE deployment_id = ?`,
+		`DELETE FROM compute_revision_plans WHERE deployment_id = ?`,
+		`DELETE FROM compute_jobs WHERE deployment_id = ?`,
+		`DELETE FROM compute_revisions WHERE deployment_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, s.rebind(stmt), id); err != nil {
+			return classifyDBErr(err)
+		}
+	}
+	res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM compute_deployments WHERE id = ? AND lifecycle_state = 'stopped'`), id)
+	if err != nil {
+		return classifyDBErr(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return domain.ErrConflict
+	}
+	if err := s.audit(ctx, tx, actor, "compute.deployment.delete", id, map[string]any{
+		"slug": slug, "app_name": appName, "artifact_id": artifactID, "remote_app_id": remoteAppID,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // GetComputeDeployment loads a deployment by ID; InferenceSecret is decrypted only when includeSecret is true.
 func (s *Store) GetComputeDeployment(ctx context.Context, id string, includeSecret bool) (domain.ComputeDeployment, error) {
 	row := s.db.QueryRowContext(ctx, s.rebind(`

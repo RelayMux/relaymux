@@ -30,6 +30,7 @@ func (s *Server) registerM8ComputeRoutes() {
 	s.mux.HandleFunc("GET /api/v1/admin/compute/deployments", s.requireAdmin(s.handleAdminListComputeDeployments))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments", s.requireAdmin(s.handleAdminCreateComputeDeployment))
 	s.mux.HandleFunc("GET /api/v1/admin/compute/deployments/{id}", s.requireAdmin(s.handleAdminGetComputeDeployment))
+	s.mux.HandleFunc("DELETE /api/v1/admin/compute/deployments/{id}", s.requireAdmin(s.handleAdminDeleteComputeDeployment))
 	s.mux.HandleFunc("PUT /api/v1/admin/compute/deployments/{id}/scaledown", s.requireAdmin(s.handleAdminSetScaledown))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/scaledown/sync", s.requireAdmin(s.handleAdminScaledownOperation(false)))
 	s.mux.HandleFunc("POST /api/v1/admin/compute/deployments/{id}/scaledown/read", s.requireAdmin(s.handleAdminScaledownOperation(true)))

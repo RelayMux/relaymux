@@ -1,4 +1,4 @@
-import { Activity, FileText, Loader2, Play, RotateCcw, Square, Upload } from "lucide-react";
+import { Activity, FileText, Loader2, Play, RotateCcw, Square, Trash2, Upload } from "lucide-react";
 import { Badge, Button, DataTable, StatusDot, type ColumnDef } from "@/components/ui";
 import { ComputeScaledownSummary } from "./ComputeScaledownDrawer";
 import { billingAllocation } from "./computeBilling";
@@ -21,6 +21,7 @@ export function ComputeDeploymentsTable({
   onPublish,
   onInspect,
   onScaledown,
+  onDelete,
 }: {
   deployments: ComputeDeployment[];
   connections: ComputeConnection[];
@@ -34,6 +35,7 @@ export function ComputeDeploymentsTable({
   onPublish: (row: ComputeDeployment) => void;
   onInspect: (row: ComputeDeployment) => void;
   onScaledown: (row: ComputeDeployment) => void;
+  onDelete?: (row: ComputeDeployment) => void;
 }) {
   const ta = useAdminText();
 
@@ -201,6 +203,18 @@ export function ComputeDeploymentsTable({
               <FileText className="mr-1 h-3.5 w-3.5" />
               {ta("computeInspectBtn")}
             </Button>
+            {onDelete && row.lifecycle_state === "stopped" ? (
+              <Button
+                size="sm"
+                variant="danger"
+                data-testid={`compute-delete-dep-${row.id}`}
+                disabled={busyId === row.id || phase !== "idle"}
+                onClick={() => onDelete(row)}
+              >
+                <Trash2 className="mr-1 h-3.5 w-3.5" />
+                {ta("computeDeleteBtn")}
+              </Button>
+            ) : null}
           </div>
         );
       },

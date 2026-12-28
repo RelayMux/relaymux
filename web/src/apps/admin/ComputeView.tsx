@@ -4,6 +4,7 @@ import {
   Button,
   DataTable,
   EmptyState,
+  Modal,
   Panel,
   PanelHeader,
   StatusDot,
@@ -58,6 +59,7 @@ export function ComputeView() {
   const [editingConn, setEditingConn] = useState<ComputeConnection | null>(null);
   const [createArtifactId, setCreateArtifactId] = useState<string | null>(null);
   const [publishTarget, setPublishTarget] = useState<ComputeDeployment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ComputeDeployment | null>(null);
   const [scaledownTarget, setScaledownTarget] = useState<ComputeDeployment>();
   const [inspectDep, setInspectDep] = useState<ComputeDeployment | null>(null);
   const [inspectRevs, setInspectRevs] = useState<ComputeRevision[]>([]);
@@ -339,6 +341,7 @@ export function ComputeView() {
               onPublish={setPublishTarget}
               onScaledown={setScaledownTarget}
               onInspect={(row) => void openInspect(row)}
+              onDelete={setDeleteTarget}
             />
           ) : (
             <EmptyState className="py-10" title={ta("computeNoDeployments")} />
@@ -468,6 +471,57 @@ export function ComputeView() {
           setScaledownTarget(dep);
         }}
       />
+      <Modal
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={ta("computeDeleteTitle")}
+        footer={
+          deleteTarget ? (
+            <>
+              <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+                {ta("cancel")}
+              </Button>
+              <Button
+                variant="danger"
+                data-testid="compute-delete-dep-confirm"
+                loading={busyId === deleteTarget.id}
+                onClick={() => {
+                  const target = deleteTarget;
+                  setDeleteTarget(null);
+                  void runAction(
+                    target.id,
+                    async () => {
+                      await apiRequest(`/api/v1/admin/compute/deployments/${encodeURIComponent(target.id)}`, {
+                        method: "DELETE",
+                      });
+                      if (inspectDepIdRef.current === target.id) {
+                        setInspectDep(null);
+                      }
+                      return ta("computeDeploymentDeleted");
+                    },
+                    true,
+                  );
+                }}
+              >
+                {ta("computeDeleteBtn")}
+              </Button>
+            </>
+          ) : null
+        }
+      >
+        {deleteTarget ? (
+          <div className="space-y-2 text-[13px]">
+            <p className="font-medium text-fg">
+              {ta("computeDeleteConfirm")
+                .replace("{slug}", deleteTarget.slug)
+                .replace("{app}", deleteTarget.app_name)}
+            </p>
+            <p className="text-fg-2">{ta("computeDeleteHint")}</p>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }
