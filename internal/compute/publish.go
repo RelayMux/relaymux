@@ -443,7 +443,7 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 		prev.APIKey = ""
 		return prev, nil
 	}
-	return s.store.CreateProvider(ctx, domain.Provider{
+	candidate := domain.Provider{
 		Name:                provName,
 		ProtocolType:        domain.ProtocolOpenAIChat,
 		BaseURL:             dep.BaseURL,
@@ -454,7 +454,19 @@ func (s *Service) upsertManagedProvider(ctx context.Context, dep domain.ComputeD
 		TimeoutMs:           timeoutMs,
 		MaxConcurrency:      10,
 		Enabled:             true,
-	})
+	}
+	created, err := s.store.CreateProvider(ctx, candidate)
+	if errors.Is(err, domain.ErrConflict) {
+		suffix := strings.TrimPrefix(strings.TrimSpace(dep.ID), "cdp_")
+		if len(suffix) > 8 {
+			suffix = suffix[:8]
+		}
+		if suffix != "" {
+			candidate.Name = fmt.Sprintf("%s-%s", clipName(provName, 96), suffix)
+			return s.store.CreateProvider(ctx, candidate)
+		}
+	}
+	return created, err
 }
 
 // Revalidate every bound policy on generic Admin model edits as well as publication.

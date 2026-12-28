@@ -274,6 +274,19 @@ func TestDeleteStoppedComputeDeployment(t *testing.T) {
 	if _, err := st.GetRoute(ctx, route.ID); err != nil {
 		t.Fatalf("historical route should be preserved: %v", err)
 	}
+	archivedProv, err := st.GetProvider(ctx, prov.ID, false)
+	if err != nil {
+		t.Fatalf("historical provider should be preserved: %v", err)
+	}
+	if archivedProv.Enabled || !strings.Contains(archivedProv.Name, "-archived-") {
+		t.Fatalf("expected deleted deployment's managed provider to be disabled and archived, got enabled=%v name=%q", archivedProv.Enabled, archivedProv.Name)
+	}
+	// Recreating a provider with the original name must no longer collide on providers.name UNIQUE.
+	if _, err := st.CreateProvider(ctx, domain.Provider{
+		Name: prov.Name, ProtocolType: domain.ProtocolOpenAIChat, BaseURL: "https://worker-new.invalid", APIKey: "k2", Enabled: true,
+	}); err != nil {
+		t.Fatalf("recreate provider with freed name failed: %v", err)
+	}
 	var auditCount int
 	if err := st.SQLDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_audit_logs WHERE action = 'compute.deployment.delete' AND target = ?`, dep.ID).Scan(&auditCount); err != nil || auditCount != 1 {
 		t.Fatalf("expected 1 delete audit record, count=%d err=%v", auditCount, err)

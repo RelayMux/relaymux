@@ -425,8 +425,13 @@ func (d *slowAPIDeployDriver) Deploy(ctx context.Context, dctx compute.DriverCon
 
 func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 	ctx := t.Context()
+	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"ok","gpu_awakened":false}`)
+	}))
+	defer healthSrv.Close()
 	drv := &slowAPIDeployDriver{
-		FakeDriver: compute.NewFakeDriver("https://slow-api.fake.test", "wk-slow.ws-secret"),
+		FakeDriver: compute.NewFakeDriver(healthSrv.URL, "wk-slow.ws-secret"),
 		started:    make(chan struct{}),
 		release:    make(chan struct{}),
 	}
@@ -441,6 +446,9 @@ func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	srv, err := NewServer(st, nil, "test-m8-async", nil,
+		WithEgressOptions(egress.Options{
+			SSRF: egress.SSRFPolicy{AllowedCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}},
+		}),
 		WithComputeOptions(compute.WithEnabled(true), compute.WithDrivers(drv)),
 	)
 	if err != nil {
@@ -451,6 +459,9 @@ func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 	adminPass := rand.Text() + "A1!"
 	admin, err := srv.AuthService().CreateUser(ctx, "async-admin@example.test", adminPass, domain.RoleAdmin, 0)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveCommerceSettings(ctx, domain.Actor{UserID: admin.ID, IP: "127.0.0.1"}, domain.CommerceSettings{BaseCurrency: domain.Currency("CNY"), MarginFloorBPS: 0}); err != nil {
 		t.Fatal(err)
 	}
 	_, adminTok, adminSess, err := srv.AuthService().Login(ctx, admin.Email, adminPass, "127.0.0.1", "test")
@@ -534,9 +545,25 @@ func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 
-	// DELETE while still deployed returns 409 Conflict; after drain-stop (stopped), DELETE returns 200 OK and removes the record.
+	// Publish -> drain-stop -> delete -> recreate SAME slug/app_name -> deploy -> publish must succeed without providers_name_key collision.
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/health", map[string]any{}); r.Code != http.StatusOK {
+		t.Fatalf("health failed: %d body=%s", r.Code, r.Body.String())
+	}
+	pubPayload := map[string]any{
+		"model_id":              "ace-async-model",
+		"display_name":          "ACE Async",
+		"billing_mode":          "per_call",
+		"fixed_micro":           200_000,
+		"cost_spec_json":        `{"v":1,"currency":"CNY","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":50000}]}]}`,
+		"visible_in_storefront": true,
+	}
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/publish", pubPayload); r.Code != http.StatusOK {
+		t.Fatalf("initial publish failed: %d body=%s", r.Code, r.Body.String())
+	}
+
+	// DELETE while still published returns 409 Conflict; after drain-stop (stopped), DELETE returns 200 OK and removes the record.
 	if r := doReq(ctx, http.MethodDelete, "/api/v1/admin/compute/deployments/"+dep.ID, nil); r.Code != http.StatusConflict {
-		t.Fatalf("expected 409 deleting deployed deployment, got %d body=%s", r.Code, r.Body.String())
+		t.Fatalf("expected 409 deleting published deployment, got %d body=%s", r.Code, r.Body.String())
 	}
 	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep.ID+"/drain-stop", map[string]any{"idempotency_key": "http-stop-del-1"}); r.Code != http.StatusAccepted && r.Code != http.StatusOK {
 		t.Fatalf("drain-stop failed: %d body=%s", r.Code, r.Body.String())
@@ -561,5 +588,39 @@ func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 	}
 	if r := doReq(ctx, http.MethodGet, "/api/v1/admin/compute/deployments/"+dep.ID, nil); r.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 after delete, got %d body=%s", r.Code, r.Body.String())
+	}
+
+	// Recreate with the EXACT same slug & app_name, deploy, health-check, and republish -> must succeed with 200 OK!
+	var dep2 domain.ComputeDeployment
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments", map[string]any{
+		"slug": "ace-async", "connection_id": conn.ID, "artifact_id": fakeArt.ID, "app_name": "rm-ace-async",
+	}); r.Code != http.StatusCreated {
+		t.Fatalf("recreate deployment failed: %d body=%s", r.Code, r.Body.String())
+	} else {
+		_ = json.Unmarshal(r.Body.Bytes(), &dep2)
+	}
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep2.ID+"/deploy", map[string]any{"idempotency_key": "http-async-redeploy-1"}); r.Code != http.StatusAccepted && r.Code != http.StatusOK {
+		t.Fatalf("redeploy failed: %d body=%s", r.Code, r.Body.String())
+	}
+	redeployDeadline := time.Now().Add(3 * time.Second)
+	for {
+		r := doReq(ctx, http.MethodGet, "/api/v1/admin/compute/deployments/"+dep2.ID, nil)
+		var detail struct {
+			Deployment domain.ComputeDeployment `json:"deployment"`
+		}
+		_ = json.Unmarshal(r.Body.Bytes(), &detail)
+		if detail.Deployment.LifecycleState == domain.ComputeStateDeployed {
+			break
+		}
+		if time.Now().After(redeployDeadline) {
+			t.Fatalf("redeploy did not converge: %s", r.Body.String())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep2.ID+"/health", map[string]any{}); r.Code != http.StatusOK {
+		t.Fatalf("redeploy health failed: %d body=%s", r.Code, r.Body.String())
+	}
+	if r := doReq(ctx, http.MethodPost, "/api/v1/admin/compute/deployments/"+dep2.ID+"/publish", pubPayload); r.Code != http.StatusOK {
+		t.Fatalf("republish after delete failed (providers_name_key collision?): %d body=%s", r.Code, r.Body.String())
 	}
 }

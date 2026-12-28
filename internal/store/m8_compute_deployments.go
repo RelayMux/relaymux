@@ -201,15 +201,15 @@ func (s *Store) DeleteComputeDeployment(ctx context.Context, actor domain.Actor,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	lockQ := `SELECT slug, app_name, artifact_id, remote_app_id, lifecycle_state, published_route_id FROM compute_deployments WHERE id = ?`
+	lockQ := `SELECT slug, app_name, artifact_id, remote_app_id, lifecycle_state, published_provider_id, published_route_id FROM compute_deployments WHERE id = ?`
 	if s.driver == DriverPostgres {
 		lockQ += ` FOR UPDATE`
 	}
 	var (
 		slug, appName, artifactID, remoteAppID, state string
-		pubRouteID                                    sql.NullString
+		pubProviderID, pubRouteID                     sql.NullString
 	)
-	if err := tx.QueryRowContext(ctx, s.rebind(lockQ), id).Scan(&slug, &appName, &artifactID, &remoteAppID, &state, &pubRouteID); err != nil {
+	if err := tx.QueryRowContext(ctx, s.rebind(lockQ), id).Scan(&slug, &appName, &artifactID, &remoteAppID, &state, &pubProviderID, &pubRouteID); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ErrNotFound
 		}
@@ -268,12 +268,52 @@ func (s *Store) DeleteComputeDeployment(ctx context.Context, actor domain.Actor,
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return domain.ErrConflict
 	}
+
+	// Archive and disable the orphaned managed provider so recreating and republishing
+	// a deployment with the same slug/app_name never collides on providers.name UNIQUE,
+	// while keeping historical provider ID references intact for usage_records and async_tasks.
+	archivedProvider := false
+	if pubProviderID.Valid && strings.TrimSpace(pubProviderID.String) != "" {
+		provID := strings.TrimSpace(pubProviderID.String)
+		var sharedDeps, enabledRoutes int
+		if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE published_provider_id = ?`), provID).Scan(&sharedDeps); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM model_routes WHERE provider_id = ? AND (enabled = ? OR drain_state = 'draining')`), provID, true).Scan(&enabledRoutes); err != nil {
+			return err
+		}
+		if sharedDeps == 0 && enabledRoutes == 0 {
+			var curName string
+			if err := tx.QueryRowContext(ctx, s.rebind(`SELECT name FROM providers WHERE id = ?`), provID).Scan(&curName); err == nil {
+				suffix := strings.TrimPrefix(id, "cdp_")
+				if len(suffix) > 8 {
+					suffix = suffix[:8]
+				}
+				archivedName := fmt.Sprintf("%s-archived-%s", curName, suffix)
+				if _, err := tx.ExecContext(ctx, s.rebind(`
+					UPDATE providers SET name = ?, enabled = ?, updated_at = ? WHERE id = ?
+				`), archivedName, false, s.nowParam(time.Now().UTC()), provID); err != nil {
+					return classifyDBErr(err)
+				}
+				archivedProvider = true
+			} else if err != sql.ErrNoRows {
+				return err
+			}
+		}
+	}
+
 	if err := s.audit(ctx, tx, actor, "compute.deployment.delete", id, map[string]any{
 		"slug": slug, "app_name": appName, "artifact_id": artifactID, "remote_app_id": remoteAppID,
 	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if archivedProvider {
+		s.invalidateHot(hotProvider, hotRoutes)
+	}
+	return nil
 }
 
 // GetComputeDeployment loads a deployment by ID; InferenceSecret is decrypted only when includeSecret is true.
