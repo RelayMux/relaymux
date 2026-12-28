@@ -323,7 +323,7 @@ func (s *Store) SaveSettingsAtomic(ctx context.Context, actor domain.Actor, patc
 		return domain.SettingsSnapshot{}, err
 	}
 	if patch.Commerce != nil {
-		s.invalidateHot(hotCommerce)
+		s.invalidateHot(hotCommerce, hotLedgerCurrency)
 	}
 	if patch.Guardrails != nil {
 		s.invalidateHot(hotGuardrails)

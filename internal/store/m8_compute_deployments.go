@@ -106,6 +106,7 @@ func (s *Store) CreateComputeDeployment(ctx context.Context, actor domain.Actor,
 	if err := tx.Commit(); err != nil {
 		return domain.ComputeDeployment{}, err
 	}
+	s.invalidateHot(hotComputeRouteSet)
 	return s.GetComputeDeployment(ctx, d.ID, false)
 }
 
@@ -185,6 +186,7 @@ func (s *Store) UpdateComputeDeployment(ctx context.Context, actor domain.Actor,
 	if err := tx.Commit(); err != nil {
 		return domain.ComputeDeployment{}, err
 	}
+	s.invalidateHot(hotComputeRouteSet)
 	return s.GetComputeDeployment(ctx, d.ID, false)
 }
 
@@ -310,6 +312,7 @@ func (s *Store) DeleteComputeDeployment(ctx context.Context, actor domain.Actor,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.invalidateHot(hotComputeRouteSet)
 	if archivedProvider {
 		s.invalidateHot(hotProvider, hotRoutes)
 	}

@@ -54,6 +54,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	if err := tx.Commit(); err != nil {
 		return domain.APIKey{}, err
 	}
+	s.invalidateHot(hotAuthKey)
 	return s.GetAPIKeyByHash(ctx, k.KeyHash)
 }
 
@@ -67,6 +68,48 @@ func (s *Store) GetAPIKeyByID(ctx context.Context, id string) (domain.APIKey, er
 func (s *Store) GetAPIKeyByHash(ctx context.Context, keyHash string) (domain.APIKey, error) {
 	q := s.rebind(`SELECT ` + apiKeySelectCols + ` FROM api_keys WHERE key_hash = ?`)
 	return scanAPIKey(s.db.QueryRowContext(ctx, q, keyHash))
+}
+
+// GetAuthAPIKeyByHash returns a cached read-only projection for data-plane authentication.
+// Mutable accounting columns (held_micro, spent_micro, last_used_at) and key_ciphertext are omitted.
+func (s *Store) GetAuthAPIKeyByHash(ctx context.Context, keyHash string) (domain.APIKey, error) {
+	return readHotConfig(ctx, s.hot, hotAuthKey, hotKey{id: keyHash}, cloneHotAPIKey, func() (domain.APIKey, error) {
+		q := s.rebind(`SELECT id, user_id, name, key_prefix, key_hash, allowed_models_json, allowed_ips_json, rpm_limit, max_concurrency, budget_micro, status, expires_at, created_at, updated_at FROM api_keys WHERE key_hash = ?`)
+		var (
+			k                           domain.APIKey
+			allowedJSON, allowedIPsJSON string
+			rpm, conc, budget           sql.NullInt64
+			ea, ca, ua                  any
+		)
+		err := s.db.QueryRowContext(ctx, q, keyHash).Scan(&k.ID, &k.UserID, &k.Name, &k.KeyPrefix, &k.KeyHash, &allowedJSON, &allowedIPsJSON, &rpm, &conc, &budget, &k.Status, &ea, &ca, &ua)
+		if err == sql.ErrNoRows {
+			return domain.APIKey{}, domain.ErrNotFound
+		}
+		if err != nil {
+			return domain.APIKey{}, err
+		}
+		k.AllowedModels = unmarshalStringSlice(allowedJSON, []string{"*"})
+		k.AllowedIPs = unmarshalStrictStringSlice(allowedIPsJSON)
+		if len(k.AllowedIPs) == 0 && allowedIPsJSON != "[]" {
+			return domain.APIKey{}, fmt.Errorf("%w: corrupt API key allowlist", domain.ErrInvalidConfig)
+		}
+		if rpm.Valid {
+			v := int(rpm.Int64)
+			k.RPMLimit = &v
+		}
+		if conc.Valid {
+			v := int(conc.Int64)
+			k.MaxConcurrency = &v
+		}
+		if budget.Valid {
+			v := budget.Int64
+			k.BudgetMicro = &v
+		}
+		k.ExpiresAt = parseNullableSQLTime(ea)
+		k.CreatedAt = parseSQLTime(ca)
+		k.UpdatedAt = parseSQLTime(ua)
+		return k, nil
+	})
 }
 
 func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]domain.APIKey, error) {
@@ -109,7 +152,11 @@ func (s *Store) UpdateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	if err != nil {
 		return domain.APIKey{}, err
 	}
-	return updated, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return domain.APIKey{}, err
+	}
+	s.invalidateHot(hotAuthKey)
+	return updated, nil
 }
 
 // AdminUpdateAPIKey updates a key and writes its audit entry in the same transaction.
@@ -139,6 +186,7 @@ func (s *Store) AdminUpdateAPIKey(ctx context.Context, actor domain.Actor, k dom
 	if err := tx.Commit(); err != nil {
 		return domain.APIKey{}, err
 	}
+	s.invalidateHot(hotAuthKey)
 	return updated, nil
 }
 
@@ -185,6 +233,7 @@ func (s *Store) RevokeAPIKey(ctx context.Context, id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
+	s.invalidateHot(hotAuthKey)
 	return nil
 }
 
@@ -215,13 +264,6 @@ func (s *Store) GetOwnedAPIKeySecret(ctx context.Context, userID, keyID string) 
 		return "", fmt.Errorf("decrypt api key secret: %w", err)
 	}
 	return plain, nil
-}
-
-func (s *Store) TouchAPIKeyLastUsed(ctx context.Context, id string) {
-	now := time.Now().UTC()
-	q := s.rebind(`UPDATE api_keys SET last_used_at = ? WHERE id = ?
-		AND EXISTS (SELECT 1 FROM ledger_maintenance WHERE id = 1 AND mode = 'normal')`)
-	_, _ = s.db.ExecContext(ctx, q, s.nowParam(now), id)
 }
 
 func scanAPIKey(sc rowScanner) (domain.APIKey, error) {
@@ -379,6 +421,7 @@ func (s *Store) transitionAPIKeyStatus(ctx context.Context, actor domain.Actor, 
 	if err := tx.Commit(); err != nil {
 		return domain.APIKey{}, err
 	}
+	s.invalidateHot(hotAuthKey)
 	current.Status = target
 	current.UpdatedAt = now
 	return current, nil

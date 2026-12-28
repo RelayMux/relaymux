@@ -206,22 +206,23 @@ func (s *Store) RecordProviderHealth(ctx context.Context, providerID, healthStat
 	q := s.rebind(`UPDATE providers SET health_status = ?, last_error = ?, circuit_open_until = ?, updated_at = ? WHERE id = ?`)
 	_, err := s.db.ExecContext(ctx, q, healthStatus, lastError, s.nullableTimeParam(circuitOpenUntil), s.nowParam(now), providerID)
 	if err == nil {
-		s.invalidateHot(hotProvider, hotRoutes)
+		s.invalidateProviderHealth(providerID)
 	}
 	return err
 }
 
 func (s *Store) ResetProviderCircuit(ctx context.Context, providerID string) error {
 	now := time.Now().UTC()
+	id := strings.TrimSpace(providerID)
 	q := s.rebind(`UPDATE providers SET health_status = 'healthy', last_error = '', circuit_open_until = NULL, updated_at = ? WHERE id = ?`)
-	res, err := s.db.ExecContext(ctx, q, s.nowParam(now), strings.TrimSpace(providerID))
+	res, err := s.db.ExecContext(ctx, q, s.nowParam(now), id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return domain.ErrNotFound
 	}
-	s.invalidateHot(hotProvider, hotRoutes)
+	s.invalidateProviderHealth(id)
 	return nil
 }
 

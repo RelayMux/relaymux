@@ -117,7 +117,7 @@ func (s *Store) publishRoute(ctx context.Context, r domain.ModelRoute, a domain.
 	if err = tx.Commit(); err != nil {
 		return domain.ModelRoute{}, err
 	}
-	s.invalidateHot(hotRoutes)
+	s.invalidateHot(hotRoutes, hotComputeRouteSet)
 	return s.GetRoute(ctx, r.ID)
 }
 

@@ -28,7 +28,9 @@ func (l LedgerCurrency) EventCurrency(generation int64) (domain.Currency, error)
 }
 
 func (s *Store) LedgerCurrency(ctx context.Context) (LedgerCurrency, error) {
-	return s.ledgerCurrencyFrom(ctx, s.db)
+	return readHotConfig(ctx, s.hot, hotLedgerCurrency, hotKey{}, nil, func() (LedgerCurrency, error) {
+		return s.ledgerCurrencyFrom(ctx, s.db)
+	})
 }
 
 func (s *Store) ledgerCurrencyFrom(ctx context.Context, db rowReader) (LedgerCurrency, error) {

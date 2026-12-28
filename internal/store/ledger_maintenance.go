@@ -35,6 +35,9 @@ func (s *Store) SetLedgerMaintenance(ctx context.Context, actor domain.Actor, fr
 	if to == "normal" {
 		nextBatch = ""
 	}
+	if from.Mode == "normal" && to == "draining" {
+		_ = s.FlushKeyLastUsed(ctx)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -55,7 +58,14 @@ func (s *Store) SetLedgerMaintenance(ctx context.Context, actor domain.Actor, fr
 		map[string]any{"previous": from.Mode, "current": to, "generation": from.Generation}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateHot(hotLedgerCurrency)
+	if to != "normal" || from.Mode != "normal" {
+		s.clearKeyLastUsed()
+	}
+	return nil
 }
 
 func validMaintenanceTransition(from, to string) bool {

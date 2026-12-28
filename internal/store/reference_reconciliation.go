@@ -119,5 +119,9 @@ func (s *Store) RevertReferenceRollout(ctx context.Context, id string, actor dom
 	if err := s.audit(ctx, tx, actor, "reference_plan.revert", id, map[string]any{"reason": reason, "models": models}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateHot(hotRefPlan)
+	return nil
 }

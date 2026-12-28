@@ -90,7 +90,11 @@ func (s *Store) ListUsageRecordsSince(ctx context.Context, userID string, since 
 		query += ` AND ` + cond
 		args = append(args, cargs...)
 	}
-	query += ` ORDER BY created_at DESC LIMIT ?`
+	if s.driver == DriverSQLite {
+		query += ` ORDER BY created_at DESC, rowid DESC LIMIT ?`
+	} else {
+		query += ` ORDER BY created_at DESC, request_id DESC LIMIT ?`
+	}
 	rows, err := s.db.QueryContext(ctx, s.rebind(query), append(args, limit)...)
 	if err != nil {
 		return nil, err

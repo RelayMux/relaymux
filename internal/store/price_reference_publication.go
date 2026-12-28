@@ -103,7 +103,13 @@ func (s *Store) SubmitReferenceBatch(ctx context.Context, actor domain.Actor, b 
 	} else if err = s.audit(ctx, tx, actor, "price_reference.schedule", b.ID, b); err != nil {
 		return b, err
 	}
-	return b, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return b, err
+	}
+	if b.PublishedAt != 0 {
+		s.invalidateHot(hotProcurementRefs)
+	}
+	return b, nil
 }
 
 func (s *Store) checkReferenceBatch(ctx context.Context, tx *sql.Tx, b domain.ReferenceBatch, now time.Time, oldest int64, validate ReferencePublicationCheck) error {
@@ -274,5 +280,11 @@ func (s *Store) ActivateReferenceBatch(ctx context.Context, id string, now, olde
 	} else if err = s.publishReferenceBatch(ctx, tx, actor, &b, now.Unix()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if b.PublishedAt != 0 {
+		s.invalidateHot(hotProcurementRefs)
+	}
+	return nil
 }

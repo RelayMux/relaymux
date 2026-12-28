@@ -135,7 +135,8 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	reqID := newRequestID()
 	// Pre-routing keyless 401 probe guard executes BEFORE parsing path model!
-	if _, err := s.auth.AuthenticateAPIKey(r.Context(), r); err != nil {
+	ac, err := s.auth.AuthenticateAPIKey(r.Context(), r)
+	if err != nil {
 		writeDomainError(w, domain.ProtocolGemini, err, reqID)
 		return
 	}
@@ -147,13 +148,13 @@ func (s *Server) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "generateContent":
-		s.handleInference(w, r, domain.ProtocolGemini, modelID, false)
+		s.handleInferenceWithAuth(w, r, ac, reqID, domain.ProtocolGemini, modelID, false, "")
 	case "streamGenerateContent":
-		s.handleInference(w, r, domain.ProtocolGemini, modelID, true)
+		s.handleInferenceWithAuth(w, r, ac, reqID, domain.ProtocolGemini, modelID, true, "")
 	case "embedContent":
-		s.handleInferenceOperation(w, r, domain.ProtocolGemini, modelID, false, domain.OpEmbedContent)
+		s.handleInferenceWithAuth(w, r, ac, reqID, domain.ProtocolGemini, modelID, false, domain.OpEmbedContent)
 	case "batchEmbedContents":
-		s.handleInferenceOperation(w, r, domain.ProtocolGemini, modelID, false, domain.OpBatchEmbed)
+		s.handleInferenceWithAuth(w, r, ac, reqID, domain.ProtocolGemini, modelID, false, domain.OpBatchEmbed)
 	default:
 		writeProtocolError(w, domain.ProtocolGemini, http.StatusBadRequest, "unsupported_protocol", "unsupported gemini action "+action, reqID)
 	}
@@ -165,7 +166,6 @@ func (s *Server) handleInference(w http.ResponseWriter, r *http.Request, clientP
 
 func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request, clientProto domain.ProtocolType, pathModel string, pathStream bool, op domain.OutboundOperation) {
 	reqID := newRequestID()
-	startedAt := time.Now()
 
 	// 1. Keyless 401 probe guard (before catalog lookup or routing).
 	ac, err := s.auth.AuthenticateAPIKey(r.Context(), r)
@@ -173,6 +173,11 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
+	s.handleInferenceWithAuth(w, r, ac, reqID, clientProto, pathModel, pathStream, op)
+}
+
+func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request, ac auth.AuthContext, reqID string, clientProto domain.ProtocolType, pathModel string, pathStream bool, op domain.OutboundOperation) {
+	startedAt := time.Now()
 
 	// 2. Bounded request body read and canonical request decode.
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxInferenceBodyBytes+1))

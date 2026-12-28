@@ -43,6 +43,7 @@ func (s *Store) CreateUser(ctx context.Context, u domain.User) (domain.User, err
 	if _, err := s.db.ExecContext(ctx, q, u.ID, u.Email, u.PasswordHash, string(u.Role), u.Status, u.BalanceMicro, u.TOTPEnabled, s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.User{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotAuthUser)
 	u.CreatedAt = now
 	u.UpdatedAt = now
 	return u, nil
@@ -51,6 +52,31 @@ func (s *Store) CreateUser(ctx context.Context, u domain.User) (domain.User, err
 func (s *Store) GetUserByID(ctx context.Context, id string) (domain.User, error) {
 	q := s.rebind(`SELECT id, email, password_hash, role, status, balance_micro, held_micro, version, totp_enabled, created_at, updated_at FROM users WHERE id = ?`)
 	return scanUser(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+}
+
+// GetAuthUserByID returns a cached read-only identity projection for API key authentication.
+// Financial columns (balance_micro, held_micro, version) and password_hash are intentionally omitted.
+func (s *Store) GetAuthUserByID(ctx context.Context, id string) (domain.User, error) {
+	trimmed := strings.TrimSpace(id)
+	return readHotConfig(ctx, s.hot, hotAuthUser, hotKey{id: trimmed}, nil, func() (domain.User, error) {
+		q := s.rebind(`SELECT id, email, role, status, totp_enabled, created_at, updated_at FROM users WHERE id = ?`)
+		var (
+			u      domain.User
+			role   string
+			ca, ua any
+		)
+		err := s.db.QueryRowContext(ctx, q, trimmed).Scan(&u.ID, &u.Email, &role, &u.Status, &u.TOTPEnabled, &ca, &ua)
+		if err == sql.ErrNoRows {
+			return domain.User{}, domain.ErrNotFound
+		}
+		if err != nil {
+			return domain.User{}, err
+		}
+		u.Role = domain.UserRole(role)
+		u.CreatedAt = parseSQLTime(ca)
+		u.UpdatedAt = parseSQLTime(ua)
+		return u, nil
+	})
 }
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (domain.User, error) {
@@ -165,6 +191,7 @@ func (s *Store) CreateAccessTier(ctx context.Context, t domain.AccessTier) (doma
 	if _, err := s.db.ExecContext(ctx, q, t.ID, t.Slug, t.Name, allowedJSON, t.RPMLimit, t.MaxConcurrency, t.MaxAsyncTasks, t.IsDefault, t.SortOrder, s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.AccessTier{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotAccessTier)
 	return s.GetAccessTier(ctx, t.ID)
 }
 
@@ -191,17 +218,23 @@ func (s *Store) UpdateAccessTier(ctx context.Context, t domain.AccessTier) (doma
 		marshalStringSlice(t.AllowedModels, []string{"*"}), t.RPMLimit, t.MaxConcurrency, t.MaxAsyncTasks, t.IsDefault, t.SortOrder, s.nowParam(now), t.ID); err != nil {
 		return domain.AccessTier{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotAccessTier)
 	return s.GetAccessTier(ctx, t.ID)
 }
 
 func (s *Store) GetAccessTier(ctx context.Context, id string) (domain.AccessTier, error) {
-	q := s.rebind(`SELECT id, slug, name, allowed_models_json, rpm_limit, max_concurrency, max_async_tasks, is_default, sort_order, created_at, updated_at FROM access_tiers WHERE id = ?`)
-	return scanAccessTier(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)))
+	trimmed := strings.TrimSpace(id)
+	return readHotConfig(ctx, s.hot, hotAccessTier, hotKey{id: trimmed}, cloneHotAccessTier, func() (domain.AccessTier, error) {
+		q := s.rebind(`SELECT id, slug, name, allowed_models_json, rpm_limit, max_concurrency, max_async_tasks, is_default, sort_order, created_at, updated_at FROM access_tiers WHERE id = ?`)
+		return scanAccessTier(s.db.QueryRowContext(ctx, q, trimmed))
+	})
 }
 
 func (s *Store) GetDefaultAccessTier(ctx context.Context) (domain.AccessTier, error) {
-	q := `SELECT id, slug, name, allowed_models_json, rpm_limit, max_concurrency, max_async_tasks, is_default, sort_order, created_at, updated_at FROM access_tiers ORDER BY is_default DESC, sort_order ASC, id ASC LIMIT 1`
-	return scanAccessTier(s.db.QueryRowContext(ctx, q))
+	return readHotConfig(ctx, s.hot, hotAccessTier, hotKey{option: true}, cloneHotAccessTier, func() (domain.AccessTier, error) {
+		q := `SELECT id, slug, name, allowed_models_json, rpm_limit, max_concurrency, max_async_tasks, is_default, sort_order, created_at, updated_at FROM access_tiers ORDER BY is_default DESC, sort_order ASC, id ASC LIMIT 1`
+		return scanAccessTier(s.db.QueryRowContext(ctx, q))
+	})
 }
 
 func (s *Store) ListAccessTiers(ctx context.Context) ([]domain.AccessTier, error) {
@@ -263,40 +296,48 @@ func (s *Store) UpsertUserTierOverride(ctx context.Context, ov domain.UserTierOv
 	if _, err := s.db.ExecContext(ctx, q, ov.UserID, ov.TierID, ov.RPMLimitOverride, ov.MaxConcurrencyOverride, ov.MaxAsyncTasksOverride, ov.BypassRateLimits, ov.UpdatedBy, s.nowParam(now)); err != nil {
 		return domain.UserTierOverride{}, classifyDBErr(err)
 	}
+	s.invalidateHot(hotUserTierOverride)
 	ov.UpdatedAt = now
 	return ov, nil
 }
 
 func (s *Store) GetUserTierOverride(ctx context.Context, userID string) (domain.UserTierOverride, bool, error) {
-	q := s.rebind(`SELECT user_id, tier_id, rpm_limit_override, max_concurrency_override, max_async_tasks_override, bypass_rate_limits, updated_by, updated_at FROM user_tier_overrides WHERE user_id = ?`)
-	var (
-		ov     domain.UserTierOverride
-		rpm    sql.NullInt64
-		conc   sql.NullInt64
-		asyncT sql.NullInt64
-		ua     any
-	)
-	err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(userID)).Scan(&ov.UserID, &ov.TierID, &rpm, &conc, &asyncT, &ov.BypassRateLimits, &ov.UpdatedBy, &ua)
-	if err == sql.ErrNoRows {
-		return domain.UserTierOverride{}, false, nil
-	}
+	trimmed := strings.TrimSpace(userID)
+	hit, err := readHotConfig(ctx, s.hot, hotUserTierOverride, hotKey{id: trimmed}, cloneHotUserTierOverride, func() (cachedUserTierOverride, error) {
+		q := s.rebind(`SELECT user_id, tier_id, rpm_limit_override, max_concurrency_override, max_async_tasks_override, bypass_rate_limits, updated_by, updated_at FROM user_tier_overrides WHERE user_id = ?`)
+		var (
+			ov     domain.UserTierOverride
+			rpm    sql.NullInt64
+			conc   sql.NullInt64
+			asyncT sql.NullInt64
+			ua     any
+		)
+		err := s.db.QueryRowContext(ctx, q, trimmed).Scan(&ov.UserID, &ov.TierID, &rpm, &conc, &asyncT, &ov.BypassRateLimits, &ov.UpdatedBy, &ua)
+		if err == sql.ErrNoRows {
+			return cachedUserTierOverride{found: false}, nil
+		}
+		if err != nil {
+			return cachedUserTierOverride{}, err
+		}
+		if rpm.Valid {
+			v := int(rpm.Int64)
+			ov.RPMLimitOverride = &v
+		}
+		if conc.Valid {
+			v := int(conc.Int64)
+			ov.MaxConcurrencyOverride = &v
+		}
+		if asyncT.Valid {
+			v := int(asyncT.Int64)
+			ov.MaxAsyncTasksOverride = &v
+		}
+		ov.UpdatedAt = parseSQLTime(ua)
+		return cachedUserTierOverride{found: true, ov: ov}, nil
+	})
 	if err != nil {
 		return domain.UserTierOverride{}, false, err
 	}
-	if rpm.Valid {
-		v := int(rpm.Int64)
-		ov.RPMLimitOverride = &v
-	}
-	if conc.Valid {
-		v := int(conc.Int64)
-		ov.MaxConcurrencyOverride = &v
-	}
-	if asyncT.Valid {
-		v := int(asyncT.Int64)
-		ov.MaxAsyncTasksOverride = &v
-	}
-	ov.UpdatedAt = parseSQLTime(ua)
-	return ov, true, nil
+	return hit.ov, hit.found, nil
 }
 
 func (s *Store) ResolveEffectiveUserLimits(ctx context.Context, userID string) (domain.EffectiveUserLimits, error) {

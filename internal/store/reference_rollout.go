@@ -118,7 +118,11 @@ func (s *Store) PublishReferenceRollout(ctx context.Context, a RolloutApproval) 
 	if err := s.audit(ctx, tx, domain.Actor{UserID: a.Operator}, "reference_plan.rollout", a.ID, a); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateHot(hotRefPlan)
+	return nil
 }
 
 func (s *Store) checkRolloutModel(ctx context.Context, tx *sql.Tx, item RolloutModel, now int64) error {

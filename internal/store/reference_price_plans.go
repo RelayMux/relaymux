@@ -46,9 +46,25 @@ func (s *Store) LatestReferencePricePlan(ctx context.Context, modelID string) (R
 }
 
 func (s *Store) ActiveReferencePricePlan(ctx context.Context, modelID string) (ReferencePricePlan, error) {
-	q := s.rebind(`SELECT ` + referencePlanColumns + ` FROM active_reference_price_plans a
-		JOIN reference_price_plans p ON p.model_id = a.model_id AND p.revision = a.revision WHERE a.model_id = ?`)
-	return scanReferencePricePlan(s.db.QueryRowContext(ctx, q, modelID))
+	hit, err := readHotConfig(ctx, s.hot, hotRefPlan, hotKey{id: modelID}, cloneHotRefPlan, func() (cachedRefPlan, error) {
+		q := s.rebind(`SELECT ` + referencePlanColumns + ` FROM active_reference_price_plans a
+			JOIN reference_price_plans p ON p.model_id = a.model_id AND p.revision = a.revision WHERE a.model_id = ?`)
+		plan, err := scanReferencePricePlan(s.db.QueryRowContext(ctx, q, modelID))
+		if errors.Is(err, domain.ErrNotFound) {
+			return cachedRefPlan{found: false}, nil
+		}
+		if err != nil {
+			return cachedRefPlan{}, err
+		}
+		return cachedRefPlan{found: true, plan: plan}, nil
+	})
+	if err != nil {
+		return ReferencePricePlan{}, err
+	}
+	if !hit.found {
+		return ReferencePricePlan{}, domain.ErrNotFound
+	}
+	return hit.plan, nil
 }
 
 func (s *Store) checkReferencePlanRevision(ctx context.Context, tx *sql.Tx, modelID string, expected int64) error {

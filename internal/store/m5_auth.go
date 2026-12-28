@@ -117,6 +117,7 @@ func (s *Store) SetUserStatus(ctx context.Context, actor domain.Actor, userID, s
 	if err := tx.Commit(); err != nil {
 		return domain.User{}, 0, err
 	}
+	s.invalidateHot(hotAuthUser)
 	u.Status = status
 	u.UpdatedAt = now
 	return u, revoked, nil

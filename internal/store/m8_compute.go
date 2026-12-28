@@ -461,7 +461,7 @@ func (s *Store) BeginRouteDrain(ctx context.Context, actor domain.Actor, routeID
 	if err := tx.Commit(); err != nil {
 		return domain.RouteDrainSnapshot{}, err
 	}
-	s.invalidateHot(hotRoutes)
+	s.invalidateHot(hotRoutes, hotComputeRouteSet)
 	return domain.RouteDrainSnapshot{
 		RouteID:        routeID,
 		ActiveTasks:    active,
@@ -506,7 +506,7 @@ func (s *Store) CompleteRouteDrain(ctx context.Context, actor domain.Actor, rout
 	}
 	err = tx.Commit()
 	if err == nil {
-		s.invalidateHot(hotRoutes)
+		s.invalidateHot(hotRoutes, hotComputeRouteSet)
 	}
 	return err
 }

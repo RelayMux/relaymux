@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
@@ -92,9 +93,6 @@ func (s *Store) tryHoldSubscriptionTx(ctx context.Context, tx *sql.Tx, req HoldR
 		return domain.Hold{}, false, false, nil
 	}
 	nowVal := s.nowParam(now)
-	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?`), req.UserID, nowVal); err != nil {
-		return domain.Hold{}, false, false, err
-	}
 
 	q := s.rebind(`
 		SELECT us.id, us.starts_at, us.wallet_opt_in,
@@ -282,4 +280,29 @@ func (s *Store) releaseSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, w5
 		}
 	}
 	return nil
+}
+
+// ExpireSubscriptions archives elapsed active subscriptions in the background so hot-path holds remain read-only for non-subscribers.
+func (s *Store) ExpireSubscriptions(ctx context.Context, now time.Time) (int64, error) {
+	tx, err := s.beginLedgerWrite(ctx)
+	if errors.Is(err, domain.ErrLedgerMaintenance) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status = 'expired' WHERE status = 'active' AND expires_at <= ?`), s.nowParam(now.UTC()))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }

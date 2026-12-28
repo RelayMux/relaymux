@@ -87,9 +87,7 @@ func (s *Store) InitializeFirstAdmin(ctx context.Context, p FirstAdminParams) (d
 	if err := tx.Commit(); err != nil {
 		return domain.User{}, err
 	}
-	if p.BaseCurrency != "" {
-		s.invalidateHot(hotCommerce)
-	}
+	s.invalidateHot(hotBrand, hotCommerce, hotLedgerCurrency, hotAuthUser)
 	return u, nil
 }
 

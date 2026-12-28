@@ -329,7 +329,7 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, r *http.Request) (Auth
 	if rawKey == "" {
 		return AuthContext{}, domain.ErrUnauthorized
 	}
-	key, err := s.store.GetAPIKeyByHash(ctx, HashSecret(rawKey))
+	key, err := s.store.GetAuthAPIKeyByHash(ctx, HashSecret(rawKey))
 	if err != nil {
 		return AuthContext{}, domain.ErrUnauthorized
 	}
@@ -342,7 +342,7 @@ func (s *Service) AuthenticateAPIKey(ctx context.Context, r *http.Request) (Auth
 	if !domain.MatchAllowedIP(key.AllowedIPs, s.ClientIP(r)) {
 		return AuthContext{}, domain.ErrIPNotAllowed
 	}
-	user, err := s.store.GetUserByID(ctx, key.UserID)
+	user, err := s.store.GetAuthUserByID(ctx, key.UserID)
 	if err != nil {
 		return AuthContext{}, domain.ErrUnauthorized
 	}

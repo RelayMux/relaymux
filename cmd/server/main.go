@@ -60,6 +60,7 @@ type serverConfig struct {
 
 	ShutdownTimeout        time.Duration
 	ShutdownTimeoutClamped bool
+	Pool                   poolConfig
 }
 
 func main() {
@@ -94,6 +95,10 @@ func parseArgs(args []string) (serverConfig, error) {
 	if err != nil {
 		return serverConfig{}, fmt.Errorf("parse RELAYMUX_CORS_ALLOWED_ORIGINS: %w", err)
 	}
+	poolCfg, err := parsePoolConfigFromEnv()
+	if err != nil {
+		return serverConfig{}, err
+	}
 
 	cfg := serverConfig{
 		Addr:               envOrDefault("RELAYMUX_ADDR", ":8080"),
@@ -113,6 +118,7 @@ func parseArgs(args []string) (serverConfig, error) {
 
 		ShutdownTimeout:        shutdownTimeout,
 		ShutdownTimeoutClamped: shutdownClamped,
+		Pool:                   poolCfg,
 	}
 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -245,9 +251,12 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 		return err
 	}
 	st, err := store.Open(ctx, store.Config{
-		Driver:    driver,
-		DSN:       cfg.DBDSN,
-		SecretKey: secretKey,
+		Driver:          driver,
+		DSN:             cfg.DBDSN,
+		SecretKey:       secretKey,
+		MaxOpenConns:    cfg.Pool.DBMaxOpenConns,
+		MaxIdleConns:    cfg.Pool.DBMaxIdleConns,
+		ConnMaxLifetime: cfg.Pool.DBConnMaxLifetime,
 	})
 	if err != nil {
 		return fmt.Errorf("init store: %w", err)
@@ -287,10 +296,13 @@ func runServe(ctx context.Context, args []string, logger *slog.Logger, onListeni
 			}
 			prefixes = append(prefixes, p)
 		}
-		srvOpts = append(srvOpts, api.WithEgressOptions(egress.Options{
-			SSRF: egress.SSRFPolicy{AllowedCIDRs: prefixes},
-		}))
 	}
+	srvOpts = append(srvOpts, api.WithEgressOptions(egress.Options{
+		SSRF:                egress.SSRFPolicy{AllowedCIDRs: prefixes},
+		MaxIdleConns:        cfg.Pool.EgressMaxIdleConns,
+		MaxIdleConnsPerHost: cfg.Pool.EgressMaxIdlePerHost,
+		MaxPooledProxies:    cfg.Pool.EgressMaxPooledProxy,
+	}))
 	updateCfg := ops.UpdateConfigFromEnv(version, commit)
 	updateCfg.AllowLoopbackHTTP = ops.AllowLoopbackUpdateBase(updateCfg.APIBase, prefixes)
 	srvOpts = append(srvOpts, api.WithUpdateConfig(updateCfg))

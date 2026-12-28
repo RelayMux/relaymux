@@ -105,7 +105,7 @@ func (s *Store) SaveCommerceSettings(ctx context.Context, a domain.Actor, cfg do
 	}
 	err = tx.Commit()
 	if err == nil {
-		s.invalidateHot(hotCommerce)
+		s.invalidateHot(hotCommerce, hotLedgerCurrency)
 	}
 	return cfg, err
 }
@@ -171,15 +171,34 @@ func (s *Store) RecordFX(ctx context.Context, a domain.Actor, q domain.FXQuote) 
 	err = tx.Commit()
 	if err == nil {
 		// The current exchange quote and base-currency settings form the pricing inputs.
-		s.invalidateHot(hotFX, hotCommerce)
+		s.invalidateHot(hotFX, hotCommerce, hotLedgerCurrency)
 	}
 	return q, err
 }
 
+type cachedFX struct {
+	found bool
+	quote domain.FXQuote
+}
+
 func (s *Store) LatestFX(ctx context.Context) (domain.FXQuote, error) {
-	return readHotConfig(ctx, s.hot, hotFX, hotKey{}, nil, func() (domain.FXQuote, error) {
-		return s.latestFX(ctx)
+	hit, err := readHotConfig(ctx, s.hot, hotFX, hotKey{}, nil, func() (cachedFX, error) {
+		q, err := s.latestFX(ctx)
+		if errors.Is(err, domain.ErrNotFound) {
+			return cachedFX{found: false}, nil
+		}
+		if err != nil {
+			return cachedFX{}, err
+		}
+		return cachedFX{found: true, quote: q}, nil
 	})
+	if err != nil {
+		return domain.FXQuote{}, err
+	}
+	if !hit.found {
+		return domain.FXQuote{}, domain.ErrNotFound
+	}
+	return hit.quote, nil
 }
 
 func (s *Store) latestFX(ctx context.Context) (domain.FXQuote, error) {

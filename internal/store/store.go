@@ -22,23 +22,31 @@ type Driver string
 const (
 	DriverSQLite   Driver = "sqlite"
 	DriverPostgres Driver = "postgres"
+
+	DefaultPGMaxOpenConns    = 50
+	DefaultPGMaxIdleConns    = 15
+	DefaultPGConnMaxLifetime = 30 * time.Minute
 )
 
 // Config holds dual-engine database connection settings.
 type Config struct {
-	Driver    Driver
-	DSN       string
-	SecretKey string
+	Driver          Driver
+	DSN             string
+	SecretKey       string
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
 }
 
 // Store wraps a dialect-aware SQL connection pool supporting SQLite and PostgreSQL.
 type Store struct {
-	db        *sql.DB
-	driver    Driver
-	dsn       string
-	secretKey [32]byte
-	hot       *hotConfig
-	statusGen atomic.Uint64
+	db          *sql.DB
+	driver      Driver
+	dsn         string
+	secretKey   [32]byte
+	hot         *hotConfig
+	keyLastUsed *keyLastUsedBuffer
+	statusGen   atomic.Uint64
 }
 
 // ParseDriver normalizes driver names such as "sqlite", "sqlite3", "postgres", "postgresql".
@@ -110,17 +118,33 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 			return nil, err
 		}
 	case DriverPostgres:
-		db.SetMaxOpenConns(25)
-		db.SetMaxIdleConns(5)
-		db.SetConnMaxLifetime(30 * time.Minute)
+		maxOpen := cfg.MaxOpenConns
+		if maxOpen <= 0 {
+			maxOpen = DefaultPGMaxOpenConns
+		}
+		maxIdle := cfg.MaxIdleConns
+		if maxIdle <= 0 {
+			maxIdle = DefaultPGMaxIdleConns
+		}
+		if maxIdle > maxOpen {
+			maxIdle = maxOpen
+		}
+		maxLifetime := cfg.ConnMaxLifetime
+		if maxLifetime <= 0 {
+			maxLifetime = DefaultPGConnMaxLifetime
+		}
+		db.SetMaxOpenConns(maxOpen)
+		db.SetMaxIdleConns(maxIdle)
+		db.SetConnMaxLifetime(maxLifetime)
 	}
 
 	s := &Store{
-		db:        db,
-		driver:    driver,
-		dsn:       dsn,
-		secretKey: deriveSecretKey(cfg.SecretKey),
-		hot:       &hotConfig{},
+		db:          db,
+		driver:      driver,
+		dsn:         dsn,
+		secretKey:   deriveSecretKey(cfg.SecretKey),
+		hot:         &hotConfig{},
+		keyLastUsed: newKeyLastUsedBuffer(),
 	}
 
 	if err := s.PingContext(ctx); err != nil {
@@ -174,6 +198,12 @@ func (s *Store) PingContext(ctx context.Context) error {
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
+	}
+	if s.keyLastUsed != nil {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = s.FlushKeyLastUsed(flushCtx)
+		cancel()
+		s.keyLastUsed.close()
 	}
 	s.hot.close()
 	return s.db.Close()

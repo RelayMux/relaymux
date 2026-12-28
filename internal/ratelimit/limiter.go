@@ -13,6 +13,9 @@ const (
 	defaultKeyRPM         = 60
 	defaultKeyConcurrency = 10
 	rpmWindow             = time.Minute
+	enforcerShardCount    = 64
+	windowCleanupInterval = 256
+	windowStaleTTL        = 2 * time.Minute
 )
 
 // LimitError carries structured 429 scope and Retry-After metadata.
@@ -46,21 +49,52 @@ func (l *Lease) Release() {
 	})
 }
 
-// Enforcer applies 3-layer local quotas (User Concurrency, Key Concurrency, User RPM, Key RPM, Async cap)
-// while honoring user_tier_overrides.bypass_rate_limits.
-type Enforcer struct {
+type limitShard struct {
 	mu       sync.Mutex
 	inFlight map[string]int
 	windows  map[string][]time.Time
-	nowFn    func() time.Time
+	ops      uint64
 }
 
-// NewEnforcer creates a thread-safe in-memory rate and concurrency enforcer.
+// Enforcer applies 3-layer local quotas (User Concurrency, Key Concurrency, User RPM, Key RPM, Async cap)
+// while honoring user_tier_overrides.bypass_rate_limits.
+type Enforcer struct {
+	shards [enforcerShardCount]limitShard
+	nowFn  func() time.Time
+}
+
+// NewEnforcer creates a thread-safe sharded in-memory rate and concurrency enforcer.
 func NewEnforcer() *Enforcer {
-	return &Enforcer{
-		inFlight: make(map[string]int),
-		windows:  make(map[string][]time.Time),
-		nowFn:    time.Now,
+	e := &Enforcer{nowFn: time.Now}
+	for i := range e.shards {
+		e.shards[i].inFlight = make(map[string]int)
+		e.shards[i].windows = make(map[string][]time.Time)
+	}
+	return e
+}
+
+func shardIndex(id string) int {
+	var h uint32 = 2166136261
+	for i := 0; i < len(id); i++ {
+		h ^= uint32(id[i])
+		h *= 16777619
+	}
+	return int(h % enforcerShardCount)
+}
+
+func (e *Enforcer) lockPair(a, b int) func() {
+	if a == b {
+		e.shards[a].mu.Lock()
+		return e.shards[a].mu.Unlock
+	}
+	if a > b {
+		a, b = b, a
+	}
+	e.shards[a].mu.Lock()
+	e.shards[b].mu.Lock()
+	return func() {
+		e.shards[b].mu.Unlock()
+		e.shards[a].mu.Unlock()
 	}
 }
 
@@ -84,12 +118,20 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 	userRPMBucket := "user-rpm:" + userID
 	keyRPMBucket := "key-rpm:" + key.ID
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	uIdx := shardIndex(userID)
+	kIdx := shardIndex(key.ID)
+	unlock := e.lockPair(uIdx, kIdx)
+	defer unlock()
 
+	uShard := &e.shards[uIdx]
+	kShard := &e.shards[kIdx]
 	now := e.nowFn()
+	uShard.maybeCleanupLocked(now)
+	if kIdx != uIdx {
+		kShard.maybeCleanupLocked(now)
+	}
 
-	if limits.MaxConcurrency > 0 && e.inFlight[userConcBucket] >= limits.MaxConcurrency {
+	if limits.MaxConcurrency > 0 && uShard.inFlight[userConcBucket] >= limits.MaxConcurrency {
 		return nil, &LimitError{
 			Err:           domain.ErrConcurrencyLimited,
 			Code:          "concurrency_limit_exceeded",
@@ -98,7 +140,7 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 			Message:       fmt.Sprintf("user max concurrency limit reached (%d)", limits.MaxConcurrency),
 		}
 	}
-	if keyConc > 0 && e.inFlight[keyConcBucket] >= keyConc {
+	if keyConc > 0 && kShard.inFlight[keyConcBucket] >= keyConc {
 		return nil, &LimitError{
 			Err:           domain.ErrConcurrencyLimited,
 			Code:          "concurrency_limit_exceeded",
@@ -109,7 +151,7 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 	}
 
 	if limits.RPMLimit > 0 {
-		if ok, retrySec := e.checkWindowLocked(userRPMBucket, limits.RPMLimit, now, false); !ok {
+		if ok, retrySec := uShard.checkWindowLocked(userRPMBucket, limits.RPMLimit, now, false); !ok {
 			return nil, &LimitError{
 				Err:           domain.ErrRateLimited,
 				Code:          "rate_limit_exceeded",
@@ -120,7 +162,7 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 		}
 	}
 	if keyRPM > 0 {
-		if ok, retrySec := e.checkWindowLocked(keyRPMBucket, keyRPM, now, false); !ok {
+		if ok, retrySec := kShard.checkWindowLocked(keyRPMBucket, keyRPM, now, false); !ok {
 			return nil, &LimitError{
 				Err:           domain.ErrRateLimited,
 				Code:          "rate_limit_exceeded",
@@ -133,27 +175,40 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 
 	// Commit both RPM hits and concurrency increments only after all 4 gates succeed.
 	if limits.RPMLimit > 0 {
-		e.checkWindowLocked(userRPMBucket, limits.RPMLimit, now, true)
+		uShard.checkWindowLocked(userRPMBucket, limits.RPMLimit, now, true)
 	}
 	if keyRPM > 0 {
-		e.checkWindowLocked(keyRPMBucket, keyRPM, now, true)
+		kShard.checkWindowLocked(keyRPMBucket, keyRPM, now, true)
 	}
 	if limits.MaxConcurrency > 0 {
-		e.inFlight[userConcBucket]++
+		uShard.inFlight[userConcBucket]++
 	}
 	if keyConc > 0 {
-		e.inFlight[keyConcBucket]++
+		kShard.inFlight[keyConcBucket]++
 	}
 
 	return &Lease{
 		release: func() {
-			e.mu.Lock()
-			defer e.mu.Unlock()
+			if uIdx == kIdx {
+				uShard.mu.Lock()
+				if limits.MaxConcurrency > 0 {
+					uShard.decrementLocked(userConcBucket)
+				}
+				if keyConc > 0 {
+					uShard.decrementLocked(keyConcBucket)
+				}
+				uShard.mu.Unlock()
+				return
+			}
 			if limits.MaxConcurrency > 0 {
-				e.decrementLocked(userConcBucket)
+				uShard.mu.Lock()
+				uShard.decrementLocked(userConcBucket)
+				uShard.mu.Unlock()
 			}
 			if keyConc > 0 {
-				e.decrementLocked(keyConcBucket)
+				kShard.mu.Lock()
+				kShard.decrementLocked(keyConcBucket)
+				kShard.mu.Unlock()
 			}
 		},
 	}, nil
@@ -176,9 +231,22 @@ func (e *Enforcer) CheckAsyncTasks(limits domain.EffectiveUserLimits, activeCoun
 	return nil
 }
 
-func (e *Enforcer) checkWindowLocked(bucket string, limit int, now time.Time, record bool) (bool, int) {
+func (s *limitShard) maybeCleanupLocked(now time.Time) {
+	s.ops++
+	if s.ops%windowCleanupInterval != 0 || len(s.windows) == 0 {
+		return
+	}
+	cutoff := now.Add(-windowStaleTTL)
+	for bucket, entries := range s.windows {
+		if len(entries) == 0 || !entries[len(entries)-1].After(cutoff) {
+			delete(s.windows, bucket)
+		}
+	}
+}
+
+func (s *limitShard) checkWindowLocked(bucket string, limit int, now time.Time, record bool) (bool, int) {
 	cutoff := now.Add(-rpmWindow)
-	entries := e.windows[bucket]
+	entries := s.windows[bucket]
 	kept := entries[:0]
 	for _, ts := range entries {
 		if ts.After(cutoff) {
@@ -186,7 +254,7 @@ func (e *Enforcer) checkWindowLocked(bucket string, limit int, now time.Time, re
 		}
 	}
 	if len(kept) >= limit {
-		e.windows[bucket] = kept
+		s.windows[bucket] = kept
 		wait := kept[0].Add(rpmWindow).Sub(now)
 		sec := int(math.Ceil(wait.Seconds()))
 		if sec < 1 {
@@ -197,15 +265,19 @@ func (e *Enforcer) checkWindowLocked(bucket string, limit int, now time.Time, re
 	if record {
 		kept = append(kept, now)
 	}
-	e.windows[bucket] = kept
+	if len(kept) == 0 {
+		delete(s.windows, bucket)
+	} else {
+		s.windows[bucket] = kept
+	}
 	return true, 0
 }
 
-func (e *Enforcer) decrementLocked(bucket string) {
-	next := e.inFlight[bucket] - 1
+func (s *limitShard) decrementLocked(bucket string) {
+	next := s.inFlight[bucket] - 1
 	if next <= 0 {
-		delete(e.inFlight, bucket)
+		delete(s.inFlight, bucket)
 	} else {
-		e.inFlight[bucket] = next
+		s.inFlight[bucket] = next
 	}
 }

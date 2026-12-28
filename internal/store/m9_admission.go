@@ -13,6 +13,13 @@ import (
 // PinRouteCall shares the route lock with asynchronous admission and drain.
 // The expiry bounds crash recovery. Active streams renew it until they exit.
 func (s *Store) PinRouteCall(ctx context.Context, id, route string, expires time.Time) (bool, error) {
+	published, err := s.cachedPublishedComputeRoutes(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := published[route]; !ok {
+		return false, nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -38,6 +45,25 @@ func (s *Store) PinRouteCall(ctx context.Context, id, route string, expires time
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+func (s *Store) cachedPublishedComputeRoutes(ctx context.Context) (map[string]struct{}, error) {
+	return readHotConfig(ctx, s.hot, hotComputeRouteSet, hotKey{}, nil, func() (map[string]struct{}, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT published_route_id FROM compute_deployments WHERE published_route_id IS NOT NULL AND published_route_id <> ''`)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		out := make(map[string]struct{})
+		for rows.Next() {
+			var routeID string
+			if err := rows.Scan(&routeID); err != nil {
+				return nil, err
+			}
+			out[routeID] = struct{}{}
+		}
+		return out, rows.Err()
+	})
 }
 
 // RenewRouteCall extends an existing call lease without admitting a new call.

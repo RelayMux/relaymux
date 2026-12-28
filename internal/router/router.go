@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	defaultCooldown  = 30 * time.Second
-	authCooldown     = 60 * time.Second
-	minRetryAfter    = 5 * time.Second
-	maxCooldown      = 120 * time.Second
-	maxStickyEntries = 5000
+	defaultCooldown      = 30 * time.Second
+	authCooldown         = 60 * time.Second
+	minRetryAfter        = 5 * time.Second
+	maxCooldown          = 120 * time.Second
+	maxStickyEntries     = 5000
+	cooldownPersistDelta = 5 * time.Second
 )
 
 // StatusClass categorizes upstream HTTP status codes for failover & circuit breaking.
@@ -100,8 +101,9 @@ type Router struct {
 	store     *store.Store
 	mu        sync.Mutex
 	cooldowns map[string]cooldownEntry
-	inFlight  map[string]int
 	sticky    map[string]stickyEntry
+	slotMu    sync.Mutex
+	inFlight  map[string]int
 	nowFn     func() time.Time
 	randFloat func() float64
 }
@@ -360,19 +362,19 @@ func (r *Router) applySticky(req SelectRequest, safe, cooling []Candidate, bestP
 
 // AcquireProviderSlot enforces providers.max_concurrency; returns nil when saturated.
 func (r *Router) AcquireProviderSlot(providerID string, maxConcurrency int) func() {
-	r.mu.Lock()
+	r.slotMu.Lock()
 	if r.inFlight[providerID] >= providerSlotLimit(maxConcurrency) {
-		r.mu.Unlock()
+		r.slotMu.Unlock()
 		return nil
 	}
 	r.inFlight[providerID]++
-	r.mu.Unlock()
+	r.slotMu.Unlock()
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			r.mu.Lock()
-			defer r.mu.Unlock()
+			r.slotMu.Lock()
+			defer r.slotMu.Unlock()
 			next := r.inFlight[providerID] - 1
 			if next <= 0 {
 				delete(r.inFlight, providerID)
@@ -385,8 +387,8 @@ func (r *Router) AcquireProviderSlot(providerID string, maxConcurrency int) func
 
 // ProviderSlotAvailable is an admission hint for work that will acquire a slot when dispatched.
 func (r *Router) ProviderSlotAvailable(providerID string, maxConcurrency int) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.slotMu.Lock()
+	defer r.slotMu.Unlock()
 	return r.inFlight[providerID] < providerSlotLimit(maxConcurrency)
 }
 
@@ -450,17 +452,34 @@ func (r *Router) RecordFailure(ctx context.Context, provider domain.Provider, st
 		reason = reason[:240]
 	}
 	until := now.UTC().Add(dur)
+	newClass := ClassifyStatus(statusCode)
 
 	r.mu.Lock()
+	prev, hadPrev := r.cooldowns[provider.ID]
+	shouldPersist := true
+	if hadPrev && prev.until.After(now) {
+		upgradingAuth := newClass == StatusAuthCircuit && ClassifyStatus(prev.status) != StatusAuthCircuit
+		extending := until.Sub(prev.until) >= cooldownPersistDelta
+		if !upgradingAuth && !extending {
+			shouldPersist = false
+		}
+		if prev.until.After(until) {
+			until = prev.until
+		}
+	}
 	r.cooldowns[provider.ID] = cooldownEntry{until: until, status: statusCode, reason: reason}
-	for k, v := range r.sticky {
-		if v.providerID == provider.ID {
-			delete(r.sticky, k)
+	if len(r.sticky) > 0 {
+		for k, v := range r.sticky {
+			if v.providerID == provider.ID {
+				delete(r.sticky, k)
+			}
 		}
 	}
 	r.mu.Unlock()
 
-	_ = r.store.RecordProviderHealth(ctx, provider.ID, "circuit_open", reason, &until)
+	if shouldPersist {
+		_ = r.store.RecordProviderHealth(ctx, provider.ID, "circuit_open", reason, &until)
+	}
 }
 
 // ResetProviderCircuit clears both in-memory and persisted circuit state.

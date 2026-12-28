@@ -99,6 +99,11 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 		}
 	}()
 	defer func() {
+		flushCtx, cancelFlush := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := s.fullStore.FlushKeyLastUsed(flushCtx); err != nil {
+			s.logger.Warn("final key last-used flush failed", "error", err)
+		}
+		cancelFlush()
 		if s.compute != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -115,10 +120,18 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 	}()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	flushTicker := time.NewTicker(30 * time.Second)
+	defer flushTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-flushTicker.C:
+			flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			if err := s.fullStore.FlushKeyLastUsed(flushCtx); err != nil && ctx.Err() == nil {
+				s.logger.Warn("key last-used flush failed", "error", err)
+			}
+			cancel()
 		case <-timer.C:
 			mode, modeErr := s.fullStore.LedgerMaintenance(ctx)
 			if modeErr != nil {
@@ -126,6 +139,11 @@ func (s *Server) RunCommerceWorkers(ctx context.Context) {
 			}
 			if mode.Mode == "normal" {
 				s.activateDueReferenceBatches(ctx, time.Now().UTC())
+				expCtx, stopExp := context.WithTimeout(ctx, 5*time.Second)
+				if _, err := s.fullStore.ExpireSubscriptions(expCtx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+					s.logger.Warn("background subscription expiry failed", "error", err)
+				}
+				stopExp()
 			}
 			if mode.Mode == "normal" && s.paymentInbox != nil {
 				drain, stop := context.WithTimeout(ctx, 10*time.Second)

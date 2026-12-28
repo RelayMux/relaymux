@@ -119,7 +119,11 @@ func (s *Store) updateUserTOTP(ctx context.Context, actor domain.Actor, userID, 
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateHot(hotAuthUser)
+	return nil
 }
 
 // RecordSecurityAudit records a credential-free event. Detail should contain only

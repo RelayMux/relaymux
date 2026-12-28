@@ -178,6 +178,6 @@ func (s *Store) ReleaseVerifiedLedger(ctx context.Context, batch, reviewer strin
 	if err = tx.Commit(); err != nil {
 		return report, err
 	}
-	s.invalidateHot(hotCommerce, hotModel, hotRoutes, hotFX)
+	s.invalidateHot(hotCommerce, hotLedgerCurrency, hotModel, hotRoutes, hotFX)
 	return report, nil
 }

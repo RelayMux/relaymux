@@ -20,18 +20,23 @@ import (
 )
 
 const (
-	maxPooledProxies       = 64
-	maxSameOriginRedirects = 5
-	defaultDialTimeout     = 15 * time.Second
+	defaultMaxPooledProxies    = 256
+	defaultMaxIdleConns        = 256
+	defaultMaxIdleConnsPerHost = 128
+	maxSameOriginRedirects     = 5
+	defaultDialTimeout         = 15 * time.Second
 )
 
-// Options configures a Pool's direct SSRF policy and transport timeouts.
+// Options configures a Pool's direct SSRF policy, transport timeouts, and connection pools.
 type Options struct {
 	SSRF                  SSRFPolicy
 	DialTimeout           time.Duration
 	ResponseHeaderTimeout time.Duration
 	HTTP2ReadIdleTimeout  time.Duration
 	HTTP2PingTimeout      time.Duration
+	MaxIdleConns          int
+	MaxIdleConnsPerHost   int
+	MaxPooledProxies      int
 	TLSConfig             *tls.Config
 	Now                   func() time.Time
 }
@@ -79,6 +84,18 @@ func NewPool(opts Options) *Pool {
 	if opts.HTTP2PingTimeout <= 0 {
 		opts.HTTP2PingTimeout = 15 * time.Second
 	}
+	if opts.MaxIdleConnsPerHost <= 0 {
+		opts.MaxIdleConnsPerHost = defaultMaxIdleConnsPerHost
+	}
+	if opts.MaxIdleConns <= 0 {
+		opts.MaxIdleConns = max(defaultMaxIdleConns, opts.MaxIdleConnsPerHost)
+	}
+	if opts.MaxIdleConns < opts.MaxIdleConnsPerHost {
+		opts.MaxIdleConns = opts.MaxIdleConnsPerHost
+	}
+	if opts.MaxPooledProxies <= 0 {
+		opts.MaxPooledProxies = defaultMaxPooledProxies
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -93,8 +110,8 @@ func NewPool(opts Options) *Pool {
 		ForceAttemptHTTP2:     true,
 		HTTP2:                 opts.http2Config(),
 		ResponseHeaderTimeout: opts.ResponseHeaderTimeout,
-		MaxIdleConns:          128,
-		MaxIdleConnsPerHost:   32,
+		MaxIdleConns:          opts.MaxIdleConns,
+		MaxIdleConnsPerHost:   opts.MaxIdleConnsPerHost,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
@@ -271,7 +288,7 @@ func (p *Pool) getOrCreateProxyTransport(info ProxyInfo) *http.Transport {
 		return hit.transport
 	}
 
-	if len(p.proxyPool) >= maxPooledProxies {
+	if len(p.proxyPool) >= p.opts.MaxPooledProxies {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, entry := range p.proxyPool {
@@ -287,8 +304,8 @@ func (p *Pool) getOrCreateProxyTransport(info ProxyInfo) *http.Transport {
 	}
 
 	tr := &http.Transport{
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   32,
+		MaxIdleConns:          p.opts.MaxIdleConns,
+		MaxIdleConnsPerHost:   p.opts.MaxIdleConnsPerHost,
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,

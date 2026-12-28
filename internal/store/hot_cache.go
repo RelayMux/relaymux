@@ -26,6 +26,15 @@ const (
 	hotFX
 	hotGuardrails
 	hotRules
+	hotBrand
+	hotLedgerCurrency
+	hotRefPlan
+	hotProcurementRefs
+	hotAccessTier
+	hotUserTierOverride
+	hotComputeRouteSet
+	hotAuthKey
+	hotAuthUser
 	hotKindCount
 )
 
@@ -104,6 +113,39 @@ func (s *Store) invalidateHot(kinds ...hotKind) {
 	}
 }
 
+// invalidateProviderHealth evicts only the affected provider and the route entries
+// referencing it while bumping generations so concurrent reads cannot repopulate stale rows.
+func (s *Store) invalidateProviderHealth(providerID string) {
+	if s.hot == nil {
+		return
+	}
+	s.hot.mu.Lock()
+	defer s.hot.mu.Unlock()
+
+	pPart := &s.hot.partitions[hotProvider]
+	pPart.generation++
+	if pPart.entries != nil {
+		delete(pPart.entries, hotKey{id: providerID, option: false})
+		delete(pPart.entries, hotKey{id: providerID, option: true})
+	}
+
+	rPart := &s.hot.partitions[hotRoutes]
+	rPart.generation++
+	for k, entry := range rPart.entries {
+		routes, ok := entry.value.([]domain.RouteWithProvider)
+		if !ok {
+			delete(rPart.entries, k)
+			continue
+		}
+		for _, rp := range routes {
+			if rp.Provider.ID == providerID {
+				delete(rPart.entries, k)
+				break
+			}
+		}
+	}
+}
+
 func (c *hotConfig) close() {
 	if c == nil {
 		return
@@ -154,4 +196,46 @@ func cloneHotGuardrails(cfg domain.GuardrailsSettings) domain.GuardrailsSettings
 	cfg.ExemptModels = slices.Clone(cfg.ExemptModels)
 	cfg.ExemptTiers = slices.Clone(cfg.ExemptTiers)
 	return cfg
+}
+
+type cachedRefPlan struct {
+	found bool
+	plan  ReferencePricePlan
+}
+
+func cloneHotRefPlan(v cachedRefPlan) cachedRefPlan {
+	if v.found {
+		v.plan.Content = slices.Clone(v.plan.Content)
+	}
+	return v
+}
+
+func cloneHotAccessTier(t domain.AccessTier) domain.AccessTier {
+	t.AllowedModels = slices.Clone(t.AllowedModels)
+	return t
+}
+
+type cachedUserTierOverride struct {
+	found bool
+	ov    domain.UserTierOverride
+}
+
+func cloneHotUserTierOverride(v cachedUserTierOverride) cachedUserTierOverride {
+	if v.found {
+		v.ov.RPMLimitOverride = cloneHotPtr(v.ov.RPMLimitOverride)
+		v.ov.MaxConcurrencyOverride = cloneHotPtr(v.ov.MaxConcurrencyOverride)
+		v.ov.MaxAsyncTasksOverride = cloneHotPtr(v.ov.MaxAsyncTasksOverride)
+	}
+	return v
+}
+
+func cloneHotAPIKey(k domain.APIKey) domain.APIKey {
+	k.AllowedModels = slices.Clone(k.AllowedModels)
+	k.AllowedIPs = slices.Clone(k.AllowedIPs)
+	k.RPMLimit = cloneHotPtr(k.RPMLimit)
+	k.MaxConcurrency = cloneHotPtr(k.MaxConcurrency)
+	k.BudgetMicro = cloneHotPtr(k.BudgetMicro)
+	k.ExpiresAt = cloneHotPtr(k.ExpiresAt)
+	k.LastUsedAt = cloneHotPtr(k.LastUsedAt)
+	return k
 }

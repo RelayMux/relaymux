@@ -12,20 +12,22 @@ import (
 // falling back to the persisted "default" brand row and finally domain defaults.
 func (s *Store) ResolveBrandByHost(ctx context.Context, rawHost string) (domain.BrandConfig, error) {
 	host := domain.NormalizeHost(rawHost)
-	if brand, ok, err := s.getBrand(ctx, host); err != nil {
-		return domain.BrandConfig{}, err
-	} else if ok {
-		return brand, nil
-	}
-
-	if host != domain.DefaultBrandHost {
-		if brand, ok, err := s.getBrand(ctx, domain.DefaultBrandHost); err != nil {
+	return readHotConfig(ctx, s.hot, hotBrand, hotKey{id: host}, nil, func() (domain.BrandConfig, error) {
+		if brand, ok, err := s.getBrand(ctx, host); err != nil {
 			return domain.BrandConfig{}, err
 		} else if ok {
 			return brand, nil
 		}
-	}
-	return domain.DefaultBrand(), nil
+
+		if host != domain.DefaultBrandHost {
+			if brand, ok, err := s.getBrand(ctx, domain.DefaultBrandHost); err != nil {
+				return domain.BrandConfig{}, err
+			} else if ok {
+				return brand, nil
+			}
+		}
+		return domain.DefaultBrand(), nil
+	})
 }
 
 // UpsertBrand inserts or updates a white-label brand configuration for a host.
@@ -75,6 +77,7 @@ func (s *Store) UpsertBrand(ctx context.Context, raw domain.BrandConfig) (domain
 	if err != nil {
 		return domain.BrandConfig{}, fmt.Errorf("upsert brand %q: %w", brand.Host, err)
 	}
+	s.invalidateHot(hotBrand)
 	return brand, nil
 }
 

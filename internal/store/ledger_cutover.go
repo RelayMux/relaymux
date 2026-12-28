@@ -171,7 +171,7 @@ func (s *Store) ApplyLedgerCutover(ctx context.Context, a CutoverApproval, conve
 	if err = tx.Commit(); err != nil {
 		return report, err
 	}
-	s.invalidateHot(hotCommerce, hotModel, hotRoutes, hotFX)
+	s.invalidateHot(hotCommerce, hotLedgerCurrency, hotModel, hotRoutes, hotFX, hotAuthKey, hotRefPlan, hotProcurementRefs)
 	return report, nil
 }
 

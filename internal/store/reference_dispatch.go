@@ -16,7 +16,30 @@ type referenceReader interface {
 }
 
 func (s *Store) CheckReferenceDispatch(ctx context.Context, route domain.ModelRoute, at time.Time) error {
+	following, err := s.cachedFollowingProcurementRoutes(ctx)
+	if err != nil {
+		return err
+	}
+	if _, ok := following[route.ID]; !ok {
+		return nil
+	}
 	return s.checkReferenceDispatch(ctx, s.db, route.ID, route.CostRevision, at.Unix())
+}
+
+func (s *Store) cachedFollowingProcurementRoutes(ctx context.Context) (map[string]struct{}, error) {
+	return readHotConfig(ctx, s.hot, hotProcurementRefs, hotKey{}, nil, func() (map[string]struct{}, error) {
+		refs, err := s.ActiveReferences(ctx, domain.ReferenceProcurement)
+		if err != nil {
+			return nil, err
+		}
+		following := make(map[string]struct{}, len(refs))
+		for targetID, ref := range refs {
+			if ref.FollowOfficial {
+				following[targetID] = struct{}{}
+			}
+		}
+		return following, nil
+	})
 }
 
 func (s *Store) checkReferenceDispatch(ctx context.Context, db referenceReader, routeID string, revision, at int64) error {
