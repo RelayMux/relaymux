@@ -141,6 +141,23 @@ func NormalizeCapabilitiesJSON(raw string) (string, error) {
 	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj == nil {
 		return "", fmt.Errorf("%w: capabilities_json must be a JSON object", ErrInvalidConfig)
 	}
+	if reasoningRaw, ok := obj["reasoning"]; ok && strings.TrimSpace(string(reasoningRaw)) != "null" {
+		var supportsReasoning bool
+		if err := json.Unmarshal(reasoningRaw, &supportsReasoning); err != nil {
+			return "", fmt.Errorf("%w: capabilities.reasoning must be a boolean", ErrInvalidConfig)
+		}
+	}
+	if rpRaw, ok := obj["reasoning_policy"]; ok && strings.TrimSpace(string(rpRaw)) != "null" {
+		rp, err := decodeStrictReasoningPolicy(rpRaw)
+		if err != nil {
+			return "", err
+		}
+		normRP, err := json.Marshal(rp)
+		if err != nil {
+			return "", err
+		}
+		obj["reasoning_policy"] = normRP
+	}
 	if mtRaw, ok := obj["music_transcription"]; ok && strings.TrimSpace(string(mtRaw)) != "null" {
 		var mt MusicTranscriptionCapabilities
 		dec := json.NewDecoder(strings.NewReader(string(mtRaw)))

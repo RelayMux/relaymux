@@ -52,6 +52,7 @@ type CanonicalRequest struct {
 	TopP                   *float64
 	Reasoning              *ReasoningConfig
 	ModelSupportsReasoning bool
+	ForceDisableReasoning  bool
 	PromptCacheKey         string
 	MetadataUserID         string
 	RawBodyMap             map[string]any

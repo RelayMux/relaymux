@@ -6,6 +6,8 @@ import { adminEnumLabel } from "./adminEnums";
 import { useAdminCatalogText } from "./catalogText";
 import { CurrencyConversionHint } from "./CurrencyConversionHint";
 import { useAdminText, type AdminMessageKey } from "./i18n";
+import { ModelReasoningSection } from "./ModelReasoningSection";
+import { detectKnownReasoningModelId, mergeCapabilitiesJSON, parseModelReasoningForm, type ReasoningFormState } from "./modelReasoningForm";
 import { ModelReferencePricingSection } from "./ModelReferencePricingSection";
 import { ModelUnitPricingSection } from "./ModelUnitPricingSection";
 import type { ReferencePricingMode } from "./types-reference-sync";
@@ -60,9 +62,12 @@ export function ModelFormPanel({
   const ta = useAdminText();
   const tc = useAdminCatalogText();
   const busyRef = useRef(false);
+  const reasoningTouchedRef = useRef(false);
   const [mId, setMId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [modality, setModality] = useState("llm");
+  const [reasoning, setReasoning] = useState<ReasoningFormState>(() => parseModelReasoningForm());
+  const [reasoningAutoDetected, setReasoningAutoDetected] = useState(false);
   const [accessMode, setAccessMode] = useState("public");
   const [strategy, setStrategy] = useState("failover");
   const [sticky, setSticky] = useState(true);
@@ -82,11 +87,14 @@ export function ModelFormPanel({
   useEffect(() => {
     setErrMsg("");
     if (!open) return;
+    reasoningTouchedRef.current = false;
+    setReasoningAutoDetected(false);
     if (initial) {
       const parsed = parseRetailPricingForm(initial);
       setMId(initial.id);
       setDisplayName(initial.display_name);
       setModality(initial.modality);
+      setReasoning(parseModelReasoningForm(initial.capabilities_json));
       setAccessMode(initial.access_mode);
       setStrategy(initial.routing_strategy);
       setSticky(initial.sticky_enabled);
@@ -106,6 +114,7 @@ export function ModelFormPanel({
     setMId("");
     setDisplayName("");
     setModality("llm");
+    setReasoning(parseModelReasoningForm());
     setAccessMode("public");
     setStrategy("failover");
     setSticky(true);
@@ -219,6 +228,7 @@ export function ModelFormPanel({
             sticky_ttl_sec: initial?.sticky_ttl_sec ?? 1800,
             ...payload,
             ...(referencePricingBody ?? {}),
+            ...(modality === "llm" ? { capabilities_json: mergeCapabilitiesJSON(initial?.capabilities_json, reasoning) } : {}),
             min_hold_micro: Math.round(Number(minHold || 0) * 1_000_000),
             sort_order: Number(sortOrder || 0),
             retail_revision: initial?.retail_revision ?? 0,
@@ -268,7 +278,19 @@ export function ModelFormPanel({
           id="model-id"
           label={ta("modelIdLabel")}
           value={mId}
-          onChange={(e) => setMId(e.target.value)}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            setMId(nextId);
+            if (!initial && modality === "llm" && !reasoningTouchedRef.current) {
+              const detected = detectKnownReasoningModelId(nextId);
+              setReasoningAutoDetected(detected);
+              setReasoning({
+                mode: "passthrough",
+                supportsReasoning: detected,
+                allowNoThinkingSuffix: detected,
+              });
+            }
+          }}
           disabled={Boolean(initial)}
           placeholder="gpt-5.2"
           required
@@ -396,6 +418,18 @@ export function ModelFormPanel({
           onChange={(e) => setSortOrder(e.target.value)}
           className="tabular-mono"
         />
+
+        {modality === "llm" ? (
+          <ModelReasoningSection
+            value={reasoning}
+            autoDetected={reasoningAutoDetected}
+            onChange={(next) => {
+              reasoningTouchedRef.current = true;
+              setReasoningAutoDetected(false);
+              setReasoning(next);
+            }}
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border pt-3 sm:col-span-2">
           <Checkbox checked={sticky} onChange={(e) => setSticky(e.target.checked)}>{ta("stickyCacheAffinity")}</Checkbox>

@@ -84,11 +84,12 @@ func PrepareInferenceUpstream(p domain.Provider, request CanonicalRequest, raw [
 	}
 	model = p.OutboundProfile.DeploymentModel(model)
 	policy := p.OutboundProfile.StreamIncludeUsagePolicy
+	dialect := p.OutboundProfile.ReasoningDialect
 	var body []byte
 	if proto == request.SourceProtocol {
-		body, err = prepareSameProtocolBody(proto, raw, model, request.Stream, policy, session)
+		body, err = prepareSameProtocolBody(proto, raw, model, request.Stream, policy, session, request.ForceDisableReasoning, dialect)
 	} else {
-		body, err = EncodeRequest(proto, request, model, policy)
+		body, err = encodeRequestWithDialect(proto, request, model, policy, dialect)
 	}
 	if err == nil && p.OutboundProfile.CloudProvider != "" {
 		body, err = prepareCloudBody(p, proto, body)

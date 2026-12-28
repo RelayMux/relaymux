@@ -9,6 +9,7 @@ import (
 
 type OutboundPathMode string
 type StreamUsagePolicy string
+type ReasoningDialect string
 type OutboundOperation string
 type CloudProvider string
 type ProviderAuthMode string
@@ -22,6 +23,12 @@ const (
 	StreamUsageAuto   StreamUsagePolicy = "auto"
 	StreamUsageAlways StreamUsagePolicy = "always"
 	StreamUsageOmit   StreamUsagePolicy = "omit"
+
+	ReasoningDialectAuto           ReasoningDialect = ""
+	ReasoningDialectThinkingObject ReasoningDialect = "thinking_object"
+	ReasoningDialectEnableThinking ReasoningDialect = "enable_thinking"
+	ReasoningDialectChatTemplate   ReasoningDialect = "chat_template"
+	ReasoningDialectOmit           ReasoningDialect = "omit"
 
 	OpChat           OutboundOperation = "chat_completions"
 	OpResponses      OutboundOperation = "responses"
@@ -81,6 +88,7 @@ type OutboundProfile struct {
 	VersionPrefix            string                       `json:"version_prefix,omitempty"`
 	OperationPaths           map[OutboundOperation]string `json:"operation_paths,omitempty"`
 	StreamIncludeUsagePolicy StreamUsagePolicy            `json:"stream_include_usage_policy,omitempty"`
+	ReasoningDialect         ReasoningDialect             `json:"reasoning_dialect,omitempty"`
 	CloudProvider            CloudProvider                `json:"cloud_provider,omitempty"`
 	AuthMode                 ProviderAuthMode             `json:"auth_mode,omitempty"`
 	Azure                    *AzureOutbound               `json:"azure,omitempty"`
@@ -188,6 +196,11 @@ func (p OutboundProfile) Validate() error {
 	case "", StreamUsageAuto, StreamUsageAlways, StreamUsageOmit:
 	default:
 		return fmt.Errorf("%w: invalid stream_include_usage_policy", ErrInvalidConfig)
+	}
+	switch p.ReasoningDialect {
+	case ReasoningDialectAuto, ReasoningDialectThinkingObject, ReasoningDialectEnableThinking, ReasoningDialectChatTemplate, ReasoningDialectOmit:
+	default:
+		return fmt.Errorf("%w: invalid reasoning_dialect", ErrInvalidConfig)
 	}
 	return p.validateCloud()
 }

@@ -97,7 +97,7 @@ func (s *Server) handlePublicModels(w http.ResponseWriter, r *http.Request) {
 			CacheWriteMicroPer1M: m.CacheWriteMicroPer1M,
 			FixedMicro:           m.FixedMicro,
 			RetailSpecJSON:       m.RetailSpecJSON,
-			Capabilities:         domain.ParseModelCapabilities(m.CapabilitiesJSON),
+			Capabilities:         domain.PublicModelCapabilities(m.CapabilitiesJSON),
 		})
 	}
 	w.Header().Set("Cache-Control", "no-store")

@@ -47,7 +47,7 @@ func (s *Server) handleDataModels(w http.ResponseWriter, r *http.Request) {
 			"owned_by": "relaymux",
 			"modality": m.Modality,
 		}
-		if caps := domain.ParseModelCapabilities(m.CapabilitiesJSON); len(caps) > 0 {
+		if caps := domain.PublicModelCapabilities(m.CapabilitiesJSON); len(caps) > 0 {
 			entry["capabilities"] = caps
 		}
 		data = append(data, entry)
@@ -200,9 +200,9 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// 3. Model lookup & AccessTier ∩ KeyScope enforcement (whitelist_only ignores bare "*").
-	model, err := s.fullStore.GetModel(r.Context(), canonReq.Model)
-	if err != nil || !model.Enabled || (model.Modality == domain.ModalityEmbedding) != (op != "") {
+	// 3. Model lookup (exact-first + controlled -nothinking suffix) & AccessTier ∩ KeyScope enforcement.
+	model, requestedModel, forceNoThinking, ok := s.resolveInferenceModelAndReasoning(r.Context(), &canonReq, op)
+	if !ok {
 		writeProtocolError(w, clientProto, http.StatusNotFound, "model_not_found", "requested model is not available", reqID)
 		return
 	}
@@ -210,7 +210,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 		writeProtocolError(w, clientProto, http.StatusForbidden, "model_not_allowed", "key or access tier is not permitted to invoke this model", reqID)
 		return
 	}
-	canonReq.ModelSupportsReasoning = protocol.ModelSupportsReasoning(model.CapabilitiesJSON)
+	protocol.ApplyModelReasoningPolicy(&canonReq, model.CapabilitiesJSON, forceNoThinking)
 
 	// 4. 3-layer rate & concurrency limits (honoring bypass_rate_limits).
 	lease, err := s.ratelimit.Acquire(ac.User.ID, ac.Limits, ac.Key)
@@ -453,7 +453,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 			s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, canonReq.Stream, startedAt, resp.StatusCode, "upstream_client_error")
 			message := "upstream rejected the request"
 			if cand.Provider.OutboundProfile.CloudProvider == "" {
-				message = sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, model.ID, session.ID)
+				message = sanitizeUpstreamError(errPayload, cand.Provider, cand.Route.UpstreamModel, requestedModel, session.ID)
 			}
 			writeProtocolError(w, clientProto, resp.StatusCode, "upstream_invalid_request", message, reqID)
 			return
@@ -495,7 +495,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 				lease.Release()
 			}
 		}
-		s.relayAndSettle(w, r, resp, reqID, ac, model, dispatch, cand, clientProto, stream, releaseAttempt, estInputTokens, startedAt, grCfg, session, bindingHash(sessionHash, session), scrubSecrets)
+		s.relayAndSettle(w, r, resp, reqID, ac, model, requestedModel, dispatch, cand, clientProto, stream, releaseAttempt, estInputTokens, startedAt, grCfg, session, bindingHash(sessionHash, session), scrubSecrets)
 		if stream == nil {
 			releaseAttempt()
 		}

@@ -40,7 +40,7 @@ func (s *Server) storefrontModels(ctx context.Context) ([]publicModelView, domai
 			CacheWriteMicroPer1M: m.CacheWriteMicroPer1M,
 			FixedMicro:           m.FixedMicro,
 			RetailSpecJSON:       m.RetailSpecJSON,
-			Capabilities:         domain.ParseModelCapabilities(m.CapabilitiesJSON),
+			Capabilities:         domain.PublicModelCapabilities(m.CapabilitiesJSON),
 		})
 	}
 	return out, cur

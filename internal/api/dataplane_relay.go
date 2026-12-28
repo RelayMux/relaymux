@@ -24,6 +24,7 @@ func (s *Server) relayAndSettle(
 	reqID string,
 	ac auth.AuthContext,
 	model domain.Model,
+	clientModel string,
 	dispatch dispatchPrice,
 	cand router.Candidate,
 	clientProto domain.ProtocolType,
@@ -36,6 +37,9 @@ func (s *Server) relayAndSettle(
 	stickyHash string,
 	scrubSecrets []string,
 ) {
+	if clientModel == "" {
+		clientModel = model.ID
+	}
 	var (
 		finalUsage   protocol.Usage
 		ttftMs       int
@@ -63,7 +67,7 @@ func (s *Server) relayAndSettle(
 		}
 		streamGuard := s.guardrails.NewStreamGuard(stream.ctx, grCfg, grEvalCtx)
 		metrics, streamStatus, streamCode, streamFailErr := s.relayInferenceStream(w, r, wire, stream, releaseAttempt,
-			reqID, cand, clientProto, upstreamProto, model.ID, startedAt, streamGuard, session, cloudGuard, scrubSecrets)
+			reqID, cand, clientProto, upstreamProto, clientModel, startedAt, streamGuard, session, cloudGuard, scrubSecrets)
 		statusCode, errCode, failureErr = streamStatus, streamCode, streamFailErr
 		ttftMs, generationMs = metrics.TTFTMs, metrics.GenerationMS
 		if errCode == "" {
@@ -89,7 +93,7 @@ func (s *Server) relayAndSettle(
 		}
 		var outBytes []byte
 		if upstreamProto == clientProto {
-			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, model.ID, session)
+			rewritten, u, _ := protocol.RestoreModelAndExtractUsage(clientProto, rawResp, clientModel, session)
 			outBytes = rewritten
 			var text, thinking string
 			if canon, decErr := protocol.DecodeResponse(clientProto, rawResp); decErr == nil {
@@ -125,7 +129,7 @@ func (s *Server) relayAndSettle(
 			text, thinking := emittedContent(canonResp)
 			finalUsage = protocol.FinalizeUsage(canonResp.Usage, estInputTokens, text, thinking, "")
 			canonResp.Usage = finalUsage
-			enc, encErr := protocol.EncodeResponse(clientProto, canonResp, model.ID)
+			enc, encErr := protocol.EncodeResponse(clientProto, canonResp, clientModel)
 			if encErr != nil {
 				s.releaseAndRecordFailure(reqID, ac, model, cand, clientProto, r.URL.Path, false, startedAt, http.StatusInternalServerError, "encode_error")
 				writeProtocolError(w, clientProto, http.StatusInternalServerError, "internal_error", "failed encoding client response", reqID)

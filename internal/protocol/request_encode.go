@@ -11,10 +11,10 @@ import (
 // PrepareSameProtocolBody rewrites model to upstreamModel while preserving vendor-specific fields.
 // Streaming OpenAI Chat requests apply the provider's usage policy.
 func PrepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool, policies ...domain.StreamUsagePolicy) ([]byte, error) {
-	return prepareSameProtocolBody(proto, raw, upstreamModel, isStream, streamUsagePolicy(policies), OutboundSession{})
+	return prepareSameProtocolBody(proto, raw, upstreamModel, isStream, streamUsagePolicy(policies), OutboundSession{}, false, domain.ReasoningDialectAuto)
 }
 
-func prepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool, policy domain.StreamUsagePolicy, session OutboundSession) ([]byte, error) {
+func prepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamModel string, isStream bool, policy domain.StreamUsagePolicy, session OutboundSession, forceDisableReasoning bool, dialect domain.ReasoningDialect) ([]byte, error) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("invalid json request body: %w", err)
@@ -28,12 +28,19 @@ func prepareSameProtocolBody(proto domain.ProtocolType, raw []byte, upstreamMode
 	if proto == domain.ProtocolOpenAIChat {
 		applyStreamUsage(m, isStream, policy)
 	}
+	if forceDisableReasoning {
+		applyForceDisableReasoning(proto, dialect, m)
+	}
 	session.applyBody(m, proto)
 	return json.Marshal(m)
 }
 
 // EncodeRequest encodes CanonicalRequest into any of the 4 southbound wire protocols.
 func EncodeRequest(target domain.ProtocolType, req CanonicalRequest, upstreamModel string, policies ...domain.StreamUsagePolicy) ([]byte, error) {
+	return encodeRequestWithDialect(target, req, upstreamModel, streamUsagePolicy(policies), domain.ReasoningDialectAuto)
+}
+
+func encodeRequestWithDialect(target domain.ProtocolType, req CanonicalRequest, upstreamModel string, policy domain.StreamUsagePolicy, dialect domain.ReasoningDialect) ([]byte, error) {
 	for _, message := range req.Messages {
 		for _, part := range message.Parts {
 			if part.Type == "native_media" || (part.Type == "image" &&
@@ -49,19 +56,19 @@ func EncodeRequest(target domain.ProtocolType, req CanonicalRequest, upstreamMod
 	}
 	switch target {
 	case domain.ProtocolOpenAIChat:
-		return encodeOpenAIChatRequest(req, upstreamModel, streamUsagePolicy(policies))
+		return encodeOpenAIChatRequest(req, upstreamModel, policy, dialect)
 	case domain.ProtocolOpenAIResponses:
-		return encodeOpenAIResponsesRequest(req, upstreamModel)
+		return encodeOpenAIResponsesRequest(req, upstreamModel, dialect)
 	case domain.ProtocolAnthropic:
-		return encodeAnthropicRequest(req, upstreamModel)
+		return encodeAnthropicRequest(req, upstreamModel, dialect)
 	case domain.ProtocolGemini:
-		return encodeGeminiRequest(req)
+		return encodeGeminiRequest(req, dialect)
 	default:
 		return nil, fmt.Errorf("%w: %s", domain.ErrUnsupportedProtocol, target)
 	}
 }
 
-func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy domain.StreamUsagePolicy) ([]byte, error) {
+func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy domain.StreamUsagePolicy, dialect domain.ReasoningDialect) ([]byte, error) {
 	msgs := make([]map[string]any, 0, len(req.Messages)+1)
 	if req.System != "" {
 		msgs = append(msgs, map[string]any{"role": "system", "content": req.System})
@@ -172,7 +179,7 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 	if req.TopP != nil {
 		payload["top_p"] = *req.TopP
 	}
-	applyOpenAIChatReasoning(payload, req)
+	applyOpenAIChatReasoningWithDialect(payload, req, dialect)
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -191,7 +198,7 @@ func encodeOpenAIChatRequest(req CanonicalRequest, upstreamModel string, policy 
 	return json.Marshal(payload)
 }
 
-func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([]byte, error) {
+func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string, dialect domain.ReasoningDialect) ([]byte, error) {
 	input := make([]map[string]any, 0, len(req.Messages))
 	var deferredUserParts []CanonicalPart
 	flushDeferredUser := func() error {
@@ -308,7 +315,7 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 	if req.TopP != nil {
 		payload["top_p"] = *req.TopP
 	}
-	applyOpenAIResponsesReasoning(payload, req)
+	applyOpenAIResponsesReasoningWithDialect(payload, req, dialect)
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -324,7 +331,7 @@ func encodeOpenAIResponsesRequest(req CanonicalRequest, upstreamModel string) ([
 	return json.Marshal(payload)
 }
 
-func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte, error) {
+func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string, dialect domain.ReasoningDialect) ([]byte, error) {
 	msgs := make([]map[string]any, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		role := m.Role
@@ -409,7 +416,7 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 	if req.Temperature != nil {
 		payload["temperature"] = *req.Temperature
 	}
-	applyAnthropicReasoning(payload, req, maxTok)
+	applyAnthropicReasoningWithDialect(payload, req, maxTok, dialect)
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
@@ -429,7 +436,7 @@ func encodeAnthropicRequest(req CanonicalRequest, upstreamModel string) ([]byte,
 	return json.Marshal(payload)
 }
 
-func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
+func encodeGeminiRequest(req CanonicalRequest, dialect domain.ReasoningDialect) ([]byte, error) {
 	contents := make([]map[string]any, 0, len(req.Messages))
 	callNames := make(map[string]string)
 	var userFR, userOther []map[string]any
@@ -533,7 +540,7 @@ func encodeGeminiRequest(req CanonicalRequest) ([]byte, error) {
 	if req.TopP != nil {
 		gc["topP"] = *req.TopP
 	}
-	applyGeminiReasoning(gc, req)
+	applyGeminiReasoningWithDialect(payload, gc, req, dialect)
 	if len(gc) > 0 {
 		payload["generationConfig"] = gc
 	}

@@ -36,6 +36,7 @@ export interface AdminModel {
   min_hold_micro: number;
   retail_revision: number;
   retail_spec_json: string;
+  capabilities_json?: string;
   visible_in_storefront: boolean;
   enabled: boolean;
   sort_order: number;
@@ -51,6 +52,7 @@ export interface ProviderOutboundProfile {
   version_prefix?: string;
   operation_paths?: Record<string, string>;
   stream_include_usage_policy?: "auto" | "always" | "omit";
+  reasoning_dialect?: "" | "thinking_object" | "enable_thinking" | "chat_template" | "omit";
   rerank_format?: "" | "cohere" | "dashscope";
   cloud_provider?: "azure" | "aws" | "vertex";
   auth_mode?: "api_key" | "entra" | "bearer" | "sigv4" | "service_account";
@@ -113,6 +115,24 @@ export interface RouteMarginInfo {
   status: string;
   override: boolean;
   cost_revision: number;
+}
+
+export interface ReasoningDisableProbeResult {
+  route_id: string;
+  provider_id: string;
+  provider_name: string;
+  upstream_model: string;
+  protocol: string;
+  dialect: string;
+  verdict: "ok" | "ignored" | "rejected" | "error";
+  status_code: number;
+  latency_ms: number;
+  reasoning_tokens: number;
+  output_tokens: number;
+  has_thinking_block: boolean;
+  content_ok: boolean;
+  content_preview?: string;
+  error?: string;
 }
 
 export interface AdminPlan {

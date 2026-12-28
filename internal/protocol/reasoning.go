@@ -8,13 +8,48 @@ import (
 
 const defaultReasoningConvergenceMinMaxTokens int64 = 16384
 
-// ModelSupportsReasoning reports whether models.capabilities_json declares `"reasoning": true`.
+// ModelSupportsReasoning reports whether models.capabilities_json declares `"reasoning": true`
+// and is not force-disabled by reasoning_policy.
 func ModelSupportsReasoning(capabilitiesJSON string) bool {
+	if policy, err := domain.ParseReasoningPolicy(capabilitiesJSON); err == nil && policy.EffectiveMode() == domain.ReasoningModeDisabled {
+		return false
+	}
 	caps := domain.ParseModelCapabilities(capabilitiesJSON)
 	if len(caps) == 0 {
 		return false
 	}
 	return boolField(caps["reasoning"])
+}
+
+// ParseNoThinkingSuffix detects a -nothinking or -no-thinking suffix (case-insensitive)
+// and returns the original-cased base model ID.
+func ParseNoThinkingSuffix(modelID string) (string, bool) {
+	lower := strings.ToLower(modelID)
+	for _, suffix := range []string{"-nothinking", "-no-thinking"} {
+		if strings.HasSuffix(lower, suffix) {
+			base := modelID[:len(modelID)-len(suffix)]
+			if strings.TrimSpace(base) != "" {
+				return base, true
+			}
+		}
+	}
+	return "", false
+}
+
+// ApplyModelReasoningPolicy binds model capabilities and optional -nothinking override onto req.
+func ApplyModelReasoningPolicy(req *CanonicalRequest, capabilitiesJSON string, forceNoThinking bool) {
+	if req == nil {
+		return
+	}
+	policy, err := domain.ParseReasoningPolicy(capabilitiesJSON)
+	if forceNoThinking || (err == nil && policy.EffectiveMode() == domain.ReasoningModeDisabled) {
+		req.ForceDisableReasoning = true
+		req.ModelSupportsReasoning = false
+		req.Reasoning = &ReasoningConfig{Mode: "disabled"}
+		return
+	}
+	req.ForceDisableReasoning = false
+	req.ModelSupportsReasoning = ModelSupportsReasoning(capabilitiesJSON)
 }
 
 func normalizeReasoningEffort(raw string) (effort string, disabled bool) {
@@ -93,6 +128,54 @@ func decodeThinkingObject(raw any) *ReasoningConfig {
 	return &cfg
 }
 
+func decodeReasoningObject(raw any) *ReasoningConfig {
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if enabled, ok := obj["enabled"].(bool); ok && !enabled {
+		return &ReasoningConfig{Mode: "disabled"}
+	}
+	var cfg ReasoningConfig
+	if rawEff := strField(obj["effort"]); rawEff != "" {
+		eff, dis := normalizeReasoningEffort(rawEff)
+		if dis {
+			return &ReasoningConfig{Mode: "disabled"}
+		}
+		if eff != "" {
+			cfg.Mode = "enabled"
+			cfg.Effort = eff
+		}
+	}
+	for _, key := range []string{"max_tokens", "budget_tokens"} {
+		rawBudget, hasBudget := obj[key]
+		if !hasBudget || rawBudget == nil {
+			continue
+		}
+		budget := int64Field(rawBudget)
+		if budget <= 0 {
+			if cfg.Mode == "" {
+				return &ReasoningConfig{Mode: "disabled"}
+			}
+			continue
+		}
+		cfg.BudgetTokens = budget
+		if cfg.Mode == "" {
+			cfg.Mode = "enabled"
+		}
+		break
+	}
+	if cfg.Mode == "" {
+		if enabled, ok := obj["enabled"].(bool); ok && enabled {
+			cfg.Mode = "enabled"
+		}
+	}
+	if cfg.Mode == "" && cfg.Effort == "" && cfg.BudgetTokens == 0 {
+		return nil
+	}
+	return &cfg
+}
+
 func decodeOpenAIChatReasoning(m map[string]any) *ReasoningConfig {
 	if raw := strField(m["reasoning_effort"]); raw != "" {
 		eff, dis := normalizeReasoningEffort(raw)
@@ -102,6 +185,9 @@ func decodeOpenAIChatReasoning(m map[string]any) *ReasoningConfig {
 		if eff != "" {
 			return &ReasoningConfig{Mode: "enabled", Effort: eff}
 		}
+	}
+	if cfg := decodeReasoningObject(m["reasoning"]); cfg != nil {
+		return cfg
 	}
 	if cfg := decodeThinkingObject(m["thinking"]); cfg != nil {
 		return cfg
@@ -124,22 +210,7 @@ func decodeOpenAIChatReasoning(m map[string]any) *ReasoningConfig {
 }
 
 func decodeOpenAIResponsesReasoning(m map[string]any) *ReasoningConfig {
-	obj, ok := m["reasoning"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	raw := strField(obj["effort"])
-	if raw == "" {
-		return nil
-	}
-	eff, dis := normalizeReasoningEffort(raw)
-	if dis {
-		return &ReasoningConfig{Mode: "disabled"}
-	}
-	if eff == "" {
-		return nil
-	}
-	return &ReasoningConfig{Mode: "enabled", Effort: eff}
+	return decodeReasoningObject(m["reasoning"])
 }
 
 func decodeAnthropicReasoning(m map[string]any) *ReasoningConfig {

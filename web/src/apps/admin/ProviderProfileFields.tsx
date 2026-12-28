@@ -98,6 +98,18 @@ export function ProviderProfileFields({
             <SelectOption value="cohere">Cohere</SelectOption>
             <SelectOption value="dashscope">DashScope</SelectOption>
           </Select>
+          <Select
+            id="provider-reasoning-dialect"
+            label={t("catalogReasoningDialect")}
+            value={profile.reasoning_dialect || ""}
+            onChange={(value) => onProfile({ ...profile, reasoning_dialect: value as ProviderOutboundProfile["reasoning_dialect"] })}
+          >
+            <SelectOption value="">{t("catalogReasoningDialectAuto")}</SelectOption>
+            <SelectOption value="thinking_object">{t("catalogReasoningDialectThinkingObject")}</SelectOption>
+            <SelectOption value="enable_thinking">{t("catalogReasoningDialectEnableThinking")}</SelectOption>
+            <SelectOption value="chat_template">{t("catalogReasoningDialectChatTemplate")}</SelectOption>
+            <SelectOption value="omit">{t("catalogReasoningDialectOmit")}</SelectOption>
+          </Select>
         </>
       ) : (
         <Select

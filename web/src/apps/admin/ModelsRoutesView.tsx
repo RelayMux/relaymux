@@ -12,10 +12,13 @@ import {
   Select,
   SelectOption,
 } from "@/components/ui";
+import { ApiError, apiRequest } from "@/lib/api";
 import type { PriceUnit } from "@/lib/catalog-pricing";
 import { useReferenceMoney } from "@/lib/display-currency-context";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel, MARGIN_FILTERS } from "./adminEnums";
+import { useAdminCatalogText } from "./catalogText";
+import { DeriveNonThinkingModal } from "./DeriveNonThinkingModal";
 import type { AdminMessageKey } from "./i18n";
 import { formatRetailPricing, modelCatalogColumns } from "./modelCatalogColumns";
 import { ModelFormPanel } from "./ModelFormPanel";
@@ -23,7 +26,7 @@ import { ModelPriceDetailsDrawer } from "./ModelPriceDetailsDrawer";
 import { ModelRoutesInspectorDrawer } from "./ModelRoutesInspectorDrawer";
 import { PriceReferenceDrawer } from "./PriceReferenceDrawer";
 import { RouteFormPanel } from "./RouteFormPanel";
-import type { AdminModel, AdminRouteWithProvider } from "./types";
+import type { AdminModel, AdminRouteWithProvider, ReasoningDisableProbeResult } from "./types";
 import { useModelsCatalog } from "./useModelsCatalog";
 
 const MODALITY_FILTERS: ReadonlyArray<{ value: string; key: AdminMessageKey }> = [
@@ -46,6 +49,7 @@ export function ModelsRoutesView({
   onCreateHandled?: () => void;
 }) {
   const catalog = useModelsCatalog(ta);
+  const tc = useAdminCatalogText();
   const [modelQuery, setModelQuery] = useState("");
   const [priceUnit, setPriceUnit] = useState<PriceUnit>("1m");
   const [priceDetailsId, setPriceDetailsId] = useState("");
@@ -58,6 +62,10 @@ export function ModelsRoutesView({
   const [editingRoute, setEditingRoute] = useState<AdminRouteWithProvider["route"] | null>(null);
   const [simulateOpen, setSimulateOpen] = useState(false);
   const [priceReferenceOpen, setPriceReferenceOpen] = useState(false);
+  const [probingReasoningDisable, setProbingReasoningDisable] = useState(false);
+  const [reasoningProbeResults, setReasoningProbeResults] = useState<ReasoningDisableProbeResult[] | null>(null);
+  const [reasoningProbeError, setReasoningProbeError] = useState("");
+  const [deriveOpen, setDeriveOpen] = useState(false);
   const handledCreateSignal = useRef(0);
   const onCreateHandledRef = useRef(onCreateHandled);
   onCreateHandledRef.current = onCreateHandled;
@@ -101,7 +109,49 @@ export function ModelsRoutesView({
 
   function openRoutesInspector(model: AdminModel) {
     setSimulateOpen(false);
+    setReasoningProbeResults(null);
+    setReasoningProbeError("");
+    setDeriveOpen(false);
     catalog.openRoutesInspector(model);
+  }
+
+  async function handleProbeReasoningDisable() {
+    if (!catalog.activeModel || probingReasoningDisable) return;
+    setProbingReasoningDisable(true);
+    setReasoningProbeError("");
+    setReasoningProbeResults(null);
+    try {
+      const res = await apiRequest<{ model_id: string; results: ReasoningDisableProbeResult[] }>(
+        `/api/v1/admin/models/${encodeURIComponent(catalog.activeModel.id)}/probe-reasoning-disable`,
+        { method: "POST", body: {} },
+      );
+      setReasoningProbeResults(res.results ?? []);
+    } catch (err) {
+      setReasoningProbeError(err instanceof ApiError ? err.message : tc("probeReasoningDisableFailed"));
+    } finally {
+      setProbingReasoningDisable(false);
+    }
+  }
+
+  async function handleDerivedNonThinking(newModelId: string, failedRoutes: number) {
+    setDeriveOpen(false);
+    setReasoningProbeResults(null);
+    setReasoningProbeError("");
+    await catalog.loadCatalog();
+    if (failedRoutes > 0) {
+      catalog.setErrorMsg(
+        tc("deriveNonThinkingPartialRoutesWarn")
+          .replace("{id}", newModelId)
+          .replace("{failed}", String(failedRoutes)),
+      );
+    } else {
+      catalog.setStatusMsg(tc("deriveNonThinkingCreatedMsg").replace("{id}", newModelId));
+    }
+    const fresh = await apiRequest<{ data: AdminModel[] }>("/api/v1/admin/models").catch(() => null);
+    const created = fresh?.data?.find((m) => m.id === newModelId);
+    if (created) {
+      catalog.openRoutesInspector(created);
+    }
   }
 
   function openCreateModel() {
@@ -308,14 +358,26 @@ export function ModelsRoutesView({
         margins={catalog.margins}
         pendingRouteIds={catalog.pendingRouteIds}
         probingRoutes={catalog.probingRoutes}
+        probingReasoningDisable={probingReasoningDisable}
+        reasoningProbeResults={reasoningProbeResults}
+        reasoningProbeError={reasoningProbeError}
         simulateOpen={simulateOpen}
         routeToggleError={catalog.routeToggleError}
         ta={ta}
         onClose={() => {
           catalog.closeInspector();
           setSimulateOpen(false);
+          setReasoningProbeResults(null);
+          setReasoningProbeError("");
+          setDeriveOpen(false);
         }}
         onProbeRoutes={() => void catalog.handleProbeRoutes()}
+        onProbeReasoningDisable={() => void handleProbeReasoningDisable()}
+        onDismissReasoningProbe={() => {
+          setReasoningProbeResults(null);
+          setReasoningProbeError("");
+        }}
+        onOpenDeriveNonThinking={() => setDeriveOpen(true)}
         onToggleSimulate={() => setSimulateOpen((open) => !open)}
         onCloseSimulate={() => setSimulateOpen(false)}
         onEditModel={openEditModel}
@@ -324,6 +386,16 @@ export function ModelsRoutesView({
         onEditRoute={openEditRoute}
         onDeleteRoute={(routeId) => void catalog.handleDeleteRoute(routeId)}
       />
+
+      {deriveOpen && catalog.activeModel ? (
+        <DeriveNonThinkingModal
+          source={catalog.activeModel}
+          routes={catalog.routes}
+          ta={ta}
+          onClose={() => setDeriveOpen(false)}
+          onDerived={handleDerivedNonThinking}
+        />
+      ) : null}
 
       <ModelFormPanel
         open={modelDrawerOpen}

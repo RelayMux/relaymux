@@ -230,6 +230,7 @@ export function useModelsCatalog(ta: (key: AdminMessageKey) => string) {
     errorMsg,
     routeToggleError,
     pendingRouteIds,
+    setStatusMsg,
     setErrorMsg,
     loadCatalog,
     openRoutesInspector,
