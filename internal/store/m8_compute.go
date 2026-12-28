@@ -266,6 +266,98 @@ func (s *Store) UpsertComputeArtifact(ctx context.Context, a domain.ComputeArtif
 	return s.GetComputeArtifact(ctx, a.ID)
 }
 
+// SyncBuiltinComputeArtifact seeds or refreshes a compiled-in Modal artifact on server startup
+// so databases upgraded from older releases adopt updated builtin script digests without manual SQL,
+// while preserving UpsertComputeArtifact's immutability contract and never mutating portable builds.
+func (s *Store) SyncBuiltinComputeArtifact(ctx context.Context, a domain.ComputeArtifact) (domain.ComputeArtifact, bool, error) {
+	a.ID = strings.TrimSpace(a.ID)
+	a.Name = strings.TrimSpace(a.Name)
+	a.Version = strings.TrimSpace(a.Version)
+	a.ArtifactSHA256 = strings.TrimSpace(a.ArtifactSHA256)
+	if a.ID == "" || a.Name == "" || a.Version == "" || a.ArtifactSHA256 == "" {
+		return domain.ComputeArtifact{}, false, fmt.Errorf("%w: artifact id, name, version, and sha256 are required", domain.ErrInvalidConfig)
+	}
+	if a.Driver != domain.ComputeDriverModal || !strings.HasPrefix(a.ID, "art-modal-") {
+		return domain.ComputeArtifact{}, false, fmt.Errorf("%w: only builtin Modal artifacts may be synced", domain.ErrInvalidConfig)
+	}
+	if strings.TrimSpace(a.RuntimeSpecJSON) == "" {
+		a.RuntimeSpecJSON = "{}"
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.ComputeArtifact{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var prev domain.ComputeArtifact
+	var prevDrv, prevMod string
+	var ca, ua any
+	q := `SELECT id, name, version, driver, modality, protocol_plugin_id, runtime_spec_json, artifact_sha256, enabled, created_at, updated_at FROM compute_artifacts WHERE id = ?`
+	if s.driver == DriverPostgres {
+		q += ` FOR UPDATE`
+	}
+	err = tx.QueryRowContext(ctx, s.rebind(q), a.ID).Scan(
+		&prev.ID, &prev.Name, &prev.Version, &prevDrv, &prevMod, &prev.ProtocolPluginID,
+		&prev.RuntimeSpecJSON, &prev.ArtifactSHA256, &prev.Enabled, &ca, &ua,
+	)
+	if err == sql.ErrNoRows {
+		if err = s.insertArtifact(ctx, tx, a); err != nil {
+			return domain.ComputeArtifact{}, false, err
+		}
+		if err = tx.Commit(); err != nil {
+			return domain.ComputeArtifact{}, false, err
+		}
+		saved, getErr := s.GetComputeArtifact(ctx, a.ID)
+		return saved, false, getErr
+	}
+	if err != nil {
+		return domain.ComputeArtifact{}, false, err
+	}
+	prev.Driver = domain.ComputeDriverType(prevDrv)
+	prev.Modality = domain.Modality(prevMod)
+	if prev.Name == a.Name && prev.Version == a.Version && prev.Driver == a.Driver &&
+		prev.Modality == a.Modality && prev.ProtocolPluginID == a.ProtocolPluginID &&
+		prev.RuntimeSpecJSON == a.RuntimeSpecJSON && prev.ArtifactSHA256 == a.ArtifactSHA256 &&
+		prev.Enabled == a.Enabled {
+		return prev, false, nil
+	}
+	if prev.Driver != domain.ComputeDriverModal {
+		return domain.ComputeArtifact{}, false, domain.ErrConflict
+	}
+	var buildRefs int
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_builds WHERE artifact_id = ?`), a.ID).Scan(&buildRefs); err != nil {
+		return domain.ComputeArtifact{}, false, err
+	}
+	if buildRefs > 0 {
+		return domain.ComputeArtifact{}, false, domain.ErrConflict
+	}
+
+	now := s.nowParam(time.Now().UTC())
+	if _, err := tx.ExecContext(ctx, s.rebind(`
+		UPDATE compute_artifacts
+		SET name = ?, version = ?, modality = ?, protocol_plugin_id = ?,
+		    runtime_spec_json = ?, artifact_sha256 = ?, enabled = ?, updated_at = ?
+		WHERE id = ? AND driver = ?
+	`), a.Name, a.Version, string(a.Modality), a.ProtocolPluginID,
+		a.RuntimeSpecJSON, a.ArtifactSHA256, a.Enabled, now, a.ID, string(domain.ComputeDriverModal)); err != nil {
+		return domain.ComputeArtifact{}, false, classifyDBErr(err)
+	}
+	if err := s.audit(ctx, tx, domain.Actor{UserID: "system"}, "compute.artifact.sync", a.ID, map[string]any{
+		"previous_version": prev.Version,
+		"version":          a.Version,
+		"previous_sha256":  prev.ArtifactSHA256,
+		"artifact_sha256":  a.ArtifactSHA256,
+	}); err != nil {
+		return domain.ComputeArtifact{}, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return domain.ComputeArtifact{}, false, err
+	}
+	saved, getErr := s.GetComputeArtifact(ctx, a.ID)
+	return saved, true, getErr
+}
+
 func (s *Store) insertArtifact(ctx context.Context, tx *sql.Tx, a domain.ComputeArtifact) error {
 	now := s.nowParam(time.Now().UTC())
 	_, err := tx.ExecContext(ctx, s.rebind(`

@@ -50,8 +50,13 @@ func (s *Server) seedBuiltinComputeArtifacts(ctx context.Context) {
 		return
 	}
 	for _, art := range compute.BuiltinArtifacts() {
-		if _, err := s.fullStore.UpsertComputeArtifact(ctx, art); err != nil {
+		saved, synced, err := s.fullStore.SyncBuiltinComputeArtifact(ctx, art)
+		if err != nil {
 			s.logger.Warn("seed builtin compute artifact failed", "artifact_id", art.ID, "error", err)
+			continue
+		}
+		if synced {
+			s.logger.Info("synced builtin compute artifact to current release", "artifact_id", saved.ID, "version", saved.Version, "sha256", saved.ArtifactSHA256)
 		}
 	}
 }

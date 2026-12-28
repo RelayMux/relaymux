@@ -299,3 +299,75 @@ func TestDeleteStoppedComputeDeployment(t *testing.T) {
 		t.Fatalf("recreate deployment with freed slug/app_name failed: %v", err)
 	}
 }
+
+func TestSyncBuiltinComputeArtifactUpgradesLegacyDigest(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, Config{Driver: DriverSQLite, DSN: ":memory:"})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// Seed a legacy DB row mirroring Issue #36 (pre-#22 art-modal-lokarts-cv-onnx-v1 digest)
+	// with an existing deployment referencing it via FK.
+	const oldSHA = "881f91f97df18ef99e49978f236d107c06772d44c6457334be1da6954c2a3fc4"
+	const newSHA = "acc5270f371b4a6d6897b9c1b153744e2546075606135d8f6a94edd0524e813d"
+	legacy := domain.ComputeArtifact{
+		ID: "art-modal-lokarts-cv-onnx-v1", Name: "Lokarts ONNX CV", Version: "1.0.0",
+		Driver: domain.ComputeDriverModal, Modality: domain.ModalityImage, ProtocolPluginID: "managed-image",
+		RuntimeSpecJSON: `{"gpu":"L4","artifact_file":"lokarts_cv_onnx.py"}`, ArtifactSHA256: oldSHA, Enabled: true,
+	}
+	if _, err := st.UpsertComputeArtifact(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	actor := domain.Actor{UserID: "admin"}
+	conn, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
+		Name: "m-conn", Driver: domain.ComputeDriverModal,
+		CredentialJSON: `{"token_id":"ak","token_secret":"as"}`, EgressMode: domain.EgressDirect, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := st.CreateComputeDeployment(ctx, actor, domain.ComputeDeployment{
+		Slug: "lokarts-cv-onnx", ConnectionID: conn.ID, ArtifactID: legacy.ID, Driver: domain.ComputeDriverModal, AppName: "rm-lokarts-cv-onnx",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// UpsertComputeArtifact must still preserve strict immutability.
+	updated := legacy
+	updated.ArtifactSHA256 = newSHA
+	if _, err := st.UpsertComputeArtifact(ctx, updated); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected UpsertComputeArtifact conflict on changed sha, got %v", err)
+	}
+
+	// SyncBuiltinComputeArtifact refuses non-builtin IDs.
+	if _, _, err := st.SyncBuiltinComputeArtifact(ctx, domain.ComputeArtifact{
+		ID: "build-portable-1", Name: "Build", Version: "1.0.0",
+		Driver: domain.ComputeDriverModal, Modality: domain.ModalityImage, ArtifactSHA256: newSHA, Enabled: true,
+	}); !errors.Is(err, domain.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for non-builtin artifact, got %v", err)
+	}
+
+	// SyncBuiltinComputeArtifact atomically upgrades the stale builtin row, preserves FK deployment, and audits the change.
+	saved, synced, err := st.SyncBuiltinComputeArtifact(ctx, updated)
+	if err != nil || !synced || saved.ArtifactSHA256 != newSHA {
+		t.Fatalf("SyncBuiltinComputeArtifact failed: synced=%v sha=%s err=%v", synced, saved.ArtifactSHA256, err)
+	}
+	if _, err := st.GetComputeDeployment(ctx, dep.ID, false); err != nil {
+		t.Fatalf("existing deployment lost after artifact sync: %v", err)
+	}
+	var auditDetail string
+	if err := st.SQLDB().QueryRowContext(ctx, `SELECT detail_json FROM admin_audit_logs WHERE action = 'compute.artifact.sync' AND target = ?`, legacy.ID).Scan(&auditDetail); err != nil {
+		t.Fatalf("missing sync audit record: %v", err)
+	}
+	if !strings.Contains(auditDetail, oldSHA) || !strings.Contains(auditDetail, newSHA) {
+		t.Fatalf("audit detail missing old/new sha: %s", auditDetail)
+	}
+
+	// Second call is an idempotent no-op.
+	if _, synced2, err := st.SyncBuiltinComputeArtifact(ctx, updated); err != nil || synced2 {
+		t.Fatalf("expected idempotent no-op on second sync, synced=%v err=%v", synced2, err)
+	}
+}

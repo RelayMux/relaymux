@@ -624,3 +624,79 @@ func TestM8AdminDeployAsyncSurvivesHTTPDisconnect(t *testing.T) {
 		t.Fatalf("republish after delete failed (providers_name_key collision?): %d body=%s", r.Code, r.Body.String())
 	}
 }
+
+func TestM8StartupSyncsStaleBuiltinModalArtifactsForUpgrade(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, store.Config{
+		Driver:    store.DriverSQLite,
+		DSN:       ":memory:",
+		SecretKey: "test-issue36-upgrade-sync-32byte",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// Simulate an older DB carrying stale SHA-256 digests for both Issue #36 artifacts
+	// (art-modal-lokarts-cv-onnx-v1 and art-modal-sheetsage2-v1).
+	staleDigests := map[string]string{
+		"art-modal-lokarts-cv-onnx-v1": "881f91f97df18ef99e49978f236d107c06772d44c6457334be1da6954c2a3fc4",
+		"art-modal-sheetsage2-v1":      "ace68e254627084954822235e31a825a4db6e508a158dfc73247c7f19e17c972",
+	}
+	wantByID := map[string]domain.ComputeArtifact{}
+	for _, art := range compute.BuiltinArtifacts() {
+		wantByID[art.ID] = art
+		if staleSHA, ok := staleDigests[art.ID]; ok {
+			old := art
+			old.ArtifactSHA256 = staleSHA
+			if _, err := st.UpsertComputeArtifact(ctx, old); err != nil {
+				t.Fatalf("seed stale %s: %v", art.ID, err)
+			}
+		}
+	}
+
+	// Booting NewServer runs seedBuiltinComputeArtifacts and must automatically sync stale rows.
+	modalDrv := compute.NewModalDriver(compute.ModalDriverConfig{SocketPath: t.TempDir() + "/modal.sock"})
+	srv, err := NewServer(st, nil, "test-issue36", nil,
+		WithComputeOptions(compute.WithEnabled(true), compute.WithDrivers(modalDrv)),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	for id := range staleDigests {
+		got, err := st.GetComputeArtifact(ctx, id)
+		if err != nil {
+			t.Fatalf("GetComputeArtifact(%s): %v", id, err)
+		}
+		if got.ArtifactSHA256 != wantByID[id].ArtifactSHA256 {
+			t.Fatalf("%s sha not synced on startup: got %s want %s", id, got.ArtifactSHA256, wantByID[id].ArtifactSHA256)
+		}
+	}
+
+	// Verify deployments referencing the synced artifacts pass trustedModalBundle validation (scaledown view resolves cleanly).
+	actor := domain.Actor{UserID: "admin"}
+	conn, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
+		Name: "modal-upg", Driver: domain.ComputeDriverModal,
+		CredentialJSON: `{"token_id":"ak-upg","token_secret":"as-upg"}`, EgressMode: domain.EgressDirect, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, slug := range map[string]string{
+		"art-modal-lokarts-cv-onnx-v1": "lokarts-cv-onnx",
+		"art-modal-sheetsage2-v1":      "sheetsage2",
+	} {
+		dep, err := st.CreateComputeDeployment(ctx, actor, domain.ComputeDeployment{
+			Slug: slug, ConnectionID: conn.ID, ArtifactID: id, Driver: domain.ComputeDriverModal, AppName: "rm-" + slug,
+		})
+		if err != nil {
+			t.Fatalf("create deployment for synced %s: %v", id, err)
+		}
+		view := srv.compute.DeploymentScaledownView(ctx, dep)
+		if view.ArtifactDefaultScaledownWindow == nil || *view.ArtifactDefaultScaledownWindow <= 0 {
+			t.Fatalf("synced artifact %s failed trustedModalBundle resolution: %+v", id, view)
+		}
+	}
+}
