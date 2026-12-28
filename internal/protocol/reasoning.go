@@ -54,19 +54,73 @@ func budgetFromEffort(effort string) int64 {
 	}
 }
 
+func decodeThinkingObject(raw any) *ReasoningConfig {
+	thinking, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var cfg ReasoningConfig
+	tType := strings.ToLower(strings.TrimSpace(strField(thinking["type"])))
+	rawBudget, hasBudget := thinking["budget_tokens"]
+	budget := int64Field(rawBudget)
+	switch tType {
+	case "disabled":
+		cfg.Mode = "disabled"
+	case "adaptive":
+		cfg.Mode = "adaptive"
+	case "enabled":
+		if hasBudget && rawBudget != nil && budget <= 0 {
+			cfg.Mode = "disabled"
+		} else {
+			cfg.Mode = "enabled"
+			if budget > 0 {
+				cfg.BudgetTokens = budget
+			}
+		}
+	default:
+		if hasBudget && rawBudget != nil {
+			if budget <= 0 {
+				cfg.Mode = "disabled"
+			} else {
+				cfg.Mode = "enabled"
+				cfg.BudgetTokens = budget
+			}
+		}
+	}
+	if cfg.Mode == "" && cfg.BudgetTokens == 0 {
+		return nil
+	}
+	return &cfg
+}
+
 func decodeOpenAIChatReasoning(m map[string]any) *ReasoningConfig {
-	raw := strField(m["reasoning_effort"])
-	if raw == "" {
-		return nil
+	if raw := strField(m["reasoning_effort"]); raw != "" {
+		eff, dis := normalizeReasoningEffort(raw)
+		if dis {
+			return &ReasoningConfig{Mode: "disabled"}
+		}
+		if eff != "" {
+			return &ReasoningConfig{Mode: "enabled", Effort: eff}
+		}
 	}
-	eff, dis := normalizeReasoningEffort(raw)
-	if dis {
-		return &ReasoningConfig{Mode: "disabled"}
+	if cfg := decodeThinkingObject(m["thinking"]); cfg != nil {
+		return cfg
 	}
-	if eff == "" {
-		return nil
+	if enabled, ok := m["enable_thinking"].(bool); ok {
+		if !enabled {
+			return &ReasoningConfig{Mode: "disabled"}
+		}
+		return &ReasoningConfig{Mode: "enabled", BudgetTokens: firstPosInt64(m["thinking_budget"])}
 	}
-	return &ReasoningConfig{Mode: "enabled", Effort: eff}
+	if kwargs, ok := m["chat_template_kwargs"].(map[string]any); ok {
+		if enabled, ok := kwargs["enable_thinking"].(bool); ok {
+			if !enabled {
+				return &ReasoningConfig{Mode: "disabled"}
+			}
+			return &ReasoningConfig{Mode: "enabled", BudgetTokens: firstPosInt64(m["thinking_budget"], kwargs["thinking_budget"])}
+		}
+	}
+	return nil
 }
 
 func decodeOpenAIResponsesReasoning(m map[string]any) *ReasoningConfig {
@@ -90,34 +144,8 @@ func decodeOpenAIResponsesReasoning(m map[string]any) *ReasoningConfig {
 
 func decodeAnthropicReasoning(m map[string]any) *ReasoningConfig {
 	var cfg ReasoningConfig
-	if thinking, ok := m["thinking"].(map[string]any); ok {
-		tType := strings.ToLower(strings.TrimSpace(strField(thinking["type"])))
-		rawBudget, hasBudget := thinking["budget_tokens"]
-		budget := int64Field(rawBudget)
-		switch tType {
-		case "disabled":
-			cfg.Mode = "disabled"
-		case "adaptive":
-			cfg.Mode = "adaptive"
-		case "enabled":
-			if hasBudget && rawBudget != nil && budget <= 0 {
-				cfg.Mode = "disabled"
-			} else {
-				cfg.Mode = "enabled"
-				if budget > 0 {
-					cfg.BudgetTokens = budget
-				}
-			}
-		default:
-			if hasBudget && rawBudget != nil {
-				if budget <= 0 {
-					cfg.Mode = "disabled"
-				} else {
-					cfg.Mode = "enabled"
-					cfg.BudgetTokens = budget
-				}
-			}
-		}
+	if parsed := decodeThinkingObject(m["thinking"]); parsed != nil {
+		cfg = *parsed
 	}
 	if oc, ok := m["output_config"].(map[string]any); ok {
 		if raw := strField(oc["effort"]); raw != "" {

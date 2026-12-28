@@ -551,7 +551,9 @@ func TestM17SessionFirewall(t *testing.T) {
 	pre.Header.Set("Access-Control-Request-Headers", "CommandCode-Session-Id,Session-Id")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, pre)
-	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, Idempotency-Key, X-RelayMux-Zone, Session-Id, X-Session-Id, X-Session-Affinity, X-Conversation-Id" {
+	if w.Code != 204 ||
+		w.Header().Get("Access-Control-Allow-Headers") != dataPlaneCORSAllowHeaders ||
+		strings.Contains(strings.ToLower(w.Header().Get("Access-Control-Allow-Headers")), "commandcode") {
 		t.Error("unsafe CORS preflight", w.Code, w.Header())
 	}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

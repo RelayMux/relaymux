@@ -131,6 +131,9 @@ func (s *Server) handleAdminSettingsUpdate(w http.ResponseWriter, r *http.Reques
 	if patch.Guardrails != nil {
 		s.guardrailEngine.InvalidateSettings(snap.Guardrails)
 	}
+	if patch.ConsoleConfig != nil {
+		s.invalidateCORSCache()
+	}
 	writeJSON(w, http.StatusOK, adminSettingsResponse{
 		CommerceSettings: snap.Settings,
 		Settings:         snap.Settings,

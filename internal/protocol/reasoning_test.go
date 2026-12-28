@@ -352,3 +352,220 @@ func TestResponsesReasoningDeltaNonStreamDecodeAndAnthropicUsage(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenAIChatThinkingAndEnableThinkingCompatibility(t *testing.T) {
+	t.Run("cross_protocol_translation_matrix", func(t *testing.T) {
+		cases := []struct {
+			name             string
+			body             string
+			wantResponsesEff string
+			wantAnthType     string
+			wantAnthBudget   int64
+			wantGeminiBudget int64
+		}{
+			{
+				name:             "thinking_disabled",
+				body:             `{"model":"deepseek-v4.1-flash","max_tokens":64,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "none",
+				wantAnthType:     "disabled",
+				wantGeminiBudget: 0,
+			},
+			{
+				name:             "thinking_enabled_with_budget",
+				body:             `{"model":"deepseek-v4.1-flash","max_tokens":16384,"thinking":{"type":"enabled","budget_tokens":4096},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "medium",
+				wantAnthType:     "enabled",
+				wantAnthBudget:   4096,
+				wantGeminiBudget: 4096,
+			},
+			{
+				name:             "thinking_enabled_zero_budget_disables",
+				body:             `{"model":"deepseek-v4.1-flash","thinking":{"type":"enabled","budget_tokens":0},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "none",
+				wantAnthType:     "disabled",
+				wantGeminiBudget: 0,
+			},
+			{
+				name:             "thinking_adaptive",
+				body:             `{"model":"deepseek-v4.1-flash","thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "medium",
+				wantAnthType:     "adaptive",
+				wantGeminiBudget: 8192,
+			},
+			{
+				name:             "thinking_budget_only",
+				body:             `{"model":"deepseek-v4.1-flash","max_tokens":16384,"thinking":{"budget_tokens":2048},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "low",
+				wantAnthType:     "enabled",
+				wantAnthBudget:   2048,
+				wantGeminiBudget: 2048,
+			},
+			{
+				name:             "enable_thinking_false",
+				body:             `{"model":"deepseek-v4.1-flash","enable_thinking":false,"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "none",
+				wantAnthType:     "disabled",
+				wantGeminiBudget: 0,
+			},
+			{
+				name:             "enable_thinking_true_with_budget",
+				body:             `{"model":"deepseek-v4.1-flash","max_tokens":16384,"enable_thinking":true,"thinking_budget":12000,"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "high",
+				wantAnthType:     "enabled",
+				wantAnthBudget:   12000,
+				wantGeminiBudget: 12000,
+			},
+			{
+				name:             "chat_template_kwargs_enable_thinking_false",
+				body:             `{"model":"deepseek-v4.1-flash","chat_template_kwargs":{"enable_thinking":false},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "none",
+				wantAnthType:     "disabled",
+				wantGeminiBudget: 0,
+			},
+			{
+				name:             "chat_template_kwargs_enable_thinking_true_with_budget",
+				body:             `{"model":"deepseek-v4.1-flash","max_tokens":16384,"thinking_budget":3000,"chat_template_kwargs":{"enable_thinking":true},"messages":[{"role":"user","content":"Hello"}]}`,
+				wantResponsesEff: "medium",
+				wantAnthType:     "enabled",
+				wantAnthBudget:   3000,
+				wantGeminiBudget: 3000,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req, err := DecodeRequest(domain.ProtocolOpenAIChat, []byte(tc.body), "", false)
+				if err != nil {
+					t.Fatalf("DecodeRequest: %v", err)
+				}
+				if req.Reasoning == nil {
+					t.Fatalf("expected Reasoning parsed from %s", tc.body)
+				}
+
+				respWire, err := EncodeRequest(domain.ProtocolOpenAIResponses, req, "up-model")
+				if err != nil {
+					t.Fatalf("EncodeRequest(responses): %v", err)
+				}
+				var respObj map[string]any
+				if err := json.Unmarshal(respWire, &respObj); err != nil {
+					t.Fatal(err)
+				}
+				rField, _ := respObj["reasoning"].(map[string]any)
+				if got := strField(rField["effort"]); got != tc.wantResponsesEff {
+					t.Fatalf("responses reasoning.effort = %q, want %q (%s)", got, tc.wantResponsesEff, respWire)
+				}
+
+				anthWire, err := EncodeRequest(domain.ProtocolAnthropic, req, "up-model")
+				if err != nil {
+					t.Fatalf("EncodeRequest(anthropic): %v", err)
+				}
+				var anthObj map[string]any
+				if err := json.Unmarshal(anthWire, &anthObj); err != nil {
+					t.Fatal(err)
+				}
+				tField, _ := anthObj["thinking"].(map[string]any)
+				if got := strField(tField["type"]); got != tc.wantAnthType {
+					t.Fatalf("anthropic thinking.type = %q, want %q (%s)", got, tc.wantAnthType, anthWire)
+				}
+				if tc.wantAnthBudget > 0 {
+					if got := int64Field(tField["budget_tokens"]); got != tc.wantAnthBudget {
+						t.Fatalf("anthropic budget_tokens = %d, want %d (%s)", got, tc.wantAnthBudget, anthWire)
+					}
+				}
+
+				gemWire, err := EncodeRequest(domain.ProtocolGemini, req, "up-model")
+				if err != nil {
+					t.Fatalf("EncodeRequest(gemini): %v", err)
+				}
+				var gemObj map[string]any
+				if err := json.Unmarshal(gemWire, &gemObj); err != nil {
+					t.Fatal(err)
+				}
+				gc, _ := gemObj["generationConfig"].(map[string]any)
+				tcObj, _ := gc["thinkingConfig"].(map[string]any)
+				if tcObj == nil {
+					t.Fatalf("missing Gemini thinkingConfig: %s", gemWire)
+				}
+				if got := int64Field(tcObj["thinkingBudget"]); got != tc.wantGeminiBudget {
+					t.Fatalf("gemini thinkingBudget = %d, want %d (%s)", got, tc.wantGeminiBudget, gemWire)
+				}
+			})
+		}
+	})
+
+	t.Run("priority_order_and_non_bool_guards", func(t *testing.T) {
+		// Priority 1 (reasoning_effort) beats thinking, enable_thinking, chat_template_kwargs.
+		req, err := DecodeRequest(domain.ProtocolOpenAIChat, []byte(`{
+			"model":"m","messages":[{"role":"user","content":"hi"}],
+			"reasoning_effort":"low",
+			"thinking":{"type":"disabled"},
+			"enable_thinking":false,
+			"chat_template_kwargs":{"enable_thinking":false}
+		}`), "", false)
+		if err != nil || req.Reasoning == nil || req.Reasoning.Mode != "enabled" || req.Reasoning.Effort != "low" {
+			t.Fatalf("priority 1 failed: %+v err=%v", req.Reasoning, err)
+		}
+
+		// Priority 2 (thinking) beats enable_thinking and chat_template_kwargs.
+		req, err = DecodeRequest(domain.ProtocolOpenAIChat, []byte(`{
+			"model":"m","messages":[{"role":"user","content":"hi"}],
+			"thinking":{"type":"disabled"},
+			"enable_thinking":true,
+			"chat_template_kwargs":{"enable_thinking":true}
+		}`), "", false)
+		if err != nil || req.Reasoning == nil || req.Reasoning.Mode != "disabled" {
+			t.Fatalf("priority 2 failed: %+v err=%v", req.Reasoning, err)
+		}
+
+		// Priority 3 (enable_thinking) beats chat_template_kwargs.
+		req, err = DecodeRequest(domain.ProtocolOpenAIChat, []byte(`{
+			"model":"m","messages":[{"role":"user","content":"hi"}],
+			"enable_thinking":true,
+			"thinking_budget":4096,
+			"chat_template_kwargs":{"enable_thinking":false}
+		}`), "", false)
+		if err != nil || req.Reasoning == nil || req.Reasoning.Mode != "enabled" || req.Reasoning.BudgetTokens != 4096 {
+			t.Fatalf("priority 3 failed: %+v err=%v", req.Reasoning, err)
+		}
+
+		// Missing or non-bool enable_thinking must NOT falsely disable thinking.
+		req, err = DecodeRequest(domain.ProtocolOpenAIChat, []byte(`{
+			"model":"m","messages":[{"role":"user","content":"hi"}],
+			"enable_thinking":"false",
+			"chat_template_kwargs":{"enable_thinking":0}
+		}`), "", false)
+		if err != nil || req.Reasoning != nil {
+			t.Fatalf("non-bool enable_thinking should be ignored, got %+v err=%v", req.Reasoning, err)
+		}
+	})
+
+	t.Run("same_protocol_openai_chat_passthrough_preserved", func(t *testing.T) {
+		raw := []byte(`{"model":"deepseek-v4.1-flash","thinking":{"type":"disabled"},"enable_thinking":false,"messages":[{"role":"user","content":"Hello"}]}`)
+		req, err := DecodeRequest(domain.ProtocolOpenAIChat, raw, "", false)
+		if err != nil || req.Reasoning == nil || req.Reasoning.Mode != "disabled" {
+			t.Fatalf("DecodeRequest: %+v %v", req.Reasoning, err)
+		}
+		prov := domain.Provider{
+			ProtocolType: domain.ProtocolOpenAIChat,
+			BaseURL:      "https://upstream.example.test",
+		}
+		body, _, _, err := PrepareInferenceUpstream(prov, req, raw, "up-deepseek", OutboundSession{})
+		if err != nil {
+			t.Fatalf("PrepareInferenceUpstream: %v", err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out["model"] != "up-deepseek" {
+			t.Fatalf("model not rewritten: %s", body)
+		}
+		if _, hasEffort := out["reasoning_effort"]; hasEffort {
+			t.Fatalf("same-protocol passthrough must not inject reasoning_effort: %s", body)
+		}
+		thinking, _ := out["thinking"].(map[string]any)
+		if strField(thinking["type"]) != "disabled" || out["enable_thinking"] != false {
+			t.Fatalf("same-protocol passthrough did not preserve original fields: %s", body)
+		}
+	})
+}

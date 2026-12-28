@@ -148,6 +148,7 @@ type Server struct {
 	loginGuard             *ratelimit.LoginGuard
 	trustedProxies         []netip.Prefix
 	corsAllowedOrigins     []string
+	corsCache              corsOriginsCache
 	catalog                *catalog.Service
 	router                 *router.Router
 	ledger                 *ledger.Service
