@@ -334,11 +334,41 @@ func (p *Pool) getOrCreateProxyTransport(info ProxyInfo) *http.Transport {
 	return tr
 }
 
+// PoolStats reports live isolated egress pool sizing and idle connection configuration.
+type PoolStats struct {
+	ActiveProxyPools    int `json:"active_proxy_pools"`
+	MaxPooledProxies    int `json:"max_pooled_proxies"`
+	MaxIdleConns        int `json:"max_idle_conns"`
+	MaxIdleConnsPerHost int `json:"max_idle_conns_per_host"`
+	IdleConnTimeoutSec  int `json:"idle_conn_timeout_sec"`
+}
+
 // PoolCount returns the number of active isolated proxy pools (for diagnostics & tests).
 func (p *Pool) PoolCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.proxyPool)
+}
+
+// Stats returns a pure in-memory snapshot of egress proxy pools and HTTP transport limits.
+func (p *Pool) Stats() PoolStats {
+	if p == nil {
+		return PoolStats{}
+	}
+	p.mu.Lock()
+	active := len(p.proxyPool)
+	p.mu.Unlock()
+	idleSec := 0
+	if p.directTr != nil {
+		idleSec = int(p.directTr.IdleConnTimeout.Seconds())
+	}
+	return PoolStats{
+		ActiveProxyPools:    active,
+		MaxPooledProxies:    p.opts.MaxPooledProxies,
+		MaxIdleConns:        p.opts.MaxIdleConns,
+		MaxIdleConnsPerHost: p.opts.MaxIdleConnsPerHost,
+		IdleConnTimeoutSec:  idleSec,
+	}
 }
 
 // CloseIdleConnections releases idle sockets across direct and proxied pools.

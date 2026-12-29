@@ -1,5 +1,5 @@
 export const adminEnM11 = {
-  upgradeBackupsTab: "S3 Backups & Audit",
+  upgradeBackupsTab: "Storage & Backups",
   upgradeTitle: "System Upgrade",
   upgradeAvailable: "Update available",
   upgradeUpToDate: "Up to date",

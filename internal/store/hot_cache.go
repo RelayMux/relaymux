@@ -21,6 +21,7 @@ const (
 	hotModel hotKind = iota
 	hotRoutes
 	hotProvider
+	hotProvidersAll
 	hotProxy
 	hotCommerce
 	hotFX
@@ -111,6 +112,11 @@ func (s *Store) invalidateHot(kinds ...hotKind) {
 		part := &s.hot.partitions[kind]
 		part.generation++
 		part.entries = nil
+		if kind == hotProvider {
+			allPart := &s.hot.partitions[hotProvidersAll]
+			allPart.generation++
+			allPart.entries = nil
+		}
 	}
 }
 
@@ -129,6 +135,9 @@ func (s *Store) invalidateProviderHealth(providerID string) {
 		delete(pPart.entries, hotKey{id: providerID, option: false})
 		delete(pPart.entries, hotKey{id: providerID, option: true})
 	}
+	allPart := &s.hot.partitions[hotProvidersAll]
+	allPart.generation++
+	allPart.entries = nil
 
 	rPart := &s.hot.partitions[hotRoutes]
 	rPart.generation++
@@ -181,6 +190,14 @@ func cloneHotProvider(p domain.Provider) domain.Provider {
 	profile.AWS = cloneHotPtr(profile.AWS)
 	profile.Vertex = cloneHotPtr(profile.Vertex)
 	return p
+}
+
+func cloneHotProviders(providers []domain.Provider) []domain.Provider {
+	cloned := slices.Clone(providers)
+	for i := range cloned {
+		cloned[i] = cloneHotProvider(cloned[i])
+	}
+	return cloned
 }
 
 func cloneHotRoutes(routes []domain.RouteWithProvider) []domain.RouteWithProvider {

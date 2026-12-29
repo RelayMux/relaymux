@@ -401,6 +401,14 @@ func TestWhiteLabelJSONFirewallAndAdminTOTP(t *testing.T) {
 		{userTok, userSess.CSRFToken, "DELETE", "/api/v1/portal/keys/" + portalKey.ID, nil, 200},
 	}
 
+	// Verify GET /api/v1/admin/ops/runtime is strictly isolated from anonymous & non-admin callers.
+	call("", "", "GET", "/api/v1/admin/ops/runtime", nil, 401)
+	call(userTok, "", "GET", "/api/v1/admin/ops/runtime", nil, 403)
+	adminOpsRaw := call(adminTok, "", "GET", "/api/v1/admin/ops/runtime", nil, 200)
+	if !strings.Contains(adminOpsRaw, `"db_pool"`) || !strings.Contains(adminOpsRaw, `"egress_pool"`) {
+		t.Fatalf("admin runtime ops response missing expected fields: %s", adminOpsRaw)
+	}
+
 	leakValues := []string{
 		secretSupplierName, secretUpstreamModel, secretProviderRef,
 		mediaStorageKey, taskWebhookURL, taskWebhookSecret, taskUpstreamID, "vendor-expired.example",

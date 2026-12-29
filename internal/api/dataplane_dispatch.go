@@ -91,6 +91,11 @@ func (s *Server) acquireModelRateLimit(
 		MaxWaitBudget:  totalBudget,
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			s.runtimeOps.RecordClient499()
+		} else if errors.Is(err, domain.ErrRateLimited) || errors.Is(err, domain.ErrConcurrencyLimited) {
+			s.runtimeOps.RecordGateway429(err)
+		}
 		return nil, policy, 0, err
 	}
 	remaining := totalBudget - time.Since(waitStart)
@@ -121,6 +126,9 @@ func (s *Server) dispatchInferenceCandidates(w http.ResponseWriter, r *http.Requ
 	remainingBudget := in.waitBudget
 
 	for round := 0; round < maxRounds; round++ {
+		if round > 0 {
+			s.runtimeOps.RecordPreFirstByteRetry()
+		}
 		canRetryAgain := round+1 < maxRounds
 		roundTransient := false
 
@@ -130,12 +138,15 @@ func (s *Server) dispatchInferenceCandidates(w http.ResponseWriter, r *http.Requ
 				if state.tripped[cand.Provider.ID] {
 					continue
 				}
+				s.runtimeOps.RecordProviderSeen(cand.Provider)
 				permit, status := s.router.AcquireProviderPermit(cand.Provider, in.estInputTokens)
 				switch status {
 				case router.PermitRateSaturated:
 					// Proactive upstream RPM/TPM reached: fail over immediately without tripping circuit.
+					s.runtimeOps.RecordShapingSwitch(cand.Provider.ID)
 					continue
 				case router.PermitSlotSaturated:
+					s.runtimeOps.RecordShapingSwitch(cand.Provider.ID)
 					if cand.Provider.MaxQueueWaitMs > 0 && remainingBudget > 0 {
 						waitable = append(waitable, cand)
 					}
@@ -174,6 +185,7 @@ func (s *Server) dispatchInferenceCandidates(w http.ResponseWriter, r *http.Requ
 					}
 				case router.PermitTimedOut, router.PermitQueueFull, router.PermitRateSaturated:
 					// Never retry queue timeouts across rounds; proceed to lower priority tier instead.
+					s.runtimeOps.RecordShapingSwitch(best.Provider.ID)
 				}
 			}
 		}
@@ -249,6 +261,7 @@ func (s *Server) tryDispatchCandidate(
 		releaseSlot()
 		state.lastBlockedErr = proxyErr
 		state.tripped[cand.Provider.ID] = true
+		s.runtimeOps.RecordUpstreamAttemptError(cand.Provider.ID, upstreamErrNetwork)
 		s.router.RecordFailure(r.Context(), cand.Provider, http.StatusServiceUnavailable, "", proxyErr)
 		return outcomeTrippedFailure
 	}
@@ -358,6 +371,7 @@ func (s *Server) tryDispatchCandidate(
 			s.releaseAndRecordFailure(in.reqID, in.ac, in.model, cand, in.clientProto, r.URL.Path, in.canonReq.Stream, in.startedAt, 499, "client_aborted")
 			return outcomeClientAborted
 		}
+		s.runtimeOps.RecordUpstreamAttemptError(cand.Provider.ID, upstreamErrNetwork)
 		if egress.IsBlocked(err) {
 			state.lastBlockedErr = err
 			state.tripped[cand.Provider.ID] = true
@@ -373,6 +387,7 @@ func (s *Server) tryDispatchCandidate(
 		_ = resp.Body.Close()
 		cancel()
 		releaseSlot()
+		s.runtimeOps.RecordUpstreamAttemptError(cand.Provider.ID, upstreamErr5xx)
 		s.recordOrDeferTransient(r.Context(), state, cand.Provider, http.StatusBadGateway, nil, deferTransientCircuit)
 		return outcomeTransientFailure
 	}
@@ -384,6 +399,11 @@ func (s *Server) tryDispatchCandidate(
 		_ = resp.Body.Close()
 		cancel()
 		releaseSlot()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			s.runtimeOps.RecordUpstreamAttemptError(cand.Provider.ID, upstreamErr429)
+		} else {
+			s.runtimeOps.RecordUpstreamAttemptError(cand.Provider.ID, upstreamErr5xx)
+		}
 		// 401/402/403 and 429 trip circuit immediately and must never be hammered again in retries.
 		if cls == router.StatusAuthCircuit || resp.StatusCode == http.StatusTooManyRequests {
 			state.tripped[cand.Provider.ID] = true

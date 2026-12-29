@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -98,17 +99,24 @@ type stickyEntry struct {
 // Router implements Model-First route selection, zone affinity, sticky cache locality,
 // per-provider concurrency caps, proactive RPM/TPM shaping, circuit breakers, and Retry-After cooldowns.
 type Router struct {
-	store       *store.Store
-	mu          sync.Mutex
-	cooldowns   map[string]cooldownEntry
-	sticky      map[string]stickyEntry
-	slotMu      sync.Mutex
-	inFlight    map[string]int
-	slotWaiters map[string][]*providerWaiter
-	rpmRings    map[string]*minuteRing
-	tpmRings    map[string]*minuteRing
-	nowFn       func() time.Time
-	randFloat   func() float64
+	store                *store.Store
+	mu                   sync.Mutex
+	cooldowns            map[string]cooldownEntry
+	sticky               map[string]stickyEntry
+	slotMu               sync.Mutex
+	inFlight             map[string]int
+	slotWaiters          map[string][]*providerWaiter
+	rpmRings             map[string]*minuteRing
+	tpmRings             map[string]*minuteRing
+	nowFn                func() time.Time
+	randFloat            func() float64
+	shapingRateSaturated atomic.Uint64
+	shapingSlotSaturated atomic.Uint64
+	queueAdmitted        atomic.Uint64
+	queueTimedOut        atomic.Uint64
+	queueFull            atomic.Uint64
+	queueCanceled        atomic.Uint64
+	circuitTrips         atomic.Uint64
 }
 
 // New creates a Model-First Router backed by Store.
@@ -371,9 +379,11 @@ func (r *Router) AcquireProviderSlot(providerID string, maxConcurrency int) func
 	r.slotMu.Lock()
 	if r.inFlight[providerID] >= providerSlotLimit(maxConcurrency) {
 		r.slotMu.Unlock()
+		r.shapingSlotSaturated.Add(1)
 		return nil
 	}
 	r.inFlight[providerID]++
+	r.recordRPMLocked(providerID, r.nowFn().Unix())
 	r.slotMu.Unlock()
 
 	var once sync.Once
@@ -457,6 +467,7 @@ func (r *Router) RecordFailure(ctx context.Context, provider domain.Provider, st
 
 	r.mu.Lock()
 	prev, hadPrev := r.cooldowns[provider.ID]
+	newlyTripped := !hadPrev || !prev.until.After(now)
 	shouldPersist := true
 	if hadPrev && prev.until.After(now) {
 		upgradingAuth := newClass == StatusAuthCircuit && ClassifyStatus(prev.status) != StatusAuthCircuit
@@ -469,6 +480,9 @@ func (r *Router) RecordFailure(ctx context.Context, provider domain.Provider, st
 		}
 	}
 	r.cooldowns[provider.ID] = cooldownEntry{until: until, status: statusCode, reason: reason}
+	if newlyTripped {
+		r.circuitTrips.Add(1)
+	}
 	if len(r.sticky) > 0 {
 		for k, v := range r.sticky {
 			if v.providerID == provider.ID {

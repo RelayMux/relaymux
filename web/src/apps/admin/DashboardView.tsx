@@ -1,14 +1,14 @@
-import { useReferenceMoney } from "@/lib/display-currency-context";
-import { Activity, RefreshCw, TrendingUp, Users, Wallet } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
 import {
-  DonutShareChart,
-  HorizontalRankChart,
-  InteractiveTrendChart,
-  type DonutSlice,
-  type RankChartItem,
-  type TrendSeries,
-} from "@/components/charts";
+  Activity,
+  ArrowUpRight,
+  Gauge,
+  RefreshCw,
+  TrendingUp,
+  Users,
+  Wallet,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { InteractiveTrendChart, type TrendSeries } from "@/components/charts";
 import {
   Alert,
   Badge,
@@ -22,13 +22,16 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { ApiError, apiRequest } from "@/lib/api";
+import { useReferenceMoney } from "@/lib/display-currency-context";
 import { adminEnumLabel } from "./adminEnums";
 import type { AdminMessageKey } from "./i18n";
+import { formatCount, formatNullableBps } from "./telemetry";
 import type {
   AdminDashboardResponse,
   AdminOpenCircuit,
   MarginAnalyticsResponse,
 } from "./types";
+import type { RuntimeOpsResponse } from "./types-runtime-ops";
 
 function marginPct(bps: number): string {
   return `${(bps / 100).toFixed(1)}%`;
@@ -42,8 +45,9 @@ export function DashboardView({
   onNavigateSection: (id: string) => void;
 }) {
   const [data, setData] = useState<AdminDashboardResponse | null>(null);
-  const referenceMoney = useReferenceMoney();
   const [marginData, setMarginData] = useState<MarginAnalyticsResponse | null>(null);
+  const [runtimeData, setRuntimeData] = useState<RuntimeOpsResponse | null>(null);
+  const referenceMoney = useReferenceMoney();
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState("");
 
@@ -51,12 +55,14 @@ export function DashboardView({
     setLoading(true);
     setErrMsg("");
     try {
-      const [res, margin] = await Promise.all([
+      const [res, margin, runtime] = await Promise.all([
         apiRequest<AdminDashboardResponse>("/api/v1/admin/dashboard"),
         apiRequest<MarginAnalyticsResponse>("/api/v1/admin/analytics/margin?days=7").catch(() => null),
+        apiRequest<RuntimeOpsResponse>("/api/v1/admin/ops/runtime").catch(() => null),
       ]);
       setData(res);
       setMarginData(margin);
+      setRuntimeData(runtime);
     } catch (err) {
       setErrMsg(err instanceof ApiError ? err.message : ta("dashLoadFailed"));
     } finally {
@@ -105,38 +111,25 @@ export function DashboardView({
       values: marginDaily.map((d) => d.cost_micro),
     },
   ];
-  const allRevenueSlices: DonutSlice[] = [
-    {
-      id: "payg",
-      label: ta("analyticsPayg"),
-      value: marginData?.payg_revenue_micro ?? 0,
-      tone: "accent",
-    },
-    {
-      id: "sub",
-      label: ta("analyticsSub"),
-      value: marginData?.subscription_revenue_micro ?? 0,
-      tone: "healthy",
-    },
-  ];
-  const revenueSlices = allRevenueSlices.filter((slice) => slice.value > 0);
-  const providerItems: RankChartItem[] = [...(marginData?.providers ?? [])]
-    .filter((p) => p.total_cost_micro > 0)
-    .sort((a, b) => b.total_cost_micro - a.total_cost_micro)
-    .slice(0, 6)
-    .map((p) => ({
-      id: p.provider_id,
-      label: p.provider_name,
-      value: p.total_cost_micro,
-      formattedValue: referenceMoney(p.total_cost_micro, currency),
-      meta: (
-        <span className="truncate">
-          {ta("telemetryDashRankMeta")
-            .replace("{requests}", p.requests.toLocaleString())
-            .replace("{margin}", marginPct(p.margin_bps))}
-        </span>
-      ),
-    }));
+
+  const runtimeTone =
+    runtimeData?.status === "critical"
+      ? "danger"
+      : runtimeData?.status === "degraded"
+        ? "warning"
+        : "healthy";
+
+  const runtimeSummary = runtimeData
+    ? ta("runtimeHealthBannerSummary")
+        .replace("{sla}", formatNullableBps(runtimeData.windows.last_5m.sla_bps))
+        .replace("{rpm}", formatCount(runtimeData.windows.last_5m.rpm_current_1m))
+        .replace("{active}", formatCount(runtimeData.ratelimit.active_in_flight))
+        .replace("{queue}", formatCount(runtimeData.ratelimit.queued_waiters))
+        .replace("{gw429}", formatCount(runtimeData.windows.last_5m.errors.gateway_429_total))
+        .replace("{circuits}", formatCount(runtimeData.router.open_circuits_count))
+        .replace("{dbInUse}", String(runtimeData.db_pool.in_use))
+        .replace("{dbMax}", String(runtimeData.db_pool.max_open_conns))
+    : "";
 
   return (
     <div
@@ -163,6 +156,30 @@ export function DashboardView({
           </Button>
         </div>
       </header>
+
+      {runtimeData ? (
+        <button
+          type="button"
+          data-testid="dashboard-runtime-strip"
+          onClick={() => onNavigateSection("runtime")}
+          className="flex w-full min-w-0 cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left transition-colors hover:border-primary/50 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <Gauge className="h-4 w-4 shrink-0 text-primary" />
+            <StatusDot
+              tone={runtimeTone}
+              label={`${ta("runtimeHealthBannerLabel")} · ${adminEnumLabel(ta, runtimeData.status)}`}
+            />
+            <span className="min-w-0 break-words font-mono text-[12px] text-fg-2 tabular-nums">
+              {runtimeSummary}
+            </span>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-primary">
+            <span>{ta("runtimeHealthBannerOpen")}</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      ) : null}
 
       {errMsg ? (
         <Alert
@@ -191,85 +208,110 @@ export function DashboardView({
       {data ? (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <KpiCard surface="card"
+            <KpiCard
+              surface="card"
               icon={<Wallet className="h-4 w-4" />}
               iconTone="accent"
               label={`${ta("dashRevenue")} (${ta("dashLast7d")})`}
               value={referenceMoney(data.last_7d.revenue_micro, currency)}
               meta={`${ta("dashLast24h")}: ${referenceMoney(data.last_24h.revenue_micro, currency)}`}
             />
-            <KpiCard surface="card"
+            <KpiCard
+              surface="card"
               icon={<TrendingUp className="h-4 w-4" />}
               iconTone={data.last_7d.margin_bps >= 0 ? "healthy" : "danger"}
               label={`${ta("dashBlendedMargin")} (${ta("dashLast7d")})`}
               value={marginPct(data.last_7d.margin_bps)}
               meta={`${ta("dashUpstreamCost")}: ${referenceMoney(data.last_7d.cost_micro, currency)} · 24h ${marginPct(data.last_24h.margin_bps)}`}
             />
-            <KpiCard surface="card"
+            <KpiCard
+              surface="card"
               icon={<Activity className="h-4 w-4" />}
               iconTone={data.last_7d.errors > 0 ? "warning" : "accent"}
               label={`${ta("dashRequestsErrors")} (${ta("dashLast7d")})`}
               value={`${data.last_7d.requests.toLocaleString()} / ${data.last_7d.errors.toLocaleString()}`}
               meta={`${ta("dashLast24h")}: ${data.last_24h.requests.toLocaleString()} / ${data.last_24h.errors.toLocaleString()}`}
             />
-            <KpiCard surface="card"
+            <KpiCard
+              surface="card"
               icon={<Users className="h-4 w-4" />}
-              iconTone={openCircuits.length > 0 || data.margin_guard_blocks_24h > 0 ? "warning" : "neutral"}
+              iconTone="neutral"
               label={ta("dashActiveUsersSubs")}
               value={`${data.active_users_count} / ${data.active_subscriptions_count}`}
-              meta={`${ta("dashOpenCircuits")}: ${openCircuits.length} · ${ta("dashGuardBlocks24h")}: ${data.margin_guard_blocks_24h} · ${ta("dashActiveTasks")}: ${data.active_async_tasks}`}
+              meta={ta("dashActiveTasksLabel").replace("{count}", String(data.active_async_tasks))}
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-            <Panel className="min-w-0">
-              <PanelHeader
-                title={ta("telemetryDashTrendTitle")}
-                subtitle={ta("telemetryDashTrendSubtitle")}
+          <Panel className="min-w-0">
+            <PanelHeader
+              title={ta("telemetryDashTrendTitle")}
+              subtitle={ta("telemetryDashTrendSubtitle")}
+              action={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("analytics")}>
+                    {ta("dashOpenMarginAnalytics")}
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("telemetry")}>
+                    {ta("dashOpenUsageAnalytics")}
+                  </Button>
+                </div>
+              }
+            />
+            <div className="px-5 pt-2 pb-5">
+              <InteractiveTrendChart
+                labels={marginDaily.map((d) => d.date.slice(5))}
+                series={trendSeries}
+                height={220}
+                formatValue={(value) => referenceMoney(value, currency)}
+                emptyMessage={ta("telemetryEmptyData")}
               />
-              <div className="px-5 pt-2 pb-5">
-                <InteractiveTrendChart
-                  labels={marginDaily.map((d) => d.date.slice(5))}
-                  series={trendSeries}
-                  height={230}
-                  formatValue={(value) => referenceMoney(value, currency)}
-                  emptyMessage={ta("telemetryEmptyData")}
-                />
-              </div>
-            </Panel>
+            </div>
+          </Panel>
 
-            <Panel className="flex min-w-0 flex-col">
-              <PanelHeader title={ta("analyticsRevenueSplit")} />
-              <div className="flex flex-1 flex-col justify-center px-5 pt-2 pb-5">
-                <DonutShareChart
-                  slices={revenueSlices}
-                  centerLabel={ta("dashLast7d")}
-                  formatValue={(value) => referenceMoney(value, currency)}
-                  emptyMessage={ta("telemetryEmptyData")}
-                />
-              </div>
-            </Panel>
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-            <Panel className="min-w-0">
-              <PanelHeader title={ta("telemetryDashRankTitle")} />
-              <div className="px-5 pt-2 pb-5">
-                <HorizontalRankChart
-                  items={providerItems}
-                  emptyMessage={ta("telemetryDashRankEmpty")}
-                />
-              </div>
-            </Panel>
-
-            <Panel className="flex min-w-0 flex-col justify-between">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Panel className="flex min-w-0 flex-col justify-between" data-testid="dashboard-runtime-circuits">
               <div>
                 <PanelHeader
-                  title={ta("dashRecentAlerts")}
+                  title={ta("dashRuntimeCircuitsTitle")}
+                  subtitle={ta("dashRuntimeCircuitsSubtitle")}
+                  action={
+                    <Badge tone={openCircuits.length > 0 ? "danger" : "healthy"}>
+                      {ta("dashOpenCircuits")}: {openCircuits.length}
+                    </Badge>
+                  }
+                />
+                <div className="overflow-x-auto px-5 pt-2 pb-4">
+                  <DataTable
+                    columns={circuitCols}
+                    rows={openCircuits}
+                    rowKey={(r) => r.provider_id}
+                    emptyMessage={ta("dashOpenCircuitsEmpty")}
+                    framed={false}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("runtime")}>
+                  {ta("runtimeOps")}
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("providers")}>
+                  {ta("providersEgress")}
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("logs")}>
+                  {ta("requestLogs")}
+                </Button>
+              </div>
+            </Panel>
+
+            <Panel className="flex min-w-0 flex-col justify-between" data-testid="dashboard-static-alerts">
+              <div>
+                <PanelHeader
+                  title={ta("dashStaticAlertsTitle")}
+                  subtitle={ta("dashStaticAlertsSubtitle")}
                   action={
                     <div className="flex items-center gap-2">
-                      <Badge tone={openCircuits.length > 0 ? "danger" : "neutral"}>
-                        {ta("dashOpenCircuits")}: {openCircuits.length}
+                      <Badge tone={data.margin_guard_blocks_24h > 0 ? "warning" : "neutral"}>
+                        {ta("dashGuardBlocks24h")}: {data.margin_guard_blocks_24h}
                       </Badge>
                       <Badge tone={recentAlerts.length > 0 ? "warning" : "neutral"}>
                         {recentAlerts.length}
@@ -277,18 +319,7 @@ export function DashboardView({
                     </div>
                   }
                 />
-                {openCircuits.length > 0 ? (
-                  <div className="px-5 pt-2">
-                    <DataTable
-                      columns={circuitCols}
-                      rows={openCircuits}
-                      rowKey={(r) => r.provider_id}
-                      emptyMessage={ta("dashOpenCircuitsEmpty")}
-                      framed={false}
-                    />
-                  </div>
-                ) : null}
-                <div className="flex flex-col px-2 pt-2">
+                <div className="flex flex-col px-2 pt-2 pb-3">
                   {recentAlerts.length === 0 ? (
                     <div className="px-3 py-6 text-[13px] text-fg-2">{ta("dashNoAlerts")}</div>
                   ) : (
@@ -312,15 +343,11 @@ export function DashboardView({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
-                <span className="text-[12px] text-fg-2">{ta("dashQuickNav")}</span>
                 <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("models")}>
                   {ta("modelsRoutes")}
                 </Button>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("providers")}>
-                  {ta("providersEgress")}
-                </Button>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("logs")}>
-                  {ta("requestLogs")}
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => onNavigateSection("analytics")}>
+                  {ta("marginAnalytics")}
                 </Button>
               </div>
             </Panel>

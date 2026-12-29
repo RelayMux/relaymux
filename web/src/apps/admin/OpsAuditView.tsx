@@ -1,11 +1,10 @@
 import { Database } from "lucide-react";
-import { type ComponentProps, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   Badge,
   Button,
   DataTable,
   Input,
-  Pagination,
   Panel,
   PanelHeader,
   Tabs,
@@ -18,11 +17,11 @@ import { Checkbox } from "@/components/ui/form-controls";
 import { ApiError, apiRequest } from "@/lib/api";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { adminEnumLabel } from "./adminEnums";
-import { AuditDetailDrawer } from "./AuditDetailDrawer";
+import { useStableAdminText } from "./adminStableText";
+import { AuditLogsPanel } from "./AuditLogsPanel";
 import { StatusIncidentsPanel } from "./StatusIncidentsPanel";
 import { SystemUpgradePanel } from "./SystemUpgradePanel";
-import { useStableAdminText } from "./adminStableText";
-import type { AdminBackupRun, AdminSettingsPayload, AuditLogEntry, AuditLogResponse } from "./types";
+import type { AdminBackupRun, AdminSettingsPayload } from "./types";
 
 export function OpsAuditView({
   tab,
@@ -31,19 +30,23 @@ export function OpsAuditView({
 }: ComponentProps<typeof SystemUpgradePanel> & { tab: string; onTabChange: (tab: string) => void }) {
   const ta = useStableAdminText();
   return (
-    <div className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
+    <div data-testid="admin-ops-audit" className="w-full min-w-0 space-y-6 px-6 pt-3 pb-6">
       <AdminPageHeader section="ops" />
       <Tabs value={tab} onValueChange={onTabChange}>
         <TabsList>
           <TabsTrigger value="backups">{ta("upgradeBackupsTab")}</TabsTrigger>
           <TabsTrigger value="status">{ta("opsStatusTab")}</TabsTrigger>
+          <TabsTrigger value="audit">{ta("opsAuditTab")}</TabsTrigger>
           <TabsTrigger value="upgrade">{ta("upgradeTitle")}</TabsTrigger>
         </TabsList>
         <TabsContent value="backups">
-          <BackupsAuditPanel />
+          <StorageBackupsPanel />
         </TabsContent>
         <TabsContent value="status">
           <StatusIncidentsPanel />
+        </TabsContent>
+        <TabsContent value="audit">
+          <AuditLogsPanel />
         </TabsContent>
         <TabsContent value="upgrade">
           <SystemUpgradePanel {...upgradeProps} />
@@ -53,9 +56,8 @@ export function OpsAuditView({
   );
 }
 
-function BackupsAuditPanel() {
+function StorageBackupsPanel() {
   const ta = useStableAdminText();
-  const auditSeq = useRef(0);
   const [settings, setSettings] = useState<AdminSettingsPayload | null>(null);
   const [backups, setBackups] = useState<AdminBackupRun[]>([]);
   const [mediaEnabled, setMediaEnabled] = useState(false);
@@ -81,15 +83,6 @@ function BackupsAuditPanel() {
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const [audits, setAudits] = useState<AuditLogEntry[]>([]);
-  const [auditTotal, setAuditTotal] = useState(0);
-  const [actionFilter, setActionFilter] = useState("");
-  const [actorFilter, setActorFilter] = useState("");
-  const [auditOffset, setAuditOffset] = useState(0);
-  const [auditLimit, setAuditLimit] = useState(50);
-  const [auditLoading, setAuditLoading] = useState(true);
-  const [selectedAudit, setSelectedAudit] = useState<AuditLogEntry | null>(null);
 
   const load = useCallback(async () => {
     const [sRes, bRes] = await Promise.all([
@@ -118,32 +111,9 @@ function BackupsAuditPanel() {
     setBkpScheduleHours(String(sRes.backup_s3?.schedule_hours ?? 0));
   }, []);
 
-  const loadAudits = useCallback(async () => {
-    const reqId = ++auditSeq.current;
-    setAuditLoading(true);
-    try {
-      const qs = new URLSearchParams({ limit: String(auditLimit), offset: String(auditOffset) });
-      if (actionFilter.trim()) qs.set("action", actionFilter.trim());
-      if (actorFilter.trim()) qs.set("actor", actorFilter.trim());
-      const res = await apiRequest<AuditLogResponse>(`/api/v1/admin/audit-logs?${qs.toString()}`);
-      if (reqId !== auditSeq.current) return;
-      setAudits(res.data ?? []);
-      setAuditTotal(res.total ?? (res.data ?? []).length);
-    } catch (err) {
-      if (reqId !== auditSeq.current) return;
-      setErrMsg(err instanceof ApiError ? err.message : ta("auditLoadFailed"));
-    } finally {
-      if (reqId === auditSeq.current) setAuditLoading(false);
-    }
-  }, [auditOffset, auditLimit, actionFilter, actorFilter, ta]);
-
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    void loadAudits();
-  }, [loadAudits]);
 
   async function handleSaveS3(e: FormEvent) {
     e.preventDefault();
@@ -206,14 +176,6 @@ function BackupsAuditPanel() {
     }
   }
 
-  function resetAuditFilters() {
-    setActionFilter("");
-    setActorFilter("");
-    setAuditOffset(0);
-  }
-
-  const hasActiveFilters = actionFilter.trim() !== "" || actorFilter.trim() !== "";
-
   const backupCols: ColumnDef<AdminBackupRun>[] = [
     { key: "id", header: ta("backupRunIdCol"), mono: true, cell: (r) => r.id },
     { key: "trigger", header: ta("backupTriggerCol"), cell: (r) => <Badge tone="neutral">{adminEnumLabel(ta, r.trigger)}</Badge> },
@@ -231,64 +193,15 @@ function BackupsAuditPanel() {
     { key: "time", header: ta("createdLabel"), align: "right", cell: (r) => new Date(r.created_at).toLocaleString() },
   ];
 
-  const auditCols: ColumnDef<AuditLogEntry>[] = [
-    {
-      key: "action",
-      header: ta("actionCol"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.action,
-      cell: (r) => <Badge tone="accent">{r.action}</Badge>,
-    },
-    {
-      key: "target",
-      header: ta("targetCol"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.target,
-      cell: (r) => r.target,
-    },
-    {
-      key: "actor",
-      header: ta("actorCol"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.actor_user_id,
-      cell: (r) => r.actor_user_id,
-    },
-    {
-      key: "ip",
-      header: ta("ipCol"),
-      mono: true,
-      sortable: true,
-      sortValue: (r) => r.ip || "",
-      cell: (r) => r.ip || "--",
-    },
-    {
-      key: "time",
-      header: ta("timeLabel"),
-      align: "right",
-      sortable: true,
-      sortValue: (r) => new Date(r.created_at).getTime(),
-      cell: (r) => new Date(r.created_at).toLocaleString(),
-    },
-  ];
-
   return (
     <div className="min-w-0 space-y-4">
       {msg ? (
-        <div
-          role="status"
-          className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg"
-        >
+        <div role="status" className="rounded-md bg-positive-bg px-3 py-2 text-[14px] text-positive-fg">
           <span className="break-words">{msg}</span>
         </div>
       ) : null}
       {errMsg ? (
-        <div
-          role="alert"
-          className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg"
-        >
+        <div role="alert" className="rounded-md bg-negative-bg px-3 py-2 text-[14px] text-negative-fg">
           <span className="break-words">{errMsg}</span>
         </div>
       ) : null}
@@ -299,10 +212,7 @@ function BackupsAuditPanel() {
           <div className="grid grid-cols-1 gap-6 p-4 md:p-5 lg:grid-cols-2">
             <fieldset className="min-w-0 space-y-3">
               <legend className="sr-only">{ta("opsMediaS3Label")}</legend>
-              <Checkbox
-                checked={mediaEnabled}
-                onChange={(e) => setMediaEnabled(e.target.checked)}
-              >
+              <Checkbox checked={mediaEnabled} onChange={(e) => setMediaEnabled(e.target.checked)}>
                 {ta("opsMediaS3Label")}
               </Checkbox>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -316,10 +226,7 @@ function BackupsAuditPanel() {
                 <Input label={ta("retentionDays")} type="number" min="0" value={mediaRetentionDays} onChange={(e) => setMediaRetentionDays(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
                 <Input label={ta("maxStageBytes")} type="number" min="0" value={mediaMaxStageBytes} onChange={(e) => setMediaMaxStageBytes(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
                 <div className="flex items-center sm:col-span-2">
-                  <Checkbox
-                    checked={mediaForcePathStyle}
-                    onChange={(e) => setMediaForcePathStyle(e.target.checked)}
-                  >
+                  <Checkbox checked={mediaForcePathStyle} onChange={(e) => setMediaForcePathStyle(e.target.checked)}>
                     {ta("forcePathStyle")}
                   </Checkbox>
                 </div>
@@ -328,10 +235,7 @@ function BackupsAuditPanel() {
 
             <fieldset className="min-w-0 space-y-3">
               <legend className="sr-only">{ta("opsBackupS3Label")}</legend>
-              <Checkbox
-                checked={bkpEnabled}
-                onChange={(e) => setBkpEnabled(e.target.checked)}
-              >
+              <Checkbox checked={bkpEnabled} onChange={(e) => setBkpEnabled(e.target.checked)}>
                 {ta("opsBackupS3Label")}
               </Checkbox>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -343,10 +247,7 @@ function BackupsAuditPanel() {
                 <Input label={ta("accessKeyIdLabel")} value={bkpAccessKey} onChange={(e) => setBkpAccessKey(e.target.value)} className="font-mono tabular-nums" containerClassName="min-w-0" />
                 <Input label={settings?.backup_s3?.has_secret ? `${ta("secretKeyLabel")} (${ta("savedWord")})` : ta("secretKeyLabel")} type="password" value={bkpSecret} onChange={(e) => setBkpSecret(e.target.value)} containerClassName="min-w-0 sm:col-span-2" />
                 <div className="flex items-center sm:col-span-2">
-                  <Checkbox
-                    checked={bkpForcePathStyle}
-                    onChange={(e) => setBkpForcePathStyle(e.target.checked)}
-                  >
+                  <Checkbox checked={bkpForcePathStyle} onChange={(e) => setBkpForcePathStyle(e.target.checked)}>
                     {ta("forcePathStyle")}
                   </Checkbox>
                 </div>
@@ -375,62 +276,6 @@ function BackupsAuditPanel() {
           <DataTable columns={backupCols} rows={backups} rowKey={(r) => r.id} emptyMessage={ta("opsBackupEmpty")} framed={false} />
         </div>
       </Panel>
-
-      <Panel aria-busy={auditLoading} className="min-w-0">
-        <PanelHeader
-          title={ta("opsAuditTitle")}
-          action={<span className="text-[12px] text-fg-2">{ta("opsAuditCountHint").replace("{count}", auditTotal.toLocaleString())}</span>}
-        />
-        <div className="p-4 md:p-5">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-            <Input
-              label={ta("opsActionFilterLabel")}
-              value={actionFilter}
-              onChange={(e) => { setActionFilter(e.target.value); setAuditOffset(0); }}
-              placeholder="settings.update"
-              className="font-mono tabular-nums"
-              containerClassName="min-w-0"
-            />
-            <Input
-              label={ta("opsActorFilterLabel")}
-              value={actorFilter}
-              onChange={(e) => { setActorFilter(e.target.value); setAuditOffset(0); }}
-              placeholder={ta("opsActorPlaceholder")}
-              className="font-mono tabular-nums"
-              containerClassName="min-w-0"
-            />
-            <div className="flex items-end text-[14px] text-fg-2 xl:pb-2.5">
-              {auditLoading ? ta("opsAuditLoading") : ta("opsAuditFilterHint")}
-            </div>
-          </div>
-        </div>
-        <DataTable
-          columns={auditCols}
-          rows={audits}
-          rowKey={(r) => r.id}
-          selectedKey={selectedAudit?.id}
-          onRowSelect={(row) => setSelectedAudit(row)}
-          emptyMessage={ta("opsAuditEmpty")}
-          enableColumnToggle
-          pageSize={auditLimit}
-          pageSizeOptions={[20, 50, 100]}
-          onPageSizeChange={(size) => {
-            setAuditLimit(size);
-            setAuditOffset(0);
-          }}
-          onResetFilters={resetAuditFilters}
-          hasActiveFilters={hasActiveFilters}
-          framed={false}
-        />
-        <Pagination
-          page={Math.floor(auditOffset / auditLimit) + 1}
-          pageSize={auditLimit}
-          total={auditTotal}
-          onPageChange={(p) => setAuditOffset((p - 1) * auditLimit)}
-        />
-      </Panel>
-
-      <AuditDetailDrawer entry={selectedAudit} onClose={() => setSelectedAudit(null)} />
     </div>
   );
 }

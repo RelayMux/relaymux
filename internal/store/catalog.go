@@ -186,6 +186,13 @@ func (s *Store) getProvider(ctx context.Context, id string, includeSecret bool) 
 	return s.scanProvider(s.db.QueryRowContext(ctx, q, strings.TrimSpace(id)), includeSecret)
 }
 
+// ListProvidersCached returns non-secret provider metadata from the short-TTL hot cache.
+func (s *Store) ListProvidersCached(ctx context.Context) ([]domain.Provider, error) {
+	return readHotConfig(ctx, s.hot, hotProvidersAll, hotKey{id: "all"}, cloneHotProviders, func() ([]domain.Provider, error) {
+		return s.ListProviders(ctx, false)
+	})
+}
+
 func (s *Store) ListProviders(ctx context.Context, includeSecret bool) ([]domain.Provider, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, protocol_type, base_url, api_key_enc, extra_headers_json,

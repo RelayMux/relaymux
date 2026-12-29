@@ -4,6 +4,7 @@ import {
   Cpu,
   CreditCard,
   Database,
+  Gauge,
   GitBranch,
   LayoutDashboard,
   LogOut,
@@ -33,6 +34,7 @@ import { OpsAuditView } from "./OpsAuditView";
 import { PluginsTasksView } from "./PluginsTasksView";
 import { ProvidersView } from "./ProvidersView";
 import { RequestLogsView } from "./RequestLogsView";
+import { RuntimeOpsView } from "./RuntimeOpsView";
 import { SettingsTabsView } from "./SettingsTabsView";
 import { UsersTiersView } from "./UsersTiersView";
 import type { LogsDrilldown, LogsDrilldownInput } from "./telemetry";
@@ -55,7 +57,9 @@ const ADMIN_SECTIONS = [
 ] as const;
 
 const SETTINGS_TABS = ["brand", "announcements", "commerce", "security"] as const;
-const OPS_TABS = ["backups", "status", "upgrade"] as const;
+const OPS_TABS = ["backups", "status", "audit", "upgrade"] as const;
+const OPS_SUB_ROUTES = ["runtime", ...OPS_TABS] as const;
+
 export default function AdminApp({
   brand,
   pathname,
@@ -67,9 +71,12 @@ export default function AdminApp({
 }) {
   const { t } = useI18n();
   const ta = useStableAdminText();
-  const section = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "dashboard");
+  const rawSection = resolveSubSection(pathname, "admin", ADMIN_SECTIONS, "dashboard");
   const settingsTab = resolveNestedTab(pathname, "/admin/settings", SETTINGS_TABS, "brand");
-  const opsTab = resolveNestedTab(pathname, "/admin/ops", OPS_TABS, "backups");
+  const opsSub = resolveNestedTab(pathname, "/admin/ops", OPS_SUB_ROUTES, "backups");
+  const isRuntimeOps = rawSection === "ops" && opsSub === "runtime";
+  const section = isRuntimeOps ? "runtime" : rawSection;
+  const opsTab = opsSub === "runtime" ? "backups" : opsSub;
   const [session, setSession] = useState<SessionState | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [createModelSignal, setCreateModelSignal] = useState(0);
@@ -116,6 +123,10 @@ export default function AdminApp({
 
   function navigateSection(id: string) {
     if (id === "logs") setLogsDrilldown(null);
+    if (id === "runtime") {
+      onNavigate(buildSurfacePath("admin", "ops/runtime", ""));
+      return;
+    }
     onNavigate(buildSurfacePath("admin", id, ""));
   }
 
@@ -196,6 +207,7 @@ export default function AdminApp({
     { id: "providers", label: ta("providersEgress"), icon: <Server className="h-4 w-4" />, group: ta("groupCore") },
     { id: "users", label: ta("usersTiers"), icon: <Users className="h-4 w-4" />, group: ta("groupCommerce") },
     { id: "billing", label: ta("billingOps"), icon: <CreditCard className="h-4 w-4" />, group: ta("groupCommerce") },
+    { id: "runtime", label: ta("runtimeOps"), icon: <Gauge className="h-4 w-4" />, group: ta("groupRuntime") },
     { id: "plugins", label: ta("pluginsTasks"), icon: <Cpu className="h-4 w-4" />, group: ta("groupRuntime") },
     { id: "compute", label: ta("managedCompute"), icon: <Server className="h-4 w-4" />, group: ta("groupRuntime") },
     { id: "guardrails", label: ta("guardrails"), icon: <ShieldCheck className="h-4 w-4" />, group: ta("groupRuntime") },
@@ -306,7 +318,12 @@ export default function AdminApp({
           onExportHandled={handleExportHandled}
         />
       ) : section === "telemetry" ? (
-        <ModelTelemetryView onOpenLogs={handleTelemetryDrilldown} />
+        <ModelTelemetryView
+          onOpenLogs={handleTelemetryDrilldown}
+          onOpenRuntimeOps={() => navigateSection("runtime")}
+        />
+      ) : section === "runtime" ? (
+        <RuntimeOpsView onOpenLogs={handleTelemetryDrilldown} />
       ) : section === "logs" ? (
         <RequestLogsView key={logsDrilldown?.id ?? 0} preset={logsDrilldown} />
       ) : section === "models" ? (

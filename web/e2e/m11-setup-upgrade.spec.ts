@@ -225,7 +225,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.unroute(statusPattern);
       await page.unroute(jobPattern);
       await page.unroute(applyPattern);
-      await page.getByRole("tab", { name: "S3 Backups & Audit" }).click();
+      await page.getByRole("tab", { name: "Storage & Backups" }).click();
       await expect(page).toHaveURL(`${baseURL}/admin/ops`);
       await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)", { exact: true })).toBeVisible();
       expect(errors).toEqual([]);

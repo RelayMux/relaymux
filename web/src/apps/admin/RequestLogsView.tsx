@@ -31,10 +31,10 @@ export function RequestLogsView({ preset }: { preset?: LogsDrilldown | null } = 
   const [range, setRange] = useState<LogsRangeState>(() => initialLogsRange(preset));
   const [userId, setUserId] = useState(preset?.userId ?? "");
   const [modelId, setModelId] = useState(preset?.modelId ?? "");
-  const [providerId, setProviderId] = useState("");
+  const [providerId, setProviderId] = useState(preset?.providerId ?? "");
   const [source, setSource] = useState("all");
-  const [status, setStatus] = useState("all");
-  const [errorCode, setErrorCode] = useState("");
+  const [status, setStatus] = useState(preset?.status ?? "all");
+  const [errorCode, setErrorCode] = useState(preset?.errorCode ?? "");
   const [offset, setOffset] = useState(0);
   const [limit, setLimit] = useState(50);
   const [currency, setCurrency] = useState("");

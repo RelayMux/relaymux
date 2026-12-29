@@ -10,6 +10,7 @@ import { adminEnM11 } from "./en-m11";
 import { adminEnM16 } from "./en-m16";
 import { adminEnOps } from "./en-ops";
 import { adminEnReferenceSync } from "./en-reference-sync";
+import { adminEnRuntimeOps } from "./en-runtime-ops";
 import { adminEnStatus } from "./en-status";
 import { adminEnTelemetry } from "./en-telemetry";
 import { adminZhCatalog } from "./zh-catalog";
@@ -22,6 +23,7 @@ import { adminZhM11 } from "./zh-m11";
 import { adminZhM16 } from "./zh-m16";
 import { adminZhOps } from "./zh-ops";
 import { adminZhReferenceSync } from "./zh-reference-sync";
+import { adminZhRuntimeOps } from "./zh-runtime-ops";
 import { adminZhStatus } from "./zh-status";
 import { adminZhTelemetry } from "./zh-telemetry";
 
@@ -37,6 +39,7 @@ export const adminEn = {
   ...adminEnM11,
   ...adminEnM16,
   ...adminEnReferenceSync,
+  ...adminEnRuntimeOps,
   ...adminEnStatus,
 } as const;
 
@@ -54,6 +57,7 @@ export const adminZhCN: Record<AdminMessageKey, string> = {
   ...adminZhM11,
   ...adminZhM16,
   ...adminZhReferenceSync,
+  ...adminZhRuntimeOps,
   ...adminZhStatus,
 };
 

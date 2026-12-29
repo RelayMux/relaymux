@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { Gauge, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HorizontalRankChart, type RankChartItem } from "@/components/charts";
 import { UsageTrendCharts } from "@/components/charts/UsageTrendCharts";
@@ -26,8 +26,10 @@ const TELEMETRY_PRESETS = [1, 7, 30, 90];
 
 export function ModelTelemetryView({
   onOpenLogs,
+  onOpenRuntimeOps,
 }: {
   onOpenLogs: (drilldown: LogsDrilldownInput) => void;
+  onOpenRuntimeOps?: () => void;
 }) {
   const ta = useStableAdminText();
   const requestSeq = useRef(0);
@@ -139,10 +141,18 @@ export function ModelTelemetryView({
       <AdminPageHeader
         section="telemetry"
         actions={
-          <Button variant="secondary" loading={loading} onClick={refresh}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>{ta("refresh")}</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenRuntimeOps ? (
+              <Button variant="ghost" onClick={onOpenRuntimeOps} data-testid="telemetry-goto-runtime-ops">
+                <Gauge className="h-3.5 w-3.5" />
+                <span>{ta("runtimeOps")}</span>
+              </Button>
+            ) : null}
+            <Button variant="secondary" loading={loading} onClick={refresh}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{ta("refresh")}</span>
+            </Button>
+          </div>
         }
       />
 

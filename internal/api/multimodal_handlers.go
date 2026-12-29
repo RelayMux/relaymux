@@ -51,6 +51,7 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	// 1. Keyless 401 probe guard executes BEFORE parsing body or looking up catalog.
 	ac, err := s.auth.AuthenticateAPIKey(r.Context(), r)
 	if err != nil {
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
@@ -59,12 +60,14 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	r.Body = http.MaxBytesReader(w, r.Body, maxMultimodalBodyBytes)
 	payload, err := parseMultimodalPayload(r)
 	if err != nil {
+		s.runtimeOps.RecordRequestOutcome(http.StatusBadRequest, 0)
 		writeProtocolError(w, domain.ProtocolOpenAIChat, http.StatusBadRequest, "invalid_request", err.Error(), reqID)
 		return
 	}
 	modelID, _ := payload["model"].(string)
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
+		s.runtimeOps.RecordRequestOutcome(http.StatusBadRequest, 0)
 		writeProtocolError(w, domain.ProtocolOpenAIChat, http.StatusBadRequest, "invalid_request", "model is required", reqID)
 		return
 	}
@@ -72,14 +75,17 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	// 3. Unified catalog lookup & AccessTier ∩ KeyScope enforcement (whitelist_only ignores bare "*").
 	model, err := s.fullStore.GetModel(r.Context(), modelID)
 	if err != nil || !model.Enabled {
+		s.runtimeOps.RecordRequestOutcome(http.StatusNotFound, 0)
 		writeProtocolError(w, domain.ProtocolOpenAIChat, http.StatusNotFound, "model_not_found", "requested model is not available", reqID)
 		return
 	}
 	if model.Modality != expectedModality {
+		s.runtimeOps.RecordRequestOutcome(http.StatusBadRequest, 0)
 		writeProtocolError(w, domain.ProtocolOpenAIChat, http.StatusBadRequest, "invalid_request", "model modality does not match endpoint", reqID)
 		return
 	}
 	if !auth.CheckModelAccess(model, ac.Limits.AllowedModels, ac.Key.AllowedModels) {
+		s.runtimeOps.RecordRequestOutcome(http.StatusForbidden, 0)
 		writeProtocolError(w, domain.ProtocolOpenAIChat, http.StatusForbidden, "model_not_allowed", "key or access tier is not permitted to invoke this model", reqID)
 		return
 	}
@@ -146,9 +152,11 @@ func (s *Server) handleMultimodalSubmit(w http.ResponseWriter, r *http.Request, 
 	}
 	if err != nil {
 		s.recordEarlyStatusFailure(r.Context(), model, reqID, err)
+		s.recordDataPlaneDomainErr(r.Context(), err, true)
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
+	s.runtimeOps.RecordRequestOutcome(http.StatusOK, 0)
 	w.Header().Set("X-RelayMux-Request-Id", reqID)
 	if endpoint == "/v1/audio/speech" {
 		w.Header().Add("Vary", "Accept")

@@ -40,13 +40,32 @@ type Config struct {
 
 // Store wraps a dialect-aware SQL connection pool supporting SQLite and PostgreSQL.
 type Store struct {
-	db          *sql.DB
-	driver      Driver
-	dsn         string
-	secretKey   [32]byte
-	hot         *hotConfig
-	keyLastUsed *keyLastUsedBuffer
-	statusGen   atomic.Uint64
+	db              *sql.DB
+	driver          Driver
+	dsn             string
+	secretKey       [32]byte
+	hot             *hotConfig
+	keyLastUsed     *keyLastUsedBuffer
+	statusGen       atomic.Uint64
+	maxOpenConns    int
+	maxIdleConns    int
+	connMaxLifetime time.Duration
+}
+
+// PoolStatsSnapshot exposes in-memory database connection pool utilization without running SQL.
+type PoolStatsSnapshot struct {
+	Driver             string `json:"driver"`
+	OpenConnections    int    `json:"open_connections"`
+	InUse              int    `json:"in_use"`
+	Idle               int    `json:"idle"`
+	MaxOpenConns       int    `json:"max_open_conns"`
+	MaxIdleConns       int    `json:"max_idle_conns"`
+	ConnMaxLifetimeSec int    `json:"conn_max_lifetime_sec"`
+	WaitCount          int64  `json:"wait_count"`
+	WaitDurationMs     int64  `json:"wait_duration_ms"`
+	MaxIdleClosed      int64  `json:"max_idle_closed"`
+	MaxIdleTimeClosed  int64  `json:"max_idle_time_closed"`
+	MaxLifetimeClosed  int64  `json:"max_lifetime_closed"`
 }
 
 // ParseDriver normalizes driver names such as "sqlite", "sqlite3", "postgres", "postgresql".
@@ -107,29 +126,37 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("open %s database: %w", driver, err)
 	}
 
+	var (
+		maxOpen     int
+		maxIdle     int
+		maxLifetime time.Duration
+	)
 	switch driver {
 	case DriverSQLite:
 		// SQLite single-writer pool prevents SQLITE_BUSY lock thrashing and preserves :memory: DB lifetime.
-		db.SetMaxOpenConns(1)
-		db.SetMaxIdleConns(1)
-		db.SetConnMaxLifetime(0)
+		maxOpen = 1
+		maxIdle = 1
+		maxLifetime = 0
+		db.SetMaxOpenConns(maxOpen)
+		db.SetMaxIdleConns(maxIdle)
+		db.SetConnMaxLifetime(maxLifetime)
 		if err := configureSQLitePragmas(ctx, db, dsn); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
 	case DriverPostgres:
-		maxOpen := cfg.MaxOpenConns
+		maxOpen = cfg.MaxOpenConns
 		if maxOpen <= 0 {
 			maxOpen = DefaultPGMaxOpenConns
 		}
-		maxIdle := cfg.MaxIdleConns
+		maxIdle = cfg.MaxIdleConns
 		if maxIdle <= 0 {
 			maxIdle = DefaultPGMaxIdleConns
 		}
 		if maxIdle > maxOpen {
 			maxIdle = maxOpen
 		}
-		maxLifetime := cfg.ConnMaxLifetime
+		maxLifetime = cfg.ConnMaxLifetime
 		if maxLifetime <= 0 {
 			maxLifetime = DefaultPGConnMaxLifetime
 		}
@@ -139,12 +166,15 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	}
 
 	s := &Store{
-		db:          db,
-		driver:      driver,
-		dsn:         dsn,
-		secretKey:   deriveSecretKey(cfg.SecretKey),
-		hot:         &hotConfig{},
-		keyLastUsed: newKeyLastUsedBuffer(),
+		db:              db,
+		driver:          driver,
+		dsn:             dsn,
+		secretKey:       deriveSecretKey(cfg.SecretKey),
+		hot:             &hotConfig{},
+		keyLastUsed:     newKeyLastUsedBuffer(),
+		maxOpenConns:    maxOpen,
+		maxIdleConns:    maxIdle,
+		connMaxLifetime: maxLifetime,
 	}
 
 	if err := s.PingContext(ctx); err != nil {
@@ -171,6 +201,32 @@ func (s *Store) DSN() string {
 // SQLDB returns the underlying *sql.DB handle for L0 maintenance operations (backup/restore).
 func (s *Store) SQLDB() *sql.DB {
 	return s.db
+}
+
+// PoolStats returns an in-memory snapshot of the database connection pool and its configured limits.
+func (s *Store) PoolStats() PoolStatsSnapshot {
+	if s == nil || s.db == nil {
+		return PoolStatsSnapshot{}
+	}
+	st := s.db.Stats()
+	maxOpen := st.MaxOpenConnections
+	if maxOpen <= 0 {
+		maxOpen = s.maxOpenConns
+	}
+	return PoolStatsSnapshot{
+		Driver:             string(s.driver),
+		OpenConnections:    st.OpenConnections,
+		InUse:              st.InUse,
+		Idle:               st.Idle,
+		MaxOpenConns:       maxOpen,
+		MaxIdleConns:       s.maxIdleConns,
+		ConnMaxLifetimeSec: int(s.connMaxLifetime.Seconds()),
+		WaitCount:          st.WaitCount,
+		WaitDurationMs:     st.WaitDuration.Milliseconds(),
+		MaxIdleClosed:      st.MaxIdleClosed,
+		MaxIdleTimeClosed:  st.MaxIdleTimeClosed,
+		MaxLifetimeClosed:  st.MaxLifetimeClosed,
+	}
 }
 
 // StatusGeneration returns a monotonic generation counter incremented whenever

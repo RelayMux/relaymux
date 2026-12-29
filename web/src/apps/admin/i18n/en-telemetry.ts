@@ -1,7 +1,7 @@
 export const adminEnTelemetry = {
-  modelTelemetry: "Model Telemetry",
+  modelTelemetry: "Usage Analytics",
   sectionSubtitleTelemetry:
-    "Model-level request, token, prompt-cache, latency, and throughput telemetry with drill-down into request logs.",
+    "Usage volume, tokens, prompt-cache efficiency, top models & users, and drill-down into request logs.",
   telemetryLoadFailed: "Failed to load model telemetry",
   telemetryTrafficTitle: "Traffic & Throughput",
   telemetryCacheTitle: "Tokens & Prompt Cache",

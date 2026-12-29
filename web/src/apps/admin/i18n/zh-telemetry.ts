@@ -1,8 +1,8 @@
 import type { AdminTelemetryKey } from "./en-telemetry";
 
 export const adminZhTelemetry: Record<AdminTelemetryKey, string> = {
-  modelTelemetry: "模型遥测",
-  sectionSubtitleTelemetry: "按模型汇总请求、Token、提示缓存、延迟与吞吐遥测，并可下钻到请求日志。",
+  modelTelemetry: "用量分析",
+  sectionSubtitleTelemetry: "聚焦请求量、Token、提示缓存效率、热门模型与用户排名，并支持下钻请求日志。",
   telemetryLoadFailed: "加载模型遥测失败",
   telemetryTrafficTitle: "流量与吞吐",
   telemetryCacheTitle: "Token 与提示缓存",

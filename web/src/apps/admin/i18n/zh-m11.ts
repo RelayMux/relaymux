@@ -1,5 +1,5 @@
 export const adminZhM11 = {
-  upgradeBackupsTab: "S3 备份与审计",
+  upgradeBackupsTab: "存储与备份",
   upgradeTitle: "系统升级",
   upgradeAvailable: "有可用更新",
   upgradeUpToDate: "已是最新",

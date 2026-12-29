@@ -167,6 +167,7 @@ func (s *Server) handleInferenceOperation(w http.ResponseWriter, r *http.Request
 	// 1. Keyless 401 probe guard (before catalog lookup or routing).
 	ac, err := s.auth.AuthenticateAPIKey(r.Context(), r)
 	if err != nil {
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
@@ -180,10 +181,12 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxInferenceBodyBytes+1))
 	_ = r.Body.Close()
 	if err != nil || len(rawBody) == 0 {
+		s.runtimeOps.RecordRequestOutcome(http.StatusBadRequest, 0)
 		writeProtocolError(w, clientProto, http.StatusBadRequest, "invalid_request", "request body is empty or unreadable", reqID)
 		return
 	}
 	if len(rawBody) > maxInferenceBodyBytes {
+		s.runtimeOps.RecordRequestOutcome(http.StatusRequestEntityTooLarge, 0)
 		writeProtocolError(w, clientProto, http.StatusRequestEntityTooLarge, "invalid_request", "request body exceeds size limit", reqID)
 		return
 	}
@@ -194,10 +197,12 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 		canonReq, err = protocol.DecodeRequest(clientProto, rawBody, pathModel, pathStream)
 	}
 	if errors.Is(err, domain.ErrUnsupportedProtocol) || errors.Is(err, domain.ErrInvalidConfig) {
+		s.runtimeOps.RecordRequestOutcome(http.StatusBadRequest, 0)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
 	if err != nil || canonReq.Model == "" {
+		s.runtimeOps.RecordRequestOutcome(http.StatusBadRequest, 0)
 		writeProtocolError(w, clientProto, http.StatusBadRequest, "invalid_request", "valid JSON body with model is required", reqID)
 		return
 	}
@@ -205,10 +210,12 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 	// 3. Model lookup (exact-first + controlled -nothinking suffix) & AccessTier ∩ KeyScope enforcement.
 	model, requestedModel, forceNoThinking, ok := s.resolveInferenceModelAndReasoning(r.Context(), &canonReq, op)
 	if !ok {
+		s.runtimeOps.RecordRequestOutcome(http.StatusNotFound, 0)
 		writeProtocolError(w, clientProto, http.StatusNotFound, "model_not_found", "requested model is not available", reqID)
 		return
 	}
 	if !auth.CheckModelAccess(model, ac.Limits.AllowedModels, ac.Key.AllowedModels) {
+		s.runtimeOps.RecordRequestOutcome(http.StatusForbidden, 0)
 		writeProtocolError(w, clientProto, http.StatusForbidden, "model_not_allowed", "key or access tier is not permitted to invoke this model", reqID)
 		return
 	}
@@ -238,12 +245,14 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 	}
 	grCtx := guardrails.EvalContext{TierSlug: ac.Limits.TierSlug, ModelID: model.ID, RequestID: reqID}
 	if err := s.guardrails.CheckPreWithContext(r.Context(), grCfg, grCtx, canonReq); err != nil {
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
 
 	prices, err := s.prices(r.Context(), model)
 	if err != nil {
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
@@ -251,6 +260,7 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 	candidates, seeds, sessionHash, err := s.inferenceRoutes(r, model, canonReq, ac.Key.ID, prices)
 	if err != nil {
 		s.recordEarlyStatusFailure(r.Context(), model, reqID, err)
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
@@ -290,6 +300,7 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 		LedgerGeneration: prices.LedgerGeneration, PricePlanRevision: prices.ExpectedPlanRevision(),
 	})
 	if err != nil {
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}

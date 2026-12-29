@@ -1244,7 +1244,7 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       await assertNoHorizontalOverflow(page);
     }
 
-    // M6-2: Model Telemetry is a first-class Admin route at /admin/telemetry.
+    // M6-2: Usage Analytics is a first-class Admin route at /admin/telemetry.
     const telemetryResponsePromise = page.waitForResponse(
       (res) => {
         const url = new URL(res.url());
@@ -1252,12 +1252,12 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
       },
       { timeout: 15_000 },
     );
-    await openAdminSection("Model Telemetry");
+    await openAdminSection("Usage Analytics");
     await expect(page).toHaveURL(/\/admin\/telemetry(?:\?|$)/);
     const telemetryResponse = await telemetryResponsePromise;
     expect(telemetryResponse.status()).toBe(200);
     await expect(page.getByTestId("admin-model-telemetry")).toBeVisible();
-    await expect(page.locator("main").getByText("Model Telemetry").first()).toBeVisible();
+    await expect(page.locator("main").getByText("Usage Analytics").first()).toBeVisible();
     await expect(page.getByTestId("telemetry-date-from")).toBeVisible();
     await expect(page.getByTestId("telemetry-date-to")).toBeVisible();
 
@@ -1444,8 +1444,17 @@ test.describe("RelayMux M2 live three-viewport light/dark E2E checks", () => {
     await assertCreateCtaFlow(page, "create-rule");
     await assertNoHorizontalOverflow(page);
 
-    await openAdminSection("Ops & Audit");
+    await openAdminSection("Runtime Ops");
+    await expect(page).toHaveURL(/\/admin\/ops\/runtime(?:\?|$)/);
+    await expect(page.getByTestId("admin-runtime-ops")).toBeVisible();
+    await expect(page.getByTestId("runtime-db-pool-card")).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await openAdminSection("Maintenance & Audit");
     await expect(page.getByText("S3 Backup Runs (SHA-256 Verified)", { exact: true }).first()).toBeVisible();
+    await page.getByRole("tab", { name: "Audit Logs", exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/ops\/audit(?:\?|$)/);
+    await expect(page.getByTestId("admin-audit-logs")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     await openAdminSection("Settings");

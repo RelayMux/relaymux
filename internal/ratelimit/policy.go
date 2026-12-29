@@ -66,33 +66,55 @@ func (e *Enforcer) AcquireWithPolicy(ctx context.Context, req AcquireRequest) (*
 		deadline = e.nowFn().Add(waitBudget)
 	}
 
+	waited := false
 	for {
 		lease, waiter, waitShard, waitBucket, limitErr := e.tryAcquireWithPolicy(req, waitBudget > 0)
 		if limitErr == nil {
+			if waited {
+				e.queueAdmitted.Add(1)
+			}
 			return lease, nil
 		}
 		if waiter == nil {
+			if limitErr.Reason == "queue_full" {
+				e.queueFull.Add(1)
+			}
+			e.recordDenial(limitErr)
 			return nil, limitErr
 		}
+		waited = true
+		e.queuedWaiters.Add(1)
 		remaining := deadline.Sub(e.nowFn())
 		if remaining <= 0 {
 			waitShard.removeWaiter(waitBucket, waiter)
+			e.queuedWaiters.Add(-1)
+			e.queueTimedOut.Add(1)
+			limitErr.Reason = "queue_timeout"
+			e.recordDenial(limitErr)
 			return nil, limitErr
 		}
 		timer := time.NewTimer(remaining)
 		select {
 		case <-waiter.ch:
 			timer.Stop()
+			e.queuedWaiters.Add(-1)
 			if err := ctx.Err(); err != nil {
 				waitShard.wakeNextWaiterLockedSafe(waitBucket)
+				e.queueCanceled.Add(1)
 				return nil, err
 			}
 		case <-timer.C:
 			waitShard.removeWaiter(waitBucket, waiter)
+			e.queuedWaiters.Add(-1)
+			e.queueTimedOut.Add(1)
+			limitErr.Reason = "queue_timeout"
+			e.recordDenial(limitErr)
 			return nil, limitErr
 		case <-ctx.Done():
 			timer.Stop()
 			waitShard.removeWaiter(waitBucket, waiter)
+			e.queuedWaiters.Add(-1)
+			e.queueCanceled.Add(1)
 			return nil, ctx.Err()
 		}
 	}
@@ -223,6 +245,7 @@ func (e *Enforcer) tryAcquireWithPolicy(req AcquireRequest, allowWait bool) (*Le
 				Err:           domain.ErrRateLimited,
 				Code:          "rate_limit_exceeded",
 				Scope:         g.scope,
+				Reason:        "rpm",
 				RetryAfterSec: retrySec,
 				Message:       g.msg,
 			}
@@ -242,6 +265,7 @@ func (e *Enforcer) tryAcquireWithPolicy(req AcquireRequest, allowWait bool) (*Le
 				Err:           domain.ErrRateLimited,
 				Code:          "token_rate_limit_exceeded",
 				Scope:         "model",
+				Reason:        "tpm",
 				RetryAfterSec: retrySec,
 				Message:       fmt.Sprintf("model TPM limit reached (%d/min)", req.ModelPolicy.UserTPMLimit),
 			}
@@ -255,6 +279,7 @@ func (e *Enforcer) tryAcquireWithPolicy(req AcquireRequest, allowWait bool) (*Le
 				Err:           domain.ErrConcurrencyLimited,
 				Code:          "concurrency_limit_exceeded",
 				Scope:         g.scope,
+				Reason:        "concurrency",
 				RetryAfterSec: 1,
 				Message:       g.msg,
 			}
@@ -263,6 +288,7 @@ func (e *Enforcer) tryAcquireWithPolicy(req AcquireRequest, allowWait bool) (*Le
 			}
 			maxDepth := max(4, g.limit*2)
 			if len(g.shard.waiters[g.bucket]) >= maxDepth {
+				limErr.Reason = "queue_full"
 				return nil, nil, nil, "", limErr
 			}
 			w := &concWaiter{ch: make(chan struct{}, 1)}
@@ -281,6 +307,7 @@ func (e *Enforcer) tryAcquireWithPolicy(req AcquireRequest, allowWait bool) (*Le
 	for _, g := range concGates {
 		g.shard.inFlight[g.bucket]++
 	}
+	e.activeInFlight.Add(1)
 
 	var uBuckets []string
 	var kBuckets []string
@@ -294,6 +321,7 @@ func (e *Enforcer) tryAcquireWithPolicy(req AcquireRequest, allowWait bool) (*Le
 
 	lease := &Lease{
 		release: func() {
+			defer e.activeInFlight.Add(-1)
 			if len(uBuckets) > 0 {
 				uShard.mu.Lock()
 				for _, b := range uBuckets {

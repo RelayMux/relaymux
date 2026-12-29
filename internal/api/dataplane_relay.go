@@ -157,6 +157,7 @@ func (s *Server) recordRelayOutcome(cand router.Candidate, model domain.Model, s
 		if failureErr != nil && len(scrubSecrets) > 0 {
 			failureErr = errors.New(egress.ScrubCredentials(failureErr.Error(), scrubSecrets...))
 		}
+		s.runtimeOps.RecordUpstreamAttemptError(cand.Provider.ID, upstreamErr5xx)
 		s.router.RecordFailure(ctx, cand.Provider, statusCode, "", failureErr)
 		return
 	}
@@ -212,6 +213,7 @@ func (s *Server) settleInference(
 			StatusCode:        statusCode,
 			ErrorCode:         errCode,
 		}
+		s.runtimeOps.RecordRequestOutcome(statusCode, ttftMs)
 		return s.finishUsage(settleCtx, record, true, nil) == nil
 	}
 
@@ -268,6 +270,7 @@ func (s *Server) settleInference(
 			s.logger.Error("purchase requires reconciliation", "request_id", reqID, "error", err)
 		}
 	}
+	s.runtimeOps.RecordRequestOutcome(statusCode, ttftMs)
 	return s.finishUsage(settleCtx, record, false, cost) == nil
 }
 
@@ -301,6 +304,7 @@ func (s *Server) releaseAndRecordFailure(
 		StatusCode:    statusCode,
 		ErrorCode:     errCode,
 	}
+	s.runtimeOps.RecordRequestOutcome(statusCode, 0)
 	s.finishUsage(ctx, record, true, nil)
 }
 

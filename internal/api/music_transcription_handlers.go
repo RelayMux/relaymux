@@ -43,6 +43,7 @@ func (s *Server) handleCreateMusicTranscription(w http.ResponseWriter, r *http.R
 	// 1. Keyless 401 probe guard executes BEFORE parsing body or streaming any upload.
 	ac, err := s.auth.AuthenticateAPIKey(r.Context(), r)
 	if err != nil {
+		s.recordDataPlaneDomainErr(r.Context(), err, false)
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
@@ -124,9 +125,11 @@ func (s *Server) handleCreateMusicTranscription(w http.ResponseWriter, r *http.R
 	}
 	if err != nil {
 		s.recordEarlyStatusFailure(r.Context(), prep.Model, reqID, err)
+		s.recordDataPlaneDomainErr(r.Context(), err, true)
 		writeDomainError(w, domain.ProtocolOpenAIChat, err, reqID)
 		return
 	}
+	s.runtimeOps.RecordRequestOutcome(http.StatusOK, 0)
 	committed = true
 
 	if res.FundingSource != "" {

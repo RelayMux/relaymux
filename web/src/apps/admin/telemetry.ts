@@ -53,6 +53,9 @@ export interface LogsDrilldown {
   bucket?: "hour" | "day";
   modelId?: string;
   userId?: string;
+  providerId?: string;
+  status?: string;
+  errorCode?: string;
 }
 
 export type LogsDrilldownInput = Omit<LogsDrilldown, "id">;

@@ -164,6 +164,7 @@ type Server struct {
 	compute                *compute.Service
 	backup                 *ops.BackupService
 	updater                *ops.UpdaterService
+	runtimeOps             *runtimeOpsCollector
 	guardrails             *guardrails.Evaluator
 	guardrailEngine        *guardrails.Engine
 	webFS                  fs.FS
@@ -223,6 +224,7 @@ func NewServer(st Store, webFS fs.FS, version string, logger *slog.Logger, opts 
 		paymentInbox:           so.paymentInbox,
 		statusCache:            so.statusCache,
 		statusMem:              newStatusMemoryCache(),
+		runtimeOps:             newRuntimeOpsCollector(),
 		store:                  st,
 		brand:                  brand.NewResolver(st, logger),
 		webFS:                  webFS,
@@ -442,6 +444,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("PUT /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminUpdateGuardrailRule))
 		s.mux.HandleFunc("DELETE /api/v1/admin/guardrails/rules/{id}", s.requireAdmin(s.handleAdminDeleteGuardrailRule))
 
+		s.mux.HandleFunc("GET /api/v1/admin/ops/runtime", s.requireAdmin(s.handleAdminOpsRuntime))
 		s.mux.HandleFunc("GET /api/v1/admin/ops/backups", s.requireAdmin(s.handleAdminListBackups))
 		s.mux.HandleFunc("POST /api/v1/admin/ops/backups/run", s.requireAdmin(s.handleAdminRunBackup))
 

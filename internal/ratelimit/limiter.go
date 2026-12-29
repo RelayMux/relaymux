@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
@@ -23,8 +24,42 @@ type LimitError struct {
 	Err           error
 	Code          string
 	Scope         string
+	Reason        string // "concurrency", "rpm", "tpm", "queue_timeout", "queue_full", "async_task"
 	RetryAfterSec int
 	Message       string
+}
+
+// ScopeDenials tracks cumulative rate-limit denials broken down by enforcement scope.
+type ScopeDenials struct {
+	User  uint64 `json:"user"`
+	Key   uint64 `json:"key"`
+	Model uint64 `json:"model"`
+}
+
+// DenialSnapshot groups cumulative 429 denials by limit class.
+type DenialSnapshot struct {
+	Concurrency ScopeDenials `json:"concurrency"`
+	RPM         ScopeDenials `json:"rpm"`
+	TPM         struct {
+		Model uint64 `json:"model"`
+	} `json:"tpm"`
+	AsyncTask uint64 `json:"async_task"`
+}
+
+// QueueSnapshot summarizes user-slot bounded queue outcomes since process start.
+type QueueSnapshot struct {
+	Admitted  uint64 `json:"admitted"`
+	TimedOut  uint64 `json:"timed_out"`
+	QueueFull uint64 `json:"queue_full"`
+	Canceled  uint64 `json:"canceled"`
+}
+
+// Snapshot exposes lock-free live concurrency/queue watermarks and cumulative counters.
+type Snapshot struct {
+	ActiveInFlight int64          `json:"active_in_flight"`
+	QueuedWaiters  int64          `json:"queued_waiters"`
+	Denials        DenialSnapshot `json:"denials"`
+	Queue          QueueSnapshot  `json:"queue"`
 }
 
 func (e *LimitError) Error() string { return e.Message }
@@ -85,8 +120,81 @@ type limitShard struct {
 // Enforcer applies multi-layer local quotas (Model, User Default, User Ceiling, Key, TPM, Async cap)
 // while honoring user_tier_overrides.bypass_rate_limits.
 type Enforcer struct {
-	shards [enforcerShardCount]limitShard
-	nowFn  func() time.Time
+	shards         [enforcerShardCount]limitShard
+	nowFn          func() time.Time
+	activeInFlight atomic.Int64
+	queuedWaiters  atomic.Int64
+	concDenyUser   atomic.Uint64
+	concDenyKey    atomic.Uint64
+	concDenyModel  atomic.Uint64
+	rpmDenyUser    atomic.Uint64
+	rpmDenyKey     atomic.Uint64
+	rpmDenyModel   atomic.Uint64
+	tpmDenyModel   atomic.Uint64
+	asyncDenyUser  atomic.Uint64
+	queueAdmitted  atomic.Uint64
+	queueTimedOut  atomic.Uint64
+	queueFull      atomic.Uint64
+	queueCanceled  atomic.Uint64
+}
+
+// Snapshot returns lock-free live concurrency/waiter gauges and cumulative denial/queue counters.
+func (e *Enforcer) Snapshot() Snapshot {
+	if e == nil {
+		return Snapshot{}
+	}
+	var snap Snapshot
+	snap.ActiveInFlight = max(0, e.activeInFlight.Load())
+	snap.QueuedWaiters = max(0, e.queuedWaiters.Load())
+	snap.Denials.Concurrency = ScopeDenials{
+		User:  e.concDenyUser.Load(),
+		Key:   e.concDenyKey.Load(),
+		Model: e.concDenyModel.Load(),
+	}
+	snap.Denials.RPM = ScopeDenials{
+		User:  e.rpmDenyUser.Load(),
+		Key:   e.rpmDenyKey.Load(),
+		Model: e.rpmDenyModel.Load(),
+	}
+	snap.Denials.TPM.Model = e.tpmDenyModel.Load()
+	snap.Denials.AsyncTask = e.asyncDenyUser.Load()
+	snap.Queue = QueueSnapshot{
+		Admitted:  e.queueAdmitted.Load(),
+		TimedOut:  e.queueTimedOut.Load(),
+		QueueFull: e.queueFull.Load(),
+		Canceled:  e.queueCanceled.Load(),
+	}
+	return snap
+}
+
+func (e *Enforcer) recordDenial(err *LimitError) {
+	if e == nil || err == nil {
+		return
+	}
+	switch err.Reason {
+	case "concurrency", "queue_timeout", "queue_full":
+		switch err.Scope {
+		case "key":
+			e.concDenyKey.Add(1)
+		case "model":
+			e.concDenyModel.Add(1)
+		default:
+			e.concDenyUser.Add(1)
+		}
+	case "rpm":
+		switch err.Scope {
+		case "key":
+			e.rpmDenyKey.Add(1)
+		case "model":
+			e.rpmDenyModel.Add(1)
+		default:
+			e.rpmDenyUser.Add(1)
+		}
+	case "tpm":
+		e.tpmDenyModel.Add(1)
+	case "async_task":
+		e.asyncDenyUser.Add(1)
+	}
 }
 
 // NewEnforcer creates a thread-safe sharded in-memory rate and concurrency enforcer.
@@ -160,44 +268,56 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 	}
 
 	if limits.MaxConcurrency > 0 && uShard.inFlight[userConcBucket] >= limits.MaxConcurrency {
-		return nil, &LimitError{
+		limErr := &LimitError{
 			Err:           domain.ErrConcurrencyLimited,
 			Code:          "concurrency_limit_exceeded",
 			Scope:         "user",
+			Reason:        "concurrency",
 			RetryAfterSec: 1,
 			Message:       fmt.Sprintf("user max concurrency limit reached (%d)", limits.MaxConcurrency),
 		}
+		e.recordDenial(limErr)
+		return nil, limErr
 	}
 	if keyConc > 0 && kShard.inFlight[keyConcBucket] >= keyConc {
-		return nil, &LimitError{
+		limErr := &LimitError{
 			Err:           domain.ErrConcurrencyLimited,
 			Code:          "concurrency_limit_exceeded",
 			Scope:         "key",
+			Reason:        "concurrency",
 			RetryAfterSec: 1,
 			Message:       fmt.Sprintf("api key max concurrency limit reached (%d)", keyConc),
 		}
+		e.recordDenial(limErr)
+		return nil, limErr
 	}
 
 	if limits.RPMLimit > 0 {
 		if ok, retrySec := uShard.checkWindowLocked(userRPMBucket, limits.RPMLimit, now, false); !ok {
-			return nil, &LimitError{
+			limErr := &LimitError{
 				Err:           domain.ErrRateLimited,
 				Code:          "rate_limit_exceeded",
 				Scope:         "user",
+				Reason:        "rpm",
 				RetryAfterSec: retrySec,
 				Message:       fmt.Sprintf("user RPM limit reached (%d/min)", limits.RPMLimit),
 			}
+			e.recordDenial(limErr)
+			return nil, limErr
 		}
 	}
 	if keyRPM > 0 {
 		if ok, retrySec := kShard.checkWindowLocked(keyRPMBucket, keyRPM, now, false); !ok {
-			return nil, &LimitError{
+			limErr := &LimitError{
 				Err:           domain.ErrRateLimited,
 				Code:          "rate_limit_exceeded",
 				Scope:         "key",
+				Reason:        "rpm",
 				RetryAfterSec: retrySec,
 				Message:       fmt.Sprintf("api key RPM limit reached (%d/min)", keyRPM),
 			}
+			e.recordDenial(limErr)
+			return nil, limErr
 		}
 	}
 
@@ -214,9 +334,11 @@ func (e *Enforcer) Acquire(userID string, limits domain.EffectiveUserLimits, key
 	if keyConc > 0 {
 		kShard.inFlight[keyConcBucket]++
 	}
+	e.activeInFlight.Add(1)
 
 	return &Lease{
 		release: func() {
+			defer e.activeInFlight.Add(-1)
 			if uIdx == kIdx {
 				uShard.mu.Lock()
 				if limits.MaxConcurrency > 0 {
@@ -248,13 +370,16 @@ func (e *Enforcer) CheckAsyncTasks(limits domain.EffectiveUserLimits, activeCoun
 		return nil
 	}
 	if limits.MaxAsyncTasks > 0 && activeCount >= limits.MaxAsyncTasks {
-		return &LimitError{
+		limErr := &LimitError{
 			Err:           domain.ErrRateLimited,
 			Code:          "async_task_limit_exceeded",
 			Scope:         "user",
+			Reason:        "async_task",
 			RetryAfterSec: 5,
 			Message:       fmt.Sprintf("active async task limit reached (%d/%d)", activeCount, limits.MaxAsyncTasks),
 		}
+		e.recordDenial(limErr)
+		return limErr
 	}
 	return nil
 }
