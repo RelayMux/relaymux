@@ -15,6 +15,14 @@ func WithAdminAPIToken(token string) Option {
 	}
 }
 
+// WithStorefrontAPIToken enables an optional least-privilege Bearer token restricted to
+// commercial delivery endpoints (non-admin users, keys, entitlements, redemption, provisioning).
+func WithStorefrontAPIToken(token string) Option {
+	return func(o *serverOptions) {
+		o.storefrontAPIToken = strings.TrimSpace(token)
+	}
+}
+
 type entitlementSubscriptionView struct {
 	ID           string `json:"id"`
 	PlanID       string `json:"plan_id"`
@@ -133,6 +141,63 @@ func (s *Server) handleDataEntitlements(w http.ResponseWriter, r *http.Request) 
 			"held_micro":     keyRec.HeldMicro,
 			"allowed_models": keyRec.AllowedModels,
 			"expires_at":     keyRec.ExpiresAt,
+		},
+		"active_entitlements":    activeViews,
+		"scheduled_entitlements": scheduledViews,
+	})
+}
+
+// handleAdminUserEntitlements serves GET /api/v1/admin/users/{id}/entitlements using the same
+// active/scheduled entitlement view as GET /v1/entitlements without requiring an active API key.
+func (s *Server) handleAdminUserEntitlements(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID := strings.TrimSpace(r.PathValue("id"))
+	u, err := s.fullStore.GetUserByID(ctx, userID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	if isStorefrontCaller(ctx) && u.Role == domain.RoleAdmin {
+		writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront token cannot access admin users", "")
+		return
+	}
+	cfg, err := s.fullStore.CommerceSettings(ctx)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	bal, err := s.ledger.BalanceSummary(ctx, u.ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	active, err := s.subscription.ActiveSummaries(ctx, u.ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	scheduled, err := s.subscription.ScheduledSummaries(ctx, u.ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	activeViews := make([]entitlementSummaryView, 0, len(active))
+	for _, item := range active {
+		activeViews = append(activeViews, toEntitlementSummaryView(item))
+	}
+	scheduledViews := make([]scheduledEntitlementView, 0, len(scheduled))
+	for _, item := range scheduled {
+		scheduledViews = append(scheduledViews, toScheduledEntitlementView(item))
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"base_currency": cfg.BaseCurrency,
+		"user_id":       u.ID,
+		"user_status":   u.Status,
+		"wallet": map[string]any{
+			"balance_micro": bal.BalanceMicro,
+			"held_micro":    bal.HeldMicro,
+			"debt_micro":    bal.DebtMicro,
 		},
 		"active_entitlements":    activeViews,
 		"scheduled_entitlements": scheduledViews,

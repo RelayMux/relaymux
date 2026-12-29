@@ -11,7 +11,7 @@ import (
 func (s *Server) registerM6OpsRoutes() {
 	s.mux.HandleFunc("GET /api/v1/portal/keys/{id}/secret", s.requirePortalModule("keys", s.handlePortalGetKeySecret))
 	s.mux.HandleFunc("PUT /api/v1/portal/keys/{id}/status", s.requirePortalModule("keys", s.handlePortalUpdateKeyStatus))
-	s.mux.HandleFunc("PUT /api/v1/admin/keys/{id}/status", s.requireAdmin(s.handleAdminUpdateKeyStatus))
+	s.mux.HandleFunc("PUT /api/v1/admin/keys/{id}/status", s.requireStorefront(s.handleAdminUpdateKeyStatus))
 	s.mux.HandleFunc("GET /api/v1/admin/redeem-codes", s.requireAdmin(s.handleAdminListRedeemCodes))
 	s.mux.HandleFunc("POST /api/v1/admin/redeem-codes/purge-invalid", s.requireAdmin(s.handleAdminPurgeInvalidRedeemCodes))
 }
@@ -61,6 +61,9 @@ func (s *Server) handlePortalUpdateKeyStatus(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleAdminUpdateKeyStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceStorefrontNonAdminKey(w, r, r.PathValue("id")) {
+		return
+	}
 	status, ok := decodeAPIKeyStatusRequest(w, r)
 	if !ok {
 		return

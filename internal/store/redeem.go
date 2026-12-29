@@ -177,65 +177,153 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash string, now tim
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	out, _, err := s.redeemCodeTx(ctx, tx, domain.Actor{UserID: strings.TrimSpace(userID)}, userID, codeHash, now, false)
+	if err != nil {
+		return domain.RedeemResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.RedeemResult{}, err
+	}
+	return out, nil
+}
+
+// AdminRedeemCode redeems a code on behalf of userID inside an audited transaction.
+// Missing target users return domain.ErrNotFound before any code mutation occurs.
+func (s *Store) AdminRedeemCode(ctx context.Context, actor domain.Actor, userID, codeHash string, now time.Time) (domain.RedeemResult, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+
+	tx, err := s.beginLedgerWrite(ctx)
+	if err != nil {
+		return domain.RedeemResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	out, _, err := s.redeemCodeTx(ctx, tx, actor, userID, codeHash, now, true)
+	if err != nil {
+		return domain.RedeemResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.RedeemResult{}, err
+	}
+	return out, nil
+}
+
+func (s *Store) redeemCodeTx(ctx context.Context, tx *sql.Tx, actor domain.Actor, userID, codeHash string, now time.Time, writeAdminAudit bool) (domain.RedeemResult, string, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return domain.RedeemResult{}, "", domain.ErrNotFound
+	}
+	userLock := s.rebind(`SELECT id FROM users WHERE id = ?`)
+	if s.driver == DriverPostgres {
+		userLock += ` FOR UPDATE`
+	}
+	var existingUserID string
+	if err := tx.QueryRowContext(ctx, userLock, userID).Scan(&existingUserID); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.RedeemResult{}, "", domain.ErrNotFound
+		}
+		return domain.RedeemResult{}, "", err
+	}
+
 	res, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE redeem_codes
 		SET status = 'redeemed', redeemed_by = ?, redeemed_at = ?
 		WHERE code_hash = ? AND status = 'unused'
 	`), userID, s.nowParam(now), codeHash)
 	if err != nil {
-		return domain.RedeemResult{}, err
+		return domain.RedeemResult{}, "", classifyDBErr(err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return domain.RedeemResult{}, err
+		return domain.RedeemResult{}, "", err
 	} else if n != 1 {
-		return domain.RedeemResult{}, domain.ErrInvalidRedeemCode
+		return domain.RedeemResult{}, "", domain.ErrInvalidRedeemCode
 	}
 
 	var (
+		codeHint      string
 		batchID, kind string
 		amt, planRev  sql.NullInt64
 		planID        sql.NullString
 		expRaw        any
 	)
 	err = tx.QueryRowContext(ctx, s.rebind(`
-		SELECT b.id,b.kind,COALESCE(m.amount_micro,b.amount_micro),b.plan_id,COALESCE(m.plan_revision,b.plan_revision),b.code_expires_at
+		SELECT c.code_hint, b.id, b.kind, COALESCE(m.amount_micro,b.amount_micro), b.plan_id, COALESCE(m.plan_revision,b.plan_revision), b.code_expires_at
 		FROM redeem_codes c
 		JOIN redeem_batches b ON b.id = c.batch_id
- JOIN ledger_maintenance l ON l.id=1
- LEFT JOIN migrated_redemptions m ON m.batch_id=b.id AND m.ledger_generation=l.generation
- WHERE c.code_hash=? AND (b.ledger_generation=l.generation OR m.batch_id IS NOT NULL)
-	`), codeHash).Scan(&batchID, &kind, &amt, &planID, &planRev, &expRaw)
+		JOIN ledger_maintenance l ON l.id = 1
+		LEFT JOIN migrated_redemptions m ON m.batch_id = b.id AND m.ledger_generation = l.generation
+		WHERE c.code_hash = ? AND (b.ledger_generation = l.generation OR m.batch_id IS NOT NULL)
+	`), codeHash).Scan(&codeHint, &batchID, &kind, &amt, &planID, &planRev, &expRaw)
+	if err == sql.ErrNoRows {
+		return domain.RedeemResult{}, "", domain.ErrInvalidRedeemCode
+	}
 	if err != nil {
-		return domain.RedeemResult{}, err
+		return domain.RedeemResult{}, "", err
 	}
 	if exp := parseNullableSQLTime(expRaw); exp != nil && !now.Before(*exp) {
-		return domain.RedeemResult{}, domain.ErrInvalidRedeemCode
+		return domain.RedeemResult{}, "", domain.ErrInvalidRedeemCode
 	}
 
 	out := domain.RedeemResult{Kind: kind}
 	switch kind {
 	case "wallet":
-		adj, err := s.adjustBalanceTx(ctx, tx, domain.Actor{UserID: userID}, userID, amt.Int64, "redeem", "redeem batch "+batchID, "redeem:"+codeHash)
+		balanceActor := actor
+		if balanceActor.UserID == "" {
+			balanceActor = domain.Actor{UserID: userID}
+		}
+		adj, err := s.adjustBalanceTx(ctx, tx, balanceActor, userID, amt.Int64, "redeem", "redeem batch "+batchID, "redeem:"+codeHash)
 		if err != nil {
-			return domain.RedeemResult{}, err
+			return domain.RedeemResult{}, "", err
 		}
 		out.AmountMicro = amt.Int64
 		out.BalanceAfterMicro = adj.BalanceAfterMicro
 		out.RepaidDebtMicro = adj.RepaidDebtMicro
 		out.RemainingDebt = adj.RemainingDebt
 	case "plan":
-		subID, err := s.fulfilPlanTx(ctx, tx, userID, planID.String, planRev.Int64, "redeem", codeHash, now, true)
+		fulfilled, err := s.fulfilPlanDetailsTx(ctx, tx, userID, planID.String, planRev.Int64, "redeem", codeHash, now, true)
 		if err != nil {
-			return domain.RedeemResult{}, err
+			return domain.RedeemResult{}, "", err
 		}
-		out.PlanID = planID.String
-		out.SubscriptionID = subID
+		startsAt := fulfilled.Sub.StartsAt
+		expiresAt := fulfilled.Sub.ExpiresAt
+		out.PlanID = fulfilled.Plan.ID
+		out.PlanName = fulfilled.Plan.Name
+		out.SubscriptionID = fulfilled.Sub.ID
+		out.SubscriptionStatus = fulfilled.Sub.Status
+		out.StartsAt = &startsAt
+		out.ExpiresAt = &expiresAt
+		out.QuotaUnit = fulfilled.Plan.QuotaUnit
+		out.QuotaTotal = fulfilled.Plan.QuotaTotal
+		out.Quota5hMicro = fulfilled.Plan.Quota5hMicro
+		out.Quota7dMicro = fulfilled.Plan.Quota7dMicro
+		out.StackingMode = fulfilled.Plan.StackingMode
 	default:
-		return domain.RedeemResult{}, domain.ErrInvalidRedeemCode
+		return domain.RedeemResult{}, "", domain.ErrInvalidRedeemCode
 	}
 
-	if err := tx.Commit(); err != nil {
-		return domain.RedeemResult{}, err
+	if writeAdminAudit {
+		detail := map[string]any{
+			"batch_id":  batchID,
+			"code_hint": codeHint,
+			"kind":      out.Kind,
+		}
+		if out.AmountMicro > 0 {
+			detail["amount_micro"] = out.AmountMicro
+		}
+		if out.PlanID != "" {
+			detail["plan_id"] = out.PlanID
+		}
+		if out.SubscriptionID != "" {
+			detail["subscription_id"] = out.SubscriptionID
+			detail["subscription_status"] = out.SubscriptionStatus
+		}
+		if err := s.audit(ctx, tx, actor, "user.redeem_code", userID, detail); err != nil {
+			return domain.RedeemResult{}, "", err
+		}
 	}
-	return out, nil
+
+	return out, codeHint, nil
 }

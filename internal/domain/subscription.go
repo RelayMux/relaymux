@@ -252,13 +252,75 @@ type RedeemBatchCreated struct {
 }
 
 type RedeemResult struct {
-	Kind              string `json:"kind"`
-	AmountMicro       int64  `json:"amount_micro,omitempty"`
-	PlanID            string `json:"plan_id,omitempty"`
-	SubscriptionID    string `json:"subscription_id,omitempty"`
-	BalanceAfterMicro int64  `json:"balance_after_micro,omitempty"`
-	RepaidDebtMicro   int64  `json:"repaid_debt_micro,omitempty"`
-	RemainingDebt     int64  `json:"remaining_debt_micro,omitempty"`
+	Kind               string     `json:"kind"`
+	AmountMicro        int64      `json:"amount_micro,omitempty"`
+	PlanID             string     `json:"plan_id,omitempty"`
+	PlanName           string     `json:"plan_name,omitempty"`
+	SubscriptionID     string     `json:"subscription_id,omitempty"`
+	SubscriptionStatus string     `json:"subscription_status,omitempty"`
+	StartsAt           *time.Time `json:"starts_at,omitempty"`
+	ExpiresAt          *time.Time `json:"expires_at,omitempty"`
+	QuotaUnit          string     `json:"quota_unit,omitempty"`
+	QuotaTotal         *int64     `json:"quota_total,omitempty"`
+	Quota5hMicro       *int64     `json:"quota_5h_micro,omitempty"`
+	Quota7dMicro       *int64     `json:"quota_7d_micro,omitempty"`
+	StackingMode       string     `json:"stacking_mode,omitempty"`
+	BalanceAfterMicro  int64      `json:"balance_after_micro,omitempty"`
+	RepaidDebtMicro    int64      `json:"repaid_debt_micro,omitempty"`
+	RemainingDebt      int64      `json:"remaining_debt_micro,omitempty"`
+}
+
+type RedeemCodeInspection struct {
+	Valid            bool       `json:"valid"`
+	Status           string     `json:"status"`
+	BatchID          string     `json:"batch_id,omitempty"`
+	CodeHint         string     `json:"code_hint,omitempty"`
+	Kind             string     `json:"kind,omitempty"`
+	AmountMicro      *int64     `json:"amount_micro,omitempty"`
+	PlanID           string     `json:"plan_id,omitempty"`
+	PlanName         string     `json:"plan_name,omitempty"`
+	QuotaUnit        string     `json:"quota_unit,omitempty"`
+	QuotaTotal       *int64     `json:"quota_total,omitempty"`
+	Quota5hMicro     *int64     `json:"quota_5h_micro,omitempty"`
+	Quota7dMicro     *int64     `json:"quota_7d_micro,omitempty"`
+	StackingMode     string     `json:"stacking_mode,omitempty"`
+	DurationDays     int64      `json:"duration_days,omitempty"`
+	CodeExpiresAt    *time.Time `json:"code_expires_at,omitempty"`
+	RedeemedByUserID string     `json:"redeemed_by_user_id,omitempty"`
+	RedeemedByEmail  string     `json:"redeemed_by_email,omitempty"`
+	RedeemedAt       *time.Time `json:"redeemed_at,omitempty"`
+}
+
+type RedeemCodeRevokeResult struct {
+	Revoked  bool   `json:"revoked"`
+	BatchID  string `json:"batch_id,omitempty"`
+	CodeHint string `json:"code_hint,omitempty"`
+	Status   string `json:"status"`
+}
+
+type HeadlessProvisionResult struct {
+	User   User         `json:"user"`
+	Key    APIKey       `json:"key"`
+	Secret string       `json:"secret"`
+	Redeem RedeemResult `json:"redeem"`
+}
+
+type BatchProvisionItem struct {
+	UserID         string    `json:"user_id"`
+	Email          string    `json:"email"`
+	KeyID          string    `json:"key_id"`
+	KeyPrefix      string    `json:"key_prefix"`
+	Secret         string    `json:"secret"`
+	SubscriptionID string    `json:"subscription_id"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+type BatchProvisionResult struct {
+	PlanID   string               `json:"plan_id"`
+	PlanName string               `json:"plan_name"`
+	Count    int                  `json:"count"`
+	Items    []BatchProvisionItem `json:"items"`
+	CSV      string               `json:"csv"`
 }
 
 // AnchorWindow computes the [start, end) anchored interval containing now for a fixed period.

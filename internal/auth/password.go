@@ -26,6 +26,8 @@ const (
 	scryptR        = 8
 	scryptP        = 1
 	scryptKeyBytes = 64
+
+	lockedPasswordScheme = "locked"
 )
 
 func hashPasswordRaw(password string) (string, error) {
@@ -53,6 +55,16 @@ func HashPassword(password string) (string, error) {
 	return hashPasswordRaw(password)
 }
 
+// LockedPasswordHash mints a non-loginable password sentinel for headless provisioned users.
+// Password login always rejects it in constant time until an operator sets a password via reset.
+func LockedPasswordHash() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return lockedPasswordScheme + "$" + hex.EncodeToString(raw[:]), nil
+}
+
 // NeedsPasswordRehash reports whether a verified password hash uses a legacy
 // scheme that should be silently upgraded to pbkdf2_sha256.
 func NeedsPasswordRehash(encoded string) bool {
@@ -71,6 +83,9 @@ func VerifyPassword(password, encoded string) bool {
 		return verifyBcryptPassword(password, encoded)
 	case strings.HasPrefix(encoded, scryptScheme+"$"):
 		return verifyScryptPassword(password, encoded)
+	case strings.HasPrefix(encoded, lockedPasswordScheme+"$"):
+		DummyVerifyPassword(password)
+		return false
 	default:
 		return false
 	}

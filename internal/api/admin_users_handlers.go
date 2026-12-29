@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/RelayMux/relaymux/internal/auth"
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
@@ -95,10 +96,12 @@ func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Email        string `json:"email"`
-		Password     string `json:"password"`
-		Role         string `json:"role"`
-		BalanceMicro int64  `json:"balance_micro"`
+		Email                string `json:"email"`
+		Password             string `json:"password"`
+		AutoGeneratePassword bool   `json:"auto_generate_password"`
+		Role                 string `json:"role"`
+		BalanceMicro         int64  `json:"balance_micro"`
+		TierID               string `json:"tier_id"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid user payload", "")
@@ -108,7 +111,25 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 	if role == "" {
 		role = domain.RoleUser
 	}
-	u, err := s.auth.CreateUser(r.Context(), body.Email, body.Password, role, body.BalanceMicro)
+	if isStorefrontCaller(r.Context()) {
+		if role != domain.RoleUser {
+			writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront token can only create standard users", "")
+			return
+		}
+		if body.BalanceMicro != 0 {
+			writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront token cannot set initial balance", "")
+			return
+		}
+	}
+	u, err := s.auth.CreateUserWithOptions(r.Context(), auth.CreateUserInput{
+		Email:                body.Email,
+		Password:             body.Password,
+		AutoGeneratePassword: body.AutoGeneratePassword,
+		Role:                 role,
+		InitialBalanceMicro:  body.BalanceMicro,
+		TierID:               strings.TrimSpace(body.TierID),
+		UpdatedBy:            sessionUser(r.Context()).Email,
+	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -129,6 +150,13 @@ func (s *Server) handleAdminSetUserTier(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	userID := r.PathValue("id")
+	if !s.enforceStorefrontNonAdminUser(w, r, userID) {
+		return
+	}
+	if isStorefrontCaller(r.Context()) && body.BypassRateLimits != nil && *body.BypassRateLimits {
+		writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront token cannot enable rate-limit bypass", "")
+		return
+	}
 	actor := sessionUser(r.Context())
 	ov := domain.UserTierOverride{
 		UserID:    userID,
@@ -206,6 +234,15 @@ func (s *Server) handleAdminAdjustBalance(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleAdminListKeys(w http.ResponseWriter, r *http.Request) {
 	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	if isStorefrontCaller(r.Context()) {
+		if userID == "" {
+			writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront token requires user_id filter", "")
+			return
+		}
+		if !s.enforceStorefrontNonAdminUser(w, r, userID) {
+			return
+		}
+	}
 	items, err := s.fullStore.ListAPIKeys(r.Context(), userID)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -223,6 +260,9 @@ func (s *Server) handleAdminCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid api key payload", "")
 		return
 	}
+	if !s.enforceStorefrontNonAdminUser(w, r, body.UserID) {
+		return
+	}
 	rec, rawSecret, err := s.createKey(r.Context(), body.UserID, body.apiKeyFields)
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -236,6 +276,9 @@ func (s *Server) handleAdminCreateKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminUpdateKey(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceStorefrontNonAdminKey(w, r, r.PathValue("id")) {
+		return
+	}
 	var body apiKeyFields
 	if err := decodeStrictJSONBody(w, r, &body, 16<<10); err != nil {
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "invalid key update payload", "")
@@ -250,6 +293,9 @@ func (s *Server) handleAdminUpdateKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminRevokeKey(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceStorefrontNonAdminKey(w, r, r.PathValue("id")) {
+		return
+	}
 	if err := s.fullStore.RevokeAPIKey(r.Context(), r.PathValue("id")); err != nil {
 		writeDomainError(w, "", err, "")
 		return

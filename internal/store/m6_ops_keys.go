@@ -11,7 +11,7 @@ import (
 	"github.com/RelayMux/relaymux/internal/domain"
 )
 
-func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKey, error) {
+func (s *Store) insertAPIKeyTx(ctx context.Context, tx *sql.Tx, k domain.APIKey, now time.Time) (domain.APIKey, error) {
 	if strings.TrimSpace(k.UserID) == "" || strings.TrimSpace(k.KeyHash) == "" || strings.TrimSpace(k.KeyPrefix) == "" {
 		return domain.APIKey{}, fmt.Errorf("%w: user_id, key_prefix, and key_hash are required", domain.ErrInvalidConfig)
 	}
@@ -28,7 +28,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 	if k.Status == "" {
 		k.Status = domain.APIKeyStatusActive
 	}
-	now := time.Now().UTC()
+	k.Name = strings.TrimSpace(k.Name)
 	allowedJSON := marshalStringSlice(k.AllowedModels, []string{"*"})
 	ciphertext := ""
 	if strings.TrimSpace(k.RawSecret) != "" {
@@ -42,14 +42,28 @@ func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKe
 		INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, key_ciphertext, allowed_models_json, allowed_ips_json, rpm_limit, max_concurrency, budget_micro, held_micro, spent_micro, status, expires_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
 	`)
+	if _, err := tx.ExecContext(ctx, q, k.ID, k.UserID, k.Name, k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON, marshalStringSlice(allowedIPs, []string{}),
+		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
+		return domain.APIKey{}, classifyDBErr(err)
+	}
+	k.RawSecret = ""
+	k.Copyable = ciphertext != "" && k.Status != domain.APIKeyStatusRevoked
+	k.AllowedModels = unmarshalStringSlice(allowedJSON, []string{"*"})
+	k.AllowedIPs = allowedIPs
+	k.CreatedAt = now
+	k.UpdatedAt = now
+	return k, nil
+}
+
+func (s *Store) CreateAPIKey(ctx context.Context, k domain.APIKey) (domain.APIKey, error) {
+	now := time.Now().UTC()
 	tx, err := s.beginLedgerWrite(ctx)
 	if err != nil {
 		return domain.APIKey{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, q, k.ID, k.UserID, strings.TrimSpace(k.Name), k.KeyPrefix, k.KeyHash, ciphertext, allowedJSON, marshalStringSlice(allowedIPs, []string{}),
-		k.RPMLimit, k.MaxConcurrency, k.BudgetMicro, k.Status, s.nullableTimeParam(k.ExpiresAt), s.nowParam(now), s.nowParam(now)); err != nil {
-		return domain.APIKey{}, classifyDBErr(err)
+	if _, err := s.insertAPIKeyTx(ctx, tx, k, now); err != nil {
+		return domain.APIKey{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.APIKey{}, err

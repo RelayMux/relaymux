@@ -18,7 +18,7 @@ func (s *Store) CountUsers(ctx context.Context) (int64, error) {
 	return c, nil
 }
 
-func (s *Store) CreateUser(ctx context.Context, u domain.User) (domain.User, error) {
+func (s *Store) insertUserTx(ctx context.Context, tx *sql.Tx, u domain.User, now time.Time) (domain.User, error) {
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
 	if u.Email == "" || u.PasswordHash == "" {
 		return domain.User{}, fmt.Errorf("%w: email and password hash are required", domain.ErrInvalidConfig)
@@ -35,18 +35,82 @@ func (s *Store) CreateUser(ctx context.Context, u domain.User) (domain.User, err
 	if u.BalanceMicro < 0 {
 		return domain.User{}, fmt.Errorf("%w: balance cannot be negative", domain.ErrInvalidConfig)
 	}
-	now := time.Now().UTC()
 	q := s.rebind(`
 		INSERT INTO users (id, email, password_hash, role, status, balance_micro, held_micro, version, totp_secret_enc, totp_enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, 0, 0, '', ?, ?, ?)
 	`)
-	if _, err := s.db.ExecContext(ctx, q, u.ID, u.Email, u.PasswordHash, string(u.Role), u.Status, u.BalanceMicro, u.TOTPEnabled, s.nowParam(now), s.nowParam(now)); err != nil {
+	if _, err := tx.ExecContext(ctx, q, u.ID, u.Email, u.PasswordHash, string(u.Role), u.Status, u.BalanceMicro, u.TOTPEnabled, s.nowParam(now), s.nowParam(now)); err != nil {
 		return domain.User{}, classifyDBErr(err)
 	}
-	s.invalidateHot(hotAuthUser)
 	u.CreatedAt = now
 	u.UpdatedAt = now
 	return u, nil
+}
+
+func (s *Store) ensureAccessTierExistsTx(ctx context.Context, tx *sql.Tx, tierID string) (string, error) {
+	trimmed := strings.TrimSpace(tierID)
+	if trimmed == "" {
+		return "", nil
+	}
+	var existing string
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT id FROM access_tiers WHERE id = ?`), trimmed).Scan(&existing); err != nil {
+		if err == sql.ErrNoRows {
+			return "", domain.ErrNotFound
+		}
+		return "", err
+	}
+	return existing, nil
+}
+
+func (s *Store) CreateUser(ctx context.Context, u domain.User) (domain.User, error) {
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	created, err := s.insertUserTx(ctx, tx, u, now)
+	if err != nil {
+		return domain.User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.User{}, err
+	}
+	s.invalidateHot(hotAuthUser)
+	return created, nil
+}
+
+// CreateUserWithTier atomically creates a user and binds an initial access_tier override in one transaction.
+func (s *Store) CreateUserWithTier(ctx context.Context, u domain.User, tierID, updatedBy string) (domain.User, error) {
+	tierID = strings.TrimSpace(tierID)
+	if tierID == "" {
+		return s.CreateUser(ctx, u)
+	}
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := s.ensureAccessTierExistsTx(ctx, tx, tierID); err != nil {
+		return domain.User{}, err
+	}
+	created, err := s.insertUserTx(ctx, tx, u, now)
+	if err != nil {
+		return domain.User{}, err
+	}
+	if _, err := s.upsertUserTierOverrideTx(ctx, tx, domain.UserTierOverride{
+		UserID:    created.ID,
+		TierID:    tierID,
+		UpdatedBy: updatedBy,
+	}, now); err != nil {
+		return domain.User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.User{}, err
+	}
+	s.invalidateHot(hotAuthUser, hotUserTierOverride)
+	return created, nil
 }
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (domain.User, error) {
@@ -273,14 +337,13 @@ func scanAccessTier(sc rowScanner) (domain.AccessTier, error) {
 	return t, nil
 }
 
-func (s *Store) UpsertUserTierOverride(ctx context.Context, ov domain.UserTierOverride) (domain.UserTierOverride, error) {
+func (s *Store) upsertUserTierOverrideTx(ctx context.Context, tx *sql.Tx, ov domain.UserTierOverride, now time.Time) (domain.UserTierOverride, error) {
 	if strings.TrimSpace(ov.UserID) == "" || strings.TrimSpace(ov.TierID) == "" {
 		return domain.UserTierOverride{}, fmt.Errorf("%w: user_id and tier_id are required", domain.ErrInvalidConfig)
 	}
 	if ov.UpdatedBy == "" {
 		ov.UpdatedBy = "admin"
 	}
-	now := time.Now().UTC()
 	q := s.rebind(`
 		INSERT INTO user_tier_overrides (user_id, tier_id, rpm_limit_override, max_concurrency_override, max_async_tasks_override, bypass_rate_limits, updated_by, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -293,12 +356,29 @@ func (s *Store) UpsertUserTierOverride(ctx context.Context, ov domain.UserTierOv
 			updated_by = excluded.updated_by,
 			updated_at = excluded.updated_at
 	`)
-	if _, err := s.db.ExecContext(ctx, q, ov.UserID, ov.TierID, ov.RPMLimitOverride, ov.MaxConcurrencyOverride, ov.MaxAsyncTasksOverride, ov.BypassRateLimits, ov.UpdatedBy, s.nowParam(now)); err != nil {
+	if _, err := tx.ExecContext(ctx, q, ov.UserID, ov.TierID, ov.RPMLimitOverride, ov.MaxConcurrencyOverride, ov.MaxAsyncTasksOverride, ov.BypassRateLimits, ov.UpdatedBy, s.nowParam(now)); err != nil {
 		return domain.UserTierOverride{}, classifyDBErr(err)
 	}
-	s.invalidateHot(hotUserTierOverride)
 	ov.UpdatedAt = now
 	return ov, nil
+}
+
+func (s *Store) UpsertUserTierOverride(ctx context.Context, ov domain.UserTierOverride) (domain.UserTierOverride, error) {
+	now := time.Now().UTC()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.UserTierOverride{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	updated, err := s.upsertUserTierOverrideTx(ctx, tx, ov, now)
+	if err != nil {
+		return domain.UserTierOverride{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.UserTierOverride{}, err
+	}
+	s.invalidateHot(hotUserTierOverride)
+	return updated, nil
 }
 
 func (s *Store) GetUserTierOverride(ctx context.Context, userID string) (domain.UserTierOverride, bool, error) {

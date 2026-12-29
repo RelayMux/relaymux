@@ -19,6 +19,15 @@ const (
 	ctxKeyUser ctxKey = iota
 	ctxKeySession
 	ctxKeyClientIP
+	ctxKeyTokenScope
+)
+
+type apiTokenScope int
+
+const (
+	tokenScopeNone apiTokenScope = iota
+	tokenScopeAdmin
+	tokenScopeStorefront
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -229,24 +238,52 @@ func (s *Server) handleSessionStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
-	return s.requireSession(next, true)
+	return s.requireSession(next, true, false)
+}
+
+// requireStorefront permits Admin sessions, RELAYMUX_ADMIN_API_TOKEN, and the
+// least-privilege RELAYMUX_STOREFRONT_API_TOKEN on commercial delivery routes.
+func (s *Server) requireStorefront(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireSession(next, true, true)
 }
 
 func (s *Server) requirePortal(next http.HandlerFunc) http.HandlerFunc {
-	return s.requireSession(next, false)
+	return s.requireSession(next, false, false)
 }
 
-func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.HandlerFunc {
+func (s *Server) requireSession(next http.HandlerFunc, adminOnly, allowStorefront bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.auth == nil || s.fullStore == nil {
 			writeProtocolError(w, "", http.StatusServiceUnavailable, "session_unavailable", "session service unavailable", "")
 			return
 		}
-		if adminOnly && s.adminAPIToken != "" {
+		if adminOnly && (s.adminAPIToken != "" || s.storefrontAPIToken != "") {
 			if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authz), "bearer ") {
 				provided := strings.TrimSpace(authz[len("bearer "):])
-				if subtle.ConstantTimeCompare([]byte(provided), []byte(s.adminAPIToken)) != 1 {
+				isAdminToken := s.adminAPIToken != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(s.adminAPIToken)) == 1
+				isStorefrontToken := s.storefrontAPIToken != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(s.storefrontAPIToken)) == 1
+				if !isAdminToken && !isStorefrontToken {
 					writeProtocolError(w, "", http.StatusUnauthorized, "unauthorized", "invalid admin API token", "")
+					return
+				}
+				if isStorefrontToken && !isAdminToken {
+					if !allowStorefront {
+						writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront API token is not permitted on this endpoint", "")
+						return
+					}
+					ctx := context.WithValue(r.Context(), ctxKeyUser, domain.User{
+						ID:     "system:storefront_token",
+						Email:  "system:storefront_token",
+						Role:   domain.RoleAdmin,
+						Status: "active",
+					})
+					ctx = context.WithValue(ctx, ctxKeyTokenScope, tokenScopeStorefront)
+					ctx, err := ledgerWriteContext(ctx, r)
+					if err != nil {
+						writeDomainError(w, "", err, "")
+						return
+					}
+					next(w, r.WithContext(ctx))
 					return
 				}
 				ctx := context.WithValue(r.Context(), ctxKeyUser, domain.User{
@@ -255,6 +292,7 @@ func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.Hand
 					Role:   domain.RoleAdmin,
 					Status: "active",
 				})
+				ctx = context.WithValue(ctx, ctxKeyTokenScope, tokenScopeAdmin)
 				ctx, err := ledgerWriteContext(ctx, r)
 				if err != nil {
 					writeDomainError(w, "", err, "")
@@ -293,6 +331,41 @@ func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.Hand
 		}
 		next(w, r.WithContext(ctx))
 	}
+}
+
+func isStorefrontCaller(ctx context.Context) bool {
+	scope, _ := ctx.Value(ctxKeyTokenScope).(apiTokenScope)
+	return scope == tokenScopeStorefront
+}
+
+// enforceStorefrontNonAdminUser blocks storefront tokens from inspecting or mutating admin accounts.
+func (s *Server) enforceStorefrontNonAdminUser(w http.ResponseWriter, r *http.Request, userID string) bool {
+	if !isStorefrontCaller(r.Context()) {
+		return true
+	}
+	u, err := s.fullStore.GetUserByID(r.Context(), strings.TrimSpace(userID))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return false
+	}
+	if u.Role == domain.RoleAdmin {
+		writeProtocolError(w, "", http.StatusForbidden, "forbidden", "storefront token cannot access admin users", "")
+		return false
+	}
+	return true
+}
+
+// enforceStorefrontNonAdminKey blocks storefront tokens from mutating API keys owned by admin accounts.
+func (s *Server) enforceStorefrontNonAdminKey(w http.ResponseWriter, r *http.Request, keyID string) bool {
+	if !isStorefrontCaller(r.Context()) {
+		return true
+	}
+	k, err := s.fullStore.GetAPIKeyByID(r.Context(), strings.TrimSpace(keyID))
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return false
+	}
+	return s.enforceStorefrontNonAdminUser(w, r, k.UserID)
 }
 
 func sessionUser(ctx context.Context) domain.User {

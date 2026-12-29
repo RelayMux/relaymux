@@ -133,6 +133,9 @@ func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminGrantSubscription(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceStorefrontNonAdminUser(w, r, r.PathValue("id")) {
+		return
+	}
 	var body struct {
 		PlanID    string `json:"plan_id"`
 		Queue     bool   `json:"queue"`

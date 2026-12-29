@@ -79,19 +79,69 @@ func (s *Service) BootstrapAdmin(ctx context.Context, email, password string) er
 	return err
 }
 
+// CreateUserInput configures account creation with optional initial tier binding and locked password generation.
+type CreateUserInput struct {
+	Email                string
+	Password             string
+	AutoGeneratePassword bool
+	Role                 domain.UserRole
+	InitialBalanceMicro  int64
+	TierID               string
+	UpdatedBy            string
+}
+
 // CreateUser registers a new local account with a salted PBKDF2 password hash.
 func (s *Service) CreateUser(ctx context.Context, email, password string, role domain.UserRole, initialBalanceMicro int64) (domain.User, error) {
-	hash, err := HashPassword(password)
-	if err != nil {
-		return domain.User{}, fmt.Errorf("%w: %v", domain.ErrInvalidConfig, err)
+	return s.CreateUserWithOptions(ctx, CreateUserInput{
+		Email:               email,
+		Password:            password,
+		Role:                role,
+		InitialBalanceMicro: initialBalanceMicro,
+	})
+}
+
+// CreateUserWithOptions registers a local account, optionally assigning a non-loginable password hash
+// and binding an initial access tier override inside a single transaction.
+func (s *Service) CreateUserWithOptions(ctx context.Context, in CreateUserInput) (domain.User, error) {
+	role := in.Role
+	if role == "" {
+		role = domain.RoleUser
 	}
-	return s.store.CreateUser(ctx, domain.User{
-		Email:        email,
+	if role != domain.RoleUser && role != domain.RoleAdmin {
+		return domain.User{}, fmt.Errorf("%w: role must be user or admin", domain.ErrInvalidConfig)
+	}
+	if in.AutoGeneratePassword && in.Password != "" {
+		return domain.User{}, fmt.Errorf("%w: provide either password or auto_generate_password", domain.ErrInvalidConfig)
+	}
+	if in.AutoGeneratePassword && role != domain.RoleUser {
+		return domain.User{}, fmt.Errorf("%w: auto_generate_password is only supported for user accounts", domain.ErrInvalidConfig)
+	}
+	var (
+		hash string
+		err  error
+	)
+	if in.AutoGeneratePassword {
+		hash, err = LockedPasswordHash()
+		if err != nil {
+			return domain.User{}, err
+		}
+	} else {
+		hash, err = HashPassword(in.Password)
+		if err != nil {
+			return domain.User{}, fmt.Errorf("%w: %v", domain.ErrInvalidConfig, err)
+		}
+	}
+	u := domain.User{
+		Email:        in.Email,
 		PasswordHash: hash,
 		Role:         role,
 		Status:       "active",
-		BalanceMicro: initialBalanceMicro,
-	})
+		BalanceMicro: in.InitialBalanceMicro,
+	}
+	if strings.TrimSpace(in.TierID) != "" {
+		return s.store.CreateUserWithTier(ctx, u, in.TierID, in.UpdatedBy)
+	}
+	return s.store.CreateUser(ctx, u)
 }
 
 // Login validates email/password and creates a persisted session + CSRF token.

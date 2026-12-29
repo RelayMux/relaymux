@@ -64,6 +64,33 @@ func TestCORSAllowedOriginsConfigAtStartup(t *testing.T) {
 	}
 }
 
+func TestStorefrontAPITokenConfigValidation(t *testing.T) {
+	base := serverConfig{
+		Env:       "development",
+		SecretKey: strings.Repeat("s", 32),
+	}
+
+	short := base
+	short.StorefrontAPIToken = "too-short"
+	if err := validateEnvConfig(short, discardLogger()); err == nil || !strings.Contains(err.Error(), "RELAYMUX_STOREFRONT_API_TOKEN") {
+		t.Fatalf("expected short storefront token error, got %v", err)
+	}
+
+	same := base
+	same.AdminAPIToken = strings.Repeat("a", 32)
+	same.StorefrontAPIToken = strings.Repeat("a", 32)
+	if err := validateEnvConfig(same, discardLogger()); err == nil || !strings.Contains(err.Error(), "distinct") {
+		t.Fatalf("expected identical admin/storefront token error, got %v", err)
+	}
+
+	valid := base
+	valid.AdminAPIToken = strings.Repeat("a", 32)
+	valid.StorefrontAPIToken = strings.Repeat("b", 32)
+	if err := validateEnvConfig(valid, discardLogger()); err != nil {
+		t.Fatalf("expected distinct >=32-byte tokens to pass, got %v", err)
+	}
+}
+
 func startTestServer(t *testing.T, ctx context.Context, args []string, logger *slog.Logger) (string, <-chan error) {
 	t.Helper()
 	addrCh := make(chan string, 1)
