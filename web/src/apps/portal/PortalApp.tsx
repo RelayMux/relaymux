@@ -28,8 +28,8 @@ import {
   isPortalRegisterRoute,
   resolvePortalSection,
 } from "./portal-nav";
-import { loadPortalWorkspace, type BillingSubscriptionSummary } from "./portal-workspace";
-import type { PortalApiKey, PortalOrder, PortalOverview, PortalPlan, PortalPublicModel } from "./types";
+import { loadPortalWorkspace, type BillingSubscriptionSummary, type PortalWorkspaceModel } from "./portal-workspace";
+import type { PortalApiKey, PortalOrder, PortalOverview, PortalPlan } from "./types";
 
 export default function PortalApp({
   brand,
@@ -53,7 +53,7 @@ export default function PortalApp({
   const [keys, setKeys] = useState<PortalApiKey[]>([]);
   const [orders, setOrders] = useState<PortalOrder[]>([]);
   const [plans, setPlans] = useState<PortalPlan[]>([]);
-  const [models, setModels] = useState<PortalPublicModel[]>([]);
+  const [models, setModels] = useState<PortalWorkspaceModel[]>([]);
   const [optInBusy, setOptInBusy] = useState(false);
   const announcements = usePortalAnnouncements(Boolean(session));
   const activeUser = useRef<string | undefined>(undefined);

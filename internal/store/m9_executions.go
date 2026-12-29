@@ -42,6 +42,13 @@ func (s *Store) ManagedTarget(ctx context.Context, route, provider string) (Exec
 	return e, t, err
 }
 
+// IsPublishedManagedProvider reports whether providerID is published by a managed compute deployment.
+func (s *Store) IsPublishedManagedProvider(ctx context.Context, providerID string) (bool, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM compute_deployments WHERE published_provider_id=?`), providerID).Scan(&count)
+	return count > 0, err
+}
+
 const executionFields = `request_id,deployment_id,revision,artifact_id,route_id,owner_id,input_digest,deadline,phase,handle,heartbeat`
 
 func scanExecution(row rowScanner) (Execution, error) {

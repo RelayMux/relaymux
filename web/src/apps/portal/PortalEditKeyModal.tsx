@@ -11,7 +11,8 @@ import {
 import { useI18n } from "@/i18n";
 import { ApiError, apiRequest } from "@/lib/api";
 import { formatAllowedIPsInput, parseAllowedIPsInput } from "@/lib/ip-allowlist";
-import type { PortalApiKey, PortalPublicModel } from "./types";
+import type { PortalWorkspaceModel } from "./portal-workspace";
+import type { PortalApiKey } from "./types";
 
 function toLocalDateTimeInput(iso?: string | null): string {
   if (!iso) return "";
@@ -36,7 +37,7 @@ export function PortalEditKeyModal({
   onSaved,
 }: {
   keyItem: PortalApiKey;
-  models: PortalPublicModel[];
+  models: PortalWorkspaceModel[];
   currency: string;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -50,11 +51,14 @@ export function PortalEditKeyModal({
   const [allowedIPs, setAllowedIPs] = useState(() => formatAllowedIPsInput(keyItem.allowed_ips));
   const modelOptions = useMemo<ModelScopeOption[]>(
     () =>
-      models.map((m) => ({
-        id: m.id,
-        displayName: m.display_name,
-        modality: m.modality,
-      })),
+      models
+        .filter((m) => m.available !== false)
+        .map((m) => ({
+          id: m.id,
+          displayName: m.display_name,
+          modality: m.modality,
+          accessMode: m.access_mode,
+        })),
     [models],
   );
   const [rpm, setRpm] = useState(keyItem.rpm_limit !== null ? String(keyItem.rpm_limit) : "");

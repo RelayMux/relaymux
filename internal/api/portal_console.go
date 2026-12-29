@@ -105,7 +105,8 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]portalModelView, 0, len(models))
 	for _, m := range models {
-		if !m.VisibleInStorefront {
+		available := auth.MatchModelScope(limits.AllowedModels, m.ID, m.AccessMode == domain.AccessWhitelistOnly)
+		if !m.VisibleInStorefront && !(m.AccessMode == domain.AccessWhitelistOnly && available) {
 			continue
 		}
 		m, err = s.publicRetail(r.Context(), m, cfg.BaseCurrency)
@@ -114,7 +115,6 @@ func (s *Server) handlePortalModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		retail := catalogRetailItems(m)
-		available := auth.MatchModelScope(limits.AllowedModels, m.ID, m.AccessMode == domain.AccessWhitelistOnly)
 		var exclusive *catalogPricing
 		if available {
 			exclusive, err = s.catalogExclusivePrice(ctx, u, m, cfg.BaseCurrency, retail)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -79,6 +80,10 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 	if target.Durable() {
 		return ProbeResult{ProviderID: providerID, Error: "GPU readiness unknown until inference"}, nil
 	}
+	managed, err := s.store.IsPublishedManagedProvider(ctx, providerID)
+	if err != nil {
+		return ProbeResult{}, err
+	}
 	p, err := s.store.GetProvider(ctx, providerID, true)
 	if err != nil {
 		return ProbeResult{}, err
@@ -91,9 +96,14 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 		return ProbeResult{ProviderID: p.ID, OK: false, StatusCode: 503, Error: cleanErr}, nil
 	}
 
-	probeURL, err := p.OutboundProfile.Endpoint(p.BaseURL, p.ProtocolType, domain.OpModels, "")
-	if errors.Is(err, domain.ErrUnsupportedProtocol) && p.OutboundProfile.CloudProvider != "" {
-		return ProbeResult{ProviderID: p.ID, Error: "zero-cost model probe unavailable for this cloud endpoint"}, nil
+	var probeURL string
+	if managed && p.OutboundProfile.CloudProvider == "" && p.OutboundProfile.OperationPaths[domain.OpModels] == "" {
+		probeURL, err = managedHealthProbeURL(p.BaseURL)
+	} else {
+		probeURL, err = p.OutboundProfile.Endpoint(p.BaseURL, p.ProtocolType, domain.OpModels, "")
+		if errors.Is(err, domain.ErrUnsupportedProtocol) && p.OutboundProfile.CloudProvider != "" {
+			return ProbeResult{ProviderID: p.ID, Error: "zero-cost model probe unavailable for this cloud endpoint"}, nil
+		}
 	}
 	if err != nil {
 		return ProbeResult{}, err
@@ -139,6 +149,17 @@ func (s *Service) ProbeProvider(ctx context.Context, providerID string) (ProbeRe
 	}
 	_ = s.store.RecordProviderHealth(ctx, p.ID, "circuit_open", errMsg, &until)
 	return ProbeResult{ProviderID: p.ID, OK: false, StatusCode: resp.StatusCode, LatencyMs: latency, Error: errMsg}, nil
+}
+
+func managedHealthProbeURL(base string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("%w: invalid managed provider base URL", domain.ErrInvalidConfig)
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/health"
+	u.RawPath = ""
+	u.RawQuery = ""
+	return u.String(), nil
 }
 
 func applyProviderProbeAuth(req *http.Request, p domain.Provider) {

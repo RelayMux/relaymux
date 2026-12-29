@@ -24,7 +24,8 @@ import { parseAllowedIPsInput } from "@/lib/ip-allowlist";
 import { PortalEditKeyModal } from "./PortalEditKeyModal";
 import { PortalMintedKeyDialog } from "./PortalMintedKeyDialog";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
-import type { PortalApiKey, PortalKeyStatusResult, PortalPublicModel } from "./types";
+import type { PortalWorkspaceModel } from "./portal-workspace";
+import type { PortalApiKey, PortalKeyStatusResult } from "./types";
 
 export function PortalKeysSection({
   keys,
@@ -33,7 +34,7 @@ export function PortalKeysSection({
   onReload,
 }: {
   keys: PortalApiKey[];
-  models: PortalPublicModel[];
+  models: PortalWorkspaceModel[];
   currency: string;
   onReload: () => Promise<void>;
 }) {
@@ -63,11 +64,14 @@ export function PortalKeysSection({
   );
   const modelOptions = useMemo<ModelScopeOption[]>(
     () =>
-      models.map((m) => ({
-        id: m.id,
-        displayName: m.display_name,
-        modality: m.modality,
-      })),
+      models
+        .filter((m) => m.available !== false)
+        .map((m) => ({
+          id: m.id,
+          displayName: m.display_name,
+          modality: m.modality,
+          accessMode: m.access_mode,
+        })),
     [models],
   );
 

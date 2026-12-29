@@ -20,11 +20,11 @@ import { PortalQuickConnectPanel } from "./PortalQuickConnectPanel";
 import { PortalSpendChart } from "./PortalSpendChart";
 import { PortalWindowBar } from "./PortalWindowBar";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
+import type { PortalWorkspaceModel } from "./portal-workspace";
 import type {
   PortalActiveSub,
   PortalApiKey,
   PortalOverview,
-  PortalPublicModel,
   PortalRemainingSub,
 } from "./types";
 
@@ -87,7 +87,7 @@ export function PortalOverviewSection({
   activeSub: PortalActiveSub | null;
   activeSubs?: PortalActiveSub[];
   activeKeys: PortalApiKey[];
-  models: PortalPublicModel[];
+  models: PortalWorkspaceModel[];
   optInBusy: boolean;
   onToggleWalletOptIn: () => void;
   onNavigateSection: (section: "keys" | "usage" | "billing") => void;
@@ -95,7 +95,7 @@ export function PortalOverviewSection({
   const { t } = useI18n();
   const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
-  const sampleModel = models[0]?.id ?? "gpt-5.2";
+  const sampleModel = models.find((m) => m.available !== false)?.id ?? models[0]?.id ?? "gpt-5.2";
   const heldMicro = overview?.held_micro ?? 0;
   const debtMicro = overview?.debt_micro ?? 0;
   const subsList = activeSubs && activeSubs.length > 0 ? activeSubs : activeSub ? [activeSub] : [];

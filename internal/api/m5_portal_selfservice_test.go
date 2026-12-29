@@ -804,3 +804,106 @@ func TestM5PortalUsageDateRangeFilter(t *testing.T) {
 	load("from=2026-12-17&to=2026-12-10", http.StatusBadRequest)
 	load("from=2026-12-10&to=2026-12-10&days=0", http.StatusBadRequest)
 }
+
+func TestPortalModelsAuthorizedHiddenWhitelistVisibility(t *testing.T) {
+	ctx := t.Context()
+	srv, st := openM5PortalTestServer(t)
+	adminTok, adminCSRF := m5PortalAdmin(t, srv)
+	m5PortalRequest(t, srv, http.MethodPut, "/api/v1/admin/settings",
+		`{"revision":0,"base_currency":"USD","margin_floor_bps":0,"sync_fx":false}`, adminTok, adminCSRF, "", nil, http.StatusOK)
+
+	for _, m := range []domain.Model{
+		{
+			ID: "storefront-pub", DisplayName: "Storefront Public", Modality: domain.ModalityLLM,
+			AccessMode: domain.AccessPublic, BillingMode: domain.BillingPerCall, FixedMicro: 1000,
+			VisibleInStorefront: true, Enabled: true,
+		},
+		{
+			ID: "hidden-cv-wl", DisplayName: "Hidden CV Whitelist", Modality: domain.ModalityImage,
+			AccessMode: domain.AccessWhitelistOnly, BillingMode: domain.BillingPerCall, FixedMicro: 2000,
+			VisibleInStorefront: false, Enabled: true,
+		},
+		{
+			ID: "hidden-pub", DisplayName: "Hidden Public", Modality: domain.ModalityLLM,
+			AccessMode: domain.AccessPublic, BillingMode: domain.BillingPerCall, FixedMicro: 1000,
+			VisibleInStorefront: false, Enabled: true,
+		},
+	} {
+		if _, err := st.UpsertModel(ctx, m); err != nil {
+			t.Fatalf("seed model %s: %v", m.ID, err)
+		}
+	}
+
+	const pass = "Password123!"
+	customer, err := srv.AuthService().CreateUser(ctx, "hidden-wl-user@example.test", pass, domain.RoleUser, 10_000_000)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	userTok, _ := m5PortalLogin(t, srv, customer.Email, pass)
+
+	// Unauthenticated storefront /api/v1/public/models must NEVER expose hidden models.
+	checkPublic := func() {
+		t.Helper()
+		rec := m5PortalRequest(t, srv, http.MethodGet, "/api/v1/public/models", "", "", "", "", nil, http.StatusOK)
+		if strings.Contains(rec.Body.String(), "hidden-cv-wl") || strings.Contains(rec.Body.String(), "hidden-pub") {
+			t.Fatalf("/api/v1/public/models leaked hidden model: %s", rec.Body.String())
+		}
+	}
+	checkPublic()
+
+	loadPortal := func() map[string]portalModelView {
+		t.Helper()
+		rec := m5PortalRequest(t, srv, http.MethodGet, "/api/v1/portal/models", "", userTok, "", "", nil, http.StatusOK)
+		var resp struct {
+			Data []portalModelView `json:"data"`
+		}
+		m5Decode(t, rec.Body.String(), &resp)
+		var raw any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode raw: %v", err)
+		}
+		assertPortalFirewall(t, "GET /api/v1/portal/models", raw)
+		out := make(map[string]portalModelView, len(resp.Data))
+		for _, m := range resp.Data {
+			out[m.ID] = m
+		}
+		return out
+	}
+
+	// Standard wildcard ("*") user must NOT see hidden whitelist or hidden public models.
+	before := loadPortal()
+	if _, ok := before["storefront-pub"]; !ok {
+		t.Fatalf("expected storefront-pub in portal models: %+v", before)
+	}
+	if _, ok := before["hidden-cv-wl"]; ok {
+		t.Fatalf("standard user leaked hidden whitelist model: %+v", before)
+	}
+	if _, ok := before["hidden-pub"]; ok {
+		t.Fatalf("standard user leaked hidden public model: %+v", before)
+	}
+
+	// Once user's tier explicitly grants hidden-cv-wl, /api/v1/portal/models exposes it as available,
+	// while hidden-pub stays hidden and /api/v1/public/models remains leak-free.
+	tier, err := st.CreateAccessTier(ctx, domain.AccessTier{
+		Slug: "internal-cv", Name: "Internal CV", AllowedModels: []string{"*", "hidden-cv-wl"},
+		RPMLimit: 60, MaxConcurrency: 5, MaxAsyncTasks: 5,
+	})
+	if err != nil {
+		t.Fatalf("create tier: %v", err)
+	}
+	if _, err := st.UpsertUserTierOverride(ctx, domain.UserTierOverride{
+		UserID: customer.ID, TierID: tier.ID, UpdatedBy: "test",
+	}); err != nil {
+		t.Fatalf("assign tier: %v", err)
+	}
+
+	after := loadPortal()
+	wl, ok := after["hidden-cv-wl"]
+	if !ok || !wl.Available || wl.AccessMode != domain.AccessWhitelistOnly {
+		t.Fatalf("expected authorized hidden-cv-wl available in portal models, got ok=%v view=%+v", ok, wl)
+	}
+	if _, ok := after["hidden-pub"]; ok {
+		t.Fatalf("hidden-pub must stay hidden even for elevated tier: %+v", after)
+	}
+	checkPublic()
+}

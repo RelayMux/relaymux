@@ -345,7 +345,9 @@ export function ModelScopePicker({
               visibleModels.map((model) => {
                 const exactSelected = activeSet.has(model.id);
                 const matchedWildcard = !exactSelected
-                  ? wildcardPatterns.find((p) => matchGlobPattern(p, model.id))
+                  ? wildcardPatterns.find(
+                      (p) => !(model.accessMode === "whitelist_only" && p === "*") && matchGlobPattern(p, model.id),
+                    )
                   : undefined;
                 const checked = exactSelected || Boolean(matchedWildcard);
                 return (
