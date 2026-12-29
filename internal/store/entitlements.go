@@ -31,8 +31,11 @@ func (s *Store) fulfilPlanTx(ctx context.Context, tx *sql.Tx, userID, planID str
 		}
 		return "", err
 	}
-	var days int64
-	err := tx.QueryRowContext(ctx, s.rebind("SELECT duration_days FROM subscription_plans WHERE id=? AND revision=?"), planID, revision).Scan(&days)
+	var (
+		days         int64
+		stackingMode string
+	)
+	err := tx.QueryRowContext(ctx, s.rebind("SELECT duration_days, stacking_mode FROM subscription_plans WHERE id=? AND revision=?"), planID, revision).Scan(&days, &stackingMode)
 	if err == sql.ErrNoRows {
 		return "", domain.ErrNotFound
 	}
@@ -42,24 +45,32 @@ func (s *Store) fulfilPlanTx(ctx context.Context, tx *sql.Tx, userID, planID str
 	if days < 1 || days > 365*10000 {
 		return "", fmt.Errorf("%w: invalid duration", domain.ErrInvalidConfig)
 	}
-	if _, err = tx.ExecContext(ctx, s.rebind("UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status='active' AND expires_at<=?"), userID, s.nowParam(now)); err != nil {
+	if _, err = tx.ExecContext(ctx, s.rebind("UPDATE user_subscriptions SET status='expired' WHERE user_id=? AND status IN ('active','scheduled') AND expires_at<=?"), userID, s.nowParam(now)); err != nil {
 		return "", err
 	}
 	start, status := now, "active"
-	var prior any
-	q := s.rebind(`SELECT expires_at FROM user_subscriptions WHERE user_id = ?
-		AND status IN ('active','scheduled') AND expires_at > ? ORDER BY expires_at DESC LIMIT 1`)
-	err = tx.QueryRowContext(ctx, q, userID, s.nowParam(now)).Scan(&prior)
-	if err == nil {
-		if !queue {
-			return "", domain.ErrConflict
+	normStacking := domain.NormalizeStackingMode(stackingMode)
+	if normStacking != domain.StackingModeParallel {
+		var prior any
+		q := s.rebind(`SELECT us.expires_at
+			FROM user_subscriptions us
+			WHERE us.user_id = ?
+			  AND us.status IN ('active','scheduled')
+			  AND us.expires_at > ?
+			  AND us.stacking_mode = 'queue'
+			ORDER BY us.expires_at DESC LIMIT 1`)
+		err = tx.QueryRowContext(ctx, q, userID, s.nowParam(now)).Scan(&prior)
+		if err == nil {
+			if !queue {
+				return "", domain.ErrConflict
+			}
+			start, status = parseSQLTime(prior), "scheduled"
+			if !start.After(now) {
+				return "", domain.ErrInvalidConfig
+			}
+		} else if err != sql.ErrNoRows {
+			return "", err
 		}
-		start, status = parseSQLTime(prior), "scheduled"
-		if !start.After(now) {
-			return "", domain.ErrInvalidConfig
-		}
-	} else if err != sql.ErrNoRows {
-		return "", err
 	}
 	end := start.AddDate(0, 0, int(days))
 	if end.Year() > 9999 {
@@ -67,8 +78,8 @@ func (s *Store) fulfilPlanTx(ctx context.Context, tx *sql.Tx, userID, planID str
 	}
 	id := newID("sub")
 	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO user_subscriptions
-  (id,user_id,plan_id,plan_revision,status,starts_at,expires_at,source,source_ref)
-  VALUES(?,?,?,?,?,?,?,?,?)`), id, userID, planID, revision, status, s.nowParam(start), s.nowParam(end), source, ref)
+  (id,user_id,plan_id,plan_revision,status,starts_at,expires_at,source,source_ref,stacking_mode)
+  VALUES(?,?,?,?,?,?,?,?,?,?)`), id, userID, planID, revision, status, s.nowParam(start), s.nowParam(end), source, ref, normStacking)
 	if err != nil {
 		return "", classifyDBErr(err)
 	}

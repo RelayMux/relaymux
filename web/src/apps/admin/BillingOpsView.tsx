@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   DataTable,
+  Input,
   Modal,
   Panel,
   PanelHeader,
@@ -13,9 +14,11 @@ import {
   TabsTrigger,
   type ColumnDef,
 } from "@/components/ui";
-import { Select, SelectOption } from "@/components/ui/form-controls";
+import { Checkbox, Select, SelectOption } from "@/components/ui/form-controls";
+import { useI18n } from "@/i18n";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useReferenceMoney } from "@/lib/display-currency-context";
+import { formatPlanLimitsSummary, normalizeQuotaUnit, normalizeStackingMode } from "@/lib/quota";
 import { AdminPageHeader } from "./AdminPageHeader";
 import { BillingPlanDrawer } from "./BillingPlanDrawer";
 import { BillingRedeemPanel } from "./BillingRedeemPanel";
@@ -25,6 +28,7 @@ import type { AdminPlan, AdminSettingsPayload, AdminUser } from "./types";
 
 export function BillingOpsView() {
   const ta = useCommerceText();
+  const { locale } = useI18n();
   const referenceMoney = useReferenceMoney();
   const [plans, setPlans] = useState<AdminPlan[]>([]);
   const [plansEnabled, setPlansEnabled] = useState(true);
@@ -39,6 +43,8 @@ export function BillingOpsView() {
   const [grantOpen, setGrantOpen] = useState(false);
   const [grantUserId, setGrantUserId] = useState("");
   const [grantPlanId, setGrantPlanId] = useState("");
+  const [grantQueue, setGrantQueue] = useState(false);
+  const [grantSourceRef, setGrantSourceRef] = useState("");
   const [granting, setGranting] = useState(false);
   const [grantErr, setGrantErr] = useState("");
 
@@ -105,6 +111,8 @@ export function BillingOpsView() {
     setGrantErr("");
     setGrantUserId(users[0]?.id ?? "");
     setGrantPlanId(plans[0]?.id ?? "");
+    setGrantQueue(false);
+    setGrantSourceRef("");
     setGrantOpen(true);
   }
 
@@ -124,12 +132,18 @@ export function BillingOpsView() {
     try {
       await apiRequest(`/api/v1/admin/users/${grantUserId}/subscriptions`, {
         method: "POST",
-        body: { plan_id: grantPlanId },
+        body: {
+          plan_id: grantPlanId,
+          ...(grantQueue ? { queue: true } : {}),
+          ...(grantSourceRef.trim() ? { source_ref: grantSourceRef.trim() } : {}),
+        },
       });
       setMsg(ta("planGrantedMsg"));
       setGrantOpen(false);
       setGrantUserId(users[0]?.id ?? "");
       setGrantPlanId(plans[0]?.id ?? "");
+      setGrantQueue(false);
+      setGrantSourceRef("");
       await load();
     } catch (err) {
       setGrantErr(err instanceof ApiError ? err.message : ta("planGrantFailed"));
@@ -151,6 +165,28 @@ export function BillingOpsView() {
       ),
     },
     {
+      key: "unit",
+      header: ta("planUnitCol"),
+      cell: (r) => {
+        const unit = normalizeQuotaUnit(r.quota_unit);
+        const stacking = normalizeStackingMode(r.stacking_mode);
+        const unitText =
+          unit === "tokens"
+            ? ta("planUnitTokens")
+            : unit === "requests"
+              ? ta("planUnitRequests")
+              : ta("planUnitMoney").replace("{cur}", currency || ta("currencyBase"));
+        return (
+          <div className="flex flex-wrap gap-1.5">
+            <Badge tone={unit === "money" ? "neutral" : "accent"}>{unitText}</Badge>
+            <Badge tone={stacking === "parallel" ? "healthy" : "neutral"}>
+              {stacking === "parallel" ? ta("planStackingParallelShort") : ta("planStackingQueueShort")}
+            </Badge>
+          </div>
+        );
+      },
+    },
+    {
       key: "price",
       header: ta("priceLabel"),
       mono: true,
@@ -165,7 +201,11 @@ export function BillingOpsView() {
       mono: true,
       align: "right",
       cell: (r) =>
-        `${r.quota_5h_micro ? referenceMoney(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? referenceMoney(r.quota_7d_micro, currency) : "--"}`,
+        formatPlanLimitsSummary(r, currency, referenceMoney, locale, {
+          total: ta("commerceWindowTotal"),
+          h5: ta("commerceWindow5h"),
+          d7: ta("commerceWindow7d"),
+        }),
     },
     {
       key: "status",
@@ -234,7 +274,16 @@ export function BillingOpsView() {
           ) : null}
           <Panel>
             <PanelHeader
-              title={ta("subscriptionPlansTitle")}
+              title={
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{ta("subscriptionPlansTitle")}</span>
+                  {currency ? (
+                    <Badge tone="neutral" data-testid="plans-ledger-currency">
+                      {ta("planLedgerCurrencyBadge").replace("{cur}", currency)}
+                    </Badge>
+                  ) : null}
+                </div>
+              }
               action={
                 <>
                   <Button
@@ -349,6 +398,18 @@ export function BillingOpsView() {
               </SelectOption>
             ))}
           </Select>
+          <Input
+            id="grant-source-ref"
+            label={ta("grantSourceRefLabel")}
+            value={grantSourceRef}
+            onChange={(e) => setGrantSourceRef(e.target.value)}
+            placeholder={ta("grantSourceRefPlaceholder")}
+            className="tabular-mono"
+            disabled={granting}
+          />
+          <Checkbox checked={grantQueue} onChange={(e) => setGrantQueue(e.target.checked)} disabled={granting}>
+            {ta("grantQueueLabel")}
+          </Checkbox>
         </form>
       </Modal>
     </div>

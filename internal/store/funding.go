@@ -86,7 +86,7 @@ func (s *Store) releaseKeyBudgetTx(ctx context.Context, tx *sql.Tx, keyID string
 	return err
 }
 
-// tryHoldSubscriptionTx checks for an active plan covering req.ModelID.
+// tryHoldSubscriptionTx checks all active plans covering req.ModelID & modality in deterministic priority order.
 // Returns (hold, usedSubscription, walletFallbackNotice, err).
 func (s *Store) tryHoldSubscriptionTx(ctx context.Context, tx *sql.Tx, req HoldRequest, now time.Time) (domain.Hold, bool, bool, error) {
 	if req.ForceWallet || strings.TrimSpace(req.ModelID) == "" {
@@ -94,134 +94,223 @@ func (s *Store) tryHoldSubscriptionTx(ctx context.Context, tx *sql.Tx, req HoldR
 	}
 	nowVal := s.nowParam(now)
 
-	q := s.rebind(`
-		SELECT us.id, us.starts_at, us.wallet_opt_in,
-		       p.quota_5h_micro, p.quota_7d_micro, p.model_scope_json
+	rows, err := tx.QueryContext(ctx, s.rebind(`
+		SELECT us.id, us.user_id, us.plan_id, us.plan_revision, us.status, us.starts_at, us.expires_at,
+		       us.source, us.source_ref, us.wallet_opt_in,
+		       p.id, p.revision, p.name, p.price_micro, p.duration_days,
+		       p.quota_unit, p.quota_total, p.quota_5h_micro, p.quota_7d_micro,
+		       p.stacking_mode, p.model_scope_json, p.model_weights_json, p.output_token_weight,
+		       p.enabled, p.sort_order
 		FROM user_subscriptions us
 		JOIN subscription_plans p ON p.id = us.plan_id AND p.revision = us.plan_revision
 		WHERE us.user_id = ? AND us.status IN ('active','scheduled') AND us.starts_at <= ? AND us.expires_at > ?
-		ORDER BY us.starts_at DESC, us.id LIMIT 1
-	`)
-	var (
-		subID       string
-		startsRaw   any
-		walletOptIn bool
-		q5, q7      sql.NullInt64
-		scopeJSON   string
-	)
-	err := tx.QueryRowContext(ctx, q, req.UserID, nowVal, nowVal).Scan(&subID, &startsRaw, &walletOptIn, &q5, &q7, &scopeJSON)
-	if err == sql.ErrNoRows {
-		return domain.Hold{}, false, false, nil
-	}
+	`), req.UserID, nowVal, nowVal)
 	if err != nil {
 		return domain.Hold{}, false, false, err
 	}
-	scope := unmarshalStrictStringSlice(scopeJSON)
-	if !planCoversModel(scope, req.ModelID) {
+	var candidates []activeSubCandidate
+	for rows.Next() {
+		var (
+			c                      activeSubCandidate
+			sa, ea                 any
+			qTotal, q5, q7         sql.NullInt64
+			scopeJSON, weightsJSON string
+		)
+		if err := rows.Scan(
+			&c.sub.ID, &c.sub.UserID, &c.sub.PlanID, &c.sub.PlanRevision, &c.sub.Status, &sa, &ea,
+			&c.sub.Source, &c.sub.SourceRef, &c.sub.WalletOptIn,
+			&c.plan.ID, &c.plan.Revision, &c.plan.Name, &c.plan.PriceMicro, &c.plan.DurationDays,
+			&c.plan.QuotaUnit, &qTotal, &q5, &q7,
+			&c.plan.StackingMode, &scopeJSON, &weightsJSON, &c.plan.OutputTokenWeight,
+			&c.plan.Enabled, &c.plan.SortOrder,
+		); err != nil {
+			_ = rows.Close()
+			return domain.Hold{}, false, false, err
+		}
+		c.sub.StartsAt = parseSQLTime(sa)
+		c.sub.ExpiresAt = parseSQLTime(ea)
+		c.plan.QuotaUnit = domain.NormalizeQuotaUnit(c.plan.QuotaUnit)
+		c.plan.StackingMode = domain.NormalizeStackingMode(c.plan.StackingMode)
+		if qTotal.Valid {
+			v := qTotal.Int64
+			c.plan.QuotaTotal = &v
+		}
+		if q5.Valid {
+			v := q5.Int64
+			c.plan.Quota5hMicro = &v
+		}
+		if q7.Valid {
+			v := q7.Int64
+			c.plan.Quota7dMicro = &v
+		}
+		c.plan.ModelScope = unmarshalStrictStringSlice(scopeJSON)
+		c.plan.ModelWeights = unmarshalModelWeights(weightsJSON)
+		if planCoversModelAndModality(c.plan, req) {
+			candidates = append(candidates, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return domain.Hold{}, false, false, err
+	}
+	// Close before writing windows: the SQLite pool permits only one connection.
+	if err := rows.Close(); err != nil {
+		return domain.Hold{}, false, false, err
+	}
+	if len(candidates) == 0 {
 		return domain.Hold{}, false, false, nil
 	}
-	startsAt := parseSQLTime(startsRaw)
 
-	// Ensure and lock enabled windows in deterministic order (5h then 7d) to avoid PG deadlocks.
-	var windows []pinnedWindow
-	if q5.Valid {
-		w, err := s.lockOrInitWindowTx(ctx, tx, subID, domain.WindowKind5h, startsAt, now, domain.Window5hDuration, q5.Int64)
-		if err != nil {
-			return domain.Hold{}, false, false, err
-		}
-		windows = append(windows, w)
-	}
-	if q7.Valid {
-		w, err := s.lockOrInitWindowTx(ctx, tx, subID, domain.WindowKind7d, startsAt, now, domain.Window7dDuration, q7.Int64)
-		if err != nil {
-			return domain.Hold{}, false, false, err
-		}
-		windows = append(windows, w)
-	}
+	sortActiveSubCandidates(candidates)
 
-	var limiting *pinnedWindow
-	for i := range windows {
-		w := &windows[i]
-		if w.used+w.held+req.HoldMicro > w.limit {
-			if limiting == nil || w.remaining < limiting.remaining {
-				limiting = w
+	anyWalletOptIn := false
+	var bestQuotaErr *domain.QuotaExceededError
+
+	for _, cand := range candidates {
+		if cand.sub.WalletOptIn {
+			anyWalletOptIn = true
+		}
+		unit := cand.plan.NormalizedQuotaUnit()
+		holdUnits := computeHoldQuotaUnits(cand.plan, req)
+
+		// Lock enabled windows in deterministic order (total -> 5h -> 7d) to avoid PG deadlocks.
+		var windows []pinnedWindow
+		if cand.plan.QuotaTotal != nil {
+			w, err := s.lockOrInitWindowTx(ctx, tx, cand.sub.ID, domain.WindowKindTotal, cand.sub.StartsAt, cand.sub.ExpiresAt, now, *cand.plan.QuotaTotal)
+			if err != nil {
+				return domain.Hold{}, false, false, err
+			}
+			windows = append(windows, w)
+		}
+		if cand.plan.Quota5hMicro != nil {
+			w, err := s.lockOrInitWindowTx(ctx, tx, cand.sub.ID, domain.WindowKind5h, cand.sub.StartsAt, cand.sub.ExpiresAt, now, *cand.plan.Quota5hMicro)
+			if err != nil {
+				return domain.Hold{}, false, false, err
+			}
+			windows = append(windows, w)
+		}
+		if cand.plan.Quota7dMicro != nil {
+			w, err := s.lockOrInitWindowTx(ctx, tx, cand.sub.ID, domain.WindowKind7d, cand.sub.StartsAt, cand.sub.ExpiresAt, now, *cand.plan.Quota7dMicro)
+			if err != nil {
+				return domain.Hold{}, false, false, err
+			}
+			windows = append(windows, w)
+		}
+
+		var limiting *pinnedWindow
+		for i := range windows {
+			w := &windows[i]
+			if w.used+w.held+holdUnits > w.limit {
+				if limiting == nil || w.remaining < limiting.remaining {
+					limiting = w
+				}
 			}
 		}
-	}
-	if limiting != nil {
-		if walletOptIn {
-			return domain.Hold{}, false, true, nil
-		}
-		return domain.Hold{}, false, false, &domain.QuotaExceededError{
-			LimitingWindow:      limiting.kind,
-			ResetsAt:            limiting.resetsAt,
-			RemainingMicro:      limiting.remaining,
-			RequiredMicro:       req.HoldMicro,
-			WalletOptInRequired: true,
-		}
-	}
-
-	var w5ID, w7ID *string
-	for _, w := range windows {
-		res, err := tx.ExecContext(ctx, s.rebind(`
-			UPDATE subscription_window_usage
-			SET held_micro = held_micro + ?
-			WHERE id = ? AND used_micro + held_micro + ? <= ?
-		`), req.HoldMicro, w.id, req.HoldMicro, w.limit)
-		if err != nil {
-			return domain.Hold{}, false, false, err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			if walletOptIn {
-				return domain.Hold{}, false, true, nil
-			}
-			return domain.Hold{}, false, false, &domain.QuotaExceededError{
-				LimitingWindow:      w.kind,
-				ResetsAt:            w.resetsAt,
-				RemainingMicro:      w.remaining,
-				RequiredMicro:       req.HoldMicro,
+		if limiting != nil {
+			bestQuotaErr = preferQuotaExceeded(bestQuotaErr, &domain.QuotaExceededError{
+				QuotaUnit:           unit,
+				LimitingWindow:      limiting.kind,
+				ResetsAt:            limiting.resetsAt,
+				RemainingMicro:      limiting.remaining,
+				RequiredMicro:       holdUnits,
 				WalletOptInRequired: true,
+			})
+			continue
+		}
+
+		var (
+			wTotalID, w5ID, w7ID *string
+			updatedIDs           []string
+			blocked              *pinnedWindow
+		)
+		for i := range windows {
+			w := &windows[i]
+			res, err := tx.ExecContext(ctx, s.rebind(`
+				UPDATE subscription_window_usage
+				SET held_micro = held_micro + ?
+				WHERE id = ? AND used_micro + held_micro + ? <= ?
+			`), holdUnits, w.id, holdUnits, w.limit)
+			if err != nil {
+				return domain.Hold{}, false, false, err
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				blocked = w
+				break
+			}
+			updatedIDs = append(updatedIDs, w.id)
+			idCopy := w.id
+			switch w.kind {
+			case domain.WindowKindTotal:
+				wTotalID = &idCopy
+			case domain.WindowKind5h:
+				w5ID = &idCopy
+			case domain.WindowKind7d:
+				w7ID = &idCopy
 			}
 		}
-		idCopy := w.id
-		if w.kind == domain.WindowKind5h {
-			w5ID = &idCopy
-		} else {
-			w7ID = &idCopy
+		if blocked != nil {
+			for _, uid := range updatedIDs {
+				if _, err := tx.ExecContext(ctx, s.rebind(`
+					UPDATE subscription_window_usage
+					SET held_micro = CASE WHEN held_micro >= ? THEN held_micro - ? ELSE 0 END
+					WHERE id = ?
+				`), holdUnits, holdUnits, uid); err != nil {
+					return domain.Hold{}, false, false, err
+				}
+			}
+			bestQuotaErr = preferQuotaExceeded(bestQuotaErr, &domain.QuotaExceededError{
+				QuotaUnit:           unit,
+				LimitingWindow:      blocked.kind,
+				ResetsAt:            blocked.resetsAt,
+				RemainingMicro:      blocked.remaining,
+				RequiredMicro:       holdUnits,
+				WalletOptInRequired: true,
+			})
+			continue
 		}
+
+		if _, err := tx.ExecContext(ctx, s.rebind(`
+			INSERT INTO holds (
+				request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro,
+				status, created_at, updated_at, funding_source, retail_snapshot_json, retail_revision,
+				user_subscription_id, window_total_id, window_5h_id, window_7d_id,
+				quota_unit, hold_units, settled_units, ledger_generation
+			) VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'subscription', ?, ?, ?, ?, ?, ?, ?, ?, 0, (SELECT generation FROM ledger_maintenance WHERE id=1))
+		`), req.RequestID, req.UserID, req.APIKeyID, req.ModelID, req.Endpoint, req.HoldMicro,
+			nowVal, nowVal, req.RetailSnapshot, req.RetailRevision,
+			cand.sub.ID, wTotalID, w5ID, w7ID, unit, holdUnits); err != nil {
+			return domain.Hold{}, false, false, classifyDBErr(err)
+		}
+
+		subCopy := cand.sub.ID
+		return domain.Hold{
+			RequestID:          req.RequestID,
+			UserID:             req.UserID,
+			APIKeyID:           req.APIKeyID,
+			ModelID:            req.ModelID,
+			Endpoint:           req.Endpoint,
+			FundingSource:      domain.FundingSubscription,
+			UserSubscriptionID: &subCopy,
+			WindowTotalID:      wTotalID,
+			Window5hID:         w5ID,
+			Window7dID:         w7ID,
+			QuotaUnit:          unit,
+			HoldUnits:          holdUnits,
+			HoldMicro:          req.HoldMicro,
+			Status:             "held",
+			CreatedAt:          now,
+			UpdatedAt:          now,
+		}, true, false, nil
 	}
 
-	if _, err := tx.ExecContext(ctx, s.rebind(`
-		INSERT INTO holds (
-			request_id, user_id, api_key_id, model_id, endpoint, hold_micro, settled_micro,
-			status, created_at, updated_at, funding_source, retail_snapshot_json, retail_revision,
-			user_subscription_id, window_5h_id, window_7d_id, ledger_generation
-		) VALUES (?, ?, ?, ?, ?, ?, 0, 'held', ?, ?, 'subscription', ?, ?, ?, ?, ?,(SELECT generation FROM ledger_maintenance WHERE id=1))
-	`), req.RequestID, req.UserID, req.APIKeyID, req.ModelID, req.Endpoint, req.HoldMicro,
-		nowVal, nowVal, req.RetailSnapshot, req.RetailRevision, subID, w5ID, w7ID); err != nil {
-		return domain.Hold{}, false, false, classifyDBErr(err)
+	if anyWalletOptIn {
+		return domain.Hold{}, false, true, nil
 	}
-
-	subCopy := subID
-	return domain.Hold{
-		RequestID:          req.RequestID,
-		UserID:             req.UserID,
-		APIKeyID:           req.APIKeyID,
-		ModelID:            req.ModelID,
-		Endpoint:           req.Endpoint,
-		FundingSource:      domain.FundingSubscription,
-		UserSubscriptionID: &subCopy,
-		Window5hID:         w5ID,
-		Window7dID:         w7ID,
-		HoldMicro:          req.HoldMicro,
-		Status:             "held",
-		CreatedAt:          now,
-		UpdatedAt:          now,
-	}, true, false, nil
+	return domain.Hold{}, false, false, bestQuotaErr
 }
 
-func (s *Store) lockOrInitWindowTx(ctx context.Context, tx *sql.Tx, subID, kind string, startsAt, now time.Time, period time.Duration, limit int64) (pinnedWindow, error) {
-	wStart, wEnd := domain.AnchorWindow(startsAt, now, period)
+func (s *Store) lockOrInitWindowTx(ctx context.Context, tx *sql.Tx, subID, kind string, startsAt, expiresAt, now time.Time, limit int64) (pinnedWindow, error) {
+	wStart, wEnd := windowBounds(kind, startsAt, expiresAt, now)
 	startParam := s.nowParam(wStart)
 	if _, err := tx.ExecContext(ctx, s.rebind(`
 		INSERT INTO subscription_window_usage (id, user_subscription_id, window_kind, window_start, used_micro, held_micro)
@@ -249,8 +338,8 @@ func (s *Store) lockOrInitWindowTx(ctx context.Context, tx *sql.Tx, subID, kind 
 	return w, nil
 }
 
-func (s *Store) settleSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, w5ID, w7ID sql.NullString, holdMicro, actualMicro int64) error {
-	for _, wid := range []sql.NullString{w5ID, w7ID} {
+func (s *Store) settleSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, wTotalID, w5ID, w7ID sql.NullString, holdUnits, actualUnits int64) error {
+	for _, wid := range []sql.NullString{wTotalID, w5ID, w7ID} {
 		if !wid.Valid || wid.String == "" {
 			continue
 		}
@@ -259,15 +348,15 @@ func (s *Store) settleSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, w5I
 			SET held_micro = CASE WHEN held_micro >= ? THEN held_micro - ? ELSE 0 END,
 			    used_micro = used_micro + ?
 			WHERE id = ?
-		`), holdMicro, holdMicro, actualMicro, wid.String); err != nil {
+		`), holdUnits, holdUnits, actualUnits, wid.String); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) releaseSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, w5ID, w7ID sql.NullString, holdMicro int64) error {
-	for _, wid := range []sql.NullString{w5ID, w7ID} {
+func (s *Store) releaseSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, wTotalID, w5ID, w7ID sql.NullString, holdUnits int64) error {
+	for _, wid := range []sql.NullString{wTotalID, w5ID, w7ID} {
 		if !wid.Valid || wid.String == "" {
 			continue
 		}
@@ -275,14 +364,14 @@ func (s *Store) releaseSubscriptionWindowsTx(ctx context.Context, tx *sql.Tx, w5
 			UPDATE subscription_window_usage
 			SET held_micro = CASE WHEN held_micro >= ? THEN held_micro - ? ELSE 0 END
 			WHERE id = ?
-		`), holdMicro, holdMicro, wid.String); err != nil {
+		`), holdUnits, holdUnits, wid.String); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ExpireSubscriptions archives elapsed active subscriptions in the background so hot-path holds remain read-only for non-subscribers.
+// ExpireSubscriptions archives elapsed subscriptions and promotes due scheduled subscriptions in the background.
 func (s *Store) ExpireSubscriptions(ctx context.Context, now time.Time) (int64, error) {
 	tx, err := s.beginLedgerWrite(ctx)
 	if errors.Is(err, domain.ErrLedgerMaintenance) {
@@ -293,12 +382,16 @@ func (s *Store) ExpireSubscriptions(ctx context.Context, now time.Time) (int64, 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status = 'expired' WHERE status = 'active' AND expires_at <= ?`), s.nowParam(now.UTC()))
+	nowParam := s.nowParam(now.UTC())
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status = 'expired' WHERE status IN ('active','scheduled') AND expires_at <= ?`), nowParam)
 	if err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE user_subscriptions SET status = 'active' WHERE status = 'scheduled' AND starts_at <= ? AND expires_at > ?`), nowParam, nowParam); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {

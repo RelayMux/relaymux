@@ -12,7 +12,9 @@ import {
   type ColumnDef,
 } from "@/components/ui";
 import { Select, SelectOption } from "@/components/ui/form-controls";
+import { useI18n } from "@/i18n";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
+import { formatQuotaAmount } from "@/lib/quota";
 import { adminEnumLabel } from "./adminEnums";
 import { useStableCommerceText } from "./commerceI18n";
 import type {
@@ -27,13 +29,17 @@ function WindowMini({
   label,
   w,
   currency,
+  unit,
 }: {
   label: string;
   w?: AdminWindowUsage;
   currency: string;
+  unit?: string;
 }) {
+  const { locale } = useI18n();
   const referenceMoney = useReferenceMoney();
   if (!w) return null;
+  const effectiveUnit = w.quota_unit || unit || "money";
   const used = w.used_micro + w.held_micro;
   const pct = w.limit_micro > 0 ? Math.min(100, Math.round((used * 1000) / w.limit_micro) / 10) : 0;
   return (
@@ -41,7 +47,7 @@ function WindowMini({
       <div className="flex justify-between gap-2 text-[12px] text-fg-2 tabular-mono">
         <span>{label} {pct.toFixed(1)}%</span>
         <span className="text-fg-2">
-          {referenceMoney(used, currency)} / {referenceMoney(w.limit_micro, currency)}
+          {formatQuotaAmount(used, effectiveUnit, currency, referenceMoney, locale)} / {formatQuotaAmount(w.limit_micro, effectiveUnit, currency, referenceMoney, locale)}
         </span>
       </div>
       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-xl bg-selected">
@@ -178,10 +184,11 @@ export function BillingSubsOrdersPanel({
     { key: "status", header: ta("statusCol"), cell: (r) => <Badge tone={r.status === "active" ? "healthy" : "neutral"}>{adminEnumLabel(ta, r.status)}</Badge> },
     { key: "expires", header: ta("expiresLabel"), cell: (r) => (r.expires_at ? new Date(r.expires_at).toLocaleDateString() : "--") },
     { key: "windows", header: ta("windowsCol"), cell: (r) => (
-      r.window_5h || r.window_7d ? (
+      r.window_total || r.window_5h || r.window_7d ? (
         <div className="space-y-1.5">
-          <WindowMini label={ta("commerceWindow5h")} w={r.window_5h} currency={currency} />
-          <WindowMini label={ta("commerceWindow7d")} w={r.window_7d} currency={currency} />
+          <WindowMini label={ta("commerceWindowTotal")} w={r.window_total} currency={currency} unit={r.quota_unit} />
+          <WindowMini label={ta("commerceWindow5h")} w={r.window_5h} currency={currency} unit={r.quota_unit} />
+          <WindowMini label={ta("commerceWindow7d")} w={r.window_7d} currency={currency} unit={r.quota_unit} />
         </div>
       ) : <span className="text-[12px] text-fg-2">--</span>
     ) },
@@ -208,7 +215,7 @@ export function BillingSubsOrdersPanel({
 
   const statusOptions =
     mode === "subscriptions"
-      ? ["active", "expired", "revoked", "cancelled"]
+      ? ["active", "scheduled", "expired", "revoked", "cancelled"]
       : ["pending", "paid", "failed", "cancelled", "expired"];
 
   return (

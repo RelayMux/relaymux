@@ -196,6 +196,11 @@ export default function PortalApp({
   const mods = config.portal_modules;
   const currency = overview?.base_currency || billingSummary?.base_currency || "";
   const activeSub = overview?.active_subscription ?? null;
+  const activeSubs = overview?.active_subscriptions ?? (activeSub ? [activeSub] : []);
+  const billingActiveSubs =
+    overview?.active_subscriptions ??
+    billingSummary?.active_subscriptions ??
+    (activeSub ? [activeSub] : billingSummary?.active_subscription ? [billingSummary.active_subscription] : []);
   const activeKeys = keys.filter((k) => k.status === "active");
   const moduleEnabled = section === "account" ? true : mods[section];
   const { navItems, activeNavFor } = buildPortalNavigation(t, mods);
@@ -278,6 +283,7 @@ export default function PortalApp({
               currency={currency}
               plansEnabled={mods.plans}
               activeSub={activeSub}
+              activeSubs={activeSubs}
               activeKeys={activeKeys}
               models={models}
               optInBusy={optInBusy}
@@ -315,6 +321,7 @@ export default function PortalApp({
             onlineCheckoutEnabled={config.online_checkout_enabled}
             redeemPurchaseUrl={config.redeem_purchase_url}
             activeSub={activeSub ?? billingSummary?.active_subscription ?? null}
+            activeSubs={billingActiveSubs}
             plans={plans}
             orders={orders}
             onReload={loadWorkspace}

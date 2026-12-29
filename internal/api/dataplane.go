@@ -277,6 +277,8 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 		writeDomainError(w, clientProto, err, reqID)
 		return
 	}
+	estOutputTokens := ledger.EstimateHoldOutputTokens(model, canonReq.RawBodyMap, s.ledger.HoldConfig())
+	requestedUnits := ledger.ExtractRequestedCount(canonReq.RawBodyMap)
 	snapshot, err := prices.RetailSnapshot(book)
 	if err != nil {
 		writeDomainError(w, clientProto, err, reqID)
@@ -293,8 +295,12 @@ func (s *Server) handleInferenceWithAuth(w http.ResponseWriter, r *http.Request,
 		UserID:           ac.User.ID,
 		APIKeyID:         ac.Key.ID,
 		ModelID:          model.ID,
+		ModelBillingMode: model.BillingMode,
 		Endpoint:         r.URL.Path,
 		HoldMicro:        holdMicro,
+		EstInputTokens:   estInputTokens,
+		EstOutputTokens:  estOutputTokens,
+		RequestedUnits:   requestedUnits,
 		RetailSnapshot:   snapshot,
 		RetailRevision:   model.RetailRevision,
 		LedgerGeneration: prices.LedgerGeneration, PricePlanRevision: prices.ExpectedPlanRevision(),

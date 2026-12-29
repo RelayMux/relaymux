@@ -232,7 +232,7 @@ func (s *Server) handlePortalListSubscriptions(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	userID := sessionUser(ctx).ID
 	if r.URL.Query().Get("summary") == "active" {
-		active, err := s.subscription.ActiveSummary(ctx, userID)
+		activeList, err := s.subscription.ActiveSummaries(ctx, userID)
 		if err != nil {
 			writeDomainError(w, "", err, "")
 			return
@@ -243,15 +243,29 @@ func (s *Server) handlePortalListSubscriptions(w http.ResponseWriter, r *http.Re
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		var summary map[string]any
-		if active != nil {
-			summary = map[string]any{
+		summaries := make([]map[string]any, 0, len(activeList))
+		for _, active := range activeList {
+			summaries = append(summaries, map[string]any{
 				"subscription": map[string]any{"expires_at": active.Subscription.ExpiresAt},
+				"plan": map[string]any{
+					"id":         active.Plan.ID,
+					"name":       active.Plan.Name,
+					"quota_unit": active.Plan.NormalizedQuotaUnit(),
+				},
+				"window_total": active.WindowTotal,
 				"window_5h":    active.Window5h,
 				"window_7d":    active.Window7d,
-			}
+			})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"active_subscription": summary, "base_currency": commerce.BaseCurrency})
+		var primary map[string]any
+		if len(summaries) > 0 {
+			primary = summaries[0]
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"active_subscription":  primary,
+			"active_subscriptions": summaries,
+			"base_currency":        commerce.BaseCurrency,
+		})
 		return
 	}
 	items, err := s.fullStore.ListUserSubscriptions(ctx, userID, time.Now().UTC())

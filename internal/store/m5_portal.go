@@ -166,7 +166,10 @@ func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now ti
 
 	rows, err := s.db.QueryContext(ctx, s.rebind(`
 		SELECT us.id, us.plan_id, us.plan_revision, COALESCE(p.name, ''), COALESCE(p.price_micro, 0),
-		       COALESCE(p.duration_days, 0), p.quota_5h_micro, p.quota_7d_micro, COALESCE(p.model_scope_json, '[]'),
+		       COALESCE(p.duration_days, 0), COALESCE(p.quota_unit, 'money'), p.quota_total,
+		       p.quota_5h_micro, p.quota_7d_micro, COALESCE(p.stacking_mode, 'queue'),
+		       COALESCE(p.model_scope_json, '[]'), COALESCE(p.model_weights_json, '{}'),
+		       COALESCE(p.output_token_weight, 1),
 		       us.status, us.starts_at, us.expires_at, us.wallet_opt_in
 		FROM user_subscriptions us
 		LEFT JOIN subscription_plans p ON p.id = us.plan_id AND p.revision = us.plan_revision
@@ -179,15 +182,23 @@ func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now ti
 	out := []domain.PortalSubscriptionView{}
 	for rows.Next() {
 		var (
-			v      domain.PortalSubscriptionView
-			q5, q7 sql.NullInt64
-			scope  string
-			sa, ea any
+			v                  domain.PortalSubscriptionView
+			qTotal, q5, q7     sql.NullInt64
+			scope, weightsJSON string
+			sa, ea             any
 		)
 		if err := rows.Scan(&v.ID, &v.PlanID, &v.PlanRevision, &v.PlanName, &v.PriceMicro,
-			&v.DurationDays, &q5, &q7, &scope, &v.Status, &sa, &ea, &v.WalletOptIn); err != nil {
+			&v.DurationDays, &v.QuotaUnit, &qTotal, &q5, &q7, &v.StackingMode,
+			&scope, &weightsJSON, &v.OutputTokenWeight,
+			&v.Status, &sa, &ea, &v.WalletOptIn); err != nil {
 			_ = rows.Close()
 			return nil, err
+		}
+		v.QuotaUnit = domain.NormalizeQuotaUnit(v.QuotaUnit)
+		v.StackingMode = domain.NormalizeStackingMode(v.StackingMode)
+		if qTotal.Valid {
+			val := qTotal.Int64
+			v.QuotaTotal = &val
 		}
 		if q5.Valid {
 			val := q5.Int64
@@ -198,6 +209,7 @@ func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now ti
 			v.Quota7dMicro = &val
 		}
 		v.ModelScope = unmarshalStrictStringSlice(scope)
+		v.ModelWeights = unmarshalModelWeights(weightsJSON)
 		v.StartsAt = parseSQLTime(sa)
 		v.ExpiresAt = parseSQLTime(ea)
 		if v.Status == "active" || v.Status == "scheduled" {
@@ -221,15 +233,22 @@ func (s *Store) ListUserSubscriptions(ctx context.Context, userID string, now ti
 		if out[i].Status != "active" {
 			continue
 		}
+		if out[i].QuotaTotal != nil {
+			w, err := s.readWindowUsageWithUnit(ctx, out[i].ID, out[i].QuotaUnit, domain.WindowKindTotal, out[i].StartsAt, out[i].ExpiresAt, now, *out[i].QuotaTotal)
+			if err != nil {
+				return nil, err
+			}
+			out[i].WindowTotal = &w
+		}
 		if out[i].Quota5hMicro != nil {
-			w, err := s.readWindowUsage(ctx, out[i].ID, domain.WindowKind5h, out[i].StartsAt, now, domain.Window5hDuration, *out[i].Quota5hMicro)
+			w, err := s.readWindowUsageWithUnit(ctx, out[i].ID, out[i].QuotaUnit, domain.WindowKind5h, out[i].StartsAt, out[i].ExpiresAt, now, *out[i].Quota5hMicro)
 			if err != nil {
 				return nil, err
 			}
 			out[i].Window5h = &w
 		}
 		if out[i].Quota7dMicro != nil {
-			w, err := s.readWindowUsage(ctx, out[i].ID, domain.WindowKind7d, out[i].StartsAt, now, domain.Window7dDuration, *out[i].Quota7dMicro)
+			w, err := s.readWindowUsageWithUnit(ctx, out[i].ID, out[i].QuotaUnit, domain.WindowKind7d, out[i].StartsAt, out[i].ExpiresAt, now, *out[i].Quota7dMicro)
 			if err != nil {
 				return nil, err
 			}

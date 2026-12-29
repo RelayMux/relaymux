@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/ledger"
 	"github.com/RelayMux/relaymux/internal/pluginrt"
 	"github.com/RelayMux/relaymux/internal/pricing"
 	"github.com/RelayMux/relaymux/internal/router"
@@ -145,8 +146,12 @@ func (s *Service) admitOnRoute(ctx context.Context, req SubmitRequest, item elig
 			UserID:           req.Auth.User.ID,
 			APIKeyID:         req.Auth.Key.ID,
 			ModelID:          req.Model.ID,
+			ModelBillingMode: req.Model.BillingMode,
 			Endpoint:         req.Endpoint,
 			HoldMicro:        holdMicro,
+			EstInputTokens:   ledger.EstimateRequestInputTokens(req.Payload, len(requestJSON)),
+			EstOutputTokens:  ledger.EstimateHoldOutputTokens(req.Model, req.Payload, s.ledger.HoldConfig()),
+			RequestedUnits:   ledger.ExtractRequestedCount(req.Payload),
 			RetailSnapshot:   retailSnapshot,
 			RetailRevision:   req.Model.RetailRevision,
 			LedgerGeneration: prices.LedgerGeneration, PricePlanRevision: prices.ExpectedPlanRevision(),

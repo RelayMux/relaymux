@@ -191,6 +191,40 @@ func numericInt64(v any) int64 {
 	return 0
 }
 
+// EstimateHoldOutputTokens returns the deterministic output token buffer used at pre-hold time.
+func EstimateHoldOutputTokens(model domain.Model, body map[string]any, cfg HoldConfig) int64 {
+	if model.Modality == domain.ModalityEmbedding {
+		return 0
+	}
+	if cfg.OutputTokenBuffer < 64 {
+		cfg.OutputTokenBuffer = 512
+	}
+	estOut := cfg.OutputTokenBuffer
+	if reqMax := extractRequestedMaxOutputTokens(body); reqMax > 0 {
+		if reqMax < 32 {
+			estOut = 32
+		} else if reqMax < estOut {
+			estOut = reqMax
+		}
+	}
+	return estOut
+}
+
+// ExtractRequestedCount returns the requested generation multiplicity (e.g. n=4), clamped to [1, 128].
+func ExtractRequestedCount(body map[string]any) int64 {
+	if len(body) == 0 {
+		return 1
+	}
+	n := numericInt64(body["n"])
+	if n < 1 {
+		return 1
+	}
+	if n > 128 {
+		return 128
+	}
+	return n
+}
+
 // ComputeDynamicHoldMicro computes an exact int64 pre-auth hold amount for an inference request.
 func ComputeDynamicHoldMicro(model domain.Model, book pricing.Book, body map[string]any, estIn int64, cfg HoldConfig) (int64, error) {
 	if model.BillingMode == domain.BillingPerCall {
@@ -214,17 +248,7 @@ func ComputeDynamicHoldMicro(model domain.Model, book pricing.Book, body map[str
 		baseStatic = cfg.GlobalMinMicro
 	}
 
-	estOut := cfg.OutputTokenBuffer
-	if reqMax := extractRequestedMaxOutputTokens(body); reqMax > 0 {
-		if reqMax < 32 {
-			estOut = 32
-		} else if reqMax < estOut {
-			estOut = reqMax
-		}
-	}
-	if model.Modality == domain.ModalityEmbedding {
-		estOut = 0
-	}
+	estOut := EstimateHoldOutputTokens(model, body, cfg)
 
 	quote, err := book.RetailQuote(pricing.TokenUsage(estIn, estOut, 0, 0, 0))
 	if err != nil {

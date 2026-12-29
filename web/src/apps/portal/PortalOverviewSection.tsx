@@ -28,27 +28,40 @@ import type {
   PortalRemainingSub,
 } from "./types";
 
-export function PortalRemainingSubscription({ activeSub, currency }: {
+export function PortalRemainingSubscription({
+  activeSub,
+  activeSubs,
+  currency,
+}: {
   activeSub: PortalRemainingSub;
+  activeSubs?: PortalRemainingSub[];
   currency: string;
 }) {
   const { t } = useI18n();
+  const list = activeSubs && activeSubs.length > 0 ? activeSubs : [activeSub];
   return (
     <Panel className="min-w-0" bodyPadding="default">
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 text-[14px] font-medium text-fg">{t("portal.activePlan")}</h2>
-          <span className="text-[12px] text-fg-3">
-            {t("portal.expires")}{" "}
-            <span className="tabular-mono text-fg-2">
-              {new Date(activeSub.subscription.expires_at).toLocaleDateString()}
-            </span>
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {activeSub.window_5h ? <PortalWindowBar w={activeSub.window_5h} currency={currency} /> : null}
-          {activeSub.window_7d ? <PortalWindowBar w={activeSub.window_7d} currency={currency} /> : null}
-        </div>
+        {list.map((item, idx) => (
+          <div key={item.plan?.id ? `${item.plan.id}-${idx}` : idx} className={idx > 0 ? "space-y-3 border-t border-border pt-4" : "space-y-3"}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0 text-[14px] font-medium text-fg">
+                {item.plan?.name || t("portal.activePlan")}
+              </h2>
+              <span className="text-[12px] text-fg-3">
+                {t("portal.expires")}{" "}
+                <span className="tabular-mono text-fg-2">
+                  {new Date(item.subscription.expires_at).toLocaleDateString()}
+                </span>
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {item.window_total ? <PortalWindowBar w={item.window_total} currency={currency} unit={item.plan?.quota_unit} /> : null}
+              {item.window_5h ? <PortalWindowBar w={item.window_5h} currency={currency} unit={item.plan?.quota_unit} /> : null}
+              {item.window_7d ? <PortalWindowBar w={item.window_7d} currency={currency} unit={item.plan?.quota_unit} /> : null}
+            </div>
+          </div>
+        ))}
       </div>
     </Panel>
   );
@@ -60,6 +73,7 @@ export function PortalOverviewSection({
   currency,
   plansEnabled,
   activeSub,
+  activeSubs,
   activeKeys,
   models,
   optInBusy,
@@ -71,6 +85,7 @@ export function PortalOverviewSection({
   currency: string;
   plansEnabled: boolean;
   activeSub: PortalActiveSub | null;
+  activeSubs?: PortalActiveSub[];
   activeKeys: PortalApiKey[];
   models: PortalPublicModel[];
   optInBusy: boolean;
@@ -83,6 +98,7 @@ export function PortalOverviewSection({
   const sampleModel = models[0]?.id ?? "gpt-5.2";
   const heldMicro = overview?.held_micro ?? 0;
   const debtMicro = overview?.debt_micro ?? 0;
+  const subsList = activeSubs && activeSubs.length > 0 ? activeSubs : activeSub ? [activeSub] : [];
 
   const keyPreviewColumns: ColumnDef<PortalApiKey>[] = [
     {
@@ -183,38 +199,54 @@ export function PortalOverviewSection({
         />
       </div>
 
-      {!plansEnabled && activeSub ? <PortalRemainingSubscription activeSub={activeSub} currency={currency} /> : null}
+      {!plansEnabled && activeSub ? <PortalRemainingSubscription activeSub={activeSub} activeSubs={subsList} currency={currency} /> : null}
       {plansEnabled && <Panel className="min-w-0" bodyPadding="default">
         <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
-                {t("portal.activePlan")}
-              </span>
-              <Badge tone={activeSub ? "healthy" : "neutral"} className="text-[12px]">
-                <StatusDot
-                  tone={activeSub ? "healthy" : "neutral"}
-                  label={activeSub ? activeSub.plan.name : t("portal.noActivePlan")}
-                />
-              </Badge>
-            </div>
-            {activeSub ? (
-              <span className="text-[12px] text-fg-3">
-                {t("portal.expires")}{" "}
-                <span className="tabular-mono text-fg-2">
-                  {new Date(activeSub.subscription.expires_at).toLocaleDateString()}
-                </span>
-              </span>
-            ) : null}
-          </div>
-
-          {activeSub ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {activeSub.window_5h ? <PortalWindowBar w={activeSub.window_5h} currency={currency} /> : null}
-              {activeSub.window_7d ? <PortalWindowBar w={activeSub.window_7d} currency={currency} /> : null}
-            </div>
+          {subsList.length > 0 ? (
+            subsList.map((item, idx) => (
+              <div key={item.subscription.id} className={idx > 0 ? "flex flex-col gap-3 border-t border-border pt-4" : "flex flex-col gap-3"}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {idx === 0 ? (
+                      <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
+                        {t("portal.activePlan")}
+                      </span>
+                    ) : null}
+                    <Badge tone="healthy" className="text-[12px]">
+                      <StatusDot tone="healthy" label={item.plan.name} />
+                    </Badge>
+                    {item.plan.quota_unit === "tokens" ? (
+                      <Badge tone="accent" className="text-[11px]">{t("docs.planUnitTokens")}</Badge>
+                    ) : item.plan.quota_unit === "requests" ? (
+                      <Badge tone="accent" className="text-[11px]">{t("docs.planUnitRequests")}</Badge>
+                    ) : null}
+                  </div>
+                  <span className="text-[12px] text-fg-3">
+                    {t("portal.expires")}{" "}
+                    <span className="tabular-mono text-fg-2">
+                      {new Date(item.subscription.expires_at).toLocaleDateString()}
+                    </span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {item.window_total ? <PortalWindowBar w={item.window_total} currency={currency} unit={item.plan.quota_unit} /> : null}
+                  {item.window_5h ? <PortalWindowBar w={item.window_5h} currency={currency} unit={item.plan.quota_unit} /> : null}
+                  {item.window_7d ? <PortalWindowBar w={item.window_7d} currency={currency} unit={item.plan.quota_unit} /> : null}
+                </div>
+              </div>
+            ))
           ) : (
-            <p className="m-0 text-[14px] leading-6 text-fg-2">{t("portal.paygDescription")}</p>
+            <>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-fg-3">
+                  {t("portal.activePlan")}
+                </span>
+                <Badge tone="neutral" className="text-[12px]">
+                  <StatusDot tone="neutral" label={t("portal.noActivePlan")} />
+                </Badge>
+              </div>
+              <p className="m-0 text-[14px] leading-6 text-fg-2">{t("portal.paygDescription")}</p>
+            </>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">

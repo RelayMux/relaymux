@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"net/http"
 	"strconv"
@@ -240,6 +241,28 @@ func (s *Server) requireSession(next http.HandlerFunc, adminOnly bool) http.Hand
 		if s.auth == nil || s.fullStore == nil {
 			writeProtocolError(w, "", http.StatusServiceUnavailable, "session_unavailable", "session service unavailable", "")
 			return
+		}
+		if adminOnly && s.adminAPIToken != "" {
+			if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+				provided := strings.TrimSpace(authz[len("bearer "):])
+				if subtle.ConstantTimeCompare([]byte(provided), []byte(s.adminAPIToken)) != 1 {
+					writeProtocolError(w, "", http.StatusUnauthorized, "unauthorized", "invalid admin API token", "")
+					return
+				}
+				ctx := context.WithValue(r.Context(), ctxKeyUser, domain.User{
+					ID:     "system:admin_token",
+					Email:  "system:admin_token",
+					Role:   domain.RoleAdmin,
+					Status: "active",
+				})
+				ctx, err := ledgerWriteContext(ctx, r)
+				if err != nil {
+					writeDomainError(w, "", err, "")
+					return
+				}
+				next(w, r.WithContext(ctx))
+				return
+			}
 		}
 		c, err := r.Cookie(auth.SessionCookieName)
 		if err != nil || strings.TrimSpace(c.Value) == "" {

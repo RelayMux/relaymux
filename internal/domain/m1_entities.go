@@ -256,8 +256,12 @@ type Hold struct {
 	Endpoint             string    `json:"endpoint"`
 	FundingSource        string    `json:"funding_source"`
 	UserSubscriptionID   *string   `json:"user_subscription_id,omitempty"`
+	WindowTotalID        *string   `json:"window_total_id,omitempty"`
 	Window5hID           *string   `json:"window_5h_id,omitempty"`
 	Window7dID           *string   `json:"window_7d_id,omitempty"`
+	QuotaUnit            string    `json:"quota_unit,omitempty"`
+	HoldUnits            int64     `json:"hold_units,omitempty"`
+	SettledUnits         int64     `json:"settled_units,omitempty"`
 	WalletFallbackNotice bool      `json:"-"`
 	HoldMicro            int64     `json:"hold_micro"`
 	SettledMicro         int64     `json:"settled_micro"`

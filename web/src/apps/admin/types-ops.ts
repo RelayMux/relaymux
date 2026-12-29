@@ -167,6 +167,7 @@ export interface AdminUsageDetailResponse {
 export interface AdminWindowUsage {
   id?: string;
   window_kind: string;
+  quota_unit?: "money" | "tokens" | "requests";
   window_start: string;
   window_end: string;
   limit_micro: number;
@@ -182,6 +183,8 @@ export interface AdminSubscriptionRow {
   plan_id: string;
   plan_revision: number;
   plan_name: string;
+  quota_unit?: "money" | "tokens" | "requests";
+  stacking_mode?: "queue" | "parallel";
   status: string;
   starts_at: string;
   expires_at: string;
@@ -189,6 +192,7 @@ export interface AdminSubscriptionRow {
   source_ref: string;
   wallet_opt_in: boolean;
   created_at: string;
+  window_total?: AdminWindowUsage;
   window_5h?: AdminWindowUsage;
   window_7d?: AdminWindowUsage;
 }

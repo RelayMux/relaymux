@@ -55,8 +55,20 @@ func (s *Service) AdminGrantSubscription(ctx context.Context, actor domain.Actor
 	return s.store.AdminGrantSubscription(ctx, actor, userID, planID, s.nowFn().UTC())
 }
 
+func (s *Service) AdminGrantSubscriptionWithOptions(ctx context.Context, actor domain.Actor, userID, planID string, opts store.AdminGrantSubscriptionOptions) (domain.UserSubscription, bool, error) {
+	return s.store.AdminGrantSubscriptionWithOptions(ctx, actor, userID, planID, s.nowFn().UTC(), opts)
+}
+
 func (s *Service) ActiveSummary(ctx context.Context, userID string) (*domain.ActiveSubscriptionSummary, error) {
 	return s.store.GetActiveSubscription(ctx, userID, s.nowFn().UTC())
+}
+
+func (s *Service) ActiveSummaries(ctx context.Context, userID string) ([]domain.ActiveSubscriptionSummary, error) {
+	return s.store.ListActiveSubscriptions(ctx, userID, s.nowFn().UTC())
+}
+
+func (s *Service) ScheduledSummaries(ctx context.Context, userID string) ([]domain.ScheduledEntitlementSummary, error) {
+	return s.store.ListScheduledSubscriptions(ctx, userID, s.nowFn().UTC())
 }
 
 func (s *Service) SetWalletOptIn(ctx context.Context, userID string, optIn bool) (domain.UserSubscription, error) {

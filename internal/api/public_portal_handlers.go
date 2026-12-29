@@ -131,7 +131,12 @@ func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	activeSub, err := s.subscription.ActiveSummary(ctx, u.ID)
+	activeSubs, err := s.subscription.ActiveSummaries(ctx, u.ID)
+	if err != nil {
+		writeDomainError(w, "", err, "")
+		return
+	}
+	scheduledSubs, err := s.subscription.ScheduledSummaries(ctx, u.ID)
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
@@ -179,22 +184,17 @@ func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	activePayloads := make([]entitlementSummaryView, 0, len(activeSubs))
+	for _, item := range activeSubs {
+		activePayloads = append(activePayloads, toEntitlementSummaryView(item))
+	}
+	scheduledPayloads := make([]scheduledEntitlementView, 0, len(scheduledSubs))
+	for _, item := range scheduledSubs {
+		scheduledPayloads = append(scheduledPayloads, toScheduledEntitlementView(item))
+	}
 	var subPayload any
-	if activeSub != nil {
-		subPayload = map[string]any{
-			"subscription": map[string]any{
-				"id":            activeSub.Subscription.ID,
-				"plan_id":       activeSub.Subscription.PlanID,
-				"plan_revision": activeSub.Subscription.PlanRevision,
-				"status":        activeSub.Subscription.Status,
-				"starts_at":     activeSub.Subscription.StartsAt,
-				"expires_at":    activeSub.Subscription.ExpiresAt,
-				"wallet_opt_in": activeSub.Subscription.WalletOptIn,
-			},
-			"plan":      activeSub.Plan,
-			"window_5h": activeSub.Window5h,
-			"window_7d": activeSub.Window7d,
-		}
+	if len(activePayloads) > 0 {
+		subPayload = activePayloads[0]
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -204,16 +204,18 @@ func (s *Server) handlePortalOverview(w http.ResponseWriter, r *http.Request) {
 			"role":         u.Role,
 			"totp_enabled": u.TOTPEnabled,
 		},
-		"base_currency":         epoch.Currency,
-		"generation":            fmt.Sprint(epoch.Generation),
-		"balance_micro_exact":   fmt.Sprint(bal.BalanceMicro),
-		"balance_micro":         bal.BalanceMicro,
-		"held_micro":            bal.HeldMicro,
-		"debt_micro":            bal.DebtMicro,
-		"today_spend_micro":     todaySpend,
-		"seven_day_spend_micro": sevenDaySpend,
-		"daily_usage":           daily,
-		"active_subscription":   subPayload,
+		"base_currency":           epoch.Currency,
+		"generation":              fmt.Sprint(epoch.Generation),
+		"balance_micro_exact":     fmt.Sprint(bal.BalanceMicro),
+		"balance_micro":           bal.BalanceMicro,
+		"held_micro":              bal.HeldMicro,
+		"debt_micro":              bal.DebtMicro,
+		"today_spend_micro":       todaySpend,
+		"seven_day_spend_micro":   sevenDaySpend,
+		"daily_usage":             daily,
+		"active_subscription":     subPayload,
+		"active_subscriptions":    activePayloads,
+		"scheduled_subscriptions": scheduledPayloads,
 	})
 }
 

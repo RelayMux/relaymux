@@ -37,6 +37,7 @@ export interface PortalWorkspaceData {
 export interface BillingSubscriptionSummary {
   base_currency: string;
   active_subscription: PortalRemainingSub | null;
+  active_subscriptions?: PortalRemainingSub[];
 }
 
 export async function loadPortalWorkspace(

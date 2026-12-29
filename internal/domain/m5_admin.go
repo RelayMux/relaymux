@@ -120,21 +120,26 @@ type AdminSubscriptionFilter struct {
 }
 
 type AdminSubscriptionRow struct {
-	ID           string       `json:"id"`
-	UserID       string       `json:"user_id"`
-	UserEmail    string       `json:"user_email"`
-	PlanID       string       `json:"plan_id"`
-	PlanRevision int64        `json:"plan_revision"`
-	PlanName     string       `json:"plan_name"`
-	Status       string       `json:"status"`
-	StartsAt     time.Time    `json:"starts_at"`
-	ExpiresAt    time.Time    `json:"expires_at"`
-	Source       string       `json:"source"`
-	SourceRef    string       `json:"source_ref"`
-	WalletOptIn  bool         `json:"wallet_opt_in"`
-	CreatedAt    time.Time    `json:"created_at"`
-	Window5h     *WindowUsage `json:"window_5h"`
-	Window7d     *WindowUsage `json:"window_7d"`
+	ID                string           `json:"id"`
+	UserID            string           `json:"user_id"`
+	UserEmail         string           `json:"user_email"`
+	PlanID            string           `json:"plan_id"`
+	PlanRevision      int64            `json:"plan_revision"`
+	PlanName          string           `json:"plan_name"`
+	QuotaUnit         string           `json:"quota_unit"`
+	StackingMode      string           `json:"stacking_mode"`
+	Status            string           `json:"status"`
+	StartsAt          time.Time        `json:"starts_at"`
+	ExpiresAt         time.Time        `json:"expires_at"`
+	Source            string           `json:"source"`
+	SourceRef         string           `json:"source_ref"`
+	WalletOptIn       bool             `json:"wallet_opt_in"`
+	CreatedAt         time.Time        `json:"created_at"`
+	WindowTotal       *WindowUsage     `json:"window_total,omitempty"`
+	Window5h          *WindowUsage     `json:"window_5h"`
+	Window7d          *WindowUsage     `json:"window_7d"`
+	ModelWeights      map[string]int64 `json:"model_weights,omitempty"`
+	OutputTokenWeight int64            `json:"output_token_weight,omitempty"`
 }
 
 type AdminOrderFilter struct {

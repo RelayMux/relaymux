@@ -16,6 +16,7 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest, formatMicroAmount } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { formatQuotaAmount } from "@/lib/quota";
 import { PortalRemainingSubscription } from "./PortalOverviewSection";
 import { PortalSubscriptionHistory } from "./PortalSubscriptionHistory";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
@@ -39,6 +40,7 @@ export function PortalBillingSection({
   onlineCheckoutEnabled,
   redeemPurchaseUrl,
   activeSub,
+  activeSubs,
   plans,
   orders,
   onReload,
@@ -48,11 +50,12 @@ export function PortalBillingSection({
   onlineCheckoutEnabled: boolean;
   redeemPurchaseUrl: string;
   activeSub: PortalRemainingSub | null;
+  activeSubs?: PortalRemainingSub[];
   plans: PortalPlan[];
   orders: PortalOrder[];
   onReload: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const referenceMoney = useReferenceMoney();
   const tx = useSurfaceText();
   const redeemInput = useRef<HTMLInputElement>(null);
@@ -339,33 +342,52 @@ export function PortalBillingSection({
       </div>
 
       {plansEnabled ? <PortalSubscriptionHistory currency={currency} refreshKey={reloadTick} /> : null}
-      {!plansEnabled && activeSub ? <PortalRemainingSubscription activeSub={activeSub} currency={currency} /> : null}
+      {!plansEnabled && activeSub ? <PortalRemainingSubscription activeSub={activeSub} activeSubs={activeSubs} currency={currency} /> : null}
 
       {plansEnabled && plans.length > 0 ? (
         <section className="space-y-3">
           <h2 className="m-0 text-[16px] font-medium text-fg">{t("portal.plansAvailable")}</h2>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {plans.map((plan) => (
-              <article key={`${plan.id}-${plan.revision}`} data-testid="portal-plan-card"
-                className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-semibold">{plan.name}</h3>
-                  <Badge tone="accent">{tx("surface.planDays").replace("{days}", String(plan.duration_days))}</Badge>
-                </div>
-                <p className="text-xl font-semibold tabular-mono">{referenceMoney(plan.price_micro, currency)}</p>
-                <dl className="space-y-1 text-sm text-fg-2">
-                  {([[t("docs.planWindow5h"), plan.quota_5h_micro], [t("docs.planWindow7d"), plan.quota_7d_micro]] as const).map(([label, value]) => (
-                    <div key={label} className="flex flex-wrap justify-between gap-x-3">
-                      <dt>{label}</dt><dd className="text-fg tabular-mono">{value ? referenceMoney(value, currency) : "--"}</dd>
+            {plans.map((plan) => {
+              const rows: Array<[string, number]> = [];
+              if (plan.quota_total) rows.push([t("docs.planWindowTotal"), plan.quota_total]);
+              if (plan.quota_5h_micro) rows.push([t("docs.planWindow5h"), plan.quota_5h_micro]);
+              if (plan.quota_7d_micro) rows.push([t("docs.planWindow7d"), plan.quota_7d_micro]);
+              return (
+                <article key={`${plan.id}-${plan.revision}`} data-testid="portal-plan-card"
+                  className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-base font-semibold">{plan.name}</h3>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {plan.quota_unit === "tokens" ? (
+                        <Badge tone="neutral">{t("docs.planUnitTokens")}</Badge>
+                      ) : plan.quota_unit === "requests" ? (
+                        <Badge tone="neutral">{t("docs.planUnitRequests")}</Badge>
+                      ) : null}
+                      {plan.stacking_mode === "parallel" ? (
+                        <Badge tone="healthy">{t("docs.planStackingParallel")}</Badge>
+                      ) : null}
+                      <Badge tone="accent">{tx("surface.planDays").replace("{days}", String(plan.duration_days))}</Badge>
                     </div>
-                  ))}
-                </dl>
-                <Button className="mt-auto w-full" variant="secondary" disabled={busy}
-                  onClick={onlineCheckoutEnabled ? () => void createOrder({ kind: "plan", plan_id: plan.id }) : () => redeemInput.current?.focus()}>
-                  {t(onlineCheckoutEnabled ? "portal.purchasePlan" : "portal.redeemCodeCta")}
-                </Button>
-              </article>
-            ))}
+                  </div>
+                  <p className="text-xl font-semibold tabular-mono">{referenceMoney(plan.price_micro, currency)}</p>
+                  <dl className="space-y-1 text-sm text-fg-2">
+                    {rows.map(([label, value]) => (
+                      <div key={label} className="flex flex-wrap justify-between gap-x-3">
+                        <dt>{label}</dt>
+                        <dd className="text-fg tabular-mono">
+                          {formatQuotaAmount(value, plan.quota_unit, currency, referenceMoney, locale)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <Button className="mt-auto w-full" variant="secondary" disabled={busy}
+                    onClick={onlineCheckoutEnabled ? () => void createOrder({ kind: "plan", plan_id: plan.id }) : () => redeemInput.current?.focus()}>
+                    {t(onlineCheckoutEnabled ? "portal.purchasePlan" : "portal.redeemCodeCta")}
+                  </Button>
+                </article>
+              );
+            })}
           </div>
         </section>
       ) : null}

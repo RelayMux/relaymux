@@ -1,6 +1,7 @@
 import type { PublicModelProfile } from "@/components/ui/model-catalog-data";
 import type { CatalogPriceModel } from "@/lib/catalog-pricing";
 export interface PortalWindowUsage {
+  quota_unit?: "money" | "tokens" | "requests";
   window_kind: string;
   window_start: string;
   window_end: string;
@@ -16,13 +17,20 @@ export interface PortalPlan {
   name: string;
   price_micro: number;
   duration_days: number;
+  quota_unit?: "money" | "tokens" | "requests";
+  quota_total?: number | null;
   quota_5h_micro: number | null;
   quota_7d_micro: number | null;
+  stacking_mode?: "queue" | "parallel";
   model_scope: string[];
+  model_weights?: Record<string, number>;
+  output_token_weight?: number;
 }
 
 export interface PortalRemainingSub {
   subscription: { expires_at: string };
+  plan?: { id?: string; name?: string; quota_unit?: "money" | "tokens" | "requests" };
+  window_total?: PortalWindowUsage | null;
   window_5h?: PortalWindowUsage | null;
   window_7d?: PortalWindowUsage | null;
 }
@@ -60,6 +68,7 @@ export interface PortalOverview {
     multimodal_micro: number;
   }>;
   active_subscription: PortalActiveSub | null;
+  active_subscriptions?: PortalActiveSub[];
 }
 
 export interface PortalApiKey {
@@ -226,13 +235,17 @@ export interface PortalSubscriptionHistoryItem {
   plan_name: string;
   price_micro: number;
   duration_days: number;
+  quota_unit?: "money" | "tokens" | "requests";
+  quota_total?: number | null;
   quota_5h_micro?: number | null;
   quota_7d_micro?: number | null;
+  stacking_mode?: "queue" | "parallel";
   model_scope: string[];
   status: string;
   starts_at: string;
   expires_at: string;
   wallet_opt_in: boolean;
+  window_total?: PortalWindowUsage;
   window_5h?: PortalWindowUsage;
   window_7d?: PortalWindowUsage;
 }

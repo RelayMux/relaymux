@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/RelayMux/relaymux/internal/domain"
+	"github.com/RelayMux/relaymux/internal/store"
 )
 
 func (s *Server) handleAdminListPlans(w http.ResponseWriter, r *http.Request) {
@@ -21,15 +22,20 @@ func (s *Server) handleAdminListPlans(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminCreatePlan(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID           string   `json:"id"`
-		Name         string   `json:"name"`
-		PriceMicro   int64    `json:"price_micro"`
-		DurationDays int64    `json:"duration_days"`
-		Quota5hMicro *int64   `json:"quota_5h_micro"`
-		Quota7dMicro *int64   `json:"quota_7d_micro"`
-		ModelScope   []string `json:"model_scope"`
-		Enabled      *bool    `json:"enabled"`
-		SortOrder    int      `json:"sort_order"`
+		ID                string           `json:"id"`
+		Name              string           `json:"name"`
+		PriceMicro        int64            `json:"price_micro"`
+		DurationDays      int64            `json:"duration_days"`
+		QuotaUnit         string           `json:"quota_unit"`
+		QuotaTotal        *int64           `json:"quota_total"`
+		Quota5hMicro      *int64           `json:"quota_5h_micro"`
+		Quota7dMicro      *int64           `json:"quota_7d_micro"`
+		StackingMode      string           `json:"stacking_mode"`
+		ModelScope        []string         `json:"model_scope"`
+		ModelWeights      map[string]int64 `json:"model_weights"`
+		OutputTokenWeight int64            `json:"output_token_weight"`
+		Enabled           *bool            `json:"enabled"`
+		SortOrder         int              `json:"sort_order"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -42,15 +48,20 @@ func (s *Server) handleAdminCreatePlan(w http.ResponseWriter, r *http.Request) {
 		enabled = *body.Enabled
 	}
 	created, err := s.subscription.CreatePlan(r.Context(), adminActor(r), domain.SubscriptionPlan{
-		ID:           body.ID,
-		Name:         body.Name,
-		PriceMicro:   body.PriceMicro,
-		DurationDays: body.DurationDays,
-		Quota5hMicro: body.Quota5hMicro,
-		Quota7dMicro: body.Quota7dMicro,
-		ModelScope:   body.ModelScope,
-		Enabled:      enabled,
-		SortOrder:    body.SortOrder,
+		ID:                body.ID,
+		Name:              body.Name,
+		PriceMicro:        body.PriceMicro,
+		DurationDays:      body.DurationDays,
+		QuotaUnit:         body.QuotaUnit,
+		QuotaTotal:        body.QuotaTotal,
+		Quota5hMicro:      body.Quota5hMicro,
+		Quota7dMicro:      body.Quota7dMicro,
+		StackingMode:      body.StackingMode,
+		ModelScope:        body.ModelScope,
+		ModelWeights:      body.ModelWeights,
+		OutputTokenWeight: body.OutputTokenWeight,
+		Enabled:           enabled,
+		SortOrder:         body.SortOrder,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -61,15 +72,20 @@ func (s *Server) handleAdminCreatePlan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Revision     int64    `json:"revision"`
-		Name         string   `json:"name"`
-		PriceMicro   int64    `json:"price_micro"`
-		DurationDays int64    `json:"duration_days"`
-		Quota5hMicro *int64   `json:"quota_5h_micro"`
-		Quota7dMicro *int64   `json:"quota_7d_micro"`
-		ModelScope   []string `json:"model_scope"`
-		Enabled      *bool    `json:"enabled"`
-		SortOrder    *int     `json:"sort_order"`
+		Revision          int64            `json:"revision"`
+		Name              string           `json:"name"`
+		PriceMicro        int64            `json:"price_micro"`
+		DurationDays      int64            `json:"duration_days"`
+		QuotaUnit         string           `json:"quota_unit"`
+		QuotaTotal        *int64           `json:"quota_total"`
+		Quota5hMicro      *int64           `json:"quota_5h_micro"`
+		Quota7dMicro      *int64           `json:"quota_7d_micro"`
+		StackingMode      string           `json:"stacking_mode"`
+		ModelScope        []string         `json:"model_scope"`
+		ModelWeights      map[string]int64 `json:"model_weights"`
+		OutputTokenWeight int64            `json:"output_token_weight"`
+		Enabled           *bool            `json:"enabled"`
+		SortOrder         *int             `json:"sort_order"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -93,16 +109,21 @@ func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 		sortOrder = existing.SortOrder
 	}
 	updated, err := s.subscription.UpdatePlan(r.Context(), adminActor(r), domain.SubscriptionPlan{
-		ID:           r.PathValue("id"),
-		Revision:     body.Revision,
-		Name:         body.Name,
-		PriceMicro:   body.PriceMicro,
-		DurationDays: body.DurationDays,
-		Quota5hMicro: body.Quota5hMicro,
-		Quota7dMicro: body.Quota7dMicro,
-		ModelScope:   body.ModelScope,
-		Enabled:      enabled,
-		SortOrder:    sortOrder,
+		ID:                r.PathValue("id"),
+		Revision:          body.Revision,
+		Name:              body.Name,
+		PriceMicro:        body.PriceMicro,
+		DurationDays:      body.DurationDays,
+		QuotaUnit:         body.QuotaUnit,
+		QuotaTotal:        body.QuotaTotal,
+		Quota5hMicro:      body.Quota5hMicro,
+		Quota7dMicro:      body.Quota7dMicro,
+		StackingMode:      body.StackingMode,
+		ModelScope:        body.ModelScope,
+		ModelWeights:      body.ModelWeights,
+		OutputTokenWeight: body.OutputTokenWeight,
+		Enabled:           enabled,
+		SortOrder:         sortOrder,
 	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
@@ -113,7 +134,9 @@ func (s *Server) handleAdminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminGrantSubscription(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		PlanID string `json:"plan_id"`
+		PlanID    string `json:"plan_id"`
+		Queue     bool   `json:"queue"`
+		SourceRef string `json:"source_ref"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
@@ -121,12 +144,19 @@ func (s *Server) handleAdminGrantSubscription(w http.ResponseWriter, r *http.Req
 		writeProtocolError(w, "", http.StatusBadRequest, "invalid_request", "plan_id is required", "")
 		return
 	}
-	sub, err := s.subscription.AdminGrantSubscription(r.Context(), adminActor(r), r.PathValue("id"), body.PlanID)
+	sub, replayed, err := s.subscription.AdminGrantSubscriptionWithOptions(r.Context(), adminActor(r), r.PathValue("id"), body.PlanID, store.AdminGrantSubscriptionOptions{
+		Queue:     body.Queue,
+		SourceRef: body.SourceRef,
+	})
 	if err != nil {
 		writeDomainError(w, "", err, "")
 		return
 	}
-	writeJSON(w, http.StatusCreated, sub)
+	status := http.StatusCreated
+	if replayed {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, sub)
 }
 
 func (s *Server) handleAdminCreateRedeemBatch(w http.ResponseWriter, r *http.Request) {

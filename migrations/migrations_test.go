@@ -41,6 +41,7 @@ var expectedMigrationVersions = []string{
 	"0033_modal_scaledown_override.sql",
 	"0034_reference_auto_sync.sql",
 	"0035_concurrency_shaping.sql",
+	"0036_multi_unit_entitlements.sql",
 }
 
 func TestForDialect(t *testing.T) {
@@ -84,7 +85,7 @@ func TestDialectMigrationParity(t *testing.T) {
 		if strings.TrimSpace(sqliteFiles[i].SQL) == "" || strings.TrimSpace(postgresFiles[i].SQL) == "" {
 			t.Fatalf("migration %q has empty SQL for one dialect", want)
 		}
-		if i >= 16 && want != "0020_m18_ledger_maintenance.sql" && want != "0033_modal_scaledown_override.sql" && sqliteFiles[i].SQL != postgresFiles[i].SQL {
+		if i >= 16 && want != "0020_m18_ledger_maintenance.sql" && want != "0033_modal_scaledown_override.sql" && want != "0036_multi_unit_entitlements.sql" && sqliteFiles[i].SQL != postgresFiles[i].SQL {
 			t.Fatalf("migration %q differs across dialects", want)
 		}
 		if want == "0006_m5_console.sql" {
@@ -181,6 +182,39 @@ func TestDialectMigrationParity(t *testing.T) {
 			} {
 				if !strings.Contains(sqliteFiles[i].SQL, ddl) || !strings.Contains(postgresFiles[i].SQL, ddl) {
 					t.Fatalf("migration %q missing %q in one dialect", want, ddl)
+				}
+			}
+		}
+		if want == "0036_multi_unit_entitlements.sql" {
+			for _, ddl := range []string{
+				"quota_unit TEXT NOT NULL DEFAULT 'money' CHECK (quota_unit IN ('money','tokens','requests'))",
+				"quota_total",
+				"stacking_mode TEXT NOT NULL DEFAULT 'queue' CHECK (stacking_mode IN ('queue','parallel'))",
+				"model_weights_json TEXT NOT NULL DEFAULT '{}'",
+				"output_token_weight",
+				"CHECK (quota_total IS NOT NULL OR quota_5h_micro IS NOT NULL OR quota_7d_micro IS NOT NULL)",
+				"CHECK (window_kind IN ('total','5h','7d'))",
+				"DROP INDEX IF EXISTS idx_active_subscription;",
+				"CREATE UNIQUE INDEX idx_active_queue_subscription ON user_subscriptions(user_id) WHERE status = 'active' AND stacking_mode = 'queue';",
+				"CREATE INDEX IF NOT EXISTS idx_user_subs_active_lookup ON user_subscriptions(user_id, status, expires_at);",
+				"window_total_id TEXT REFERENCES subscription_window_usage(id)",
+				"hold_units",
+				"settled_units",
+			} {
+				if !strings.Contains(sqliteFiles[i].SQL, ddl) || !strings.Contains(postgresFiles[i].SQL, ddl) {
+					t.Fatalf("migration %q missing %q in one dialect", want, ddl)
+				}
+			}
+			for _, trigger := range []string{
+				"ledger_gate_subscription_plans_insert",
+				"ledger_gate_subscription_plans_update",
+				"ledger_gate_subscription_plans_delete",
+				"ledger_gate_subscription_window_usage_insert",
+				"ledger_gate_subscription_window_usage_update",
+				"ledger_gate_subscription_window_usage_delete",
+			} {
+				if !strings.Contains(sqliteFiles[i].SQL, trigger) {
+					t.Fatalf("sqlite migration %q missing recreated trigger %q", want, trigger)
 				}
 			}
 		}

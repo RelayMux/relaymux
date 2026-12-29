@@ -63,8 +63,10 @@ func (s *Store) ListAdminSubscriptions(ctx context.Context, f domain.AdminSubscr
 	}
 	rows, err := s.db.QueryContext(ctx, s.rebind(`
 		SELECT us.id, us.user_id, COALESCE(u.email, ''), us.plan_id, us.plan_revision,
-		       COALESCE(p.name, ''), us.status, us.starts_at, us.expires_at, us.source,
-		       us.source_ref, us.wallet_opt_in, p.quota_5h_micro, p.quota_7d_micro
+		       COALESCE(p.name, ''), COALESCE(p.quota_unit, 'money'), COALESCE(p.stacking_mode, 'queue'),
+		       us.status, us.starts_at, us.expires_at, us.source, us.source_ref, us.wallet_opt_in,
+		       p.quota_total, p.quota_5h_micro, p.quota_7d_micro,
+		       COALESCE(p.model_weights_json, '{}'), COALESCE(p.output_token_weight, 1)
 		FROM user_subscriptions us
 		LEFT JOIN users u ON u.id = us.user_id
 		LEFT JOIN subscription_plans p ON p.id = us.plan_id AND p.revision = us.plan_revision`+
@@ -75,27 +77,31 @@ func (s *Store) ListAdminSubscriptions(ctx context.Context, f domain.AdminSubscr
 	}
 	defer func() { _ = rows.Close() }()
 
-	type quotaPair struct {
-		q5, q7 sql.NullInt64
+	type quotaSet struct {
+		qTotal, q5, q7 sql.NullInt64
 	}
 	out := []domain.AdminSubscriptionRow{}
-	quotas := make([]quotaPair, 0)
+	quotas := make([]quotaSet, 0)
 	for rows.Next() {
 		var (
-			row    domain.AdminSubscriptionRow
-			sa, ea any
-			q5, q7 sql.NullInt64
+			row            domain.AdminSubscriptionRow
+			sa, ea         any
+			qTotal, q5, q7 sql.NullInt64
+			weightsJSON    string
 		)
 		if err := rows.Scan(&row.ID, &row.UserID, &row.UserEmail, &row.PlanID, &row.PlanRevision,
-			&row.PlanName, &row.Status, &sa, &ea, &row.Source, &row.SourceRef, &row.WalletOptIn,
-			&q5, &q7); err != nil {
+			&row.PlanName, &row.QuotaUnit, &row.StackingMode, &row.Status, &sa, &ea, &row.Source, &row.SourceRef, &row.WalletOptIn,
+			&qTotal, &q5, &q7, &weightsJSON, &row.OutputTokenWeight); err != nil {
 			return nil, 0, err
 		}
+		row.QuotaUnit = domain.NormalizeQuotaUnit(row.QuotaUnit)
+		row.StackingMode = domain.NormalizeStackingMode(row.StackingMode)
+		row.ModelWeights = unmarshalModelWeights(weightsJSON)
 		row.StartsAt = parseSQLTime(sa)
 		row.ExpiresAt = parseSQLTime(ea)
 		row.CreatedAt = row.StartsAt
 		out = append(out, row)
-		quotas = append(quotas, quotaPair{q5: q5, q7: q7})
+		quotas = append(quotas, quotaSet{qTotal: qTotal, q5: q5, q7: q7})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
@@ -107,15 +113,22 @@ func (s *Store) ListAdminSubscriptions(ctx context.Context, f domain.AdminSubscr
 		if out[i].Status != "active" {
 			continue
 		}
+		if quotas[i].qTotal.Valid {
+			w, err := s.readWindowUsageWithUnit(ctx, out[i].ID, out[i].QuotaUnit, domain.WindowKindTotal, out[i].StartsAt, out[i].ExpiresAt, now, quotas[i].qTotal.Int64)
+			if err != nil {
+				return nil, 0, err
+			}
+			out[i].WindowTotal = &w
+		}
 		if quotas[i].q5.Valid {
-			w, err := s.readWindowUsage(ctx, out[i].ID, domain.WindowKind5h, out[i].StartsAt, now, domain.Window5hDuration, quotas[i].q5.Int64)
+			w, err := s.readWindowUsageWithUnit(ctx, out[i].ID, out[i].QuotaUnit, domain.WindowKind5h, out[i].StartsAt, out[i].ExpiresAt, now, quotas[i].q5.Int64)
 			if err != nil {
 				return nil, 0, err
 			}
 			out[i].Window5h = &w
 		}
 		if quotas[i].q7.Valid {
-			w, err := s.readWindowUsage(ctx, out[i].ID, domain.WindowKind7d, out[i].StartsAt, now, domain.Window7dDuration, quotas[i].q7.Int64)
+			w, err := s.readWindowUsageWithUnit(ctx, out[i].ID, out[i].QuotaUnit, domain.WindowKind7d, out[i].StartsAt, out[i].ExpiresAt, now, quotas[i].q7.Int64)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -204,14 +217,17 @@ func (s *Store) ResetSubscriptionQuota(ctx context.Context, actor domain.Actor, 
 	if err != nil {
 		return 0, err
 	}
+	wTotalStart := sub.StartsAt.UTC()
 	w5Start, _ := domain.AnchorWindow(sub.StartsAt, now, domain.Window5hDuration)
 	w7Start, _ := domain.AnchorWindow(sub.StartsAt, now, domain.Window7dDuration)
 	res, err := tx.ExecContext(ctx, s.rebind(`
 		UPDATE subscription_window_usage
 		SET used_micro = 0
 		WHERE user_subscription_id = ?
-		  AND ((window_kind = '5h' AND window_start = ?) OR (window_kind = '7d' AND window_start = ?))
-	`), sub.ID, s.nowParam(w5Start), s.nowParam(w7Start))
+		  AND ((window_kind = 'total' AND window_start = ?)
+		    OR (window_kind = '5h' AND window_start = ?)
+		    OR (window_kind = '7d' AND window_start = ?))
+	`), sub.ID, s.nowParam(wTotalStart), s.nowParam(w5Start), s.nowParam(w7Start))
 	if err != nil {
 		return 0, err
 	}
@@ -221,6 +237,7 @@ func (s *Store) ResetSubscriptionQuota(ctx context.Context, actor domain.Actor, 
 	}
 	if err := s.audit(ctx, tx, actor, "subscription.reset_quota", sub.ID, map[string]any{
 		"rows_affected": affected,
+		"window_total":  wTotalStart,
 		"window_5h":     w5Start,
 		"window_7d":     w7Start,
 	}); err != nil {

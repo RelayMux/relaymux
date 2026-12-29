@@ -119,6 +119,7 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprintf(&b, "  - `POST /v1/audio/generations` JSON body: `{\"model\":\"<id>\",\"content\":[{\"type\":\"text\",\"text\":\"...\"}],\"output_format\":\"mp3\"}` (`content` must be a non-empty array; `output_format` recommends `mp3` and supports `mp3`, `wav`, `pcm`, `ogg_opus`; poll `GET /v1/tasks/{id}`).\n")
 	fmt.Fprintf(&b, "- `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` — Async job lifecycle\n")
+	fmt.Fprintf(&b, "- `GET /v1/entitlements` — Active and scheduled subscription entitlements, key budget, and wallet summary\n")
 	fmt.Fprintf(&b, "- `GET /v2/usage?request_id=<id>` — Account balance and a single usage record\n")
 	fmt.Fprintf(&b, "- `GET /v2/usage/{request_id}` — Single usage record with its original ledger currency and exact micro amounts\n")
 	fmt.Fprintf(&b, "- `GET /v1/media/{id}?exp=&sig=` — Short-lived signed media download\n\n")
@@ -146,7 +147,7 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	if len(plans.Plans) > 0 {
 		fmt.Fprintf(&b, "\n## Subscription Plans\n")
 		for _, p := range plans.Plans {
-			fmt.Fprintf(&b, "- **%s** (`%s`): %s / %d days\n", p.Name, p.ID, formatMicroPrice(p.PriceMicro, cur), p.DurationDays)
+			fmt.Fprintf(&b, "- **%s** (`%s`): %s / %d days (%s · %s)\n", p.Name, p.ID, formatMicroPrice(p.PriceMicro, cur), p.DurationDays, p.NormalizedQuotaUnit(), p.NormalizedStackingMode())
 		}
 	}
 
@@ -178,6 +179,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			"/api/v1/brand":                   map[string]any{"get": map[string]any{"summary": "Resolve active tenant brand metadata"}},
 			"/v1/models":                      map[string]any{"get": map[string]any{"summary": "List permitted models"}},
 			"/v1/usage":                       map[string]any{"get": map[string]any{"summary": "Account balance and usage history"}},
+			"/v1/entitlements":                map[string]any{"get": map[string]any{"summary": "Active and scheduled subscription entitlements and key quota summary"}},
 			"/v1/chat/completions":            map[string]any{"post": map[string]any{"summary": "Chat completions (streaming & non-streaming)"}},
 			"/v1/responses":                   map[string]any{"post": map[string]any{"summary": "Responses API"}},
 			"/v1/messages":                    map[string]any{"post": map[string]any{"summary": "Messages API"}},

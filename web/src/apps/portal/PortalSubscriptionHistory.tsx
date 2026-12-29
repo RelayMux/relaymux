@@ -4,6 +4,7 @@ import { useI18n } from "@/i18n";
 import { useSurfaceText } from "@/i18n/surface";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useReferenceMoney } from "@/lib/display-currency-context";
+import { formatPlanLimitsSummary } from "@/lib/quota";
 import { statusLabel, TABLE_PAGE_SIZE_OPTIONS } from "./portal-labels";
 import type { PortalSubscriptionHistoryItem } from "./types";
 
@@ -21,7 +22,7 @@ export function PortalSubscriptionHistory({
   currency: string;
   refreshKey: number;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tx = useSurfaceText();
   const referenceMoney = useReferenceMoney();
   const [items, setItems] = useState<PortalSubscriptionHistoryItem[]>([]);
@@ -76,8 +77,11 @@ export function PortalSubscriptionHistory({
       mono: true,
       align: "right",
       cell: (r) =>
-        `${r.quota_5h_micro ? referenceMoney(r.quota_5h_micro, currency) : "--"} / ${r.quota_7d_micro ? referenceMoney(r.quota_7d_micro, currency) : "--"
-        }`,
+        formatPlanLimitsSummary(r, currency, referenceMoney, locale, {
+          total: t("docs.planWindowTotal"),
+          h5: "5h",
+          d7: "7d",
+        }),
     },
     {
       key: "starts",

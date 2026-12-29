@@ -16,8 +16,12 @@ type HoldRequest struct {
 	UserID            string
 	APIKeyID          string
 	ModelID           string
+	ModelBillingMode  domain.BillingMode
 	Endpoint          string
 	HoldMicro         int64
+	EstInputTokens    int64
+	EstOutputTokens   int64
+	RequestedUnits    int64
 	RetailSnapshot    string
 	RetailRevision    int64
 	PricePlanRevision *int64
@@ -57,14 +61,14 @@ func (s *Store) GetUserDebt(ctx context.Context, userID string) (int64, error) {
 }
 
 func (s *Store) GetHold(ctx context.Context, requestID string) (domain.Hold, error) {
-	q := s.rebind(`SELECT request_id, user_id, api_key_id, model_id, endpoint, funding_source, user_subscription_id, window_5h_id, window_7d_id, hold_micro, settled_micro, status, created_at, updated_at FROM holds WHERE request_id = ?`)
+	q := s.rebind(`SELECT request_id, user_id, api_key_id, model_id, endpoint, funding_source, user_subscription_id, window_total_id, window_5h_id, window_7d_id, quota_unit, hold_units, settled_units, hold_micro, settled_micro, status, created_at, updated_at FROM holds WHERE request_id = ?`)
 	var (
-		h           domain.Hold
-		sub, w5, w7 sql.NullString
-		ca, ua      any
+		h               domain.Hold
+		sub, wt, w5, w7 sql.NullString
+		ca, ua          any
 	)
 	err := s.db.QueryRowContext(ctx, q, strings.TrimSpace(requestID)).Scan(
-		&h.RequestID, &h.UserID, &h.APIKeyID, &h.ModelID, &h.Endpoint, &h.FundingSource, &sub, &w5, &w7, &h.HoldMicro, &h.SettledMicro, &h.Status, &ca, &ua,
+		&h.RequestID, &h.UserID, &h.APIKeyID, &h.ModelID, &h.Endpoint, &h.FundingSource, &sub, &wt, &w5, &w7, &h.QuotaUnit, &h.HoldUnits, &h.SettledUnits, &h.HoldMicro, &h.SettledMicro, &h.Status, &ca, &ua,
 	)
 	if err == sql.ErrNoRows {
 		return domain.Hold{}, domain.ErrNotFound
@@ -75,6 +79,10 @@ func (s *Store) GetHold(ctx context.Context, requestID string) (domain.Hold, err
 	if sub.Valid {
 		v := sub.String
 		h.UserSubscriptionID = &v
+	}
+	if wt.Valid {
+		v := wt.String
+		h.WindowTotalID = &v
 	}
 	if w5.Valid {
 		v := w5.String
@@ -242,13 +250,16 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		userID, apiKeyID, modelID, status, fundingSource string
-		w5ID, w7ID                                       sql.NullString
-		holdMicro                                        int64
+		userID, apiKeyID, modelID, status, fundingSource, quotaUnit string
+		subID, wTotalID, w5ID, w7ID                                 sql.NullString
+		holdMicro, holdUnits                                        int64
 	)
 	err = tx.QueryRowContext(ctx, s.rebind(`
-		SELECT user_id, api_key_id, model_id, hold_micro, status, funding_source, window_5h_id, window_7d_id FROM holds WHERE request_id = ?
-	`), requestID).Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status, &fundingSource, &w5ID, &w7ID)
+		SELECT user_id, api_key_id, model_id, hold_micro, status, funding_source,
+		       user_subscription_id, window_total_id, window_5h_id, window_7d_id, quota_unit, hold_units
+		FROM holds WHERE request_id = ?
+	`), requestID).Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status, &fundingSource,
+		&subID, &wTotalID, &w5ID, &w7ID, &quotaUnit, &holdUnits)
 	if err == sql.ErrNoRows {
 		return SettleResult{}, domain.ErrNotFound
 	}
@@ -259,12 +270,29 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 		return SettleResult{AlreadyFinalized: true}, nil
 	}
 
+	effectiveHoldUnits := holdUnits
+	if domain.NormalizeQuotaUnit(quotaUnit) == domain.QuotaUnitMoney && effectiveHoldUnits == 0 {
+		effectiveHoldUnits = holdMicro
+	}
+	settledUnits := actualMicro
+	if fundingSource == domain.FundingSubscription && domain.NormalizeQuotaUnit(quotaUnit) != domain.QuotaUnitMoney {
+		plan := domain.SubscriptionPlan{QuotaUnit: quotaUnit}
+		if subID.Valid && subID.String != "" {
+			loaded, err := s.loadPlanMeteringForSubTx(ctx, tx, subID.String)
+			if err != nil {
+				return SettleResult{}, err
+			}
+			plan = loaded
+		}
+		settledUnits = computeSettleQuotaUnits(plan, modelID, effectiveHoldUnits, actualMicro, pending)
+	}
+
 	now := time.Now().UTC()
 	nowVal := s.nowParam(now)
 	res, err := tx.ExecContext(ctx, s.rebind(`
-		UPDATE holds SET status = 'settled', pending_usage_json = NULL, settled_micro = ?, updated_at = ?
+		UPDATE holds SET status = 'settled', pending_usage_json = NULL, settled_micro = ?, settled_units = ?, updated_at = ?
 		WHERE request_id = ? AND status = 'held' AND (pending_usage_json IS NULL OR ?)
-	`), actualMicro, nowVal, requestID, pending != nil)
+	`), actualMicro, settledUnits, nowVal, requestID, pending != nil)
 	if err != nil {
 		return SettleResult{}, err
 	}
@@ -279,7 +307,7 @@ func (s *Store) settle(ctx context.Context, requestID string, actualMicro int64,
 	}
 
 	if fundingSource == domain.FundingSubscription {
-		if err := s.settleSubscriptionWindowsTx(ctx, tx, w5ID, w7ID, holdMicro, actualMicro); err != nil {
+		if err := s.settleSubscriptionWindowsTx(ctx, tx, wTotalID, w5ID, w7ID, effectiveHoldUnits, settledUnits); err != nil {
 			return SettleResult{}, err
 		}
 		if pending != nil {
@@ -403,12 +431,12 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 	defer func() { _ = tx.Rollback() }()
 
 	var (
-		userID, apiKeyID, modelID, status, fundingSource string
-		w5ID, w7ID                                       sql.NullString
-		holdMicro                                        int64
+		userID, apiKeyID, modelID, status, fundingSource, quotaUnit string
+		wTotalID, w5ID, w7ID                                        sql.NullString
+		holdMicro, holdUnits                                        int64
 	)
-	err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id, api_key_id, model_id, hold_micro, status, funding_source, window_5h_id, window_7d_id FROM holds WHERE request_id = ?`), requestID).
-		Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status, &fundingSource, &w5ID, &w7ID)
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT user_id, api_key_id, model_id, hold_micro, status, funding_source, window_total_id, window_5h_id, window_7d_id, quota_unit, hold_units FROM holds WHERE request_id = ?`), requestID).
+		Scan(&userID, &apiKeyID, &modelID, &holdMicro, &status, &fundingSource, &wTotalID, &w5ID, &w7ID, &quotaUnit, &holdUnits)
 	if err == sql.ErrNoRows {
 		return false, domain.ErrNotFound
 	}
@@ -421,7 +449,7 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 
 	now := time.Now().UTC()
 	nowVal := s.nowParam(now)
-	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE holds SET status = 'released', pending_usage_json = NULL, settled_micro = 0, updated_at = ? WHERE request_id = ? AND status = 'held' AND (pending_usage_json IS NULL OR ?)`), nowVal, requestID, pending != nil)
+	res, err := tx.ExecContext(ctx, s.rebind(`UPDATE holds SET status = 'released', pending_usage_json = NULL, settled_micro = 0, settled_units = 0, updated_at = ? WHERE request_id = ? AND status = 'held' AND (pending_usage_json IS NULL OR ?)`), nowVal, requestID, pending != nil)
 	if err != nil {
 		return false, err
 	}
@@ -436,7 +464,11 @@ func (s *Store) release(ctx context.Context, requestID, note string, pending *pe
 	}
 
 	if fundingSource == domain.FundingSubscription {
-		if err := s.releaseSubscriptionWindowsTx(ctx, tx, w5ID, w7ID, holdMicro); err != nil {
+		effectiveHoldUnits := holdUnits
+		if domain.NormalizeQuotaUnit(quotaUnit) == domain.QuotaUnitMoney && effectiveHoldUnits == 0 {
+			effectiveHoldUnits = holdMicro
+		}
+		if err := s.releaseSubscriptionWindowsTx(ctx, tx, wTotalID, w5ID, w7ID, effectiveHoldUnits); err != nil {
 			return false, err
 		}
 		if pending != nil {

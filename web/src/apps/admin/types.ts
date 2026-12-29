@@ -146,9 +146,14 @@ export interface AdminPlan {
   name: string;
   price_micro: number;
   duration_days: number;
+  quota_unit?: "money" | "tokens" | "requests";
+  quota_total?: number | null;
   quota_5h_micro: number | null;
   quota_7d_micro: number | null;
+  stacking_mode?: "queue" | "parallel";
   model_scope: string[];
+  model_weights?: Record<string, number>;
+  output_token_weight?: number;
   enabled: boolean;
   sort_order: number;
 }

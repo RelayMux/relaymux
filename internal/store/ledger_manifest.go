@@ -9,7 +9,7 @@ import (
 )
 
 var ledgerManifestQueries = []string{
-	"SELECT request_id,model_id,hold_micro,settled_micro,status,retail_snapshot_json,ledger_generation FROM holds ORDER BY request_id",
+	"SELECT request_id,model_id,hold_micro,settled_micro,quota_unit,hold_units,settled_units,status,retail_snapshot_json,ledger_generation FROM holds ORDER BY request_id",
 	"SELECT request_id,attempt,route_id,original_micro,cost_micro,currency,status,ledger_generation FROM supplier_attempts ORDER BY request_id,attempt",
 	"SELECT event_id,order_id,payload_sha256 FROM payment_webhook_events ORDER BY event_id",
 	"SELECT id,status FROM async_tasks ORDER BY id",
@@ -17,7 +17,7 @@ var ledgerManifestQueries = []string{
 	"SELECT id,version,balance_micro,held_micro FROM users ORDER BY id",
 	"SELECT user_id,debt_micro FROM user_debts ORDER BY user_id",
 	"SELECT id,user_id,budget_micro,spent_micro,held_micro,status,expires_at FROM api_keys ORDER BY id",
-	"SELECT id,revision,price_micro,duration_days,quota_5h_micro,quota_7d_micro,model_scope_json,enabled FROM subscription_plans ORDER BY id,revision",
+	"SELECT id,revision,price_micro,duration_days,quota_unit,quota_total,quota_5h_micro,quota_7d_micro,stacking_mode,model_scope_json,model_weights_json,output_token_weight,enabled FROM subscription_plans ORDER BY id,revision",
 	"SELECT id,user_id,plan_id,plan_revision,status,starts_at,expires_at,wallet_opt_in FROM user_subscriptions ORDER BY id",
 	"SELECT id,user_subscription_id,window_kind,window_start,used_micro,held_micro FROM subscription_window_usage ORDER BY id",
 	"SELECT id,kind,amount_micro,plan_id,plan_revision,code_expires_at,ledger_generation FROM redeem_batches ORDER BY id",

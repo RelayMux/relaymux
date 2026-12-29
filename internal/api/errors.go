@@ -172,10 +172,14 @@ func writeDomainError(w http.ResponseWriter, proto domain.ProtocolType, err erro
 	}
 	var quotaErr *domain.QuotaExceededError
 	if errors.As(err, &quotaErr) {
-		if wait := int(time.Until(quotaErr.ResetsAt).Seconds()); wait > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(wait))
+		if quotaErr.LimitingWindow != domain.WindowKindTotal {
+			if wait := int(time.Until(quotaErr.ResetsAt).Seconds()); wait > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(wait))
+			}
 		}
 		w.Header().Set("X-RelayMux-Limiting-Window", quotaErr.LimitingWindow)
+		w.Header().Set("X-RelayMux-Quota-Unit", domain.NormalizeQuotaUnit(quotaErr.QuotaUnit))
+		w.Header().Set("X-RelayMux-Quota-Remaining", strconv.FormatInt(quotaErr.RemainingMicro, 10))
 		w.Header().Set("X-RelayMux-Window-Reset", quotaErr.ResetsAt.UTC().Format(time.RFC3339))
 		writeProtocolError(w, proto, http.StatusTooManyRequests, "subscription_quota_exceeded", quotaErr.Error(), reqID)
 		return
