@@ -60,7 +60,7 @@
 | `model` | `string` | 是 | — | 填 `yue2`（以平台目录实际发布模型 ID 为准）。 |
 | `prompt` | `string` | 与 `lyrics` 二选一 | — | 风格/编曲描述（兼容别名 `style`、`tags`，最长 2000 字符）。 |
 | `lyrics` | `string` | 与 `prompt` 二选一 | — | 歌词文本（最长 8192 字符）；纯器乐可省略并设 `instrumental: true`。 |
-| `instrumental` | `boolean` | 否 | `false` | 是否纯器乐。若未传 `lyrics`，自动按纯器乐处理。 |
+| `instrumental` | `boolean` | 否 | `false` | 是否纯器乐（兼容别名 `is_instrumental`，两者同时传入且取值冲突时返回 `400`）。若未传 `lyrics`，自动按纯器乐处理。注意：`yue2` 原生权重偏重人声歌曲，尤其在 `cot: "full"` 下仍可能在中段漏出人声；对“严格零人声”的纯器乐/游戏 BGM 场景推荐使用 `ace-step-1.5`。 |
 | `duration` | `number` | 否 | `60` | 目标时长（秒），范围 `[10, 300]`（兼容别名 `seconds`、`duration_seconds`）。 |
 | `bpm` | `integer` | 否 | 自动 | 目标速度，范围 `[30, 300]`。 |
 | `key_scale` | `string` | 否 | 自动 | 调性，如 `C major`、`A minor`、`Am`、`F# minor`。 |

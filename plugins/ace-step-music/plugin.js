@@ -16,15 +16,36 @@ function positiveInt(v) {
   return isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
+function resolveInstrumental(req) {
+  var hasCanonical = req.instrumental !== undefined && req.instrumental !== null;
+  var hasAlias = req.is_instrumental !== undefined && req.is_instrumental !== null;
+  if (hasCanonical && hasAlias && Boolean(req.instrumental) !== Boolean(req.is_instrumental)) {
+    return null;
+  }
+  if (hasCanonical) return Boolean(req.instrumental);
+  if (hasAlias) return Boolean(req.is_instrumental);
+  return false;
+}
+
 function submit(ctx) {
   var req = ctx.request || {};
   var base = String(ctx.provider.base_url || "").replace(/\/+$/, "");
+  var instrumental = resolveInstrumental(req);
+  if (instrumental === null) {
+    return {
+      status: "failed",
+      error_code: "invalid_audio_request",
+      error_message: "conflicting instrumental and is_instrumental parameters"
+    };
+  }
+  var rawDuration = req.duration !== undefined && req.duration !== null ? req.duration :
+    (req.duration_seconds !== undefined && req.duration_seconds !== null ? req.duration_seconds : req.seconds);
   var body = {
     prompt: String(req.prompt || ""),
     lyrics: String(req.lyrics || ""),
-    instrumental: Boolean(req.instrumental),
-    duration: Number(req.duration || 30),
-    audio_format: String(req.audio_format || "mp3")
+    instrumental: instrumental,
+    duration: Number(rawDuration || 30),
+    audio_format: String(req.audio_format || req.response_format || "mp3")
   };
   if (req.bpm !== undefined && req.bpm !== null) body.bpm = Number(req.bpm);
   if (req.key_scale) body.key_scale = String(req.key_scale);
@@ -160,7 +181,7 @@ function normalizeUsage(ctx) {
     positiveInt(raw.duration_ms) ||
     positiveInt(res.duration_ms) ||
     positiveInt(Number(res.duration_seconds || 0) * 1000) ||
-    positiveInt(Number(req.duration || req.seconds || 0) * 1000);
+    positiveInt(Number(req.duration || req.duration_seconds || req.seconds || 0) * 1000);
   var out = { calls: 1 };
   if (ms > 0) out.audio_ms = ms;
   return out;

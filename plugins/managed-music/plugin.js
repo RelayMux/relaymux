@@ -70,4 +70,21 @@ function normalizeUsage(ctx) {
   return out;
 }
 
+function transformPayload(ctx, payload) {
+  var req = (ctx && ctx.request) || {};
+  var hasCanonical = req.instrumental !== undefined && req.instrumental !== null;
+  var hasAlias = req.is_instrumental !== undefined && req.is_instrumental !== null;
+  if (hasCanonical && hasAlias && Boolean(req.instrumental) !== Boolean(req.is_instrumental)) {
+    return {
+      status: "failed",
+      error_code: "invalid_audio_request",
+      error_message: "conflicting instrumental and is_instrumental parameters"
+    };
+  }
+  if (!hasCanonical && hasAlias) {
+    payload.instrumental = Boolean(req.is_instrumental);
+  }
+  return payload;
+}
+
 // include managed.js

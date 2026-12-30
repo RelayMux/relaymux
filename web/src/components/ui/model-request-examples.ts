@@ -89,7 +89,7 @@ export const API_EXAMPLES: ExampleSpec[] = [
   {
     id: "music", group: "audio", path: "/audio/music", labelKey: "docs.apiMusic",
     model: { modality: "Audio", placeholder: "YOUR_MUSIC_MODEL" },
-    json: (model) => ({ model, prompt: "Quiet instrumental piano", is_instrumental: true }),
+    json: (model) => ({ model, prompt: "Quiet instrumental piano", instrumental: true }),
     noteKey: "docs.apiNativeAudioHint",
   },
 ];

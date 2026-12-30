@@ -301,10 +301,10 @@ export function PortalPlaygroundAudio({
       body = {
         model: effectiveModel,
         prompt,
-        is_instrumental: form.musicInstrumental,
+        instrumental: form.musicInstrumental,
         audio_format: form.musicFormat,
       };
-      if (durationVal !== undefined) body.duration_seconds = durationVal;
+      if (durationVal !== undefined) body.duration = durationVal;
       if (!form.musicInstrumental && form.musicLyrics.trim()) {
         body.lyrics = form.musicLyrics.trim();
       }

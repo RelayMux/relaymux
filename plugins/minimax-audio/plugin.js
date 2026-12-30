@@ -35,10 +35,20 @@ function mini(ctx,method,path,body) {
 
 function submit(ctx) {
   var req=ctx.request || {}, music=ctx.endpoint==="/v1/audio/music";
-  var format=req.response_format || "mp3", types={mp3:"audio/mpeg",wav:"audio/wav",pcm:"audio/pcm",flac:"audio/flac"};
+  var format=(music && req.audio_format) || req.response_format || "mp3", types={mp3:"audio/mpeg",wav:"audio/wav",pcm:"audio/pcm",flac:"audio/flac"};
   if (!types[format] || (!music && (!req.input || !req.voice))) return bad("invalid_audio_request");
   var body=music ? fields(req,["prompt","lyrics","is_instrumental","lyrics_optimizer","audio_url","audio_base64","cover_feature_id"]) :
     {text:req.input,stream:false,voice_setting:{voice_id:req.voice,speed:req.speed || 1}};
+  if (music) {
+    var hasInst = req.instrumental !== undefined && req.instrumental !== null;
+    var hasAlias = req.is_instrumental !== undefined && req.is_instrumental !== null;
+    if (hasInst && hasAlias && Boolean(req.instrumental) !== Boolean(req.is_instrumental)) {
+      return bad("invalid_audio_request");
+    }
+    if (!hasAlias && hasInst) {
+      body.is_instrumental = Boolean(req.instrumental);
+    }
+  }
   body.model=ctx.upstream_model;
   body.audio_setting={format:format};
   body.output_format=music ? "url" : "hex";

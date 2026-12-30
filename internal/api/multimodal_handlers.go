@@ -297,6 +297,11 @@ func validateMultimodalMedia(ctx context.Context, endpoint string, payload map[s
 	if endpoint != "/v1/audio/generations" && endpoint != "/v1/images/edits" && endpoint != "/v1/videos" && endpoint != "/v1/audio/music" && !isTranscription(endpoint) {
 		return nil
 	}
+	if endpoint == "/v1/audio/music" {
+		if err := validateAudioMusicInstrumental(payload); err != nil {
+			return err
+		}
+	}
 	if endpoint == "/v1/audio/generations" {
 		if value, exists := payload["content"]; exists {
 			content, ok := value.([]any)
@@ -322,6 +327,34 @@ func validateMultimodalMedia(ctx context.Context, endpoint string, payload map[s
 	defer cancel()
 	checked := make(map[string]bool)
 	return walkMediaReferences(checkCtx, payload, false, checked, 0)
+}
+
+func validateAudioMusicInstrumental(payload map[string]any) error {
+	rawInst, hasInst := payload["instrumental"]
+	rawAlias, hasAlias := payload["is_instrumental"]
+	var instVal, aliasVal bool
+	if hasInst && rawInst != nil {
+		b, ok := rawInst.(bool)
+		if !ok {
+			return domain.ErrInvalidConfig
+		}
+		instVal = b
+	} else {
+		hasInst = false
+	}
+	if hasAlias && rawAlias != nil {
+		b, ok := rawAlias.(bool)
+		if !ok {
+			return domain.ErrInvalidConfig
+		}
+		aliasVal = b
+	} else {
+		hasAlias = false
+	}
+	if hasInst && hasAlias && instVal != aliasVal {
+		return domain.ErrInvalidConfig
+	}
+	return nil
 }
 
 func walkMediaReferences(ctx context.Context, v any, reference bool, checked map[string]bool, depth int) error {

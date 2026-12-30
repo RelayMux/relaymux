@@ -123,6 +123,9 @@ function paramsForModel(mod: Modality, endpoint: string): CatalogParam[] {
       return [
         { name: "model", type: "string", descKey: "surface.paramAudioModel" },
         { name: "prompt", type: "string", descKey: "surface.paramAudioPrompt" },
+        { name: "instrumental", type: "boolean", descKey: "surface.paramAudioInstrumental" },
+        { name: "duration", type: "number", descKey: "surface.paramAudioDuration" },
+        { name: "audio_format", type: "string", descKey: "surface.paramAudioMusicFormat" },
       ];
     }
     return [

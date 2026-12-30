@@ -658,3 +658,140 @@ func TestTieredCORSDataPlaneAllowedAndControlPlaneBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestAudioMusicInstrumentalAliasValidationAndOpenAPI(t *testing.T) {
+	ctx := t.Context()
+	const workerBearer = "wk-alias.ws-secret"
+	var gotMu sync.Mutex
+	var gotUpstream map[string]any
+
+	workerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/health":
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gpu_awakened": false})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/audio/music":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotMu.Lock()
+			gotUpstream = body
+			gotMu.Unlock()
+			writeJSON(w, http.StatusAccepted, map[string]any{"id": "yue2_alias_1", "status": "queued"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer workerSrv.Close()
+
+	srv, st, _, _, _ := setupYuE2APITestEnv(t, workerSrv.URL, workerBearer)
+	actor := domain.Actor{UserID: "admin-test", IP: "127.0.0.1"}
+	conn, err := st.CreateComputeConnection(ctx, actor, domain.ComputeConnection{
+		Name: "yue2-alias-conn", Driver: domain.ComputeDriverFake, CredentialJSON: `{"token":"ok"}`, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	yueArt, err := st.GetComputeArtifact(ctx, "art-modal-yue2-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yueDep, err := st.CreateComputeDeployment(ctx, actor, domain.ComputeDeployment{
+		Slug: "yue2-alias", ConnectionID: conn.ID, ArtifactID: yueArt.ID, Driver: yueArt.Driver,
+		AppName: "rm-yue2-alias", BaseURL: workerSrv.URL, InferenceSecret: workerBearer,
+		LifecycleState: domain.ComputeStateHealthy, HealthStatus: "healthy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.compute.Publish(ctx, actor, yueDep.ID, compute.PublishRequest{
+		ModelID: "yue2", DisplayName: "YuE2 Music", AccessMode: domain.AccessPublic,
+		BillingMode: domain.BillingPerCall, FixedMicro: 100_000, VisibleInStorefront: true,
+		CostSpecJSON: `{"v":1,"currency":"USD","items":[{"meter":"calls","basis":1,"tiers":[{"price_micro":50000}]}]}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cust, err := srv.AuthService().CreateUser(ctx, "alias-user@example.test", rand.Text()+"U1!", domain.RoleUser, 500_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, apiKey, err := srv.AuthService().CreateAPIKey(ctx, cust.ID, "alias-key", []string{"*"}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Conflicting or non-boolean instrumental flags are rejected synchronously (400) with zero balance hold.
+	for _, badBody := range []string{
+		`{"model":"yue2","prompt":"piano","instrumental":true,"is_instrumental":false}`,
+		`{"model":"yue2","prompt":"piano","instrumental":"yes"}`,
+		`{"model":"yue2","prompt":"piano","is_instrumental":"true"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/audio/music", strings.NewReader(badBody))
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("body %s returned %d, want 400 (resp=%s)", badBody, w.Code, w.Body.String())
+		}
+	}
+	uAfterBad, _ := st.GetUserByID(ctx, cust.ID)
+	if uAfterBad.HeldMicro != 0 || uAfterBad.BalanceMicro != 500_000 {
+		t.Fatalf("rejected requests should not hold funds: held=%d bal=%d", uAfterBad.HeldMicro, uAfterBad.BalanceMicro)
+	}
+
+	// 2. Compatible alias is_instrumental=true is normalized to canonical instrumental=true upstream.
+	okReq := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/audio/music",
+		strings.NewReader(`{"model":"yue2","prompt":"bamboo flute","is_instrumental":true,"duration":30,"audio_format":"flac"}`))
+	okReq.Header.Set("Authorization", "Bearer "+apiKey)
+	okReq.Header.Set("Content-Type", "application/json")
+	okW := httptest.NewRecorder()
+	srv.ServeHTTP(okW, okReq)
+	if okW.Code != http.StatusAccepted {
+		t.Fatalf("POST is_instrumental=true status=%d body=%s", okW.Code, okW.Body.String())
+	}
+	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
+		t.Fatalf("ProcessOnce: %v", err)
+	}
+	gotMu.Lock()
+	upstream := gotUpstream
+	gotMu.Unlock()
+	if upstream["instrumental"] != true {
+		t.Fatalf("expected worker to receive instrumental=true, got %+v", upstream)
+	}
+	if _, leaked := upstream["is_instrumental"]; leaked {
+		t.Fatalf("worker must not receive raw is_instrumental alias: %+v", upstream)
+	}
+
+	// 3. /openapi.json exposes AudioMusicRequest schema with canonical instrumental + deprecated is_instrumental alias,
+	//    and /llms.txt documents the canonical /v1/audio/music payload.
+	oaW := httptest.NewRecorder()
+	srv.ServeHTTP(oaW, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+	if oaW.Code != http.StatusOK {
+		t.Fatalf("GET /openapi.json = %d", oaW.Code)
+	}
+	var oa map[string]any
+	if err := json.Unmarshal(oaW.Body.Bytes(), &oa); err != nil {
+		t.Fatal(err)
+	}
+	musicPost := oa["paths"].(map[string]any)["/v1/audio/music"].(map[string]any)["post"].(map[string]any)
+	if musicPost["requestBody"] == nil {
+		t.Fatalf("openapi /v1/audio/music missing requestBody: %+v", musicPost)
+	}
+	musicResps := musicPost["responses"].(map[string]any)
+	if musicResps["202"] == nil || musicResps["400"] == nil {
+		t.Fatalf("openapi /v1/audio/music missing 202/400 responses: %+v", musicResps)
+	}
+	musicSchema := oa["components"].(map[string]any)["schemas"].(map[string]any)["AudioMusicRequest"].(map[string]any)
+	props := musicSchema["properties"].(map[string]any)
+	if props["instrumental"] == nil || props["is_instrumental"] == nil || props["duration"] == nil || props["audio_format"] == nil {
+		t.Fatalf("openapi AudioMusicRequest missing expected properties: %+v", props)
+	}
+	if props["is_instrumental"].(map[string]any)["deprecated"] != true {
+		t.Fatalf("expected is_instrumental to be marked deprecated in OpenAPI: %+v", props["is_instrumental"])
+	}
+	llmsW := httptest.NewRecorder()
+	srv.ServeHTTP(llmsW, httptest.NewRequest(http.MethodGet, "/llms.txt", nil))
+	if llmsW.Code != http.StatusOK || !strings.Contains(llmsW.Body.String(), `"instrumental":true`) || !strings.Contains(llmsW.Body.String(), "is_instrumental") {
+		t.Fatalf("/llms.txt missing /v1/audio/music canonical hint: %s", llmsW.Body.String())
+	}
+}

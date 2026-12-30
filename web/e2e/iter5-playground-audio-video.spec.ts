@@ -401,8 +401,8 @@ for (const theme of ["light", "dark"] as const) {
     expect(musicPosts[0]).toMatchObject({
       model: "iter5-tts-audio",
       prompt: "Ambient synthwave loop",
-      duration_seconds: 15,
-      is_instrumental: true,
+      duration: 15,
+      instrumental: true,
       audio_format: "mp3",
     });
 

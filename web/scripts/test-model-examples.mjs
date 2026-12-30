@@ -42,7 +42,7 @@ test("buildModelRequestSnippets differentiates audio model capabilities instead 
       model: { id: "ace-step-1.5", display_name: "Studio Music Generator", modality: "Audio" },
       wantId: "music",
       wantPath: "/v1/audio/music",
-      wantBody: '"is_instrumental": true',
+      wantBody: '"instrumental": true',
     },
     {
       name: "Transcription model by id uses /audio/transcriptions",
