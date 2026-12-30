@@ -5,7 +5,15 @@ def normalize_music_spec(body: Dict[str, Any]) -> Dict[str, Any]:
 
     prompt = str(body.get("prompt") or body.get("style") or body.get("tags") or "").strip()
     raw_lyrics = str(body.get("lyrics") or "").strip()
-    instrumental = bool(body.get("instrumental", False))
+    raw_inst = body.get("instrumental")
+    raw_is_inst = body.get("is_instrumental")
+    if raw_inst is not None and not isinstance(raw_inst, bool):
+        raise ValueError("Parameter 'instrumental' must be a boolean")
+    if raw_is_inst is not None and not isinstance(raw_is_inst, bool):
+        raise ValueError("Parameter 'is_instrumental' must be a boolean")
+    if raw_inst is not None and raw_is_inst is not None and raw_inst != raw_is_inst:
+        raise ValueError("Conflicting 'instrumental' and 'is_instrumental' values")
+    instrumental = bool(raw_inst if raw_inst is not None else (raw_is_inst if raw_is_inst is not None else False))
 
     if not prompt and not raw_lyrics:
         raise ValueError("Missing required parameter 'prompt' (or 'lyrics')")
@@ -59,7 +67,7 @@ def normalize_music_spec(body: Dict[str, Any]) -> Dict[str, Any]:
 
     effective_instrumental = instrumental or (not raw_lyrics)
     if effective_instrumental:
-        lyrics = "[Instrumental]"
+        lyrics = build_instrumental_section_lyrics(duration)
         vocal_language = "unknown"
     else:
         lyrics = raw_lyrics.replace("\r\n", "\n").replace("\r", "\n")
@@ -552,6 +560,7 @@ def download_music_weights() -> Dict[str, Any]:
     weights_vol.commit()
     print(f"[yue2][download] YuE2-Vae ready in {time.perf_counter() - t_vae:.1f}s (sha256 verified={vae_checked})", flush=True)
 
+    lora_info = sync_instrumental_lora_weights()
     assert_weights_prepopulated(mot_dir, vae_dir)
     total_bytes = sum(
         p.stat().st_size for d in (mot_dir, vae_dir) for p in d.rglob("*") if p.is_file()
@@ -564,6 +573,7 @@ def download_music_weights() -> Dict[str, Any]:
         "total_gib": round(total_bytes / (1024.0 ** 3), 3),
         "elapsed_s": round(time.perf_counter() - t0, 2),
         "sha256_verified_files": mot_checked + vae_checked,
+        "instrumental_lora": lora_info,
     }
     print(f"[yue2][download] READY: {json.dumps(summary)}", flush=True)
     return summary

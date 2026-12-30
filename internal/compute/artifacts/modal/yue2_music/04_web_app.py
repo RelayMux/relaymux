@@ -39,6 +39,7 @@ def web_app():
                 "music_generation": True,
                 "lyrics_and_vocals": True,
                 "instrumental": True,
+                "instrumental_mode": "score_transfer_lora" if INSTRUMENTAL_LORA_ENABLED else "score_transfer",
                 "abc_score": True,
                 "reference_audio": "inline_base64_to_abc",
                 "cot_modes": ["full", "melody", "off"],

@@ -10,6 +10,7 @@ RelayMux is a Model-First, white-label-ready commercial AI gateway and a control
 - Engineering standards, LOC/DAG & Clean-Room rules: [docs/code-standards.md](docs/code-standards.md)
 - Subsystem status, specs & merge tiers: [docs/subsystems/README.md](docs/subsystems/README.md)
 - Contributor intake & security checklist: [docs/contributors.md](docs/contributors.md)
+- Modal & open-source model production playbook: [docs/MODAL-OSS-KNOWLEDGE-BASE.md](docs/MODAL-OSS-KNOWLEDGE-BASE.md)
 - Distilled rework lessons: [LESSONS.md](LESSONS.md)
 
 ## Non-Negotiable Redlines

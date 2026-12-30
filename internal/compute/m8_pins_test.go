@@ -93,6 +93,37 @@ func TestM15SheetSage2ModalArtifact(t *testing.T) {
 	}
 }
 
+func TestYuE2InstrumentalArm2Artifact(t *testing.T) {
+	var found *modalBundle
+	for i := range modalBundles {
+		if modalBundles[i].artifact.ID == "art-modal-yue2-v1" {
+			found = &modalBundles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing art-modal-yue2-v1 in modalBundles")
+	}
+	src := string(found.source)
+	for _, required := range []string{
+		`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
+		`INSTRUMENTAL_LORA_REPO = os.environ.get("YUE2_INSTRUMENTAL_LORA_REPO", "stevensu/YuE2-3B-instrumental-kto-lora")`,
+		`27643e2bc397a84eb6549eeddea3e704632b10ad02b248e951d0510ad39a829e`,
+		`INSTRUMENTAL_LORA_PATH = "/models/yue2/loras/stevensu_kto.safetensors"`,
+		`"HF_HUB_OFFLINE": "1"`,
+		`"TRANSFORMERS_OFFLINE": "1"`,
+		`def build_instrumental_section_lyrics(`,
+		`def convert_abc_vocal_to_ins(`,
+		`def sync_instrumental_lora_weights(`,
+		`def load_instrumental_lora_cpu(`,
+		`def apply_lora_inplace(`,
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("yue2_music assembled source missing %q", required)
+		}
+	}
+}
+
 func TestM16ModalV2VolumeIsolationArtifacts(t *testing.T) {
 	for _, id := range []string{"art-modal-comfyui-workflow-starter-v2", "art-modal-vllm-serverless-llm-v2"} {
 		var found *modalBundle

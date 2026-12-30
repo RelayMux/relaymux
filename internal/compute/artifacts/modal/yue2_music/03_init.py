@@ -47,6 +47,7 @@
             device="cpu",
             local_files_only=True,
         )
+        self._inst_lora_entries, self._inst_lora_scale = load_instrumental_lora_cpu(INSTRUMENTAL_LORA_PATH)
         torch.cuda.synchronize()
         self.load_s = round(time.perf_counter() - t0, 3)
         v_alloc, v_res = _get_cuda_vram_mib()
@@ -54,6 +55,7 @@
         print(
             f"[yue2] Engine loaded in {self.load_s:.2f}s (gpu={self.gpu_name} {self.total_vram_gib}GiB "
             f"dtype={first_param.dtype} backend={self.pipe.backend} "
+            f"inst_lora={'ready' if self._inst_lora_entries else 'absent'} "
             f"vram={v_alloc:.0f}/{v_res:.0f}MiB rss_peak={self.boot_rss_gib:.2f}GiB)",
             flush=True,
         )
@@ -112,6 +114,9 @@
 
         hard_timeout_sec = compute_inference_hard_timeout_sec(spec["duration"])
         peak_rss_gib = self.boot_rss_gib
+        is_inst = bool(spec.get("instrumental"))
+        score_transferred = False
+        lora_applied = False
         with _InferenceWatchdog(
             job_label=job_label,
             status_getter=_status_text,
@@ -119,36 +124,102 @@
             heartbeat_sec=HEARTBEAT_INTERVAL_SEC,
         ) as wd:
             t_gen0 = time.perf_counter()
-            request = self.pipe._request(
-                style=spec["style"],
-                lyrics=spec["lyrics"],
-                cot=spec["cot"],
-                seed=int(spec["seed"]),
-                abc=spec["abc"],
-                cfg_scale=spec["cfg_scale"],
-            )
             state["stage"] = "abc" if spec["cot"] != "off" and not spec["abc"] else "semantic"
             state["phase_t0"] = time.perf_counter()
             if on_progress:
                 on_progress(10)
 
-            plan = self.pipe.plan(
-                request=request,
-                abc_sampling=abc_sampling,
-                cancelled=wd.is_cancelled,
-                on_token=_on_token,
-            )
+            if is_inst and spec["cot"] != "off" and not spec["abc"]:
+                plan = None
+                for attempt in range(2):
+                    try_seed = int(spec["seed"]) + attempt * 17
+                    req_plan = self.pipe._request(
+                        style=spec["style"],
+                        lyrics=spec["lyrics"],
+                        cot=spec["cot"],
+                        seed=try_seed,
+                        abc=None,
+                        cfg_scale=spec["cfg_scale"],
+                    )
+                    cand = self.pipe.plan(
+                        request=req_plan,
+                        abc_sampling=abc_sampling,
+                        cancelled=wd.is_cancelled,
+                        on_token=_on_token,
+                    )
+                    plan = cand
+                    if not getattr(cand, "truncated", False) and getattr(cand, "abc", None):
+                        try:
+                            conv_abc, conv_info = convert_abc_vocal_to_ins(cand.abc, keep_chords=(spec["cot"] == "full"))
+                            conv_cot = "full" if (spec["cot"] == "full" and conv_info["has_chords"]) else "melody"
+                            conv_req = self.pipe._request(
+                                style=spec["style"],
+                                lyrics=extract_abc_lyric_tags(conv_abc),
+                                cot=conv_cot,
+                                seed=try_seed + 1,
+                                abc=conv_abc,
+                                cfg_scale=spec["cfg_scale"],
+                            )
+                            plan = self.pipe.plan(request=conv_req)
+                            plan.timing = cand.timing
+                            score_transferred = True
+                            print(
+                                f"[yue2][inst] job={job_label} Vocal->Ins OK (attempt={attempt}, "
+                                f"v={conv_info['vocal_notes_before']}->0, i={conv_info['ins_notes_before']}->{conv_info['ins_notes_after']})",
+                                flush=True,
+                            )
+                            break
+                        except Exception as exc:
+                            print(f"[yue2][inst] job={job_label} Vocal->Ins attempt={attempt} fallback: {exc}", flush=True)
+            else:
+                req_abc = spec["abc"]
+                req_lyrics = spec["lyrics"]
+                req_cot = spec["cot"]
+                if is_inst and spec["cot"] != "off" and req_abc:
+                    try:
+                        req_abc, conv_info = convert_abc_vocal_to_ins(req_abc, keep_chords=(spec["cot"] == "full"))
+                        req_lyrics = extract_abc_lyric_tags(req_abc)
+                        req_cot = "full" if (spec["cot"] == "full" and conv_info["has_chords"]) else "melody"
+                        score_transferred = True
+                    except Exception as exc:
+                        print(f"[yue2][inst] job={job_label} external ABC kept verbatim: {exc}", flush=True)
+                request = self.pipe._request(
+                    style=spec["style"],
+                    lyrics=req_lyrics,
+                    cot=req_cot,
+                    seed=int(spec["seed"]),
+                    abc=req_abc,
+                    cfg_scale=spec["cfg_scale"],
+                )
+                plan = self.pipe.plan(
+                    request=request,
+                    abc_sampling=abc_sampling,
+                    cancelled=wd.is_cancelled,
+                    on_token=_on_token,
+                )
+
             state["stage"] = "semantic"
             state["phase_t0"] = time.perf_counter()
             if on_progress:
                 on_progress(32)
 
-            semantic = self.pipe.generate_semantic(
-                plan,
-                sampling=semantic_sampling,
-                cancelled=wd.is_cancelled,
-                on_token=_on_token,
-            )
+            if is_inst and self._inst_lora_entries:
+                model = self.pipe._load_model()
+                with apply_lora_inplace(model, self._inst_lora_entries, self._inst_lora_scale):
+                    semantic = self.pipe.generate_semantic(
+                        plan,
+                        sampling=semantic_sampling,
+                        cancelled=wd.is_cancelled,
+                        on_token=_on_token,
+                    )
+                lora_applied = True
+            else:
+                semantic = self.pipe.generate_semantic(
+                    plan,
+                    sampling=semantic_sampling,
+                    cancelled=wd.is_cancelled,
+                    on_token=_on_token,
+                )
             state["stage"] = "nar_flow_matching"
             if on_progress:
                 on_progress(72)
@@ -215,8 +286,14 @@
             plan_truncated=bool(getattr(plan, "truncated", False)),
         )
 
+        instrumental_mode = (
+            "score_transfer_lora" if (score_transferred and lora_applied)
+            else "score_transfer" if score_transferred
+            else "lora_only" if lora_applied
+            else "none"
+        )
         print(
-            f"[yue2][done] job={job_label} cot={spec['cot']} score={score_status} dur={audio_metrics['duration_seconds']}s({audio_metrics['duration_ms']}ms) "
+            f"[yue2][done] job={job_label} cot={spec['cot']} inst_mode={instrumental_mode} score={score_status} dur={audio_metrics['duration_seconds']}s({audio_metrics['duration_ms']}ms) "
             f"abc_tok={abc_out_toks}({abc_s:.1f}s) sem_tok={sem_out_toks}/{spec['semantic_max_tokens']}({sem_s:.1f}s) "
             f"lm_tps={lm_tok_per_sec:.1f} nar={nar_s:.1f}s vae={vae_s:.1f}s wall={wall_s:.2f}s proj60s={projected_60s_s:.1f}s "
             f"vram_peak={peak_vram_alloc_mib:.0f}/{peak_vram_res_mib:.0f}MiB rss_peak={peak_rss_gib:.2f}GiB "
@@ -232,6 +309,8 @@
         return {
             **build_compliance_metadata(),
             "cot": spec["cot"],
+            "instrumental": is_inst,
+            "instrumental_mode": instrumental_mode,
             "abc_score": abc_text,
             "score_status": score_status,
             "abc_score_chars": len(abc_text or ""),

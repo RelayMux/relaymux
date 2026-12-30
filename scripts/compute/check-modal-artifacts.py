@@ -117,6 +117,81 @@ def verify_music_reference(worker, client):
     check = client.get(route + "/" + failed.json()["id"]).json()
     assert check["status"] == "failed" and check["error"]["code"] == "reference_processing_failed"
 
+    # Verify Arm 2 instrumental pipeline: alias validation, duration-scaled planner tags, Vocal->Ins ABC transfer,
+    # pure-Python safetensors header verification, and semantic-only LoRA orchestration.
+    assert worker._RUNTIME_ENV["RELAYMUX_SHARED_VOLUME"] == worker.VOLUME_NAME
+    assert client.post(route, json={"prompt": "flute", "is_instrumental": True}).status_code == 202
+    assert client.post(route, json={"prompt": "flute", "instrumental": True, "is_instrumental": False}).status_code == 400
+    assert worker.normalize_music_spec({"prompt": "flute", "instrumental": True, "duration": 30})["lyrics"] == "[Intro]\n\n[Chorus]\n\n[Outro]\n"
+    assert worker.normalize_music_spec({"prompt": "flute", "instrumental": True, "duration": 60})["lyrics"] == "[Intro]\n\n[Verse]\n\n[Chorus]\n\n[Outro]\n"
+    assert worker.normalize_music_spec({"prompt": "flute", "instrumental": True, "duration": 120})["lyrics"].count("[Chorus]") == 2
+
+    native_two_voice = "\n".join([
+        "X:1", "T:", "M:4/4", "L:1/32", "Q:1/4=96",
+        'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"',
+        'V: Ins clef=treble name="Ins Melody" snm="Inst."',
+        "K:D",
+        "% intro",
+        "V: Vocal", '"D"z32|"A"z32|',
+        "V: Ins", "D8F8A8d8|e8c8A8E8|",
+        "% verse",
+        "V: Vocal", '"D"d8B8A8F8|"G"G16B16|',
+        "V: Ins", "z32|D8z24|",
+    ]) + "\n"
+    conv_abc, conv_info = worker.convert_abc_vocal_to_ins(native_two_voice, keep_chords=True)
+    assert conv_info["vocal_notes_before"] == 6 and conv_info["vocal_notes_after"] == 0, conv_info
+    assert conv_info["ins_notes_before"] == 9 and conv_info["ins_notes_after"] == 14, conv_info
+    assert conv_info["has_chords"] is True
+    assert worker.extract_abc_lyric_tags(conv_abc) == "[Intro]\n\n[Verse]\n"
+    parsed_conv = worker.parse_yue2_abc(conv_abc)
+    assert len(parsed_conv.voices["Vocal"].notes) == 0 and len(parsed_conv.voices["Ins"].notes) == 14
+    assert len(parsed_conv.voices["Vocal"].chords) >= 4
+    # Verify pure-Python safetensors tensor counter (used on torch-free CPU downloader).
+    with tempfile.TemporaryDirectory() as sf_dir:
+        sf_path = Path(sf_dir) / "sample.safetensors"
+        hdr = json.dumps({"__metadata__": {"k": "v"}, "a": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]},
+                          "b": {"dtype": "F32", "shape": [1], "data_offsets": [4, 8]}}).encode("utf-8")
+        sf_path.write_bytes(worker.struct.pack("<Q", len(hdr)) + hdr + b"\x00" * 8)
+        assert worker._count_safetensors_tensors(sf_path) == 2
+    # Verify _YuE2Engine.generate_to_file applies Vocal->Ins + LoRA ONLY on instrumental=True semantic stage.
+    stages_seen = []
+    @worker.contextlib.contextmanager
+    def fake_lora(_model, _entries, _scale):
+        stages_seen.append("lora_enter")
+        try:
+            yield
+        finally:
+            stages_seen.append("lora_exit")
+    eng = object.__new__(worker._YuE2Engine)
+    eng.gpu_name, eng.boot_rss_gib = "FakeL4", 1.0
+    eng._inst_lora_entries, eng._inst_lora_scale = [("dummy",)], 2.0
+    fake_pipe = Mock()
+    fake_pipe._request.side_effect = lambda **kw: SimpleNamespace(**kw)
+    def fake_plan(request=None, **_kw):
+        if request.abc:
+            return SimpleNamespace(abc=request.abc, abc_ids=[1, 2], timing={"seconds": 0.0, "output_tokens": 0}, truncated=False)
+        stages_seen.append("plan")
+        return SimpleNamespace(abc=native_two_voice, abc_ids=[1, 2, 3], timing={"seconds": 1.0, "output_tokens": 10}, truncated=False)
+    fake_pipe.plan.side_effect = fake_plan
+    fake_pipe._load_model.return_value = Mock()
+    fake_pipe.generate_semantic.side_effect = lambda plan, **_kw: (stages_seen.append("semantic"), SimpleNamespace(plan=plan, tokens=[1] * 250, timing={"seconds": 1.0, "output_tokens": 250}, truncated=False))[1]
+    fake_pipe.synthesize.side_effect = lambda _sem, **_kw: (stages_seen.append("nar"), "latents")[1]
+    fake_pipe.decode.side_effect = lambda _lat: (stages_seen.append("vae"), [0.0])[1]
+    eng.pipe = fake_pipe
+    fake_torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False, reset_peak_memory_stats=lambda: None, synchronize=lambda: None, max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0))
+    fake_proto = SimpleNamespace(GenerationConfig=lambda **_kw: SimpleNamespace())
+    with patch.dict(sys.modules, {"torch": fake_torch, "yue2": SimpleNamespace(), "yue2.protocol": fake_proto}), \
+         patch.object(worker, "apply_lora_inplace", fake_lora), \
+         patch.object(worker, "encode_audio_file"), \
+         patch.object(worker, "probe_audio_metrics", return_value={"sample_rate": 48000, "channels": 2, "duration_seconds": 10.0, "duration_ms": 10000, "size_bytes": 1000, "true_peak_dbtp": -1.0, "integrated_lufs": -14.0}):
+        inst_res = eng.generate_to_file(worker.normalize_music_spec({"prompt": "flute", "instrumental": True, "duration": 10}), Path("x.mp3"), job_label="inst")
+        assert inst_res["instrumental_mode"] == "score_transfer_lora", inst_res
+        assert stages_seen == ["plan", "lora_enter", "semantic", "lora_exit", "nar", "vae"], stages_seen
+        stages_seen.clear()
+        voc_res = eng.generate_to_file(worker.normalize_music_spec({"prompt": "pop", "lyrics": "[Verse]\nhello", "instrumental": False, "duration": 10}), Path("y.mp3"), job_label="voc")
+        assert voc_res["instrumental_mode"] == "none", voc_res
+        assert stages_seen == ["plan", "semantic", "nar", "vae"], stages_seen
+
 
 def verify_music_transcription(worker, client, scratch):
     route = "/v1/audio/music/transcriptions"

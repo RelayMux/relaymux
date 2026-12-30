@@ -74,11 +74,19 @@ YUE2_WHEEL_URL = os.environ.get(
 )
 HF_MODEL_REPO = os.environ.get("RELAYMUX_HF_REPO", "m-a-p/YuE2-3B")
 HF_VAE_REPO = os.environ.get("YUE2_VAE_REPO", "m-a-p/YuE2-Vae")
+INSTRUMENTAL_LORA_REPO = os.environ.get("YUE2_INSTRUMENTAL_LORA_REPO", "stevensu/YuE2-3B-instrumental-kto-lora")
+INSTRUMENTAL_LORA_FILE = os.environ.get("YUE2_INSTRUMENTAL_LORA_FILE", "adapter.safetensors")
+INSTRUMENTAL_LORA_SHA256 = os.environ.get(
+    "YUE2_INSTRUMENTAL_LORA_SHA256",
+    "27643e2bc397a84eb6549eeddea3e704632b10ad02b248e951d0510ad39a829e",
+).strip()
+INSTRUMENTAL_LORA_ENABLED = os.environ.get("YUE2_INSTRUMENTAL_LORA_ENABLED", "true").strip().lower() != "false"
 
 WEIGHTS_ROOT = "/models"
 WEIGHTS_DIR = "/models/yue2"
 MOT_WEIGHTS_DIR = "/models/yue2/YuE2-3B"
 VAE_WEIGHTS_DIR = "/models/yue2/YuE2-Vae"
+INSTRUMENTAL_LORA_PATH = "/models/yue2/loras/stevensu_kto.safetensors"
 INPUTS_DIR = "/models/yue2-inputs"
 OUTPUTS_DIR = "/models/yue2-outputs"
 ALLOWED_VOLUME_INPUT_ROOTS = ("yue2-inputs",)
@@ -232,6 +240,7 @@ jobs_dict = modal.Dict.from_name(f"{APP_NAME}-jobs", create_if_missing=True)
 
 _RUNTIME_ENV: Dict[str, str] = {
     "RELAYMUX_APP_NAME": APP_NAME,
+    "RELAYMUX_SHARED_VOLUME": VOLUME_NAME,
     "RELAYMUX_PUBLIC_MODEL_ID": PUBLIC_MODEL_ID,
     "RELAYMUX_WORKER_CPU": str(WORKER_CPU),
     "RELAYMUX_WORKER_MEMORY_MIB": str(WORKER_MEMORY_MIB),
@@ -241,6 +250,7 @@ _RUNTIME_ENV: Dict[str, str] = {
     "YUE2_GPU": GPU_SPEC,
     "YUE2_DEFAULT_COT": DEFAULT_COT_MODE,
     "YUE2_ODE_STEPS": str(DEFAULT_ODE_STEPS),
+    "YUE2_INSTRUMENTAL_LORA_ENABLED": "true" if INSTRUMENTAL_LORA_ENABLED else "false",
 }
 
 cpu_image = (

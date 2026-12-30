@@ -87,7 +87,7 @@
     "modality": "audio",
     "plugin": "managed-music",
     "runtime": "819f6c13a6beabb92d9f0eec6cfed2cead39dc26267b111ac51ee98b3ba0c4a0",
-    "sha256": "73c24c5c1bfbb82113f86927afba506b9b36b01551f58edf38e1452d20fc4792",
+    "sha256": "1bbb6170c403445d742be8af2222c73b9985b7408e3471f41be506c193c12ce8",
     "version": "1.0.0"
   }
 }
