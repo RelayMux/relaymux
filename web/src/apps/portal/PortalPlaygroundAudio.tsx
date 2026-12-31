@@ -165,8 +165,8 @@ export function PortalPlaygroundAudio({
 
       const terminalStatus = String(outcome.data.status ?? "");
       if (terminalStatus === "completed") {
-        const format = mode === "music" ? form.musicFormat : form.genFormat;
-        applyCompletedPayload(outcome.data, audioMimeForFormat(format), mode === "music" ? "music" : "audio");
+        const format = mode === "music" ? form.musicFormat : mode === "speech" ? form.speechFormat : form.genFormat;
+        applyCompletedPayload(outcome.data, audioMimeForFormat(format), mode === "music" ? "music" : mode === "speech" ? "speech" : "audio");
         return;
       }
       if (terminalStatus === "cancelled") {
@@ -247,6 +247,14 @@ export function PortalPlaygroundAudio({
       const ct = (res.headers.get("content-type") ?? "").toLowerCase();
       if (ct.includes("application/json")) {
         const data = (await res.json()) as Record<string, unknown>;
+        const id = typeof data.id === "string" ? data.id : "";
+        const st = String(data.status ?? "");
+        if (id && (res.status === 202 || st === "queued" || st === "in_progress")) {
+          setTaskId(id);
+          setTaskStatus(st || "queued");
+          await runPolling(id, "speech", trimmedKey);
+          return;
+        }
         applyCompletedPayload(data, `audio/${form.speechFormat === "mp3" ? "mpeg" : form.speechFormat}`, "speech");
         return;
       }

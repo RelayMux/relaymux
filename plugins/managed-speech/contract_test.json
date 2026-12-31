@@ -1,0 +1,40 @@
+{
+  "provider_base_url": "https://worker.test",
+  "upstream_model": "voxcpm2",
+  "endpoint": "/v1/audio/speech",
+  "request": {
+    "input": "2026年第四季度，开源语音模型的推理成本下降了68.5%。",
+    "voice": "zh_anchor_male",
+    "instructions": "专业沉稳的科技解说腔",
+    "response_format": "mp3"
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/speech",
+      "status": 202,
+      "body": "{\"id\":\"vox_123\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/speech/vox_123",
+      "status": 200,
+      "body": "{\"status\":\"in_progress\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/audio/speech/vox_123",
+      "status": 200,
+      "body": "{\"status\":\"completed\",\"audio_format\":\"mp3\",\"duration_seconds\":6.42,\"duration_ms\":6420,\"metadata\":{\"duration_ms\":6420,\"sample_rate\":48000,\"channels\":1,\"chunks\":1,\"mode\":\"voice_design\",\"seed_used\":42,\"upstream_repo\":\"openbmb/VoxCPM2\",\"license\":\"Apache-2.0\",\"access_mode\":\"public\"},\"usage\":{\"calls\":1,\"audio_ms\":6420,\"characters\":29}}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1/audio/speech/vox_123/cancel",
+      "status": 200,
+      "body": "{\"status\":\"cancelled\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "audio_ms",
+  "test_cancel": true
+}

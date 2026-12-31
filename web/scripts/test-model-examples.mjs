@@ -31,6 +31,13 @@ test("buildModelRequestSnippets differentiates audio model capabilities instead 
       wantBody: '"voice": "alloy"',
     },
     {
+      name: "VoxCPM2 model uses /audio/speech",
+      model: { id: "voxcpm2", display_name: "VoxCPM2 48kHz Speech & Dubbing", modality: "Audio" },
+      wantId: "speech",
+      wantPath: "/v1/audio/speech",
+      wantBody: '"input": "Welcome to the gateway."',
+    },
+    {
       name: "Speech synthesis by display name",
       model: { id: "aura-v2", display_name: "Natural Speech Synthesis", modality: "Audio" },
       wantId: "speech",

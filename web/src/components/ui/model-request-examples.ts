@@ -178,7 +178,7 @@ export function audioExampleIdForModel(model: ModelExampleInput): "speech" | "mu
 
   if (/whisper|transcri|\basr\b|\bstt\b|speech-to-text/i.test(name)) return "transcriptions";
   if (/\bmusic\b|\bsong\b|instrumental|melody|\bsuno\b|\budio\b|ace-step|\byue/i.test(name)) return "music";
-  if (/\btts\b|speech|text-to-speech|voice/i.test(name)) return "speech";
+  if (/\btts\b|speech|text-to-speech|voice|voxcpm|indextts/i.test(name)) return "speech";
   if (inputs.includes("audio") && outputs.includes("text") && !outputs.includes("audio")) return "transcriptions";
   return "audio-generations";
 }

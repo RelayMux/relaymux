@@ -316,6 +316,88 @@ def verify_music_transcription(worker, client, scratch):
         raise AssertionError("expected RuntimeError when all formats fail")
 
 
+def verify_voxcpm2_speech(worker, client, scratch):
+    route = "/v1/audio/speech"
+    assert worker.DEFAULT_ACCESS_MODE == "public" and worker.COMMERCIAL_USE_ALLOWED is True
+    assert worker.ENABLE_GPU_SNAPSHOT is True and worker.SCALEDOWN_WINDOW == 15
+    assert worker._GPU_ENV["HF_HUB_OFFLINE"] == "1" and worker._GPU_ENV["TRANSFORMERS_OFFLINE"] == "1"
+    assert worker._GPU_ENV["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:False"
+    assert worker._RUNTIME_ENV["RELAYMUX_SHARED_VOLUME"] == worker.VOLUME_NAME
+
+    models_resp = client.get("/v1/models")
+    assert models_resp.status_code == 200, models_resp.text
+    caps = models_resp.json()["data"][0]["capabilities"]["speech"]
+    assert caps["sample_rate"] == 48000 and caps["supports_voice_cloning"] is True
+
+    # Reject empty input, invalid format, conflicting format aliases, URL reference, private URI, non-audio magic.
+    bad_wav = base64.b64encode(b"\x89PNG\r\n\x1a\nnot-audio-payload").decode()
+    for bad in (
+        {"input": "   "},
+        {"input": "hello", "response_format": "ogg"},
+        {"input": "hello", "response_format": "mp3", "audio_format": "wav"},
+        {"input": "hello", "speed": 3.5},
+        {"input": "hello", "prompt_text": "needs ref"},
+        {"input": "hello", "reference_audio_url": "https://example.test/ref.wav"},
+        {"input": "hello", "reference_audio": "volume://secret/ref.wav"},
+        {"input": "hello", "reference_audio": bad_wav},
+    ):
+        resp = client.post(route, json=bad)
+        assert resp.status_code == 400, (bad, resp.status_code, resp.text)
+
+    # Anti-BGM promo prompt hygiene & decimal-safe long-text chunking.
+    sanitized_promo = worker.sanitize_style_prompt("低沉浑厚电影预告片配乐(史诗)商业宣传片男声", has_reference=False)
+    for forbidden in ("预告片", "宣传片", "配乐", "(", ")"):
+        assert forbidden not in sanitized_promo, sanitized_promo
+    assert "干声" in sanitized_promo, sanitized_promo
+
+    long_zh = (
+        "2026年第四季度，开源语音模型推理成本下降了68.5%。"
+        "以Modal平台为例，单张L4显卡每小时只需0.8美元，就能跑出录音棚级质感。"
+        "现在进入第二段长文播报，测试多段智能分句与首段音色锚定是否稳定一致。"
+    )
+    chunks = worker.chunk_speech_text(long_zh, max_cjk_chars=45)
+    assert len(chunks) >= 2, chunks
+    assert any("68.5%" in c for c in chunks) and any("0.8美元" in c for c in chunks), chunks
+
+    # Valid VoiceDesign submit & Controllable Clone submit (valid WAV magic) + cancel.
+    submit = worker.VoxCPM2Worker.return_value.synthesize_speech_job.spawn
+    ok_design = client.post(route, json={"input": long_zh, "voice": "zh_promo_male", "response_format": "mp3"})
+    assert ok_design.status_code == 202, ok_design.text
+    job_id = ok_design.json()["id"]
+    assert client.get(f"{route}/{job_id}").json()["status"] == "queued"
+    assert client.post(f"{route}/{job_id}/cancel").json()["status"] == "cancelled"
+
+    valid_wav = "data:audio/wav;base64," + base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt-probe").decode()
+    ok_clone = client.post(route, json={"input": "Hello world!", "instructions": "excited angry drama", "reference_audio": valid_wav})
+    assert ok_clone.status_code == 202, ok_clone.text
+    clone_spec = submit.call_args.args[1]
+    assert clone_spec["mode"] == "controllable_clone" and submit.call_args.args[2].startswith(b"RIFF")
+
+    # Verify Chunk-1 timbre anchor locking in multi-chunk pure VoiceDesign!
+    gen_calls = []
+    fake_model = Mock()
+    def fake_generate(**kw):
+        gen_calls.append(kw)
+        return [0.0, 0.1, -0.1, 0.0]
+    fake_model.generate.side_effect = fake_generate
+    fake_sf = SimpleNamespace(write=lambda p, data, sr, subtype=None: Path(p).write_bytes(b"RIFF\x00\x00\x00\x00WAVE"))
+    fake_torch = SimpleNamespace(manual_seed=lambda s: None, cuda=SimpleNamespace(is_available=lambda: False, manual_seed_all=lambda s: None))
+    with patch.dict(sys.modules, {"soundfile": fake_sf, "torch": fake_torch}), \
+         patch.object(worker, "concat_audio_chunks", side_effect=lambda arrs, sample_rate=48000: arrs):
+        worker.synthesize_voxcpm2_chunks(
+            fake_model,
+            {"chunks": ["第一段播报。", "第二段播报。", "第三段播报。"], "sanitized_style": "沉稳男声，安静录音棚无背景音纯净干声", "cfg_value": 2.0, "inference_timesteps": 10, "seed": 7},
+            None,
+            scratch,
+            {"name": "init"},
+            sample_rate=48000,
+        )
+    assert len(gen_calls) == 3
+    assert "reference_wav_path" not in gen_calls[0]
+    assert str(gen_calls[1].get("reference_wav_path", "")).endswith("voice_design_anchor_chunk0.wav")
+    assert str(gen_calls[2].get("reference_wav_path", "")).endswith("voice_design_anchor_chunk0.wav")
+
+
 def verify_lokarts_upload(worker, client, scratch):
     inputs = scratch / "lokarts-cv-inputs"
     volume = Mock()
@@ -367,6 +449,9 @@ def probe(entry, worker, scratch):
         if slug == "sheetsage2":
             verify_music_transcription(worker, client, scratch)
             return
+        if slug == "voxcpm2":
+            verify_voxcpm2_speech(worker, client, scratch)
+            return
         if entry["modality"] == "image":
             for name in vars(worker):
                 if name.endswith("Worker"):
@@ -416,7 +501,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")):
         for entry in CATALOG:
             is_v2 = str(entry.get("artifact_id", "")).endswith("-v2")
-            uses_iso_vol = is_v2 or entry["slug"] == "sheetsage2"
+            uses_iso_vol = is_v2 or entry["slug"] in ("sheetsage2", "voxcpm2")
             env = {"RELAYMUX_APP_NAME": ("m16iso-" if uses_iso_vol else "rm-") + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "m16iso-auth",
                    "RELAYMUX_PROXY_AUTH": "true", **entry["runtime"].get("deploy_env", {})}
             expected_vol = "relaymux-shared-models"

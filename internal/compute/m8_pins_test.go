@@ -27,6 +27,7 @@ func TestM9PreserveM8Release(t *testing.T) {
 	}
 	postM8Artifacts := map[string]bool{
 		"art-modal-sheetsage2-v1":               true,
+		"art-modal-voxcpm2-v1":                  true,
 		"art-modal-comfyui-workflow-starter-v2": true,
 		"art-modal-vllm-serverless-llm-v2":      true,
 	}
@@ -121,6 +122,56 @@ func TestYuE2InstrumentalArm2Artifact(t *testing.T) {
 		if !strings.Contains(src, required) {
 			t.Errorf("yue2_music assembled source missing %q", required)
 		}
+	}
+}
+
+func TestPhase1VoxCPM2ModalArtifact(t *testing.T) {
+	var found *modalBundle
+	for i := range modalBundles {
+		if modalBundles[i].artifact.ID == "art-modal-voxcpm2-v1" {
+			found = &modalBundles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing art-modal-voxcpm2-v1 in modalBundles")
+	}
+	art, spec := found.artifact, found.spec
+	if art.Modality != domain.ModalityAudio || art.ProtocolPluginID != "managed-speech" || !art.Enabled {
+		t.Fatalf("unexpected voxcpm2 artifact metadata: %+v", art)
+	}
+	if spec.ModelID != "voxcpm2" || spec.Endpoint != "/v1/audio/speech" ||
+		spec.GPU != "L4" || !spec.Snapshot || spec.Scaledown != 15 || spec.TimeoutSec != 360 ||
+		spec.AccessMode != domain.AccessPublic || spec.CommercialUseAllowed == nil || !*spec.CommercialUseAllowed {
+		t.Fatalf("unexpected voxcpm2 runtime spec: %+v", spec)
+	}
+	if spec.DeployEnv["RELAYMUX_WORKER_CPU"] != "4.0" || spec.DeployEnv["RELAYMUX_WORKER_MEMORY_MIB"] != "24576" {
+		t.Fatalf("unexpected voxcpm2 worker sizing: %+v", spec.DeployEnv)
+	}
+	src := string(found.source)
+	for _, required := range []string{
+		`enable_memory_snapshot=ENABLE_GPU_SNAPSHOT`,
+		`experimental_options={"enable_gpu_snapshot": ENABLE_GPU_SNAPSHOT}`,
+		`@modal.enter(snap=ENABLE_GPU_SNAPSHOT)`,
+		`"HF_HUB_OFFLINE": "1"`,
+		`"TRANSFORMERS_OFFLINE": "1"`,
+		`"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:False"`,
+		`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
+		`HF_MODEL_REPO = os.environ.get("VOXCPM2_HF_REPO", "openbmb/VoxCPM2")`,
+		`WEIGHTS_DIR = "/models/voxcpm2"`,
+		`def download_weights()`,
+		`def sanitize_style_prompt(`,
+		`def chunk_speech_text(`,
+		`voice_design_anchor_chunk0.wav`,
+		`def synthesize_speech_job(`,
+		`def probe_audio_metrics(`,
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("voxcpm2 assembled source missing %q", required)
+		}
+	}
+	if strings.Count(src, `secrets=[auth_secret]`) < 3 {
+		t.Errorf("voxcpm2 must attach secrets=[auth_secret] to download_weights, VoxCPM2Worker, and web_app")
 	}
 }
 

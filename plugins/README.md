@@ -9,6 +9,7 @@ First-wave Goja adapter plugins embedded into the single static RelayMux binary:
 | `fal-video` | `video` | Async (6-state) | `/v1/videos` |
 | `kling-video` | `video` | Async (6-state + HS256 JWT) | `/v1/videos` |
 | `openai-audio` | `audio` | Sync | `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` |
+| `managed-speech` | `audio` | Async (6-state + pure validate) | `/v1/audio/speech` (Modal managed TTS workers such as `voxcpm2`) |
 | `volcengine-image` | `image` | Sync | `/v1/images/generations`, `/v1/images/edits` |
 | `volcengine-video` | `video` | Async (6-state) | `/v1/videos`, status and content |
 | `volcengine-audio` | `audio` | Async (long submit) | `/v1/audio/generations` |

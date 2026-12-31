@@ -110,6 +110,34 @@
     }
   },
   {
+    "slug": "voxcpm2",
+    "name": "VoxCPM2 48kHz Speech & Dubbing",
+    "version": "1.0.0",
+    "modality": "audio",
+    "plugin": "managed-speech",
+    "runtime": {
+      "artifact_file": "tts_voxcpm2.py",
+      "model_id": "voxcpm2",
+      "gpu": "L4",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 360,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/audio/speech",
+      "cpu": 4,
+      "memory_mib": 24576,
+      "weights_repo": "openbmb/VoxCPM2",
+      "access_mode": "public",
+      "commercial_use_allowed": true,
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "voxcpm2",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "24576",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
     "slug": "minimax-music-3",
     "name": "MiniMax-Music3",
     "version": "1.0.0",
