@@ -15,6 +15,8 @@
 | [KB-003](#kb-003) | GPU 容器拉权重烧钱、中途失败删 Volume 重下、短超时误杀延迟计费 API、Volume 符号链接坑 | Modal CPU/GPU 双层架构 + Shared Volume | 纯 CPU 下载器（无 `torch` 用 `struct` 验 safetensors）+ GPU `HF_HUB_OFFLINE=1` + 两级清理 + `>=120s` 计费宽容窗口 + `SIGALRM` 熔断 | `#modal` `#billing` `#volume` `#symlink` `#offline` `#watchdog` |
 | [KB-004](#kb-004) | 多开源模型依赖冲突（Torch / Transformers 版本打架）与 MP3 时长/削波失真 | `YuE2-3B` + `SheetSage2` + `MERT-v2` | 同 App 内拆独立 Modal Image 与 Worker 类；锁定上游 `revision` + `SHA-256`；PCM 解码帧数算 `duration_ms` + `ebur128` 测峰值 | `#sheetsage2` `#mert2` `#dependency-isolation` `#duration-ms` `#clipping` |
 | [KB-005](#kb-005) | 网关 / Playground / 插件 / Worker 同义参数名撕裂导致传参静默失效 | RelayMux Gateway + Plugins + Workers | 网关同步 400 校验（拒冲突/非布尔）+ 插件双向别名规范化 + Worker 兜底兼容 + 契约测试锁死 | `#api-contract` `#instrumental` `#silent-drop` `#plugin` |
+| [KB-006](#kb-006) | 开源配音对标 Seed Audio 1.5（文本/短剧/宣传片/原视频翻配）+ Modal 部署踩坑与 22k/48k 实测结论 | `VoxCPM2` + `IndexTTS-2.5` + `BS-RoFormer` | `VoxCPM2`（纯配音主力）+ `IndexTTS-2.5`（原视频情绪直传/硬控时）；实测人耳 22k/48k 差异微弱故 MVP 砍掉超分；修复 `protobuf`/OpenFst 125s 冷启动 | `#tts` `#dubbing` `#voxcpm2` `#indextts25` `#novasr` `#video-dub` |
+| [KB-007](#kb-007) | 原视频翻配口型同步（Lip-Sync）整片硬跑又贵又糊、侧脸/遮挡鬼畜与 `InsightFace`/SVD 商用协议雷区 | `MuseTalk 1.5` + `LatentSync 1.6` + `Light-ASD` | 严禁整片硬跑：前置 `PySceneDetect + Light-ASD + 偏航/遮挡门控` 只重绘近景正脸；分级路由 `MuseTalk 1.5 (MIT)` / `LatentSync 1.6 (512px)` 并替换 `InsightFace` | `#lip-sync` `#musetalk` `#latentsync` `#keysync` `#infinitetalk` `#asd` `#license` |
 
 ---
 
@@ -138,6 +140,93 @@
 1. **网关入口同步强校验**：`internal/api/multimodal_handlers.go` 对 `instrumental` / `is_instrumental` 做类型校验（拒非布尔）与冲突校验（两者同时传且值相反直接同步返回 `400`），避免把脏请求送进异步队列白烧 GPU。
 2. **插件层双向规范化**：所有音乐插件（`managed.js`、`managed-music`、`ace-step-music`、`minimax-audio`）统一透传并兼容 `instrumental`/`is_instrumental`、`duration`/`seconds`/`duration_seconds`、`audio_format`/`response_format`。
 3. **Worker 与契约测试兜底**：Worker 的 `normalize_music_spec` 同样兼容别名并拒冲突；通过 Go 单元测试 + `web/scripts/test-model-examples.mjs` + `scripts/compute/check-modal-artifacts.py` 锁死端到端契约。
+
+---
+
+<a id="kb-006"></a>
+### KB-006：开源配音对标 Seed Audio 1.5 选型、原视频翻配流水线与 `IndexTTS-2.5` 48kHz 超分重组
+
+- **日期 / 状态**：2026-12-31 · 已完成 Modal L4 全场景真机 A/B（总成本 ~$0.29，零残留）与本地 48kHz 语音超分实测验证，待落地 Worker
+- **标签**：`#tts` `#dubbing` `#voxcpm2` `#indextts25` `#qwen3-tts` `#novasr` `#lavasr` `#video-dub` `#bs-roformer`
+
+#### 1. 生产问题
+需要在商用开源体系下对标字节 **Seed Audio 1.5** 的配音能力，完整覆盖 4 类高频生产场景：
+- **S1 文本配音**（含数字、百分比、中英混读、多音字如“银行”）；
+- **S2 视频短剧配音**（给平静参考音却要求爆发式争吵/哭腔情绪解耦）；
+- **S3 品牌宣传片配音**（48kHz 厚重磁性播音干声）；
+- **S4 吃原视频短剧翻配流水线**（输入中配带 BGM 原片 MP4 → 保留原 BGM → 跨语种换配英文并精准卡时间槽 → 输出成品 MP4）。
+
+同时要解决 `IndexTTS-2.5` 原生采样率仅 **22.05kHz（11kHz 以上截断发闷）** 以及在 Modal 上部署的依赖冲突/冷启动陷阱。
+
+#### 2. 真机 A/B 实测数据与核心踩坑发现（Modal L4 24GB）
+
+| 排名 / 模型 | 商用协议 | 原生采样率 | L4 峰值显存 | S4 翻配耗时 / 落槽率 / 漂移 | 人工听测关键发现（纯指标看不出的坑） |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **🥇 #1 `openbmb/VoxCPM2`** | **Apache 2.0** | **48 kHz** | `5.77 GiB` | **20.12s** · **3/3 落槽**（`-707/-1462/-1003ms`） | **48kHz 录音棚清亮度断层第一**；Controllable Clone 情绪解耦极强（S2 爆发/S4 哭腔近真人 CV）；**⚠️ 坑：VoiceDesign 提示词含“电影预告片/宣传片”会幻觉出合成器 BGM 混进干声**（改用纯净干声底音走 Clone 模式彻底根治） |
+| **🥈 #2 `IndexTeam/IndexTTS-2.5`** | Bilibili 商用许可（年营收 < 10 亿且 MAU < 1 亿免费） | 22.05 kHz | `5.77 GiB` | `34.57s`（2-pass 控时）· **3/3 精准卡点**（**`-161/-1077/-351ms`**） | **原视频翻配绝技**：直接把原片拆出的中文台词干声喂给 `emo_audio_prompt`，**零提示词把哭戏/怒吼/冷酷 1:1 跨语种迁到纯正英语**；实测 `duration_factor=0.75` 硬压缩 **13.62s → 10.12s（0.743×）不变调**；支持 `<行\|HANG2>` 拼音直控。唯一短板：22.05kHz 高频偏闷 |
+| **🥉 #3 `Qwen/Qwen3-TTS-12Hz-1.7B`**（淘汰出主力） | Apache 2.0 | 24 kHz | `4.44 GiB` | `42.20s` · ❌ **2/3**（第 1 句超长 `+1106ms` 撞车） | Base 克隆**无情绪解耦**（S2 平静底音念吵架戏毫无感情）；**S4 第 3 句因原声冷峻直接性别坍塌变成低沉男声**！仅 VoiceDesign 纯文生“央视风厚重宣传片干声”稳且无 BGM 幻觉（可离线捏底音母版） |
+
+> **其他 2026 候选模型排除原因**：`Fish Audio S2-Pro` 权重为非商用 Research License（`Drama 3` 自托管商用上限 $500k 年营收），不适合 RelayMux 平台级自托管；`CosyVoice 3` 缺乏 VoxCPM2 的 48kHz 原生清晰度与 IndexTTS-2.5 的原声情绪直传/硬控时。
+
+#### 3. 开源方案重组（双引擎 + 52KB 48kHz 补全 + 6 步原视频翻配流水线）
+1. **TTS 双引擎路由**：
+   - **默认主力 `VoxCPM2`（新 App 1：`tts-voxcpm2`）**：接管 S1/S2/S3 与口播干声（开启 `optimize=True` / 加速把 L4 RTF 压至 `<0.3×`；**内置长文本标点智能分句 30–60 字 + 固定 `spk_ref` 音色锚定 + 句间交叉淡入淡出拼接**；Prompt 硬禁用“预告片/配乐/BGM”防伴奏幻觉）。
+   - **原视频精准翻配专精 `IndexTTS-2.5`（新 App 2：`tts-indextts25`）**：接管需要原声情绪直传（`emo_audio_prompt`）、硬卡镜头时间槽（2-pass `duration_factor` 闭环）或多音字直标的任务。
+2. **22.05kHz vs 48kHz 超分实测结论（MVP 建议砍掉，避免过度工程化）**：
+   - 本地 `$0` 实测验证了 `NovaSR`（52 KB，Apache 2.0）、`LavaSR`（50 MB，Apache 2.0，上游 `load_wav` 存在传 `input_sr=22050` 仍强降采 16k 的 Bug）以及自组合的 **`NovaSR(52KB) + FastLRMerge(9.8kHz 分频融合) + >15kHz 柔和滚降`**——后者在频谱上确实把 11–16kHz 从 `-120 dB` 拉升到 `-31.6 / -28.6 dB`（与 VoxCPM2 原生 48kHz 误差 `<1.2 dB`），且 GPU 耗时 `<10ms`。
+   - **但人工实听纠偏结论**：人声 99.5% 能量在 0–8kHz，22.05kHz（上限 11.025kHz）已覆盖主体清晰度；在普通电脑/手机端和带 BGM 的视频里，**人耳几乎听不出 22k 与 48k 超分的差别**。因此 **MVP 生产流水线直接砍掉语音超分步骤**（保持极简零冗余依赖），仅在未来高端客户硬性要求交付 48kHz 广电母带 WAV 时再按需开启 `NovaSR + FastLRMerge`。
+3. **生产级 6 步原视频短剧翻配流水线**（单卡 L4 翻配 1 分钟原片总成本仅约 `¥0.15–0.25`）：
+   - `① 拆轨`：**`BS-RoFormer`**（影视级 M&E 与干声纯净度优于 `htdemucs`，复杂音效/强鼓点/哭喊不串音）；
+   - `② 多角色时间轴`：**`faster-whisper-large-v3-turbo` (MIT) + 阿里 `FunASR Cam++` (`speech_campplus_sv`, Apache 2.0)** 做多角色聚类并自动抽 4–8s 纯净参考音（避开 `pyannote` HF Gated Token 坑，且中文短剧分轨更准）+ 若开启口型则联动 ASD 绑定画面人脸；
+   - `③ 等长意译`：RelayMux Go 控制面调 LLM（**不占 GPU**）结合整集上下文自动修 ASR 同音错字（如 `古权书→股权书`）并按 `slot_duration_s` 控制目标语种音节数（占 80% 控时效果）；
+   - `④ 合成与收口`：`IndexTTS-2.5`（`emo_audio_prompt` + 2-pass `duration_factor` 限 `0.85–1.15×`，MVP 无需超分直接出干声）或 `VoxCPM2`；
+   - `⑤ 混音`：按 `start_s` 防叠音铺轨 + 原 BGM 挂 **Sidechain Ducking**（说话压低 2–4dB）+ `-14 LUFS` 响度标准化；
+   - `⑥ 封装`：`ffmpeg -c:v copy` 无损替换音轨输出 MP4（+ 可选 SRT 字幕 / Tier 3 局部口型同步见 [KB-007](#kb-007)）。
+
+#### 4. Modal 部署与运行时避坑清单（本次实测踩实）
+1. **`IndexTTS-2.5` 破坏 Modal 运行时**：其依赖 `descript-audiotools==0.7.2` 会将 `protobuf` 降级至 `3.19.6`，导致 Modal 容器启动即报 `ImportError: cannot import name 'builder' from 'google.protobuf.internal'`。**解法**：镜像末尾强制 `.pip_install("protobuf>=4.25.0,<6.0.0")`，同时补装 `openai-whisper`（`tokenizer.py` 隐式依赖）与离线 NLTK 词典（`averaged_perceptron_tagger_eng` + `cmudict`）。
+2. **`WeTextProcessing` 冷启动 125s 陷阱**：`IndexTTS-2.5` 首次初始化现场编译 OpenFst `en_normalizer` 语法耗时 ~125s（实测 `load_s=170.85s`）。**解法**：在 Docker 镜像构建期执行 `TextNormalizer().load()` 预编译进镜像层，再配合 Modal GPU Snapshot 压至秒级冷启动。
+3. **`NovaSR` 在 PyTorch 2.16+ 报错**：PyTorch 2.16 移除了 `torch.jit.script`，`NovaSR/commons.py:105` 的装饰器会抛出 `AttributeError`。**解法**：导入 `NovaSR` 前加 1 行兼容垫片 `if not hasattr(torch.jit, "script"): torch.jit.script = lambda fn=None, *a, **kw: fn if fn is not None else (lambda f: f)`。
+4. **Modal 跨端 `numpy` 反序列化坑**：`faster-whisper` 返回的 `numpy.float64` 时间戳传回无 `numpy` 环境会报 `DeserializationError`，远端返回值必须先经 `json.loads(json.dumps(payload))` 清洗。
+5. **3 个新 Modal App + 复用现网 `MiniMax-H3` 的 3 期演进架构**：
+   - 新建 3 个 Modal App：`tts-voxcpm2`（L4）、`tts-indextts25`（L4）、`video-dub-media`（参考 `yue2_music` 同 App 拆双镜像：`prep_image` 跑 `DubPrepWorker`、`lipsync_image` 跑 `LipSyncWorker`，零依赖冲突且共享 `volume://` 零拷贝）；
+   - **直接复用现网已上线的 `minimax-h3` 三档（`lite`/`highspeed`/`pro`）+ `FlashVSR+`**：承接抖音爆款参考视频换人（在 `03_deterministic_structured_wrap.py` 补 `character_swap` Prompt 预设）、短时长（≤15s）单图全动态数字人，以及用 `minimax-h3-lite` 为长口播单图用户一次性生成 8–10s 呼吸底板循环视频（日更走 `VoxCPM2 + LipSync` 降本 10×），**无需新建重型 `Wan2.2` Worker**。
+
+---
+
+<a id="kb-007"></a>
+### KB-007：原视频翻配口型同步（Lip-Sync）2026 深度选型、镜头门控架构与商用协议雷区
+
+- **日期 / 状态**：2026-12-31 · 已完成 2026 年底主流开源方案全量 Review（待进入 V2 实测落地）
+- **标签**：`#lip-sync` `#musetalk` `#latentsync` `#keysync` `#infinitetalk` `#omnisync` `#asd` `#insightface` `#license`
+
+#### 1. 生产误区与触发边界
+- **误区 1（以为只有换语言才要口型）**：错。真正判定标准是**“新台词音素/停顿节奏 vs 原画面正脸嘴型是否失配”**。以下 4 类场景都需要：① 跨语种翻配；② 同语种改台词/换品牌名/改促销词；③ 同语种换情绪/重配 ADR；④ AI 视频模型（Sora/Veo/Wan/Kling）无声镜头后期补配。
+- **误区 2（把整条视频直接塞进 Lip-Sync 模型）**：大忌！对旁白、空镜、远景小脸、大侧脸（`>40°`）、手/话筒/杯子遮挡镜头强跑口型，不仅白烧 3–4 倍 GPU 费，还会产生嘴巴贴片漂移、手指融化、牙糊等“恐怖谷”鬼畜伪影。
+
+#### 2. 2026 年底 6 大开源 Lip-Sync 方案横向 Review（严格区分“局部改嘴”vs“整人重绘”）
+
+| 模型 | 架构类型 | 显存 / 速度 | 画质与侧脸/遮挡表现 | 商用协议审计（⚠️核心雷区） | 最终定位 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **🏆 `MuseTalk 1.5`**（腾讯 Lyra Lab） | 单步潜空间局部修复（`256×256`） | **~7.6 GB VRAM**（L4 轻松跑），**近实时 ~30fps** | 1080p 正脸清晰自然、性价比最高；**侧脸与遮挡弱**（易出现贴片/把嘴画到手上） | 代码 **MIT** + 主权重官方明确允许商用；**⚠️ 默认预处理若带 `InsightFace`/`DWPose` 需替换为商用清洁检测器** | **Tier 3 批量短剧 `fast` 默认档** |
+| **🏆 `LatentSync 1.6`**（字节跳动） | 潜空间扩散局部改嘴（`512×512` + SyncNet） | **~18 GB VRAM**（L4 紧贴上限，推荐 L40S/A10G），慢于 MuseTalk 数倍 | **开源局部改嘴画质天花板**（牙齿/唇纹/肤质光影最真、抗发丝遮挡较佳）；极端侧脸/大面积手挡仍会闪烁 | 代码 Apache 2.0 + 权重 OpenRAIL++-M 可商用；**⚠️ 默认依赖 `InsightFace`（非商用研究协议），上线必替换为 `MediaPipe` / `YuNet` / `RetinaFace-MIT`** | **Tier 3 广告/宣传片/近景特写 `hq` 档** |
+| **`KeySync`**（`antonibigata/keysync`） | 两阶段关键帧+插值扩散（**基于 SVD**） | 16–24 GB VRAM，两阶段推理较慢 | 专门针对表达泄漏（LipLeak）与遮挡优化，高清表现强 | **⚠️ 隐藏协议雷区**：代码虽为 Apache 2.0，但底层 Stage-1 基于 **Stability AI SVD**，继承 Stability AI Community License 商用门槛（$1M 年营收限制） | **观察池（R&D）**，暂不作为主线商用默认 |
+| **`InfiniteTalk`**（MeiGen-AI） | **14B DiT 全身视频生成/重绘**（`Wan2.1-14B`） | 重（原精度需 A100/80G；小卡需 GGUF+TeaCache），极慢 | **连带重绘头姿、微表情与身体动作**，无限时长；但长视频（>1min）易色彩漂移，且会轻微改掉原演员表演/背景 | **Apache 2.0（代码+权重全放开）** | **不适合实拍短剧局部改嘴**；仅适合 **AI 数字人/全身重绘型视频翻配** |
+| **`OmniSync`**（快手 Kling + 人大，NeurIPS 2025） | Mask-Free DiT 视频编辑 | 极重（24–80 GB DiT） | 理论最擅长二次元/风格化角色与复杂遮挡 | 学术/大厂研究发布，商用授权不清晰 | **持续跟进，暂不可商用** |
+| **`Wav2Lip` / `HeyGem(Duix)`** | 旧 CNN / 一体化社区套件 | 轻 / 重 | `Wav2Lip` 嘴部发糊过时 | **`Wav2Lip` 严格禁止商用**（LRS2 数据集）；`HeyGem/Duix` 有社区商用营收/用户门槛 | **明确禁用** |
+
+#### 3. 结论：Lip-Sync 真正的最优解 = “门控过滤 + 清洁检测器 + 分级路由”
+单靠任何一个 Lip-Sync 模型都做不到零鬼畜，生产级最优架构必须由 **3 层组合**：
+1. **硬门控前置过滤器（砍掉 60%–75% 算力 + 消除 90% 翻车）**：
+   - `PySceneDetect` 切镜 → 商用清洁人脸追踪（**严禁 InsightFace**，改用 **`MediaPipe FaceMesh` Apache 2.0 / `YuNet` MIT / `RetinaFace-MIT`**）→ **`Light-ASD` / `TalkNet`** 活跃说话人检测；
+   - **仅当同时满足 4 条件才送入 Lip-Sync**：① 活跃说话人正在张嘴；② 人脸框尺寸达标（如 `>= 100px`）；③ 头部偏航角 `|yaw| < 35°–40°`；④ 嘴部关键点置信度高、无明显前景手/话筒遮挡；
+   - **不满足的镜头 100% 原帧零损透传**（`zero-touch`）。
+2. **模型级三档产品路由**（独立部署于 `lip-sync` GPU Worker，与音频翻配完全解耦）：
+   - `lip_sync="off"`（默认，纯音频精准翻配，¥0.15–0.25/分钟，100% 原画质）；
+   - `lip_sync="fast"`（`MuseTalk 1.5` 清洁预处理版，MIT 零法务风险，适合短剧出海前 15s 黄金钩子与批量特写）；
+   - `lip_sync="hq"`（`LatentSync 1.6` 清洁预处理版，`512×512` 电影级，适合高客单价广告/宣传片/近景特写）；
+   - *(特殊需求：`full_body_redraw` 才路由至 `InfiniteTalk` Apache 2.0)*。
+3. **贴回与画质防线**：裁切框边缘羽化融合 + 颜色直方图对齐（防嘴周色差方块），必要时对 `MuseTalk 1.5` 的 256px 区域挂轻量商用安全超分（严禁把非商用人脸增强器混入商业链）。
 
 ---
 
