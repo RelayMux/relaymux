@@ -793,4 +793,75 @@ func TestManagedVideoAndAceStepDurationUsageAnd720pMapping(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(vidNorm, NormalizedUsage{"calls": 1, "output_video_ms": 10000}) {
 		t.Fatalf("managed-video usage = %+v err=%v", vidNorm, err)
 	}
+
+	// 4. Phase 3: managed-video compiles MiniMax-H3 character_swap and digital_human_base presets without touching M8 workers.
+	var swapSent map[string]any
+	swapSub, err := rt.Submit(ctx, mv.ID, mv.SourceJS, SubmitInput{
+		Provider:      ProviderConfig{BaseURL: "https://vid.example.test", APIKey: "wk.ws"},
+		Model:         "minimax-h3-highspeed",
+		UpstreamModel: "minimax-h3-highspeed",
+		Endpoint:      "/v1/videos",
+		Request: map[string]any{
+			"preset":               "character_swap",
+			"prompt":               "Keep studio rim lighting.",
+			"reference_image_urls": []string{"https://cdn.example.test/host.png"},
+			"reference_video_urls": []string{"https://cdn.example.test/viral.mp4"},
+			"seconds":              6,
+		},
+	}, ExecutionContext{HTTPExec: func(_ context.Context, in HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+		_ = json.Unmarshal([]byte(in.Body), &swapSent)
+		return HTTPResponseOutput{Status: 202, Body: `{"id":"vid_swap","status":"queued"}`}, nil
+	}})
+	if err != nil || swapSub.Status != "in_progress" {
+		t.Fatalf("character_swap submit failed: %+v err=%v", swapSub, err)
+	}
+	if _, leaked := swapSent["preset"]; leaked {
+		t.Fatalf("preset must be stripped before upstream H3 dispatch: %+v", swapSent)
+	}
+	swapPrompt, _ := swapSent["prompt"].(string)
+	for _, want := range []string{"subject_definitions:", "<Subject 1>", "<Picture 1>", "<Video 1>", "retention_analysis:", "Keep studio rim lighting."} {
+		if !strings.Contains(swapPrompt, want) {
+			t.Fatalf("character_swap prompt missing %q: %s", want, swapPrompt)
+		}
+	}
+	if swapSent["prompt_expansion_mode"] != "disabled" {
+		t.Fatalf("expected prompt_expansion_mode=disabled, got %v", swapSent["prompt_expansion_mode"])
+	}
+
+	var dhSent map[string]any
+	dhSub, err := rt.Submit(ctx, mv.ID, mv.SourceJS, SubmitInput{
+		Provider:      ProviderConfig{BaseURL: "https://vid.example.test", APIKey: "wk.ws"},
+		Model:         "minimax-h3-lite",
+		UpstreamModel: "minimax-h3-lite",
+		Endpoint:      "/v1/videos",
+		Request: map[string]any{
+			"preset":          "digital_human_base",
+			"first_frame_url": "https://cdn.example.test/portrait.png",
+		},
+	}, ExecutionContext{HTTPExec: func(_ context.Context, in HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+		_ = json.Unmarshal([]byte(in.Body), &dhSent)
+		return HTTPResponseOutput{Status: 202, Body: `{"id":"vid_dh","status":"queued"}`}, nil
+	}})
+	if err != nil || dhSub.Status != "in_progress" {
+		t.Fatalf("digital_human_base submit failed: %+v err=%v", dhSub, err)
+	}
+	dhPrompt, _ := dhSent["prompt"].(string)
+	if !strings.Contains(dhPrompt, "at 0.00 seconds into the target video, <Picture 1>") || dhSent["generate_audio"] != false || dhSent["seconds"] != float64(8) {
+		t.Fatalf("unexpected digital_human_base payload: %+v", dhSent)
+	}
+
+	// Missing reference_video_urls on character_swap must fail cleanly without calling upstream.
+	badSwap, err := rt.Submit(ctx, mv.ID, mv.SourceJS, SubmitInput{
+		Provider:      ProviderConfig{BaseURL: "https://vid.example.test", APIKey: "wk.ws"},
+		Model:         "minimax-h3",
+		UpstreamModel: "minimax-h3",
+		Endpoint:      "/v1/videos",
+		Request:       map[string]any{"preset": "character_swap", "reference_image_urls": []string{"https://cdn.example.test/host.png"}},
+	}, ExecutionContext{HTTPExec: func(_ context.Context, _ HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
+		t.Fatal("invalid preset must not call upstream")
+		return HTTPResponseOutput{}, nil
+	}})
+	if err != nil || badSwap.Status != "failed" || badSwap.ErrorCode != "invalid_character_swap_preset" {
+		t.Fatalf("expected invalid_character_swap_preset failure, got %+v err=%v", badSwap, err)
+	}
 }

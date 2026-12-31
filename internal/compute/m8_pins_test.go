@@ -264,13 +264,23 @@ func TestPhase2VideoDubMediaModalArtifact(t *testing.T) {
 		`"-c:v", "copy"`,
 		`def prep_video_job(`,
 		`"/v1/inputs"`,
+		`lipsync_image =`,
+		`mediapipe>=0.10.18`,
+		`TMElyralab/MuseTalk`,
+		`ByteDance/LatentSync-1.6`,
+		`BANNED_LIPSYNC_ENGINES`,
+		`def evaluate_shot_lipsync_gate(`,
+		`def plan_lipsync_windows(`,
+		`def blend_mouth_region_feathered(`,
+		`class LipSyncWorker:`,
+		`def lipsync_video_job(`,
 	} {
 		if !strings.Contains(src, required) {
 			t.Errorf("video-dub-media assembled source missing %q", required)
 		}
 	}
-	if strings.Count(src, `secrets=[auth_secret]`) < 4 {
-		t.Errorf("video-dub-media must attach secrets=[auth_secret] to download_weights, mix_dubbed_video_job, DubPrepWorker, and web_app")
+	if strings.Count(src, `secrets=[auth_secret]`) < 5 {
+		t.Errorf("video-dub-media must attach secrets=[auth_secret] to download_weights, mix_dubbed_video_job, DubPrepWorker, LipSyncWorker, and web_app")
 	}
 }
 

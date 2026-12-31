@@ -347,6 +347,93 @@ func TestOrchestratorHumanInTheLoopEditAndVoxCPM2(t *testing.T) {
 	}
 }
 
+func TestOrchestratorStage5LipSyncAndDigitalHuman(t *testing.T) {
+	var seenLS []LipSyncRequest
+	media := &stubMediaClient{
+		prepRes: PrepResult{
+			PrepJobID: "dubp_ls", DurationMS: 8000, DetectedLanguage: "zh", Separator: "bs_roformer",
+			Speakers: []SpeakerProfile{{SpeakerID: "SPK_00", RefAsset: "spk_ref_SPK_00.wav"}},
+			Segments: []SourceSegment{{Idx: 0, SpeakerID: "SPK_00", StartS: 0.5, EndS: 4.0, SlotMS: 3500, Text: "欢迎回来", SegAsset: "seg_000.wav"}},
+		},
+		onLipSync: func(req LipSyncRequest) { seenLS = append(seenLS, req) },
+	}
+	vox := SpeechClientFunc(func(_ context.Context, req SpeechSynthRequest) (SpeechSynthResult, error) {
+		return SpeechSynthResult{JobID: "vox_dh", AudioBytes: []byte("RIFF\x24\x00\x00\x00WAVEfmt-dh"), DurationMS: 3200}, nil
+	})
+	idx := SpeechClientFunc(func(_ context.Context, req SpeechSynthRequest) (SpeechSynthResult, error) {
+		return SpeechSynthResult{JobID: "idx_ls", AudioBytes: []byte("RIFF\x24\x00\x00\x00WAVEfmt-ls"), DurationMS: 3500, SlotLocked: true}, nil
+	})
+	orch := &Orchestrator{
+		Media:    media,
+		IndexTTS: idx,
+		VoxCPM:   vox,
+	}
+
+	// 1. Video dubbing with Stage 5 LipSyncMode="fast" chains Mix -> LipSync and fetches LipSync MP4.
+	dubRes, err := orch.Execute(context.Background(), ExecuteRequest{
+		Prepare: PrepareRequest{SourceVideoURI: "volume://video-dub-inputs/uploads/ep.mp4", TargetLanguage: "en"},
+		Render:  RenderOptions{LipSyncMode: LipSyncFast, MaxYawDeg: 35, EmitSRT: true, FetchArtifacts: true},
+	})
+	if err != nil {
+		t.Fatalf("Execute with LipSync failed: %v", err)
+	}
+	if dubRes.LipSyncJobID != "dubl_stub" || dubRes.LipSyncMode != LipSyncFast || dubRes.GPUFramesSavedPct != 62.5 {
+		t.Fatalf("unexpected Stage 5 lip-sync result: %+v", dubRes)
+	}
+	if len(seenLS) != 1 || seenLS[0].MixJobID != "dubm_stub" || seenLS[0].MaxYawDeg != 35 {
+		t.Fatalf("Stage 5 LipSync request mismatch: %+v", seenLS)
+	}
+
+	// 2. Standalone Digital Human talking-head: Base loop video -> VoxCPM2 -> LipSync(fast, force_all_frames=true).
+	dhRes, err := orch.RenderDigitalHuman(context.Background(), DigitalHumanRequest{
+		BaseVideoBytes: []byte("ftyp-loop-plate"),
+		Text:           "大家好，今天我们来实测开源配音流水线。",
+		Language:       "zh",
+		Instructions:   "自然亲切的口播男声",
+		FetchArtifacts: true,
+	})
+	if err != nil {
+		t.Fatalf("RenderDigitalHuman failed: %v", err)
+	}
+	if dhRes.TTSEngine != TTSEngineVoxCPM2 || dhRes.LipSyncMode != LipSyncFast || dhRes.LipSyncJobID != "dubl_stub" || len(dhRes.VideoBytes) == 0 {
+		t.Fatalf("unexpected DigitalHumanResult: %+v", dhRes)
+	}
+	if len(seenLS) != 2 || seenLS[1].SourceVideoURI != "volume://video-dub-inputs/uploads/stub.mp4" || !seenLS[1].ForceAllFrames || !strings.HasPrefix(seenLS[1].AudioB64, "data:audio/wav;base64,") {
+		t.Fatalf("DigitalHuman LipSync request mismatch: %+v", seenLS[1])
+	}
+}
+
+func TestBuildH3CharacterSwapAndDigitalHumanPresets(t *testing.T) {
+	if _, err := BuildH3CharacterSwapPayload(H3CharacterSwapSpec{CharacterImageURL: "https://a.test/p.png"}); err == nil {
+		t.Fatal("expected error when ReferenceVideoURL missing")
+	}
+	swap, err := BuildH3CharacterSwapPayload(H3CharacterSwapSpec{
+		CharacterImageURL: "https://a.test/actor.png",
+		ReferenceVideoURL: "https://a.test/douyin_ref.mp4",
+		StyleNote:         "Keep crisp neon studio rim light.",
+		Seconds:           6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swap["model"] != "minimax-h3-highspeed" || swap["preset"] != "character_swap" || swap["generate_audio"] != false {
+		t.Fatalf("unexpected character_swap payload: %+v", swap)
+	}
+
+	if _, err := BuildH3DigitalHumanBasePayload(H3DigitalHumanBaseSpec{}); err == nil {
+		t.Fatal("expected error when PortraitImageURL missing")
+	}
+	dh, err := BuildH3DigitalHumanBasePayload(H3DigitalHumanBaseSpec{
+		PortraitImageURL: "https://a.test/host.png",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dh["model"] != "minimax-h3-lite" || dh["preset"] != "digital_human_base" || dh["seconds"] != 8 || dh["generate_audio"] != false {
+		t.Fatalf("unexpected digital_human_base payload: %+v", dh)
+	}
+}
+
 // Test helpers
 
 type ScriptTranslatorFunc func(context.Context, TranslateRequest) (TranslateResult, error)
@@ -362,8 +449,9 @@ func (f SpeechClientFunc) Synthesize(ctx context.Context, req SpeechSynthRequest
 }
 
 type stubMediaClient struct {
-	prepRes PrepResult
-	onMix   func(MixRequest)
+	prepRes   PrepResult
+	onMix     func(MixRequest)
+	onLipSync func(LipSyncRequest)
 }
 
 func (s *stubMediaClient) UploadInput(_ context.Context, _, _ string, _ []byte) (string, error) {
@@ -380,6 +468,21 @@ func (s *stubMediaClient) Mix(_ context.Context, req MixRequest) (MixResult, err
 		s.onMix(req)
 	}
 	return MixResult{MixJobID: "dubm_stub", DurationMS: 6000, AllFitSlot: true}, nil
+}
+func (s *stubMediaClient) LipSync(_ context.Context, req LipSyncRequest) (LipSyncResult, error) {
+	if s.onLipSync != nil {
+		s.onLipSync(req)
+	}
+	return LipSyncResult{
+		LipSyncJobID:      "dubl_stub",
+		LipSyncMode:       req.LipSyncMode,
+		EngineUsed:        "musetalk_1_5_mit",
+		DurationMS:        6000,
+		GatedInCount:      2,
+		PassthroughCount:  3,
+		GPUFramesSavedPct: 62.5,
+		ContentPath:       "/v1/videos/dubbing/dubl_stub/content",
+	}, nil
 }
 func (s *stubMediaClient) FetchOutputVideo(_ context.Context, _ string) ([]byte, error) {
 	return []byte("mp4"), nil

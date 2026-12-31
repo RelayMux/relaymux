@@ -497,14 +497,20 @@ def verify_video_dub_media(worker, client, scratch):
     assert uri.startswith("volume://video-dub-inputs/uploads/") and up.json()["size_bytes"] == 12
     volume.commit.assert_called_once()
 
-    # Invalid dubbing requests rejected with 400.
+    # Invalid dubbing requests rejected with 400 (including banned non-commercial lip-sync engines).
+    health_feat = client.get("/health").json()["features"]
+    assert health_feat["lip_sync_ready"] is True and health_feat["lip_sync_face_detector"] == "mediapipe_facemesh_apache2"
     for bad in (
-        {"action": "lipsync"},
+        {"action": "unknown_action"},
         {"action": "prep"},
         {"action": "prep", "source_video_uri": "volume://other-dir/a.mp4"},
         {"action": "mix", "dubbed_segments": [{"start_s": 0.0, "end_s": 1.0, "audio_b64": "QQ=="}]},
         {"action": "mix", "prep_job_id": "dubp_1", "dubbed_segments": []},
         {"action": "mix", "prep_job_id": "dubp_1", "dubbed_segments": [{"start_s": 0.0, "end_s": 1.0, "audio_b64": "QQ=="}], "ducking_db": 5.0},
+        {"action": "lipsync", "mix_job_id": "dubm_1", "lip_sync_mode": "wav2lip"},
+        {"action": "lipsync", "mix_job_id": "dubm_1", "lip_sync_mode": "insightface"},
+        {"action": "lipsync", "lip_sync_mode": "fast"},
+        {"action": "lipsync", "mix_job_id": "dubm_1", "lip_sync_mode": "fast", "max_yaw_deg": 90.0},
     ):
         resp = client.post(route, json=bad)
         assert resp.status_code == 400, (bad, resp.status_code, resp.text)
@@ -531,6 +537,31 @@ def verify_video_dub_media(worker, client, scratch):
     worker.mix_dubbed_video_job.spawn.assert_called_once()
     assert client.post(f"{route}/{mix_id}/cancel").json()["status"] == "cancelled"
 
+    # Valid Phase 3 LipSync submit -> 202 + cancel.
+    ls_spawn = worker.LipSyncWorker.return_value.lipsync_video_job.spawn
+    ls_ok = client.post(route, json={"action": "lipsync", "mix_job_id": "dubm_001", "lip_sync_mode": "fast", "max_yaw_deg": 35.0})
+    assert ls_ok.status_code == 202, ls_ok.text
+    ls_id = ls_ok.json()["id"]
+    assert ls_id.startswith("dubl_")
+    ls_spawn.assert_called_once()
+    assert client.post(f"{route}/{ls_id}/cancel").json()["status"] == "cancelled"
+
+    # KB-007 4-Condition Hard Shot Gate + Window Planner + Feathered Color-Matched Paste-Back.
+    good_shot = {"start_s": 0.0, "end_s": 2.0, "frame_count": 50, "has_face": True, "face_width_px": 220, "face_width_ratio": 0.20, "yaw_deg": 12.0, "mouth_visibility": 0.92, "active_speaker_score": 0.85}
+    small_shot = {**good_shot, "start_s": 2.0, "end_s": 4.0, "face_width_px": 60, "face_width_ratio": 0.03}
+    narration_shot = {**good_shot, "start_s": 4.0, "end_s": 6.0, "active_speaker_score": 0.10}
+    side_shot = {**good_shot, "start_s": 6.0, "end_s": 8.0, "yaw_deg": 55.0}
+    occluded_shot = {**good_shot, "start_s": 8.0, "end_s": 10.0, "mouth_visibility": 0.30}
+    assert worker.evaluate_shot_lipsync_gate(good_shot) == (True, [])
+    assert "face_too_small_or_absent" in worker.evaluate_shot_lipsync_gate(small_shot)[1]
+    assert "inactive_speaker_or_narration" in worker.evaluate_shot_lipsync_gate(narration_shot)[1]
+    assert "extreme_side_profile" in worker.evaluate_shot_lipsync_gate(side_shot)[1]
+    assert "mouth_occluded" in worker.evaluate_shot_lipsync_gate(occluded_shot)[1]
+    assert worker.evaluate_shot_lipsync_gate(side_shot, force_all_frames=True)[0] is True
+
+    plan = worker.plan_lipsync_windows([good_shot, small_shot, narration_shot, side_shot, occluded_shot])
+    assert plan["gated_in_count"] == 1 and plan["passthrough_count"] == 4 and plan["gpu_frames_saved_pct"] == 80.0, plan
+
     # Multi-speaker cosine clustering, clean ref selection, SRT builder & sidechain ducking envelope.
     labels = worker.cluster_speaker_embeddings([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.98, 0.1, 0.0], [0.05, 0.99, 0.0]], max_speakers=4)
     assert labels == ["SPK_00", "SPK_01", "SPK_00", "SPK_01"], labels
@@ -549,6 +580,25 @@ def verify_video_dub_media(worker, client, scratch):
     voice[sr : int(sr * 1.6)] = 0.25  # Active speech between 1.0s and 1.6s
     gain = worker.compute_sidechain_gain_envelope(voice, sr, ducking_db=-3.5)
     assert float(gain[100]) > 0.99 and float(gain[int(sr * 1.3)]) < 0.72, (float(gain[100]), float(gain[int(sr * 1.3)]))
+
+    # Feathered paste-back keeps outer border untouched while updating center mouth ROI cleanly.
+    orig = np.full((120, 120, 3), 100, dtype=np.uint8)
+    synth = np.full((60, 60, 3), 180, dtype=np.uint8)
+    blended = worker.blend_mouth_region_feathered(orig, synth, (30, 30, 90, 90), feather_px=12, color_match=False)
+    assert int(blended[10, 10, 0]) == 100 and int(blended[30, 30, 0]) == 100 and int(blended[60, 60, 0]) == 180
+
+    # Gated frame loop: ONLY frames inside gated-in windows get synthesized; outside frames remain byte-identical!
+    f_seq = [orig.copy() for _ in range(10)]
+    rendered, n_syn, n_raw = worker.render_gated_video_frames(
+        f_seq,
+        [{"start_s": 0.2, "end_s": 0.5}],
+        fps=10.0,
+        detect_bbox_fn=lambda _f: (30, 30, 90, 90),
+        synthesize_patch_fn=lambda _i, _f, _b: synth,
+        color_match=False,
+    )
+    assert n_syn == 4 and n_raw == 6, (n_syn, n_raw)
+    assert rendered[0] is f_seq[0] and int(rendered[3][60, 60, 0]) == 180 and rendered[8] is f_seq[8]
 
 
 def verify_lokarts_upload(worker, client, scratch):

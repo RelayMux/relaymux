@@ -1,5 +1,7 @@
 var ENDPOINT = "/v1/videos/dubbing";
-var VALID_ACTIONS = { prep: true, mix: true };
+var VALID_ACTIONS = { prep: true, mix: true, lipsync: true };
+var VALID_LIPSYNC_MODES = { fast: true, hq: true };
+var BANNED_LIPSYNC_ENGINES = { wav2lip: true, insightface: true, heygem: true, duix: true };
 var PRIVATE_URI_RE = /(?:volume|staged|file):\/\//i;
 
 function manifest() {
@@ -66,7 +68,7 @@ function validateDubbingRequest(req) {
     return {
       valid: false,
       error_code: "invalid_dubbing_request",
-      error_message: "action must be prep or mix"
+      error_message: "action must be prep, mix, or lipsync"
     };
   }
   if (PRIVATE_URI_RE.test(JSON.stringify(req))) {
@@ -91,6 +93,60 @@ function validateDubbingRequest(req) {
           valid: false,
           error_code: "invalid_dubbing_request",
           error_message: "max_speakers must be an integer between 1 and 12"
+        };
+      }
+    }
+  } else if (action === "lipsync") {
+    var mode = String(req.lip_sync_mode || req.engine || "fast").trim().toLowerCase();
+    if (BANNED_LIPSYNC_ENGINES[mode]) {
+      return {
+        valid: false,
+        error_code: "noncommercial_engine_blocked",
+        error_message: "requested lip-sync engine is prohibited for commercial use; choose fast or hq"
+      };
+    }
+    if (!VALID_LIPSYNC_MODES[mode]) {
+      return {
+        valid: false,
+        error_code: "invalid_dubbing_request",
+        error_message: "lip_sync_mode must be fast or hq"
+      };
+    }
+    var hasMix = typeof req.mix_job_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(req.mix_job_id);
+    if (!hasMix && !req.source_video_b64 && !req.video_base64) {
+      return {
+        valid: false,
+        error_code: "invalid_dubbing_request",
+        error_message: "lipsync requires a valid mix_job_id or inline source_video_b64"
+      };
+    }
+    if (req.max_yaw_deg !== undefined) {
+      var yaw = Number(req.max_yaw_deg);
+      if (!isFinite(yaw) || yaw < 10 || yaw > 75) {
+        return {
+          valid: false,
+          error_code: "invalid_dubbing_request",
+          error_message: "max_yaw_deg must be between 10 and 75"
+        };
+      }
+    }
+    if (req.min_face_px !== undefined) {
+      var fpx = Number(req.min_face_px);
+      if (!isFinite(fpx) || Math.floor(fpx) !== fpx || fpx < 32 || fpx > 512) {
+        return {
+          valid: false,
+          error_code: "invalid_dubbing_request",
+          error_message: "min_face_px must be an integer between 32 and 512"
+        };
+      }
+    }
+    if (req.min_asd_score !== undefined) {
+      var asd = Number(req.min_asd_score);
+      if (!isFinite(asd) || asd < 0 || asd > 1) {
+        return {
+          valid: false,
+          error_code: "invalid_dubbing_request",
+          error_message: "min_asd_score must be between 0 and 1"
         };
       }
     }
@@ -142,7 +198,9 @@ function submit(ctx) {
   var fields = [
     "action", "source_video_b64", "video_base64", "source_language",
     "max_speakers", "prep_job_id", "dubbed_segments",
-    "ducking_db", "target_lufs", "max_atempo", "emit_srt"
+    "ducking_db", "target_lufs", "max_atempo", "emit_srt",
+    "mix_job_id", "audio_b64", "lip_sync_mode", "max_yaw_deg",
+    "min_face_px", "min_asd_score", "min_mouth_visibility", "force_all_frames"
   ];
   var payload = { model: ctx.upstream_model };
   for (var i = 0; i < fields.length; i++) {
@@ -190,6 +248,12 @@ function poll(ctx) {
   if (typeof srcMeta.all_fit_slot === "boolean") safeMeta.all_fit_slot = srcMeta.all_fit_slot;
   if (typeof srcMeta.speaker_count === "number") safeMeta.speaker_count = srcMeta.speaker_count;
   if (typeof srcMeta.segment_count === "number") safeMeta.segment_count = srcMeta.segment_count;
+  if (typeof srcMeta.lip_sync_mode === "string" && VALID_LIPSYNC_MODES[srcMeta.lip_sync_mode]) {
+    safeMeta.lip_sync_mode = srcMeta.lip_sync_mode;
+  }
+  if (typeof srcMeta.gated_in_count === "number") safeMeta.gated_in_count = srcMeta.gated_in_count;
+  if (typeof srcMeta.passthrough_count === "number") safeMeta.passthrough_count = srcMeta.passthrough_count;
+  if (typeof srcMeta.gpu_frames_saved_pct === "number") safeMeta.gpu_frames_saved_pct = srcMeta.gpu_frames_saved_pct;
 
   var result = {
     model: ctx.model,
