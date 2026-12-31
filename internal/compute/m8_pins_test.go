@@ -265,7 +265,7 @@ func TestPhase2VideoDubMediaModalArtifact(t *testing.T) {
 		`def prep_video_job(`,
 		`"/v1/inputs"`,
 		`lipsync_image =`,
-		`mediapipe>=0.10.18`,
+		`mediapipe==0.10.21`,
 		`TMElyralab/MuseTalk`,
 		`ByteDance/LatentSync-1.6`,
 		`BANNED_LIPSYNC_ENGINES`,

@@ -150,6 +150,7 @@ def blend_mouth_region_feathered(
     *,
     feather_px: int = 12,
     color_match: bool = True,
+    lower_half_only: bool = False,
 ) -> Any:
     """Color-align and feather-blend a synthesized mouth ROI back onto orig_frame without hard seams."""
     import numpy as np
@@ -165,34 +166,43 @@ def blend_mouth_region_feathered(
     orig_roi = orig_frame[y1:y2, x1:x2].astype(np.float32)
     patch = np.asarray(synth_crop, dtype=np.float32)
     if patch.shape[0] != rh or patch.shape[1] != rw:
-        # Pure-numpy bilinear/nearest resize fallback when cv2 is absent in offline tests
+        # Pure-numpy nearest/bilinear resize fallback when cv2 is absent in offline tests
         ys = np.linspace(0, patch.shape[0] - 1, rh).astype(np.int32)
         xs = np.linspace(0, patch.shape[1] - 1, rw).astype(np.int32)
         patch = patch[ys[:, None], xs[None, :]]
 
     if color_match:
-        # Per-channel mean/std alignment eliminates visible color-shift squares around chin/cheeks.
+        # Align lower-face patch color distribution to original ROI to eliminate hue/brightness boxes.
+        y_stat = (rh // 2) if lower_half_only else 0
         for c in range(orig_roi.shape[2] if orig_roi.ndim == 3 else 1):
-            o_ch = orig_roi[..., c] if orig_roi.ndim == 3 else orig_roi
-            p_ch = patch[..., c] if patch.ndim == 3 else patch
+            o_ch = orig_roi[y_stat:, :, c] if orig_roi.ndim == 3 else orig_roi[y_stat:, :]
+            p_ch = patch[y_stat:, :, c] if patch.ndim == 3 else patch[y_stat:, :]
             o_mean, o_std = float(o_ch.mean()), float(o_ch.std()) + 1e-5
             p_mean, p_std = float(p_ch.mean()), float(p_ch.std()) + 1e-5
             scale = max(0.75, min(1.33, o_std / p_std))
-            matched = np.clip((p_ch - p_mean) * scale + o_mean, 0.0, 255.0)
+            full_p = patch[..., c] if patch.ndim == 3 else patch
+            matched = np.clip((full_p - p_mean) * scale + o_mean, 0.0, 255.0)
             if patch.ndim == 3:
                 patch[..., c] = matched
             else:
                 patch = matched
 
-    # Smooth elliptical cosine feather mask: 1.0 in core mouth region, smoothly tapering to 0.0 at ROI edge.
+    # Smooth elliptical cosine feather mask; when lower_half_only=True, preserve upper eyes/forehead 100% untouched!
     yy, xx = np.ogrid[:rh, :rw]
-    cy, cx = (rh - 1) / 2.0, (rw - 1) / 2.0
-    ry, rx = max(1.0, rh / 2.0), max(1.0, rw / 2.0)
+    if lower_half_only:
+        cy, cx = rh * 0.67, (rw - 1) / 2.0
+        ry, rx = max(1.0, rh * 0.21), max(1.0, rw * 0.39)
+    else:
+        cy, cx = (rh - 1) / 2.0, (rw - 1) / 2.0
+        ry, rx = max(1.0, rh / 2.0), max(1.0, rw / 2.0)
     dist = np.sqrt(((yy - cy) / ry) ** 2 + ((xx - cx) / rx) ** 2)
-    feather_norm = max(0.08, min(0.45, float(feather_px) / max(1.0, min(rx, ry))))
+    feather_norm = max(0.12, min(0.45, float(feather_px) / max(1.0, min(rx, ry))))
     inner = max(0.0, 1.0 - feather_norm)
     t = np.clip((dist - inner) / max(1e-5, 1.0 - inner), 0.0, 1.0)
     alpha = (0.5 * (1.0 + np.cos(math.pi * t))).astype(np.float32)
+    if lower_half_only:
+        alpha[: int(rh * 0.46), :] = 0.0
+        alpha[int(rh * 0.90) :, :] = 0.0
     if orig_roi.ndim == 3:
         alpha = alpha[..., None]
 
@@ -407,12 +417,26 @@ class LipSyncWorker:
         return records
 
     def _ensure_musetalk_loaded(self) -> None:
-        """Lazy-load commercial-safe MuseTalk 1.5 (SD-VAE-ft-mse + 8-ch UNet + Whisper-tiny) on CUDA."""
+        """Lazy-load commercial-safe MuseTalk 1.5 (SD-VAE-ft-mse + 8-ch UNet + PositionalEncoding + Whisper-tiny) on CUDA."""
         if getattr(self, "_muse_loaded", False):
             return
         import torch
+        import torch.nn as nn
         from diffusers import AutoencoderKL, UNet2DConditionModel
-        from transformers import WhisperFeatureExtractor, WhisperModel
+        from transformers import AutoFeatureExtractor, WhisperModel
+
+        class _PositionalEncoding(nn.Module):
+            def __init__(self, d_model: int = 384, max_len: int = 5000):
+                super().__init__()
+                pe = torch.zeros(max_len, d_model)
+                position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
+                div_term = torch.exp(torch.arange(0, d_model, 2).float() * (-math.log(10000.0) / d_model))
+                pe[:, 0::2] = torch.sin(position * div_term)
+                pe[:, 1::2] = torch.cos(position * div_term)
+                self.register_buffer("pe", pe.unsqueeze(0))
+
+            def forward(self, x: Any) -> Any:
+                return x + self.pe[:, : x.size(1), :].to(device=x.device, dtype=x.dtype)
 
         self._muse_vae = AutoencoderKL.from_pretrained(SD_VAE_DIR, torch_dtype=torch.float16, local_files_only=True).to("cuda")
         self._muse_vae.eval()
@@ -422,11 +446,53 @@ class LipSyncWorker:
             unet_cfg = json.load(fh)
         self._muse_unet = UNet2DConditionModel(**unet_cfg)
         state = torch.load(str(unet_path), map_location="cpu", weights_only=True)
-        self._muse_unet.load_state_dict(state, strict=False)
+        self._muse_unet.load_state_dict(state, strict=True)
         self._muse_unet = self._muse_unet.to(device="cuda", dtype=torch.float16).eval()
-        self._whisper_fe = WhisperFeatureExtractor.from_pretrained(WHISPER_TINY_DIR, local_files_only=True)
+        self._muse_pe = _PositionalEncoding(d_model=384).to(device="cuda", dtype=torch.float16).eval()
+        self._whisper_fe = AutoFeatureExtractor.from_pretrained(WHISPER_TINY_DIR, local_files_only=True)
         self._whisper_enc = WhisperModel.from_pretrained(WHISPER_TINY_DIR, torch_dtype=torch.float16, local_files_only=True).encoder.to("cuda").eval()
         self._muse_loaded = True
+
+    def _extract_musetalk_audio_chunks(self, aud_16k: Any, fps: float) -> Any:
+        """Exact upstream MuseTalk 1.5 Whisper 5-layer hidden-state windowing -> [num_frames, 50, 384]."""
+        import torch
+        from einops import rearrange
+
+        sr = 16000
+        seg_len = 30 * sr
+        chunks_in = [aud_16k[i : i + seg_len] for i in range(0, max(1, len(aud_16k)), seg_len)]
+        whisper_feats = []
+        with torch.no_grad():
+            for seg in chunks_in:
+                inp = self._whisper_fe(seg, return_tensors="pt", sampling_rate=sr).input_features.to("cuda", dtype=torch.float16)
+                hs = self._whisper_enc(inp, output_hidden_states=True).hidden_states
+                whisper_feats.append(torch.stack(hs, dim=2))  # [1, 1500, 5, 384]
+
+        feat = torch.cat(whisper_feats, dim=1)
+        audio_fps = 50.0
+        fps_eff = max(1.0, float(fps))
+        mult = audio_fps / fps_eff
+        num_frames = max(1, int(math.floor((len(aud_16k) / float(sr)) * fps_eff)))
+        actual_len = max(1, int(math.floor((len(aud_16k) / float(sr)) * audio_fps)))
+        feat = feat[:, :actual_len, ...]
+
+        pad_left = 2
+        pad_right = 2
+        win_len = 2 * (pad_left + pad_right + 1)  # 10 audio frames -> 10 * 5 layers = 50 tokens!
+        pad_n = max(1, int(math.ceil(mult)))
+        feat = torch.cat([
+            torch.zeros((1, pad_n * pad_left, feat.shape[2], feat.shape[3]), device=feat.device, dtype=feat.dtype),
+            feat,
+            torch.zeros((1, pad_n * 4 * pad_right + win_len, feat.shape[2], feat.shape[3]), device=feat.device, dtype=feat.dtype),
+        ], dim=1)
+
+        prompts = []
+        for f_i in range(num_frames):
+            a_idx = int(math.floor(f_i * mult))
+            clip = feat[:, a_idx : a_idx + win_len]
+            prompts.append(clip)
+        prompts_t = torch.cat(prompts, dim=0)  # [T, 10, 5, 384]
+        return rearrange(prompts_t, "b c h w -> b (c h) w")  # [T, 50, 384]
 
     def _detect_face_bbox_mediapipe(self, bgr_frame: Any) -> Optional[Tuple[int, int, int, int]]:
         import cv2
@@ -440,8 +506,12 @@ class LipSyncWorker:
         xs = [p.x * w for p in lms]
         ys = [p.y * h for p in lms]
         x1, y1, x2, y2 = int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))
-        pad = int(0.12 * max(x2 - x1, y2 - y1))
-        return (max(0, x1 - pad), max(0, y1 - pad), min(w, x2 + pad), min(h, y2 + pad))
+        # Match MuseTalk 1.5 jaw framing cleanly without bleeding down onto neck/necklace/collar.
+        fw, fh = max(1, x2 - x1), max(1, y2 - y1)
+        pad_x = int(0.07 * fw)
+        pad_top = int(0.05 * fh)
+        pad_bot = int(0.05 * fh)
+        return (max(0, x1 - pad_x), max(0, y1 - pad_top), min(w, x2 + pad_x), min(h, y2 + pad_bot))
 
     def _run_lipsync_engine(
         self,
@@ -452,6 +522,7 @@ class LipSyncWorker:
         windows: List[Dict[str, Any]],
         out_mp4: Path,
         tmp_dir: Path,
+        loop_to_audio: bool = False,
     ) -> str:
         """Render ONLY gated-in windows via MuseTalk 1.5 (MIT) or LatentSync 1.6 (hq); untouched frames stay 100% original."""
         import cv2
@@ -483,66 +554,78 @@ class LipSyncWorker:
             shutil.move(str(raw_out), str(out_mp4))
             return "latentsync_1_6_openrail"
 
-        # Commercial-safe fast mode: MuseTalk 1.5 (MIT) single-step UNet + SD-VAE-ft-mse + MediaPipe FaceMesh.
+        # Commercial-safe fast mode: exact MuseTalk 1.5 (MIT) single-step UNet + PE + SD-VAE-ft-mse + MediaPipe FaceMesh.
         self._ensure_musetalk_loaded()
         aud, asr = sf.read(str(audio_wav), dtype="float32")
         if aud.ndim > 1:
             aud = aud.mean(axis=1)
         if asr != 16000:
             ratio = 16000.0 / float(asr)
-            aud = np.interp(np.linspace(0, len(aud) - 1, int(len(aud) * ratio)), np.arange(len(aud)), aud).astype(np.float32)
-
-        feats = self._whisper_fe(aud, sampling_rate=16000, return_tensors="pt").input_features.to("cuda", dtype=torch.float16)
-        with torch.no_grad():
-            audio_emb = self._whisper_enc(feats).last_hidden_state  # [1, T_50hz, 384]
+            aud = np.interp(np.linspace(0, len(aud) - 1, max(1, int(len(aud) * ratio))), np.arange(len(aud)), aud).astype(np.float32)
 
         cap = cv2.VideoCapture(str(src_mp4))
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280)
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
+        audio_prompts = self._extract_musetalk_audio_chunks(aud, fps)  # [T_aud, 50, 384]
+        n_aud = int(audio_prompts.shape[0])
+
         silent_mp4 = tmp_dir / "musetalk_silent.mp4"
         writer = cv2.VideoWriter(str(silent_mp4), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
-        t_len = int(audio_emb.shape[1])
         timestep = torch.tensor([0], device="cuda", dtype=torch.long)
+        scale_f = float(self._muse_vae.config.scaling_factor)
 
         def _synth_frame_patch(f_idx: int, bgr_frame: Any, bbox: Tuple[int, int, int, int]) -> Any:
             x1, y1, x2, y2 = bbox
             crop_rgb = cv2.cvtColor(bgr_frame[y1:y2, x1:x2], cv2.COLOR_BGR2RGB)
-            crop_256 = cv2.resize(crop_rgb, (256, 256), interpolation=cv2.INTER_LANCZOS4)
+            crop_256 = cv2.resize(crop_rgb, (256, 256), interpolation=cv2.INTER_LANCZOS4).astype(np.float32) / 255.0
             masked_256 = crop_256.copy()
-            masked_256[128:, :, :] = 0  # Mask lower mouth/chin half for MuseTalk inpainting
-            ref_t = torch.from_numpy(crop_256).permute(2, 0, 1).unsqueeze(0).to("cuda", dtype=torch.float16) / 127.5 - 1.0
-            msk_t = torch.from_numpy(masked_256).permute(2, 0, 1).unsqueeze(0).to("cuda", dtype=torch.float16) / 127.5 - 1.0
-            a_center = min(max(0, int(round((f_idx / fps) * 50.0))), max(0, t_len - 1))
-            a_start = max(0, a_center - 5)
-            a_slice = audio_emb[:, a_start : a_start + 10, :]
-            if a_slice.shape[1] < 10:
-                pad_n = 10 - a_slice.shape[1]
-                a_slice = torch.cat([a_slice, a_slice[:, -1:, :].repeat(1, pad_n, 1)], dim=1)
+            masked_256[128:, :, :] = 0.0  # Exact MuseTalk VAE half_mask before Normalize(0.5, 0.5)
+            ref_t = torch.from_numpy((crop_256 - 0.5) / 0.5).permute(2, 0, 1).unsqueeze(0).to("cuda", dtype=torch.float16)
+            msk_t = torch.from_numpy((masked_256 - 0.5) / 0.5).permute(2, 0, 1).unsqueeze(0).to("cuda", dtype=torch.float16)
+            a_i = min(f_idx, n_aud - 1)
+            a_cond = self._muse_pe(audio_prompts[a_i : a_i + 1])  # [1, 50, 384]
             with torch.no_grad():
-                ref_lat = self._muse_vae.encode(ref_t).latent_dist.mean * self._muse_vae.config.scaling_factor
-                msk_lat = self._muse_vae.encode(msk_t).latent_dist.mean * self._muse_vae.config.scaling_factor
+                ref_lat = self._muse_vae.encode(ref_t).latent_dist.mean * scale_f
+                msk_lat = self._muse_vae.encode(msk_t).latent_dist.mean * scale_f
                 lat_in = torch.cat([msk_lat, ref_lat], dim=1)
-                pred_lat = self._muse_unet(lat_in, timestep, encoder_hidden_states=a_slice).sample
-                dec = self._muse_vae.decode(pred_lat / self._muse_vae.config.scaling_factor).sample
-            rgb_out = ((dec[0].clamp(-1.0, 1.0) + 1.0) * 127.5).permute(1, 2, 0).cpu().numpy().astype(np.uint8)
+                pred_lat = self._muse_unet(lat_in, timestep, encoder_hidden_states=a_cond).sample
+                dec = self._muse_vae.decode(pred_lat / scale_f).sample
+            rgb_out = ((dec[0] / 2.0 + 0.5).clamp(0.0, 1.0) * 255.0).round().permute(1, 2, 0).cpu().numpy().astype(np.uint8)
             return cv2.cvtColor(rgb_out, cv2.COLOR_RGB2BGR)
 
-        f_idx = 0
+        src_frames: List[Any] = []
         try:
             while True:
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     break
-                if frame_in_lipsync_windows(f_idx, fps, windows):
+                src_frames.append(frame)
+        finally:
+            cap.release()
+        if not src_frames:
+            raise RuntimeError("Source video decoded zero frames")
+
+        # Ping-pong cycle when driving a short loopable digital-human base plate with longer speech audio.
+        if loop_to_audio and n_aud > len(src_frames):
+            cycle = src_frames + (src_frames[-2:0:-1] if len(src_frames) > 2 else src_frames[::-1])
+            total_out = n_aud
+        else:
+            cycle = src_frames
+            total_out = len(src_frames)
+
+        try:
+            for f_idx in range(total_out):
+                frame = cycle[f_idx % len(cycle)]
+                if loop_to_audio or frame_in_lipsync_windows(f_idx, fps, windows):
                     bbox = self._detect_face_bbox_mediapipe(frame)
                     if bbox is not None:
                         patch = _synth_frame_patch(f_idx, frame, bbox)
-                        frame = blend_mouth_region_feathered(frame, patch, bbox, feather_px=12, color_match=True)
+                        frame = blend_mouth_region_feathered(
+                            frame, patch, bbox, feather_px=14, color_match=True, lower_half_only=True
+                        )
                 writer.write(frame)
-                f_idx += 1
         finally:
-            cap.release()
             writer.release()
 
         subprocess.run(
@@ -674,6 +757,7 @@ class LipSyncWorker:
                         windows=plan["windows"],
                         out_mp4=out_mp4,
                         tmp_dir=tmp_root,
+                        loop_to_audio=bool(spec.get("force_all_frames", False)),
                     )
 
                 weights_vol.commit()

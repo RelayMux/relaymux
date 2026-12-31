@@ -64,6 +64,8 @@ func BuildH3CharacterSwapPayload(spec H3CharacterSwapSpec) (map[string]any, erro
 	}
 	if ar := strings.TrimSpace(spec.AspectRatio); ar != "" {
 		payload["aspect_ratio"] = ar
+	} else {
+		payload["aspect_ratio"] = "9:16"
 	}
 	if spec.Seed != nil {
 		payload["seed"] = *spec.Seed
@@ -112,6 +114,8 @@ func BuildH3DigitalHumanBasePayload(spec H3DigitalHumanBaseSpec) (map[string]any
 	}
 	if ar := strings.TrimSpace(spec.AspectRatio); ar != "" {
 		payload["aspect_ratio"] = ar
+	} else {
+		payload["aspect_ratio"] = "auto"
 	}
 	if spec.Seed != nil {
 		payload["seed"] = *spec.Seed

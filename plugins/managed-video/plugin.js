@@ -85,6 +85,9 @@ function transformPayload(ctx, payload) {
       }
       var hasAud = hasNonEmptyList(payload.reference_audio_urls);
       payload.prompt = buildH3CharacterSwapPrompt(payload.prompt, hasAud);
+      if (!payload.aspect_ratio && !(payload.target && payload.target.aspect_ratio)) {
+        payload.aspect_ratio = "9:16";
+      }
       if (!payload.prompt_expansion_mode) payload.prompt_expansion_mode = "disabled";
     } else if (preset === "digital_human_base") {
       var hasPortrait = !!payload.first_frame_url || !!payload.image_url || hasNonEmptyList(payload.reference_image_urls);
@@ -92,6 +95,9 @@ function transformPayload(ctx, payload) {
         return failure("invalid_digital_human_preset");
       }
       payload.prompt = buildH3DigitalHumanBasePrompt(payload.prompt);
+      if (!payload.aspect_ratio && !(payload.target && payload.target.aspect_ratio)) {
+        payload.aspect_ratio = "auto";
+      }
       if (payload.generate_audio === undefined) payload.generate_audio = false;
       if (payload.seconds === undefined && payload.duration === undefined) payload.seconds = 8;
       if (!payload.prompt_expansion_mode) payload.prompt_expansion_mode = "disabled";

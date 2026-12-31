@@ -75,14 +75,19 @@ def download_weights() -> Dict[str, Any]:
     # 3. BS-RoFormer vocal/M&E separator (with htdemucs fallback always pre-cached for resilience)
     bs_ckpt = Path(BS_ROFORMER_DIR) / BS_ROFORMER_CKPT
     bs_yaml = Path(BS_ROFORMER_DIR) / BS_ROFORMER_YAML
-    if not bs_ckpt.is_file():
+    if not bs_ckpt.is_file() or not bs_yaml.is_file():
         try:
-            for fname, dst in (
-                (f"models/bs_roformer/{BS_ROFORMER_CKPT}", bs_ckpt),
-                (f"models/bs_roformer/{BS_ROFORMER_YAML}", bs_yaml),
-            ):
-                src = Path(hf_hub_download(repo_id=HF_BS_ROFORMER_REPO, filename=fname))
-                shutil.copy2(src, dst)
+            for url, dst in ((BS_ROFORMER_YAML_URL, bs_yaml), (BS_ROFORMER_CKPT_URL, bs_ckpt)):
+                if dst.is_file() and dst.stat().st_size > 100:
+                    continue
+                tmp = dst.with_suffix(dst.suffix + ".tmp")
+                with requests.get(url, stream=True, timeout=300) as resp:
+                    resp.raise_for_status()
+                    with tmp.open("wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                            if chunk:
+                                fh.write(chunk)
+                os.replace(tmp, dst)
             print("[video-dub][download] BS-RoFormer ready", flush=True)
         except Exception as exc:
             print(f"[video-dub][download] BS-RoFormer fetch skipped ({exc}); using htdemucs fallback", flush=True)
@@ -100,7 +105,7 @@ def download_weights() -> Dict[str, Any]:
         snapshot_download(
             repo_id=HF_MUSETALK_REPO,
             local_dir=MUSETALK_DIR,
-            allow_patterns=["musetalkV15/*", "musetalk/*"],
+            allow_patterns=["musetalkV15/*"],
             ignore_patterns=["*.md", ".gitattributes"],
         )
     if not (Path(SD_VAE_DIR) / "config.json").is_file():

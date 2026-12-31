@@ -40,9 +40,10 @@ HEARTBEAT_INTERVAL_SEC = 15.0
 
 HF_WHISPER_REPO = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 HF_CAMPPLUS_REPO = "funasr/campplus"
-HF_BS_ROFORMER_REPO = "Politrees/UVR_resources"
 BS_ROFORMER_CKPT = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 BS_ROFORMER_YAML = "model_bs_roformer_ep_317_sdr_12.9755.yaml"
+BS_ROFORMER_CKPT_URL = f"https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/{BS_ROFORMER_CKPT}"
+BS_ROFORMER_YAML_URL = f"https://raw.githubusercontent.com/TRvlvr/application_data/main/mdx_model_data/mdx_c_configs/{BS_ROFORMER_YAML}"
 
 HF_MUSETALK_REPO = "TMElyralab/MuseTalk"
 HF_SD_VAE_REPO = "stabilityai/sd-vae-ft-mse"
@@ -233,7 +234,7 @@ lipsync_image = (
         "safetensors>=0.5.2",
         "einops>=0.8.1",
         "omegaconf>=2.3.0",
-        "mediapipe>=0.10.18",
+        "mediapipe==0.10.21",
         "opencv-python-headless>=4.10.0.84",
         "scenedetect>=0.6.4",
         "librosa>=0.10.1",
@@ -243,7 +244,9 @@ lipsync_image = (
         "psutil>=5.9.0",
     )
     .run_commands(
-        'python -c "import importlib.util, torch, diffusers, transformers, mediapipe, cv2; '
+        'python -c "import importlib.util, torch, diffusers, transformers, mediapipe as mp, cv2; '
+        "from google.protobuf.internal import builder; "
+        "assert hasattr(mp, 'solutions') and hasattr(mp.solutions, 'face_mesh'), 'mediapipe solutions missing'; "
         "assert importlib.util.find_spec('insightface') is None, 'non-commercial insightface forbidden'; "
         "print('video_dub lipsync_image OK torch=' + torch.__version__)\""
     )
