@@ -342,4 +342,47 @@ func TestIndexTTS25AndVideoDubbingAPIEndToEnd(t *testing.T) {
 	if dlW.Code != http.StatusOK || dlW.Body.String() != string(mp4Bytes) {
 		t.Fatalf("hosted dubbed video download failed: status=%d len=%d", dlW.Code, dlW.Body.Len())
 	}
+
+	// 6. Publish art-modal-video-lipsync-tbdub-v1 -> validate open TBDub tuning params + reject invalid mode
+	lsArt, err := st.GetComputeArtifact(ctx, "art-modal-video-lipsync-tbdub-v1")
+	if err != nil {
+		t.Fatalf("missing art-modal-video-lipsync-tbdub-v1: %v", err)
+	}
+	lsDep, err := st.CreateComputeDeployment(ctx, actor, domain.ComputeDeployment{
+		Slug: "video-lipsync-tbdub-prod", ConnectionID: conn.ID, ArtifactID: lsArt.ID, Driver: lsArt.Driver,
+		AppName: "rm-video-lipsync-tbdub", BaseURL: workerSrv.URL, InferenceSecret: workerBearer,
+		LifecycleState: domain.ComputeStateHealthy, HealthStatus: "healthy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.compute.Publish(ctx, actor, lsDep.ID, compute.PublishRequest{
+		ModelID:        "video-lipsync-tbdub",
+		AccessMode:     domain.AccessPublic,
+		BillingMode:    domain.BillingItems,
+		RetailSpecJSON: `{"v":1,"items":[{"meter":"output_video_ms","basis":1000,"tiers":[{"price_micro":15000}]}]}`,
+		CostSpecJSON:   `{"v":1,"currency":"USD","items":[{"meter":"output_video_ms","basis":1000,"tiers":[{"price_micro":4000}]}]}`,
+	}); err != nil {
+		t.Fatalf("publish video-lipsync-tbdub: %v", err)
+	}
+
+	badLS := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/videos/dubbing",
+		strings.NewReader(`{"model":"video-lipsync-tbdub","action":"lipsync","source_video_b64":"`+base64.StdEncoding.EncodeToString(mp4Bytes)+`","inference_mode":"invalid"}`))
+	badLS.Header.Set("Authorization", "Bearer "+apiKey)
+	badLS.Header.Set("Content-Type", "application/json")
+	blsw := httptest.NewRecorder()
+	srv.ServeHTTP(blsw, badLS)
+	if blsw.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting invalid TBDub inference_mode, got %d body=%s", blsw.Code, blsw.Body.String())
+	}
+
+	okLS := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/videos/dubbing",
+		strings.NewReader(`{"model":"video-lipsync-tbdub","action":"lipsync","source_video_b64":"`+base64.StdEncoding.EncodeToString(mp4Bytes)+`","inference_mode":"student","num_steps":2,"sigma_shift":1.0,"face_gate_enabled":true,"min_face_ratio":0.1,"audio_preserve_mix":true}`))
+	okLS.Header.Set("Authorization", "Bearer "+apiKey)
+	okLS.Header.Set("Content-Type", "application/json")
+	olsw := httptest.NewRecorder()
+	srv.ServeHTTP(olsw, okLS)
+	if olsw.Code != http.StatusAccepted {
+		t.Fatalf("POST /v1/videos/dubbing lipsync status=%d body=%s", olsw.Code, olsw.Body.String())
+	}
 }

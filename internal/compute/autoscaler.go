@@ -20,6 +20,7 @@ var scaledownWorkers = map[string]scaledownWorker{
 	"tts_voxcpm2.py":             {"VoxCPM2Worker", "synthesize_speech_job"},
 	"tts_indextts25.py":          {"IndexTTS25Worker", "synthesize_speech_job"},
 	"video_dub_media.py":         {"DubPrepWorker", "prep_video_job"},
+	"video_lipsync_tbdub.py":     {"TBDubLipSyncWorker", "lipsync_video_job"},
 	"minimax_music3.py":          {"MiniMaxMusic3Worker", "generate_music_job"},
 	"flashvsr_video_upscale.py":  {"FlashVSRVideoWorker", "upscale_video"},
 	"lokarts_cv_onnx.py":         {"LokartsCvOnnxWorker", "run_ben2"},

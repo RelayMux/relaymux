@@ -16,7 +16,7 @@
 | [KB-004](#kb-004) | 多开源模型依赖冲突（Torch / Transformers 版本打架）与 MP3 时长/削波失真 | `YuE2-3B` + `SheetSage2` + `MERT-v2` | 同 App 内拆独立 Modal Image 与 Worker 类；锁定上游 `revision` + `SHA-256`；PCM 解码帧数算 `duration_ms` + `ebur128` 测峰值 | `#sheetsage2` `#mert2` `#dependency-isolation` `#duration-ms` `#clipping` |
 | [KB-005](#kb-005) | 网关 / Playground / 插件 / Worker 同义参数名撕裂导致传参静默失效 | RelayMux Gateway + Plugins + Workers | 网关同步 400 校验（拒冲突/非布尔）+ 插件双向别名规范化 + Worker 兜底兼容 + 契约测试锁死 | `#api-contract` `#instrumental` `#silent-drop` `#plugin` |
 | [KB-006](#kb-006) | 开源配音对标 Seed Audio 1.5（文本/短剧/宣传片/原视频翻配）+ Modal 部署踩坑与 22k/48k 实测结论 | `VoxCPM2` + `IndexTTS-2.5` + `BS-RoFormer` | `VoxCPM2`（纯配音主力）+ `IndexTTS-2.5`（原视频情绪直传/硬控时）；实测人耳 22k/48k 差异微弱故 MVP 砍掉超分；修复 `protobuf`/OpenFst 125s 冷启动 | `#tts` `#dubbing` `#voxcpm2` `#indextts25` `#novasr` `#video-dub` |
-| [KB-007](#kb-007) | 原视频翻配口型同步（Lip-Sync）整片硬跑又贵又糊、侧脸/遮挡鬼畜与 `InsightFace`/SVD 商用协议雷区 | `MuseTalk 1.5` + `LatentSync 1.6` + `Light-ASD` | 严禁整片硬跑：前置 `PySceneDetect + Light-ASD + 偏航/遮挡门控` 只重绘近景正脸；分级路由 `MuseTalk 1.5 (MIT)` / `LatentSync 1.6 (512px)` 并替换 `InsightFace` | `#lip-sync` `#musetalk` `#latentsync` `#keysync` `#infinitetalk` `#asd` `#license` |
+| [KB-007](#kb-007) | 原视频翻配改口型（Lip-Sync）糊脸、慢、商用协议雷区与 2026-12 实测胜出方案（TBDub V1.1） | `TBDub V1.1` + `LatentSync 1.6` + `MuseTalk 1.5` | 淘汰糊脸 `MuseTalk 1.5` 与又慢且含非商用 `InsightFace` 的 `LatentSync 1.6`；改用 **Apache-2.0 `TaoLiveAIGC/TBDub` V1.1（Wan2.2 DiT 无遮罩 + 2步蒸馏 + 镜头人脸门控 + 48kHz 保真回封装）**，L40S 实测画质直追商用，速度 3.8×、成本降半 | `#lip-sync` `#tbdub` `#xdub` `#musetalk` `#latentsync` `#viddub` `#mediapipe` `#license` |
 
 ---
 
@@ -195,38 +195,34 @@
 ---
 
 <a id="kb-007"></a>
-### KB-007：原视频翻配口型同步（Lip-Sync）2026 深度选型、镜头门控架构与商用协议雷区
+### KB-007：原视频翻配口型同步（Lip-Sync）2026-12 真机 A/B/C 实测、淘汰复盘与 `TBDub V1.1` 商用落地
 
-- **日期 / 状态**：2026-12-31 · 已完成 2026 年底主流开源方案全量 Review（待进入 V2 实测落地）
-- **标签**：`#lip-sync` `#musetalk` `#latentsync` `#keysync` `#infinitetalk` `#omnisync` `#asd` `#insightface` `#license`
+- **日期 / 状态**：2026-12-31 · **已真机实测并落地** `internal/compute/artifacts/modal/video_lipsync_tbdub/`（`art-modal-video-lipsync-tbdub-v1`）
+- **标签**：`#lip-sync` `#tbdub` `#xdub` `#musetalk` `#latentsync` `#viddub` `#mediapipe` `#license`
 
-#### 1. 生产误区与触发边界
-- **误区 1（以为只有换语言才要口型）**：错。真正判定标准是**“新台词音素/停顿节奏 vs 原画面正脸嘴型是否失配”**。以下 4 类场景都需要：① 跨语种翻配；② 同语种改台词/换品牌名/改促销词；③ 同语种换情绪/重配 ADR；④ AI 视频模型（Sora/Veo/Wan/Kling）无声镜头后期补配。
-- **误区 2（把整条视频直接塞进 Lip-Sync 模型）**：大忌！对旁白、空镜、远景小脸、大侧脸（`>40°`）、手/话筒/杯子遮挡镜头强跑口型，不仅白烧 3–4 倍 GPU 费，还会产生嘴巴贴片漂移、手指融化、牙糊等“恐怖谷”鬼畜伪影。
+#### 1. 生产误区、淘汰复盘与触发边界
+- **淘汰教训 1（`MuseTalk 1.5` 发糊）**：真机实测 720p/1080p 实拍说话视频后肉眼确认，单步 `256×256` SD-VAE 潜空间修复在动态镜头中下半张脸与牙齿明显发糊，且“单图 + H3 呼吸底片 + MuseTalk 改口型”拼装数字人过于僵硬诡异，已于 commit `f1a2998` 彻底移除。
+- **淘汰教训 2（不能拿 `MiniMax-H3` 做原片局部改口型）**：H3 是整画面重绘的 Ref2VA 生成模型（且 `<Audio 1>` 仅做音色参考而非帧级锁外部 TTS 波形），会重画原片背景、产生多段跳帧且在 96GB 卡上成本倒挂；H3 仅适合实测效果极佳的 **`character_swap`（9:16 换主角）**。
+- **协议一票否决项**：`LAW1223/VidDub` 协议明文禁止公司托管 / API / SaaS 商用；`Wav2Lip` 禁止商用；`KeySync` 底层依赖 SVD 受 Stability AI Community License 限制；`ByteDance/LatentSync-1.6` 权重为 OpenRAIL++ 且源码硬依赖非商用研究协议的 `insightface`；`OmniSync` 仅发论文未放公开权重。
 
-#### 2. 2026 年底 6 大开源 Lip-Sync 方案横向 Review（严格区分“局部改嘴”vs“整人重绘”）
+#### 2. 2026-12-31 Modal 真机同源 A/B/C 实测数据（总费用 `$0.52`，零残留清理已验证）
+测试素材：① **Clip A**（720×1280 8.0s 户外实拍女生 + 翻配中文音轨，与旧 `MuseTalk 1.5` 完全同源同帧）；② **Clip B**（1080×1920 6.0s 近景浓胡须男 + 跨语种/跨性别中文驱动，专测胡须与牙齿撕裂极限）。
 
-| 模型 | 架构类型 | 显存 / 速度 | 画质与侧脸/遮挡表现 | 商用协议审计（⚠️核心雷区） | 最终定位 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **🏆 `MuseTalk 1.5`**（腾讯 Lyra Lab） | 单步潜空间局部修复（`256×256`） | **~7.6 GB VRAM**（L4 轻松跑），**近实时 ~30fps** | 1080p 正脸清晰自然、性价比最高；**侧脸与遮挡弱**（易出现贴片/把嘴画到手上） | 代码 **MIT** + 主权重官方明确允许商用；**⚠️ 默认预处理若带 `InsightFace`/`DWPose` 需替换为商用清洁检测器** | **Tier 3 批量短剧 `fast` 默认档** |
-| **🏆 `LatentSync 1.6`**（字节跳动） | 潜空间扩散局部改嘴（`512×512` + SyncNet） | **~18 GB VRAM**（L4 紧贴上限，推荐 L40S/A10G），慢于 MuseTalk 数倍 | **开源局部改嘴画质天花板**（牙齿/唇纹/肤质光影最真、抗发丝遮挡较佳）；极端侧脸/大面积手挡仍会闪烁 | 代码 Apache 2.0 + 权重 OpenRAIL++-M 可商用；**⚠️ 默认依赖 `InsightFace`（非商用研究协议），上线必替换为 `MediaPipe` / `YuNet` / `RetinaFace-MIT`** | **Tier 3 广告/宣传片/近景特写 `hq` 档** |
-| **`KeySync`**（`antonibigata/keysync`） | 两阶段关键帧+插值扩散（**基于 SVD**） | 16–24 GB VRAM，两阶段推理较慢 | 专门针对表达泄漏（LipLeak）与遮挡优化，高清表现强 | **⚠️ 隐藏协议雷区**：代码虽为 Apache 2.0，但底层 Stage-1 基于 **Stability AI SVD**，继承 Stability AI Community License 商用门槛（$1M 年营收限制） | **观察池（R&D）**，暂不作为主线商用默认 |
-| **`InfiniteTalk`**（MeiGen-AI） | **14B DiT 全身视频生成/重绘**（`Wan2.1-14B`） | 重（原精度需 A100/80G；小卡需 GGUF+TeaCache），极慢 | **连带重绘头姿、微表情与身体动作**，无限时长；但长视频（>1min）易色彩漂移，且会轻微改掉原演员表演/背景 | **Apache 2.0（代码+权重全放开）** | **不适合实拍短剧局部改嘴**；仅适合 **AI 数字人/全身重绘型视频翻配** |
-| **`OmniSync`**（快手 Kling + 人大，NeurIPS 2025） | Mask-Free DiT 视频编辑 | 极重（24–80 GB DiT） | 理论最擅长二次元/风格化角色与复杂遮挡 | 学术/大厂研究发布，商用授权不清晰 | **持续跟进，暂不可商用** |
-| **`Wav2Lip` / `HeyGem(Duix)`** | 旧 CNN / 一体化社区套件 | 轻 / 重 | `Wav2Lip` 嘴部发糊过时 | **`Wav2Lip` 严格禁止商用**（LRS2 数据集）；`HeyGem/Duix` 有社区商用营收/用户门槛 | **明确禁用** |
+| 方案 | 架构 / 商用协议 | GPU | Clip A (8s 720p) 耗时 / 费用 | Clip B (6s 1080p) 耗时 / 费用 | 口周锐度（原片=97） | 肉眼实测结论 |
+| :--- | :--- | :--- | ---: | ---: | :---: | :--- |
+| 🏆 **`TaoLiveAIGC/TBDub` V1.1 2-Step Student** | Wan 2.2 VAE + 5B Mask-Free DiT（基于 `KlingTeam/X-Dub` 2 步 DMD2 蒸馏）+ MediaPipe · **100% Apache-2.0** | L40S | **70.9s / `$0.047`** | **62.1s / `$0.041`** | **86**（牙齿/唇缘极锐利） | **主力商用首选**：比 LatentSync 1.6 快 **3.8×**、便宜 **1.9×**；胡须根根分明无涂抹、上下牙齿清晰、零下巴贴片接缝、精准 `8.00s/6.00s` 无时长漂移；热态 + 镜头门控摊薄仅 **`$0.08~$0.20/分钟`** |
+| **`TaoLiveAIGC/TBDub` V1.1 30-Step Teacher** | 同架构 30 步原生扩散 · **100% Apache-2.0** | L40S | 360.5s / `$0.240` | — | **101** | 细节天花板（同镜像可按需切 `inference_mode="teacher"`），但慢 5×/贵 5×，仅作旗舰特写精修档 |
+| ❌ **`ByteDance/LatentSync-1.6`** | SD-UNet `512×512` 遮罩重绘 + Whisper + InsightFace · OpenRAIL++ / 非商用检测器 | L4 | 271.8s / `$0.089` | 210.2s / `$0.069` | **69**（偏软发雾） | **淘汰**：慢 3.8×、贵 1.9×、胡须发蜡嘴型张幅小、输出时长漂移 `+80ms`，且有 InsightFace 协议风险 |
+| ❌ **`MuseTalk 1.5`** | SD-VAE `256×256` 单步修复 · MIT | L4 | 45.1s / `$0.015` | — | 87（整体发雾） | **已删除**：肉眼下半张脸明显模糊，无法商用交付 |
 
-#### 3. 结论：Lip-Sync 真正的最优解 = “门控过滤 + 清洁检测器 + 分级路由”
-单靠任何一个 Lip-Sync 模型都做不到零鬼畜，生产级最优架构必须由 **3 层组合**：
-1. **硬门控前置过滤器（砍掉 60%–75% 算力 + 消除 90% 翻车）**：
-   - `PySceneDetect` 切镜 → 商用清洁人脸追踪（**严禁 InsightFace**，改用 **`MediaPipe FaceMesh` Apache 2.0 / `YuNet` MIT / `RetinaFace-MIT`**）→ **`Light-ASD` / `TalkNet`** 活跃说话人检测；
-   - **仅当同时满足 4 条件才送入 Lip-Sync**：① 活跃说话人正在张嘴；② 人脸框尺寸达标（如 `>= 100px`）；③ 头部偏航角 `|yaw| < 35°–40°`；④ 嘴部关键点置信度高、无明显前景手/话筒遮挡；
-   - **不满足的镜头 100% 原帧零损透传**（`zero-touch`）。
-2. **模型级三档产品路由**（独立部署于 `lip-sync` GPU Worker，与音频翻配完全解耦）：
-   - `lip_sync="off"`（默认，纯音频精准翻配，¥0.15–0.25/分钟，100% 原画质）；
-   - `lip_sync="fast"`（`MuseTalk 1.5` 清洁预处理版，MIT 零法务风险，适合短剧出海前 15s 黄金钩子与批量特写）；
-   - `lip_sync="hq"`（`LatentSync 1.6` 清洁预处理版，`512×512` 电影级，适合高客单价广告/宣传片/近景特写）；
-   - *(特殊需求：`full_body_redraw` 才路由至 `InfiniteTalk` Apache 2.0)*。
-3. **贴回与画质防线**：裁切框边缘羽化融合 + 颜色直方图对齐（防嘴周色差方块），必要时对 `MuseTalk 1.5` 的 256px 区域挂轻量商用安全超分（严禁把非商用人脸增强器混入商业链）。
+#### 3. 生产落地架构（`art-modal-video-lipsync-tbdub-v1` + Go Orchestrator 可选 Stage 5）
+1. **默认 4 阶段无损换轨（`$0` 改口型费用）**：`video-dub-media` L4 `prep` → Go 等长翻译 → `tts-indextts25`/`tts-voxcpm2` → `video-dub-media` 纯 CPU 侧链混音 + `-c:v copy` 无损换轨，覆盖 70% 走量单。
+2. **可选 Stage 5（`video-lipsync-tbdub`，L40S，Apache-2.0）**：
+   - **纯 CPU 下载 + GPU 离线快照**：下载 `TaoLiveAIGC/TBDub`（`config.json`、`null_prompt_emb.pt`、`tbdub_student.safetensors`、`tbdub_teacher.safetensors`）、`KlingTeam/X-Dub`（`Wan2.2_VAE.safetensors`）、`facebook/hubert-large-ll60k` 及 SHA-256 校验的 MediaPipe `face_landmarker.task`；Modal 1.7+ 镜像固定 **Python 3.11** + `torch==2.9.0+cu128` + `mediapipe==0.10.21` + `jax==0.6.2` + `opencv-contrib-python==4.10.0.84`；
+   - **前置镜头级 MediaPipe 人脸门控（`plan_lipsync_windows`）**：在独立 CPU 子进程扫描 `min_face_ratio`（默认 `0.08`）与头部偏航角 `max_yaw_deg`（默认 `42°`），仅对近景正脸说话切片跑 `TBDub`，非人脸空镜/远景/背影段 100% 无损透传（既防 MediaPipe 遇空镜报错，又省 60%+ GPU 算力）；
+   - **48kHz 音频保真回封装（`audio_preserve_mix=true`）**：`TBDub` 内部用 16kHz 音频驱动 HuBERT，最终成片由 ffmpeg `-c:v copy` 换回原始 48kHz 立体声混音轨（192k AAC），彻底解决原版输出音质被降采到 16kHz 的短板；
+   - **18 项调参全面开放**：`inference_mode`（`student`/`teacher`）、`num_steps`、`sigma_shift`、`ref_cfg_scale`、`audio_cfg_scale`、`motion_from_latents`、`student_first_clip_padding`、`per_chunk_audio`、`cropped_input`、`cpu_offload`、`seed`、`output_crf`、`face_gate_enabled`、`min_face_ratio`、`max_yaw_deg`、`min_window_sec`、`window_merge_gap_sec`、`audio_preserve_mix` 全部经 `managed-dubbing` 插件透传。
+3. **补充定位**：若未来重新启动“单图/长时长自媒体数字人口播”，不再拼装单图底片+改嘴，直接评估 **Apache-2.0 `MeiGen-AI/InfiniteTalk`**（音频联合驱动头动+表情+嘴型）。
 
 ---
 

@@ -584,6 +584,82 @@ def verify_video_dub_media(worker, client, scratch):
     assert float(gain[100]) > 0.99 and float(gain[int(sr * 1.3)]) < 0.72, (float(gain[100]), float(gain[int(sr * 1.3)]))
 
 
+def verify_video_lipsync_tbdub(worker, client, scratch):
+    route = "/v1/videos/dubbing"
+    assert worker.DEFAULT_ACCESS_MODE == "public" and worker.COMMERCIAL_USE_ALLOWED is True
+    assert worker.MODEL_LICENSE == "Apache-2.0"
+    assert worker.ENABLE_GPU_SNAPSHOT is True and worker.SCALEDOWN_WINDOW == 15
+    assert worker._GPU_ENV["HF_HUB_OFFLINE"] == "1" and worker._GPU_ENV["TRANSFORMERS_OFFLINE"] == "1"
+    assert worker._GPU_ENV["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:False"
+    assert worker._RUNTIME_ENV["RELAYMUX_SHARED_VOLUME"] == worker.VOLUME_NAME
+
+    health = client.get("/health").json()
+    tunable = health["features"]["tunable_parameters"]
+    for k in ("inference_mode", "num_steps", "sigma_shift", "ref_cfg_scale", "audio_cfg_scale",
+              "face_gate_enabled", "min_face_ratio", "max_yaw_deg", "audio_preserve_mix", "seed"):
+        assert k in tunable, (k, tunable)
+
+    models_resp = client.get("/v1/models")
+    assert models_resp.status_code == 200 and models_resp.json()["data"][0]["id"] == "video-lipsync-tbdub"
+
+    # Streaming upload -> volume://video-lipsync-inputs/uploads/...
+    inputs = scratch / "video-lipsync-inputs"
+    volume = Mock()
+    with patch.multiple(worker, WEIGHTS_ROOT=scratch, INPUTS_DIR=inputs, weights_vol=volume):
+        up = client.post("/v1/inputs", content=b"fake-mp4-bytes", headers={"Content-Type": "video/mp4", "X-Filename": "clip.mp4"})
+    assert up.status_code == 201, up.text
+    uri = up.json()["uri"]
+    assert uri.startswith("volume://video-lipsync-inputs/uploads/"), up.text
+    volume.commit.assert_called_once()
+
+    # Reject invalid requests
+    for bad in (
+        {"action": "unknown"},
+        {"action": "lipsync"},
+        {"action": "lipsync", "source_video_uri": "volume://secret/leak.mp4"},
+        {"action": "lipsync", "source_video_b64": "https://evil.test/v.mp4"},
+        {"action": "lipsync", "source_video_uri": uri, "inference_mode": "invalid"},
+        {"action": "lipsync", "source_video_uri": uri, "num_steps": 99},
+        {"action": "lipsync", "source_video_uri": uri, "min_face_ratio": 0.9},
+        {"action": "lipsync", "source_video_uri": uri, "face_gate_enabled": "yes"},
+    ):
+        resp = client.post(route, json=bad)
+        assert resp.status_code == 400, (bad, resp.status_code, resp.text)
+
+    # Verify shot-level MediaPipe face gating window planner (merges short blink gaps, drops tiny flashes, saves GPU!)
+    fps = 25.0
+    # 0..3s eligible (with 0.2s blink gap at 1.5s), 3..6s B-roll (False), 6..6.3s tiny flash (dropped), 6.3..10s B-roll
+    elig = [True] * 38 + [False] * 5 + [True] * 32 + [False] * 75 + [True] * 7 + [False] * 93
+    plan = worker.plan_lipsync_windows(elig, fps, min_window_sec=0.8, merge_gap_sec=0.4)
+    assert plan["gated_in_count"] == 1 and plan["passthrough_count"] == 1, plan
+    assert plan["gated_frames"] == 75 and plan["gpu_frames_saved_pct"] == 70.0, plan
+
+    # Valid submit with full open tuning knobs -> 202 -> queued -> cancel
+    submit = worker.TBDubLipSyncWorker.return_value.lipsync_video_job.spawn
+    ok = client.post(route, json={
+        "action": "lipsync",
+        "source_video_uri": "volume://video-dub-outputs/dubm_01.mp4",
+        "inference_mode": "teacher",
+        "num_steps": 24,
+        "sigma_shift": 4.5,
+        "ref_cfg_scale": 2.5,
+        "audio_cfg_scale": 7.5,
+        "min_face_ratio": 0.12,
+        "max_yaw_deg": 35.0,
+        "audio_preserve_mix": True,
+        "seed": 99,
+    })
+    assert ok.status_code == 202, ok.text
+    job_id = ok.json()["id"]
+    submit.assert_called_once()
+    spec = submit.call_args.args[1]
+    assert spec["inference_mode"] == "teacher" and spec["num_steps"] == 24 and spec["ref_cfg_scale"] == 2.5 and spec["min_face_ratio"] == 0.12
+    cli = worker.build_tbdub_cli_args(Path("/tmp/v.mp4"), Path("/tmp/a.wav"), Path("/tmp/o"), "s1", spec)
+    assert "--inference-mode" in cli and "teacher" in cli and "--ref-cfg-scale" in cli and "2.5" in cli
+    assert client.get(f"{route}/{job_id}").json()["status"] == "queued"
+    assert client.post(f"{route}/{job_id}/cancel").json()["status"] == "cancelled"
+
+
 def verify_lokarts_upload(worker, client, scratch):
     inputs = scratch / "lokarts-cv-inputs"
     volume = Mock()
@@ -644,6 +720,9 @@ def probe(entry, worker, scratch):
         if slug == "video-dub-media":
             verify_video_dub_media(worker, client, scratch)
             return
+        if slug == "video-lipsync-tbdub":
+            verify_video_lipsync_tbdub(worker, client, scratch)
+            return
         if entry["modality"] == "image":
             for name in vars(worker):
                 if name.endswith("Worker"):
@@ -693,7 +772,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")):
         for entry in CATALOG:
             is_v2 = str(entry.get("artifact_id", "")).endswith("-v2")
-            uses_iso_vol = is_v2 or entry["slug"] in ("sheetsage2", "voxcpm2", "indextts25", "video-dub-media")
+            uses_iso_vol = is_v2 or entry["slug"] in ("sheetsage2", "voxcpm2", "indextts25", "video-dub-media", "video-lipsync-tbdub")
             env = {"RELAYMUX_APP_NAME": ("m16iso-" if uses_iso_vol else "rm-") + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "m16iso-auth",
                    "RELAYMUX_PROXY_AUTH": "true", **entry["runtime"].get("deploy_env", {})}
             expected_vol = "relaymux-shared-models"

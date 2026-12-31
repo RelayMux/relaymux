@@ -194,6 +194,34 @@
     }
   },
   {
+    "slug": "video-lipsync-tbdub",
+    "name": "TBDub V1.1 Mask-Free Visual Dubbing Lip-Sync",
+    "version": "1.0.0",
+    "modality": "video",
+    "plugin": "managed-dubbing",
+    "runtime": {
+      "artifact_file": "video_lipsync_tbdub.py",
+      "model_id": "video-lipsync-tbdub",
+      "gpu": "L40S",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 900,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/videos/dubbing",
+      "cpu": 4,
+      "memory_mib": 32768,
+      "weights_repo": "TaoLiveAIGC/TBDub",
+      "access_mode": "public",
+      "commercial_use_allowed": true,
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "video-lipsync-tbdub",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "32768",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
     "slug": "minimax-music-3",
     "name": "MiniMax-Music3",
     "version": "1.0.0",

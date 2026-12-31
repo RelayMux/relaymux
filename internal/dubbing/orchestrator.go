@@ -92,6 +92,53 @@ type MixResult struct {
 	Slots          []MixSlotReport `json:"slots"`
 	ContentPath    string          `json:"content_path"`
 	SubtitlesPath  string          `json:"subtitles_path,omitempty"`
+	OutputVideoURI string          `json:"output_video_uri,omitempty"`
+}
+
+// LipSyncRequest drives Stage 5 (Apache-2.0 TBDub V1.1 Mask-Free Visual Dubbing Lip-Sync).
+type LipSyncRequest struct {
+	SourceVideoURI          string   `json:"source_video_uri,omitempty"`
+	SourceVideoB64          string   `json:"source_video_b64,omitempty"`
+	DrivingAudioURI         string   `json:"driving_audio_uri,omitempty"`
+	DrivingAudioB64         string   `json:"driving_audio_b64,omitempty"`
+	InferenceMode           string   `json:"inference_mode,omitempty"`
+	NumSteps                *int     `json:"num_steps,omitempty"`
+	SigmaShift              *float64 `json:"sigma_shift,omitempty"`
+	RefCFGScale             *float64 `json:"ref_cfg_scale,omitempty"`
+	AudioCFGScale           *float64 `json:"audio_cfg_scale,omitempty"`
+	MotionFromLatents       *bool    `json:"motion_from_latents,omitempty"`
+	StudentFirstClipPadding *bool    `json:"student_first_clip_padding,omitempty"`
+	PerChunkAudio           *bool    `json:"per_chunk_audio,omitempty"`
+	CroppedInput            *bool    `json:"cropped_input,omitempty"`
+	CPUOffload              *bool    `json:"cpu_offload,omitempty"`
+	Seed                    *int     `json:"seed,omitempty"`
+	OutputCRF               *int     `json:"output_crf,omitempty"`
+	FaceGateEnabled         *bool    `json:"face_gate_enabled,omitempty"`
+	MinFaceRatio            *float64 `json:"min_face_ratio,omitempty"`
+	MaxYawDeg               *float64 `json:"max_yaw_deg,omitempty"`
+	MinWindowSec            *float64 `json:"min_window_sec,omitempty"`
+	WindowMergeGapSec       *float64 `json:"window_merge_gap_sec,omitempty"`
+	AudioPreserveMix        *bool    `json:"audio_preserve_mix,omitempty"`
+}
+
+// LipSyncResult summarizes Stage 5 TBDub visual lip-sync execution.
+type LipSyncResult struct {
+	LipSyncJobID      string  `json:"lipsync_job_id"`
+	DurationMS        int     `json:"duration_ms"`
+	InferenceMode     string  `json:"inference_mode"`
+	NumSteps          int     `json:"num_steps"`
+	GatedInCount      int     `json:"gated_in_count"`
+	PassthroughCount  int     `json:"passthrough_count"`
+	GPUFramesSavedPct float64 `json:"gpu_frames_saved_pct"`
+	ContentPath       string  `json:"content_path"`
+	OutputVideoURI    string  `json:"output_video_uri,omitempty"`
+}
+
+// LipSyncClient abstracts the video-lipsync-tbdub Modal worker (Stage 5 optional L40S lip-sync).
+type LipSyncClient interface {
+	UploadInput(ctx context.Context, filename, contentType string, data []byte) (string, error)
+	LipSync(ctx context.Context, req LipSyncRequest) (LipSyncResult, error)
+	FetchOutputVideo(ctx context.Context, jobID string) ([]byte, error)
 }
 
 // SpeechSynthRequest drives either IndexTTS-2.5 or VoxCPM2 via /v1/audio/speech.
@@ -182,19 +229,22 @@ type PrepareRequest struct {
 	Glossary         map[string]string `json:"glossary,omitempty"`
 }
 
-// RenderOptions configures Stage 3 (TTS) + Stage 4 (pure-CPU Sidechain Mix & lossless -c:v copy).
+// RenderOptions configures Stage 3 (TTS), Stage 4 (pure-CPU Sidechain Mix & lossless -c:v copy),
+// and optional Stage 5 (TBDub V1.1 Mask-Free Visual Lip-Sync).
 type RenderOptions struct {
-	TTSEngine         TTSEngine `json:"tts_engine,omitempty"`
-	UseSourceEmoAudio *bool     `json:"use_source_emo_audio,omitempty"`
-	DefaultEmoAlpha   float64   `json:"default_emo_alpha,omitempty"`
-	DuckingDB         float64   `json:"ducking_db,omitempty"`
-	TargetLUFS        float64   `json:"target_lufs,omitempty"`
-	MaxAtempo         float64   `json:"max_atempo,omitempty"`
-	EmitSRT           bool      `json:"emit_srt"`
-	FetchArtifacts    bool      `json:"fetch_artifacts,omitempty"`
+	TTSEngine         TTSEngine      `json:"tts_engine,omitempty"`
+	UseSourceEmoAudio *bool          `json:"use_source_emo_audio,omitempty"`
+	DefaultEmoAlpha   float64        `json:"default_emo_alpha,omitempty"`
+	DuckingDB         float64        `json:"ducking_db,omitempty"`
+	TargetLUFS        float64        `json:"target_lufs,omitempty"`
+	MaxAtempo         float64        `json:"max_atempo,omitempty"`
+	EmitSRT           bool           `json:"emit_srt"`
+	EnableLipSync     bool           `json:"enable_lip_sync,omitempty"`
+	LipSync           LipSyncRequest `json:"lip_sync,omitempty"`
+	FetchArtifacts    bool           `json:"fetch_artifacts,omitempty"`
 }
 
-// ExecuteRequest runs the full end-to-end 4-stage pipeline without pausing for manual review.
+// ExecuteRequest runs the full end-to-end 4-stage (or 5-stage with Lip-Sync) pipeline without pausing for manual review.
 type ExecuteRequest struct {
 	Prepare PrepareRequest
 	Render  RenderOptions
@@ -204,6 +254,8 @@ type ExecuteRequest struct {
 type DubResult struct {
 	PrepJobID       string          `json:"prep_job_id"`
 	MixJobID        string          `json:"mix_job_id"`
+	LipSyncJobID    string          `json:"lipsync_job_id,omitempty"`
+	LipSync         *LipSyncResult  `json:"lipsync,omitempty"`
 	TTSEngine       TTSEngine       `json:"tts_engine"`
 	DurationMS      int             `json:"duration_ms"`
 	MaxAbsDriftMS   int             `json:"max_abs_drift_ms"`
@@ -218,12 +270,13 @@ type DubResult struct {
 	Script          *DubScript      `json:"script,omitempty"`
 }
 
-// Orchestrator coordinates Prep -> Equal-Length Translate -> Bounded-Concurrent TTS -> Pure-CPU Mix.
+// Orchestrator coordinates Prep -> Equal-Length Translate -> Bounded-Concurrent TTS -> Pure-CPU Mix -> Optional Stage 5 TBDub Lip-Sync.
 type Orchestrator struct {
 	Media             MediaClient
 	Translator        ScriptTranslator
 	IndexTTS          SpeechClient
 	VoxCPM            SpeechClient
+	LipSync           LipSyncClient
 	MaxTTSConcurrency int
 }
 
@@ -559,8 +612,45 @@ func (o *Orchestrator) RenderFromScript(ctx context.Context, script *DubScript, 
 		Script:          script,
 	}
 
+	if opts.EnableLipSync {
+		if o.LipSync == nil {
+			return nil, fmt.Errorf("stage 5 lip-sync requested but LipSyncClient is not configured")
+		}
+		lsReq := opts.LipSync
+		if strings.TrimSpace(lsReq.SourceVideoURI) == "" && strings.TrimSpace(lsReq.SourceVideoB64) == "" {
+			if strings.TrimSpace(mixRes.OutputVideoURI) != "" {
+				lsReq.SourceVideoURI = strings.TrimSpace(mixRes.OutputVideoURI)
+			} else {
+				mixedMP4, err := o.Media.FetchOutputVideo(ctx, mixRes.MixJobID)
+				if err != nil {
+					return nil, fmt.Errorf("fetch stage 4 mixed video for stage 5 lip-sync: %w", err)
+				}
+				uploadedURI, err := o.LipSync.UploadInput(ctx, mixRes.MixJobID+".mp4", "video/mp4", mixedMP4)
+				if err != nil {
+					return nil, fmt.Errorf("upload stage 4 mixed video to lip-sync worker: %w", err)
+				}
+				lsReq.SourceVideoURI = uploadedURI
+			}
+		}
+		lsRes, err := o.LipSync.LipSync(ctx, lsReq)
+		if err != nil {
+			return nil, fmt.Errorf("stage 5 TBDub lip-sync failed: %w", err)
+		}
+		result.LipSyncJobID = lsRes.LipSyncJobID
+		result.LipSync = &lsRes
+		result.ContentPath = lsRes.ContentPath
+		if lsRes.DurationMS > 0 {
+			result.DurationMS = lsRes.DurationMS
+		}
+	}
+
 	if opts.FetchArtifacts {
-		mp4, err := o.Media.FetchOutputVideo(ctx, mixRes.MixJobID)
+		var mp4 []byte
+		if result.LipSyncJobID != "" && o.LipSync != nil {
+			mp4, err = o.LipSync.FetchOutputVideo(ctx, result.LipSyncJobID)
+		} else {
+			mp4, err = o.Media.FetchOutputVideo(ctx, mixRes.MixJobID)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("fetch final dubbed video: %w", err)
 		}
@@ -841,6 +931,157 @@ func (c *HTTPMediaClient) getBytes(ctx context.Context, path string, maxBytes in
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GET %s failed (%d): %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return body, nil
+}
+
+// HTTPLipSyncClient talks to a deployed video-lipsync-tbdub Modal worker using Bearer auth.
+type HTTPLipSyncClient struct {
+	BaseURL      string
+	BearerToken  string
+	PollInterval time.Duration
+	HTTPClient   *http.Client
+}
+
+func NewHTTPLipSyncClient(baseURL, bearerToken string, client *http.Client) *HTTPLipSyncClient {
+	if client == nil {
+		client = &http.Client{Timeout: 180 * time.Second}
+	}
+	return &HTTPLipSyncClient{
+		BaseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		BearerToken:  strings.TrimSpace(bearerToken),
+		PollInterval: 3 * time.Second,
+		HTTPClient:   client,
+	}
+}
+
+func (c *HTTPLipSyncClient) UploadInput(ctx context.Context, filename, contentType string, data []byte) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/inputs", bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.BearerToken)
+	req.Header.Set("Content-Type", contentType)
+	if filename != "" {
+		req.Header.Set("X-Filename", filename)
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("POST /v1/inputs failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		URI string `json:"uri"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || out.URI == "" {
+		return "", fmt.Errorf("invalid /v1/inputs response: %s", string(body))
+	}
+	return out.URI, nil
+}
+
+func (c *HTTPLipSyncClient) LipSync(ctx context.Context, req LipSyncRequest) (LipSyncResult, error) {
+	rawReq, err := json.Marshal(req)
+	if err != nil {
+		return LipSyncResult{}, err
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rawReq, &payload); err != nil {
+		return LipSyncResult{}, err
+	}
+	payload["action"] = "lipsync"
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return LipSyncResult{}, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/videos/dubbing", bytes.NewReader(raw))
+	if err != nil {
+		return LipSyncResult{}, err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+c.BearerToken)
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTPClient.Do(httpReq)
+	if err != nil {
+		return LipSyncResult{}, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return LipSyncResult{}, err
+	}
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
+		return LipSyncResult{}, fmt.Errorf("POST /v1/videos/dubbing (lipsync) failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var sub struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &sub); err != nil || sub.ID == "" {
+		return LipSyncResult{}, fmt.Errorf("missing job id in lipsync submit response: %s", string(body))
+	}
+	rawDone, err := pollAsyncJSON(ctx, c.HTTPClient, c.BaseURL+"/v1/videos/dubbing/"+sub.ID, c.BearerToken, c.PollInterval)
+	if err != nil {
+		return LipSyncResult{}, err
+	}
+	var parsed struct {
+		DurationMS     int    `json:"duration_ms"`
+		VideoURL       string `json:"video_url"`
+		OutputVideoURI string `json:"output_video_uri"`
+		Metadata       struct {
+			DurationMS        int     `json:"duration_ms"`
+			InferenceMode     string  `json:"inference_mode"`
+			NumSteps          int     `json:"num_steps"`
+			GatedInCount      int     `json:"gated_in_count"`
+			PassthroughCount  int     `json:"passthrough_count"`
+			GPUFramesSavedPct float64 `json:"gpu_frames_saved_pct"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(rawDone, &parsed); err != nil {
+		return LipSyncResult{}, fmt.Errorf("decode lipsync result: %w", err)
+	}
+	durMS := parsed.DurationMS
+	if durMS == 0 {
+		durMS = parsed.Metadata.DurationMS
+	}
+	contentPath := parsed.VideoURL
+	if contentPath == "" {
+		contentPath = "/v1/videos/dubbing/" + sub.ID + "/content"
+	}
+	return LipSyncResult{
+		LipSyncJobID:      sub.ID,
+		DurationMS:        durMS,
+		InferenceMode:     parsed.Metadata.InferenceMode,
+		NumSteps:          parsed.Metadata.NumSteps,
+		GatedInCount:      parsed.Metadata.GatedInCount,
+		PassthroughCount:  parsed.Metadata.PassthroughCount,
+		GPUFramesSavedPct: parsed.Metadata.GPUFramesSavedPct,
+		ContentPath:       contentPath,
+		OutputVideoURI:    parsed.OutputVideoURI,
+	}, nil
+}
+
+func (c *HTTPLipSyncClient) FetchOutputVideo(ctx context.Context, jobID string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/videos/dubbing/"+jobID+"/content", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.BearerToken)
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET /v1/videos/dubbing/%s/content failed (%d): %s", jobID, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return body, nil
 }

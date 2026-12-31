@@ -30,6 +30,7 @@ func TestM9PreserveM8Release(t *testing.T) {
 		"art-modal-voxcpm2-v1":                  true,
 		"art-modal-indextts25-v1":               true,
 		"art-modal-video-dub-media-v1":          true,
+		"art-modal-video-lipsync-tbdub-v1":      true,
 		"art-modal-comfyui-workflow-starter-v2": true,
 		"art-modal-vllm-serverless-llm-v2":      true,
 	}
@@ -273,6 +274,60 @@ func TestPhase2VideoDubMediaModalArtifact(t *testing.T) {
 	}
 	if strings.Count(src, `secrets=[auth_secret]`) < 4 {
 		t.Errorf("video-dub-media must attach secrets=[auth_secret] to download_weights, mix_dubbed_video_job, DubPrepWorker, and web_app")
+	}
+}
+
+func TestPhase3VideoLipSyncTBDubArtifact(t *testing.T) {
+	var found *modalBundle
+	for i := range modalBundles {
+		if modalBundles[i].artifact.ID == "art-modal-video-lipsync-tbdub-v1" {
+			found = &modalBundles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing art-modal-video-lipsync-tbdub-v1 in modalBundles")
+	}
+	art, spec := found.artifact, found.spec
+	if art.Modality != domain.ModalityVideo || art.ProtocolPluginID != "managed-dubbing" || !art.Enabled {
+		t.Fatalf("unexpected video-lipsync-tbdub artifact metadata: %+v", art)
+	}
+	if spec.ModelID != "video-lipsync-tbdub" || spec.Endpoint != "/v1/videos/dubbing" ||
+		spec.GPU != "L40S" || !spec.Snapshot || spec.Scaledown != 15 || spec.TimeoutSec != 900 ||
+		spec.AccessMode != domain.AccessPublic || spec.CommercialUseAllowed == nil || !*spec.CommercialUseAllowed {
+		t.Fatalf("unexpected video-lipsync-tbdub runtime spec: %+v", spec)
+	}
+	src := string(found.source)
+	for _, required := range []string{
+		`enable_memory_snapshot=ENABLE_GPU_SNAPSHOT`,
+		`experimental_options={"enable_gpu_snapshot": ENABLE_GPU_SNAPSHOT}`,
+		`@modal.enter(snap=ENABLE_GPU_SNAPSHOT)`,
+		`"HF_HUB_OFFLINE": "1"`,
+		`"TRANSFORMERS_OFFLINE": "1"`,
+		`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
+		`"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:False"`,
+		`TaoLiveAIGC/TBDub`,
+		`KlingTeam/X-Dub`,
+		`Wan2.2_VAE.safetensors`,
+		`facebook/hubert-large-ll60k`,
+		`64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`,
+		`def plan_lipsync_windows(`,
+		`def normalize_lipsync_spec(`,
+		`def lipsync_video_job(`,
+		`tunable_parameters`,
+		`audio_preserve_mix`,
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("video-lipsync-tbdub assembled source missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"insightface", "wav2lip", "musetalk"} {
+		if strings.Contains(strings.ToLower(src), forbidden) {
+			t.Errorf("video-lipsync-tbdub source must not depend on %q", forbidden)
+		}
+	}
+	if strings.Count(src, `secrets=[auth_secret]`) < 3 {
+		t.Errorf("video-lipsync-tbdub must attach secrets=[auth_secret] to download_weights, TBDubLipSyncWorker, and web_app")
 	}
 }
 

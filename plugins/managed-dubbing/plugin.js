@@ -1,5 +1,6 @@
 var ENDPOINT = "/v1/videos/dubbing";
-var VALID_ACTIONS = { prep: true, mix: true };
+var VALID_ACTIONS = { prep: true, mix: true, lipsync: true };
+var VALID_LIPSYNC_MODES = { student: true, teacher: true };
 var PRIVATE_URI_RE = /(?:volume|staged|file):\/\//i;
 
 function manifest() {
@@ -59,14 +60,16 @@ function request(ctx, method, path, body) {
   });
 }
 
-function validateDubbingRequest(req) {
+function validateDubbingRequest(req, ctx) {
   req = req || {};
-  var action = String(req.action || "prep").trim().toLowerCase();
+  var modelHint = String((ctx && (ctx.upstream_model || ctx.model)) || req.model || "").toLowerCase();
+  var defaultAction = modelHint.indexOf("lipsync") !== -1 ? "lipsync" : "prep";
+  var action = String(req.action || defaultAction).trim().toLowerCase();
   if (!VALID_ACTIONS[action]) {
     return {
       valid: false,
       error_code: "invalid_dubbing_request",
-      error_message: "action must be prep or mix"
+      error_message: "action must be prep, mix, or lipsync"
     };
   }
   if (PRIVATE_URI_RE.test(JSON.stringify(req))) {
@@ -92,6 +95,78 @@ function validateDubbingRequest(req) {
           error_code: "invalid_dubbing_request",
           error_message: "max_speakers must be an integer between 1 and 12"
         };
+      }
+    }
+  } else if (action === "lipsync") {
+    if (!req.source_video_b64 && !req.video_base64) {
+      return {
+        valid: false,
+        error_code: "invalid_dubbing_request",
+        error_message: "lipsync requires inline source_video_b64"
+      };
+    }
+    if (req.inference_mode !== undefined && req.inference_mode !== null && String(req.inference_mode).trim() !== "") {
+      var lm = String(req.inference_mode).trim().toLowerCase();
+      if (!VALID_LIPSYNC_MODES[lm]) {
+        return {
+          valid: false,
+          error_code: "invalid_dubbing_request",
+          error_message: "inference_mode must be student or teacher"
+        };
+      }
+    }
+    var boolFields = [
+      "motion_from_latents", "student_first_clip_padding", "per_chunk_audio",
+      "cropped_input", "cpu_offload", "face_gate_enabled", "audio_preserve_mix"
+    ];
+    for (var bi = 0; bi < boolFields.length; bi++) {
+      var bk = boolFields[bi];
+      if (req[bk] !== undefined && typeof req[bk] !== "boolean") {
+        return {
+          valid: false,
+          error_code: "invalid_dubbing_request",
+          error_message: bk + " must be a boolean"
+        };
+      }
+    }
+    var floatRanges = [
+      ["sigma_shift", 0.1, 10.0],
+      ["ref_cfg_scale", 1.0, 6.0],
+      ["audio_cfg_scale", 1.0, 15.0],
+      ["min_face_ratio", 0.02, 0.5],
+      ["max_yaw_deg", 10.0, 85.0],
+      ["min_window_sec", 0.4, 5.0],
+      ["window_merge_gap_sec", 0.0, 2.0]
+    ];
+    for (var fi = 0; fi < floatRanges.length; fi++) {
+      var fk = floatRanges[fi][0];
+      if (req[fk] !== undefined && req[fk] !== null && String(req[fk]).trim() !== "") {
+        var fv = Number(req[fk]);
+        if (!isFinite(fv) || fv < floatRanges[fi][1] || fv > floatRanges[fi][2]) {
+          return {
+            valid: false,
+            error_code: "invalid_dubbing_request",
+            error_message: fk + " must be between " + floatRanges[fi][1] + " and " + floatRanges[fi][2]
+          };
+        }
+      }
+    }
+    var intRanges = [
+      ["num_steps", 1, 50],
+      ["seed", 0, 2147483647],
+      ["output_crf", 10, 28]
+    ];
+    for (var ii = 0; ii < intRanges.length; ii++) {
+      var ik = intRanges[ii][0];
+      if (req[ik] !== undefined && req[ik] !== null && String(req[ik]).trim() !== "") {
+        var iv = Number(req[ik]);
+        if (!isFinite(iv) || Math.floor(iv) !== iv || iv < intRanges[ii][1] || iv > intRanges[ii][2]) {
+          return {
+            valid: false,
+            error_code: "invalid_dubbing_request",
+            error_message: ik + " must be an integer between " + intRanges[ii][1] + " and " + intRanges[ii][2]
+          };
+        }
       }
     }
   } else {
@@ -127,7 +202,7 @@ function validate(ctx) {
   if (ctx && ctx.endpoint && ctx.endpoint !== ENDPOINT) {
     return { valid: false, error_code: "unsupported_endpoint", error_message: "unsupported endpoint" };
   }
-  return validateDubbingRequest(ctx && ctx.request);
+  return validateDubbingRequest(ctx && ctx.request, ctx);
 }
 
 function submit(ctx) {
@@ -136,13 +211,18 @@ function submit(ctx) {
     return fail("unsupported_endpoint", "Unsupported dubbing endpoint");
   }
   var req = (ctx && ctx.request) || {};
-  var check = validateDubbingRequest(req);
+  var check = validateDubbingRequest(req, ctx);
   if (!check.valid) return fail(check.error_code, check.error_message);
 
   var fields = [
-    "action", "source_video_b64", "video_base64", "source_language",
-    "max_speakers", "prep_job_id", "dubbed_segments",
-    "ducking_db", "target_lufs", "max_atempo", "emit_srt"
+    "action", "source_video_b64", "video_base64", "driving_audio_b64", "audio_base64",
+    "source_language", "max_speakers", "prep_job_id", "dubbed_segments",
+    "ducking_db", "target_lufs", "max_atempo", "emit_srt",
+    "inference_mode", "num_steps", "sigma_shift", "ref_cfg_scale", "audio_cfg_scale",
+    "motion_from_latents", "student_first_clip_padding", "per_chunk_audio",
+    "cropped_input", "cpu_offload", "seed", "output_crf",
+    "face_gate_enabled", "min_face_ratio", "max_yaw_deg",
+    "min_window_sec", "window_merge_gap_sec", "audio_preserve_mix"
   ];
   var payload = { model: ctx.upstream_model };
   for (var i = 0; i < fields.length; i++) {
@@ -190,6 +270,15 @@ function poll(ctx) {
   if (typeof srcMeta.all_fit_slot === "boolean") safeMeta.all_fit_slot = srcMeta.all_fit_slot;
   if (typeof srcMeta.speaker_count === "number") safeMeta.speaker_count = srcMeta.speaker_count;
   if (typeof srcMeta.segment_count === "number") safeMeta.segment_count = srcMeta.segment_count;
+  if (typeof srcMeta.inference_mode === "string" && VALID_LIPSYNC_MODES[srcMeta.inference_mode]) {
+    safeMeta.inference_mode = srcMeta.inference_mode;
+  }
+  if (typeof srcMeta.num_steps === "number" && srcMeta.num_steps > 0) safeMeta.num_steps = Math.trunc(srcMeta.num_steps);
+  if (typeof srcMeta.gated_in_count === "number") safeMeta.gated_in_count = Math.trunc(srcMeta.gated_in_count);
+  if (typeof srcMeta.passthrough_count === "number") safeMeta.passthrough_count = Math.trunc(srcMeta.passthrough_count);
+  if (typeof srcMeta.gpu_frames_saved_pct === "number") safeMeta.gpu_frames_saved_pct = srcMeta.gpu_frames_saved_pct;
+  if (typeof srcMeta.width === "number" && srcMeta.width > 0) safeMeta.width = Math.trunc(srcMeta.width);
+  if (typeof srcMeta.height === "number" && srcMeta.height > 0) safeMeta.height = Math.trunc(srcMeta.height);
 
   var result = {
     model: ctx.model,

@@ -347,6 +347,94 @@ func TestOrchestratorHumanInTheLoopEditAndVoxCPM2(t *testing.T) {
 	}
 }
 
+func TestOrchestratorOptionalStage5TBDubLipSync(t *testing.T) {
+	const bearer = "wk-tbdub-secret"
+	var uploadedMP4 []byte
+	var gotLipSyncBody map[string]any
+
+	lsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+bearer {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/inputs":
+			uploadedMP4, _ = io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"uri": "volume://video-lipsync-inputs/uploads/in_stage4.mp4"})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/videos/dubbing":
+			_ = json.NewDecoder(r.Body).Decode(&gotLipSyncBody)
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "lip_tbdub_01", "status": "queued"})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/dubbing/lip_tbdub_01":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "lip_tbdub_01", "status": "completed", "action": "lipsync",
+				"duration_ms": 6000, "video_url": "/v1/videos/dubbing/lip_tbdub_01/content",
+				"output_video_uri": "volume://video-lipsync-outputs/lip_tbdub_01.mp4",
+				"metadata": map[string]any{
+					"duration_ms": 6000, "inference_mode": "student", "num_steps": 2,
+					"gated_in_count": 1, "passthrough_count": 1, "gpu_frames_saved_pct": 55.0,
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/dubbing/lip_tbdub_01/content":
+			_, _ = w.Write([]byte("tbdub-lipsynced-mp4-bytes"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lsSrv.Close()
+
+	lsClient := NewHTTPLipSyncClient(lsSrv.URL, bearer, lsSrv.Client())
+	lsClient.PollInterval = 5 * time.Millisecond
+
+	orch := &Orchestrator{
+		Media: &stubMediaClient{
+			prepRes: PrepResult{
+				PrepJobID:        "dubp_ls",
+				DurationMS:       6000,
+				DetectedLanguage: "zh",
+				Speakers:         []SpeakerProfile{{SpeakerID: "SPK_00", RefAsset: "spk_0.wav"}},
+				Segments:         []SourceSegment{{Idx: 0, SpeakerID: "SPK_00", StartS: 0.5, EndS: 4.0, SlotMS: 3500, Text: "测试口型同步"}},
+			},
+		},
+		IndexTTS: SpeechClientFunc(func(_ context.Context, _ SpeechSynthRequest) (SpeechSynthResult, error) {
+			return SpeechSynthResult{JobID: "idx_1", AudioBytes: []byte("wav"), DurationMS: 3450, SlotLocked: true}, nil
+		}),
+		LipSync: lsClient,
+	}
+
+	steps := 2
+	minRatio := 0.1
+	res, err := orch.Execute(context.Background(), ExecuteRequest{
+		Prepare: PrepareRequest{SourceVideoBytes: []byte("src-mp4"), TargetLanguage: "en"},
+		Render: RenderOptions{
+			EnableLipSync: true,
+			LipSync: LipSyncRequest{
+				InferenceMode: "student",
+				NumSteps:      &steps,
+				MinFaceRatio:  &minRatio,
+			},
+			EmitSRT:        true,
+			FetchArtifacts: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Stage 5 TBDub Execute failed: %v", err)
+	}
+	if string(uploadedMP4) != "mp4" {
+		t.Fatalf("expected Stage 4 mixed mp4 uploaded to Stage 5 lip-sync, got %q", string(uploadedMP4))
+	}
+	if gotLipSyncBody["action"] != "lipsync" || gotLipSyncBody["inference_mode"] != "student" || gotLipSyncBody["num_steps"] != float64(2) || gotLipSyncBody["min_face_ratio"] != 0.1 {
+		t.Fatalf("unexpected TBDub submit body: %v", gotLipSyncBody)
+	}
+	if res.LipSyncJobID != "lip_tbdub_01" || res.LipSync == nil || res.LipSync.GPUFramesSavedPct != 55.0 {
+		t.Fatalf("unexpected LipSync result: %+v", res)
+	}
+	if string(res.VideoBytes) != "tbdub-lipsynced-mp4-bytes" {
+		t.Fatalf("expected Stage 5 lip-synced MP4 bytes, got %q", string(res.VideoBytes))
+	}
+}
+
 func TestBuildH3CharacterSwapPreset(t *testing.T) {
 	if _, err := BuildH3CharacterSwapPayload(H3CharacterSwapSpec{CharacterImageURL: "https://a.test/p.png"}); err == nil {
 		t.Fatal("expected error when ReferenceVideoURL missing")
