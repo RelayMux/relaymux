@@ -1,0 +1,49 @@
+{
+  "provider_base_url": "https://worker.test",
+  "upstream_model": "video-dub-media",
+  "endpoint": "/v1/videos/dubbing",
+  "request": {
+    "action": "mix",
+    "prep_job_id": "dubp_abc123",
+    "dubbed_segments": [
+      {
+        "idx": 0,
+        "start_s": 0.75,
+        "end_s": 5.99,
+        "text": "Stop right there!",
+        "audio_b64": "UklGRiQAAABXQVZF"
+      }
+    ],
+    "ducking_db": -3.5,
+    "target_lufs": -14.0
+  },
+  "mock_responses": [
+    {
+      "method": "POST",
+      "url_contains": "/v1/videos/dubbing",
+      "status": 202,
+      "body": "{\"id\":\"dubm_456\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/videos/dubbing/dubm_456",
+      "status": 200,
+      "body": "{\"status\":\"in_progress\"}"
+    },
+    {
+      "method": "GET",
+      "url_contains": "/v1/videos/dubbing/dubm_456",
+      "status": 200,
+      "body": "{\"status\":\"completed\",\"action\":\"mix\",\"duration_seconds\":21.93,\"duration_ms\":21930,\"metadata\":{\"action\":\"mix\",\"duration_ms\":21930,\"max_abs_drift_ms\":161,\"all_fit_slot\":true,\"license\":\"Apache-2.0\"},\"usage\":{\"calls\":1,\"output_video_ms\":21930}}"
+    },
+    {
+      "method": "POST",
+      "url_contains": "/v1/videos/dubbing/dubm_456/cancel",
+      "status": 200,
+      "body": "{\"status\":\"cancelled\"}"
+    }
+  ],
+  "expected_status": "completed",
+  "expected_usage_key": "output_video_ms",
+  "test_cancel": true
+}

@@ -1,0 +1,11 @@
+{
+  "id": "managed-dubbing",
+  "version": "1.0.0",
+  "modality": "video",
+  "endpoints": [
+    "/v1/videos/dubbing"
+  ],
+  "async": true,
+  "poll_interval_ms": 3000,
+  "timeout_sec": 1200
+}

@@ -138,6 +138,62 @@
     }
   },
   {
+    "slug": "indextts25",
+    "name": "IndexTTS-2.5 Emotion & Slot-Locked Dubbing",
+    "version": "1.0.0",
+    "modality": "audio",
+    "plugin": "managed-speech",
+    "runtime": {
+      "artifact_file": "tts_indextts25.py",
+      "model_id": "indextts25",
+      "gpu": "L4",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 360,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/audio/speech",
+      "cpu": 4,
+      "memory_mib": 24576,
+      "weights_repo": "IndexTeam/IndexTTS-2.5",
+      "access_mode": "public",
+      "commercial_use_allowed": true,
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "indextts25",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "24576",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
+    "slug": "video-dub-media",
+    "name": "Video Dubbing Prep & Sidechain Mixer",
+    "version": "1.0.0",
+    "modality": "video",
+    "plugin": "managed-dubbing",
+    "runtime": {
+      "artifact_file": "video_dub_media.py",
+      "model_id": "video-dub-media",
+      "gpu": "L4",
+      "scaledown_window_sec": 15,
+      "gpu_snapshot": true,
+      "timeout_sec": 600,
+      "prewarm_weights": true,
+      "endpoint_protocol": "/v1/videos/dubbing",
+      "cpu": 4,
+      "memory_mib": 24576,
+      "weights_repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "access_mode": "public",
+      "commercial_use_allowed": true,
+      "deploy_env": {
+        "RELAYMUX_PUBLIC_MODEL_ID": "video-dub-media",
+        "RELAYMUX_WORKER_CPU": "4.0",
+        "RELAYMUX_WORKER_MEMORY_MIB": "24576",
+        "RELAYMUX_SCALEDOWN_WINDOW": "15"
+      }
+    }
+  },
+  {
     "slug": "minimax-music-3",
     "name": "MiniMax-Music3",
     "version": "1.0.0",

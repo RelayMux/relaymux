@@ -28,6 +28,8 @@ func TestM9PreserveM8Release(t *testing.T) {
 	postM8Artifacts := map[string]bool{
 		"art-modal-sheetsage2-v1":               true,
 		"art-modal-voxcpm2-v1":                  true,
+		"art-modal-indextts25-v1":               true,
+		"art-modal-video-dub-media-v1":          true,
 		"art-modal-comfyui-workflow-starter-v2": true,
 		"art-modal-vllm-serverless-llm-v2":      true,
 	}
@@ -172,6 +174,103 @@ func TestPhase1VoxCPM2ModalArtifact(t *testing.T) {
 	}
 	if strings.Count(src, `secrets=[auth_secret]`) < 3 {
 		t.Errorf("voxcpm2 must attach secrets=[auth_secret] to download_weights, VoxCPM2Worker, and web_app")
+	}
+}
+
+func TestPhase2IndexTTS25ModalArtifact(t *testing.T) {
+	var found *modalBundle
+	for i := range modalBundles {
+		if modalBundles[i].artifact.ID == "art-modal-indextts25-v1" {
+			found = &modalBundles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing art-modal-indextts25-v1 in modalBundles")
+	}
+	art, spec := found.artifact, found.spec
+	if art.Modality != domain.ModalityAudio || art.ProtocolPluginID != "managed-speech" || !art.Enabled {
+		t.Fatalf("unexpected indextts25 artifact metadata: %+v", art)
+	}
+	if spec.ModelID != "indextts25" || spec.Endpoint != "/v1/audio/speech" ||
+		spec.GPU != "L4" || !spec.Snapshot || spec.Scaledown != 15 || spec.TimeoutSec != 360 ||
+		spec.AccessMode != domain.AccessPublic || spec.CommercialUseAllowed == nil || !*spec.CommercialUseAllowed {
+		t.Fatalf("unexpected indextts25 runtime spec: %+v", spec)
+	}
+	src := string(found.source)
+	for _, required := range []string{
+		`enable_memory_snapshot=ENABLE_GPU_SNAPSHOT`,
+		`experimental_options={"enable_gpu_snapshot": ENABLE_GPU_SNAPSHOT}`,
+		`@modal.enter(snap=ENABLE_GPU_SNAPSHOT)`,
+		`"HF_HUB_OFFLINE": "1"`,
+		`"TRANSFORMERS_OFFLINE": "1"`,
+		`"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:False"`,
+		`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
+		`protobuf>=4.25.0,<6.0.0`,
+		`from indextts.utils.front import TextNormalizer`,
+		`tn.load()`,
+		`HF_MODEL_REPO = os.environ.get("INDEXTTS25_HF_REPO", "IndexTeam/IndexTTS-2.5")`,
+		`facebook/w2v-bert-2.0`,
+		`amphion/MaskGCT`,
+		`funasr/campplus`,
+		`nvidia/bigvgan_v2_22khz_80band_256x`,
+		`def compute_closed_loop_duration_factor(`,
+		`def synthesize_indextts25_chunks(`,
+		`def synthesize_speech_job(`,
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("indextts25 assembled source missing %q", required)
+		}
+	}
+	if strings.Count(src, `secrets=[auth_secret]`) < 3 {
+		t.Errorf("indextts25 must attach secrets=[auth_secret] to download_weights, IndexTTS25Worker, and web_app")
+	}
+}
+
+func TestPhase2VideoDubMediaModalArtifact(t *testing.T) {
+	var found *modalBundle
+	for i := range modalBundles {
+		if modalBundles[i].artifact.ID == "art-modal-video-dub-media-v1" {
+			found = &modalBundles[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("missing art-modal-video-dub-media-v1 in modalBundles")
+	}
+	art, spec := found.artifact, found.spec
+	if art.Modality != domain.ModalityVideo || art.ProtocolPluginID != "managed-dubbing" || !art.Enabled {
+		t.Fatalf("unexpected video-dub-media artifact metadata: %+v", art)
+	}
+	if spec.ModelID != "video-dub-media" || spec.Endpoint != "/v1/videos/dubbing" ||
+		spec.GPU != "L4" || !spec.Snapshot || spec.Scaledown != 15 || spec.TimeoutSec != 600 ||
+		spec.AccessMode != domain.AccessPublic || spec.CommercialUseAllowed == nil || !*spec.CommercialUseAllowed {
+		t.Fatalf("unexpected video-dub-media runtime spec: %+v", spec)
+	}
+	src := string(found.source)
+	for _, required := range []string{
+		`enable_memory_snapshot=ENABLE_GPU_SNAPSHOT`,
+		`experimental_options={"enable_gpu_snapshot": ENABLE_GPU_SNAPSHOT}`,
+		`@modal.enter(snap=ENABLE_GPU_SNAPSHOT)`,
+		`"HF_HUB_OFFLINE": "1"`,
+		`"TRANSFORMERS_OFFLINE": "1"`,
+		`"RELAYMUX_SHARED_VOLUME": VOLUME_NAME,`,
+		`funasr/campplus`,
+		`faster-whisper-large-v3-turbo`,
+		`def cluster_speaker_embeddings(`,
+		`def compute_sidechain_gain_envelope(`,
+		`def mix_dubbed_timeline(`,
+		`def mix_dubbed_video_job(`,
+		`"-c:v", "copy"`,
+		`def prep_video_job(`,
+		`"/v1/inputs"`,
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("video-dub-media assembled source missing %q", required)
+		}
+	}
+	if strings.Count(src, `secrets=[auth_secret]`) < 4 {
+		t.Errorf("video-dub-media must attach secrets=[auth_secret] to download_weights, mix_dubbed_video_job, DubPrepWorker, and web_app")
 	}
 }
 

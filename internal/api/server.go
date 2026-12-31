@@ -360,6 +360,7 @@ func (s *Server) registerRoutes() {
 			})
 		}
 		s.mux.HandleFunc("POST /v1/videos", s.handleVideosCreate)
+		s.mux.HandleFunc("POST /v1/videos/dubbing", s.handleVideosDubbing)
 		s.mux.HandleFunc("GET /v1/videos/{id}", s.handleGetVideo)
 		s.mux.HandleFunc("GET /v1/videos/{id}/content", s.handleVideoContent)
 		s.mux.HandleFunc("HEAD /v1/videos/{id}/content", s.handleVideoContent)

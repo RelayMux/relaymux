@@ -24,6 +24,13 @@ var FORWARD_FIELDS = [
   "reference_audio",
   "prompt_audio",
   "prompt_text",
+  "emo_audio",
+  "emo_text",
+  "emo_vector",
+  "emo_alpha",
+  "duration_factor",
+  "target_duration_ms",
+  "language",
   "normalize_loudness",
   "seed"
 ];
@@ -86,7 +93,7 @@ function request(ctx, method, path, body) {
   });
 }
 
-function validateSpeechRequest(req) {
+function validateSpeechRequest(req, ctx) {
   req = req || {};
   var rawText = req.input !== undefined ? req.input : req.text;
   if (typeof rawText !== "string" || !rawText.trim()) {
@@ -96,6 +103,14 @@ function validateSpeechRequest(req) {
       error_message: "input must be a non-empty text string"
     };
   }
+  var modelHint = String((ctx && (ctx.upstream_model || ctx.model)) || req.model || "").toLowerCase();
+  if (modelHint.indexOf("indextts") !== -1 && req.reference_audio === undefined && req.prompt_audio === undefined) {
+    return {
+      valid: false,
+      error_code: "invalid_speech_request",
+      error_message: "reference_audio is required for this speech model"
+    };
+  }
   if (rawText.trim().length > 10000) {
     return {
       valid: false,
@@ -103,11 +118,11 @@ function validateSpeechRequest(req) {
       error_message: "input exceeds maximum length of 10000 characters"
     };
   }
-  if (req.reference_audio_url !== undefined || req.prompt_audio_url !== undefined) {
+  if (req.reference_audio_url !== undefined || req.prompt_audio_url !== undefined || req.emo_audio_url !== undefined) {
     return {
       valid: false,
       error_code: "invalid_speech_request",
-      error_message: "send inline base64 reference_audio instead of a URL"
+      error_message: "send inline base64 reference_audio/emo_audio instead of a URL"
     };
   }
   var rawRF = req.response_format;
@@ -165,6 +180,64 @@ function validateSpeechRequest(req) {
       };
     }
   }
+  if (req.duration_factor !== undefined && req.duration_factor !== null && String(req.duration_factor).trim() !== "") {
+    var df = Number(req.duration_factor);
+    if (!isFinite(df) || df < 0.5 || df > 2.0) {
+      return {
+        valid: false,
+        error_code: "invalid_speech_request",
+        error_message: "duration_factor must be between 0.5 and 2.0"
+      };
+    }
+  }
+  if (req.target_duration_ms !== undefined && req.target_duration_ms !== null && String(req.target_duration_ms).trim() !== "") {
+    var td = Number(req.target_duration_ms);
+    if (!isFinite(td) || Math.floor(td) !== td || td < 500 || td > 120000) {
+      return {
+        valid: false,
+        error_code: "invalid_speech_request",
+        error_message: "target_duration_ms must be an integer between 500 and 120000"
+      };
+    }
+  }
+  if (req.emo_alpha !== undefined && req.emo_alpha !== null && String(req.emo_alpha).trim() !== "") {
+    var ea = Number(req.emo_alpha);
+    if (!isFinite(ea) || ea < 0.0 || ea > 1.0) {
+      return {
+        valid: false,
+        error_code: "invalid_speech_request",
+        error_message: "emo_alpha must be between 0.0 and 1.0"
+      };
+    }
+  }
+  if (req.emo_vector !== undefined && req.emo_vector !== null) {
+    if (!Array.isArray(req.emo_vector) || req.emo_vector.length !== 8) {
+      return {
+        valid: false,
+        error_code: "invalid_speech_request",
+        error_message: "emo_vector must be an 8-element float array"
+      };
+    }
+    for (var vi = 0; vi < 8; vi++) {
+      var vv = Number(req.emo_vector[vi]);
+      if (!isFinite(vv) || vv < 0.0 || vv > 1.2) {
+        return {
+          valid: false,
+          error_code: "invalid_speech_request",
+          error_message: "emo_vector elements must be between 0.0 and 1.2"
+        };
+      }
+    }
+  }
+  if (req.emo_audio !== undefined && req.emo_audio !== null) {
+    if (typeof req.emo_audio !== "string" || !req.emo_audio.trim() || /^https?:\/\//i.test(req.emo_audio.trim())) {
+      return {
+        valid: false,
+        error_code: "invalid_speech_request",
+        error_message: "emo_audio must be inline base64 or a data:audio/...;base64 URI"
+      };
+    }
+  }
   if (req.normalize_loudness !== undefined && typeof req.normalize_loudness !== "boolean") {
     return {
       valid: false,
@@ -208,7 +281,7 @@ function validate(ctx) {
       error_message: "managed-speech supports only /v1/audio/speech"
     };
   }
-  return validateSpeechRequest(ctx && ctx.request);
+  return validateSpeechRequest(ctx && ctx.request, ctx);
 }
 
 function submit(ctx) {
@@ -217,7 +290,7 @@ function submit(ctx) {
     return fail("unsupported_endpoint", "Unsupported speech endpoint");
   }
   var req = (ctx && ctx.request) || {};
-  var check = validateSpeechRequest(req);
+  var check = validateSpeechRequest(req, ctx);
   if (!check.valid) return fail(check.error_code, check.error_message);
 
   var payload = { model: ctx.upstream_model };
@@ -287,6 +360,12 @@ function poll(ctx) {
   if (chunks > 0) safeMeta.chunks = chunks;
   if (typeof srcMeta.mode === "string" && VALID_MODES[srcMeta.mode]) {
     safeMeta.mode = srcMeta.mode;
+  }
+  if (srcMeta.duration_factor_used !== undefined && isFinite(Number(srcMeta.duration_factor_used)) && Number(srcMeta.duration_factor_used) > 0) {
+    safeMeta.duration_factor_used = Number(srcMeta.duration_factor_used);
+  }
+  if (typeof srcMeta.slot_locked === "boolean") {
+    safeMeta.slot_locked = srcMeta.slot_locked;
   }
   if (srcMeta.seed_used !== undefined && srcMeta.seed_used !== null && isFinite(Number(srcMeta.seed_used)) && Number(srcMeta.seed_used) >= 0) {
     safeMeta.seed_used = Math.trunc(Number(srcMeta.seed_used));

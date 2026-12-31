@@ -37,6 +37,10 @@ func (s *Server) handleVideosCreate(w http.ResponseWriter, r *http.Request) {
 	s.handleMultimodalSubmit(w, r, domain.ModalityVideo, "/v1/videos", true)
 }
 
+func (s *Server) handleVideosDubbing(w http.ResponseWriter, r *http.Request) {
+	s.handleMultimodalSubmit(w, r, domain.ModalityVideo, "/v1/videos/dubbing", true)
+}
+
 func (s *Server) handleAudioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	s.handleMultimodalSubmit(w, r, domain.ModalityAudio, "/v1/audio/transcriptions", false)
 }
@@ -294,7 +298,7 @@ func parseMultimodalPayload(r *http.Request) (map[string]any, error) {
 }
 
 func validateMultimodalMedia(ctx context.Context, endpoint string, payload map[string]any) error {
-	if endpoint != "/v1/audio/generations" && endpoint != "/v1/images/edits" && endpoint != "/v1/videos" && endpoint != "/v1/audio/music" && !isTranscription(endpoint) {
+	if endpoint != "/v1/audio/generations" && endpoint != "/v1/images/edits" && endpoint != "/v1/videos" && endpoint != "/v1/videos/dubbing" && endpoint != "/v1/audio/music" && !isTranscription(endpoint) {
 		return nil
 	}
 	if endpoint == "/v1/audio/music" {

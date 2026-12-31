@@ -398,6 +398,159 @@ def verify_voxcpm2_speech(worker, client, scratch):
     assert str(gen_calls[2].get("reference_wav_path", "")).endswith("voice_design_anchor_chunk0.wav")
 
 
+def verify_indextts25_speech(worker, client, scratch):
+    route = "/v1/audio/speech"
+    assert worker.DEFAULT_ACCESS_MODE == "public" and worker.COMMERCIAL_USE_ALLOWED is True
+    assert worker.ENABLE_GPU_SNAPSHOT is True and worker.SCALEDOWN_WINDOW == 15
+    assert worker.NATIVE_SAMPLE_RATE == 22050
+    assert worker._GPU_ENV["HF_HUB_OFFLINE"] == "1" and worker._GPU_ENV["TRANSFORMERS_OFFLINE"] == "1"
+    assert worker._GPU_ENV["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:False"
+    assert worker._RUNTIME_ENV["RELAYMUX_SHARED_VOLUME"] == worker.VOLUME_NAME
+
+    models_resp = client.get("/v1/models")
+    assert models_resp.status_code == 200, models_resp.text
+    caps = models_resp.json()["data"][0]["capabilities"]["speech"]
+    assert caps["supports_emo_audio"] is True and caps["supports_duration_factor"] is True and caps["supports_target_duration_ms"] is True
+
+    valid_wav = "data:audio/wav;base64," + base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt-spk").decode()
+    emo_wav = "data:audio/wav;base64," + base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt-emo").decode()
+    bad_png = base64.b64encode(b"\x89PNG\r\n\x1a\nnot-audio").decode()
+
+    for bad in (
+        {"input": "missing ref"},
+        {"input": "   ", "reference_audio": valid_wav},
+        {"input": "hi", "reference_audio": valid_wav, "emo_audio_url": "https://example.test/e.wav"},
+        {"input": "hi", "reference_audio": "volume://secret/a.wav"},
+        {"input": "hi", "reference_audio": bad_png},
+        {"input": "hi", "reference_audio": valid_wav, "emo_audio": bad_png},
+        {"input": "hi", "reference_audio": valid_wav, "duration_factor": 3.0},
+        {"input": "hi", "reference_audio": valid_wav, "target_duration_ms": 100},
+        {"input": "hi", "reference_audio": valid_wav, "emo_vector": [0.5, 0.5]},
+    ):
+        resp = client.post(route, json=bad)
+        assert resp.status_code == 400, (bad, resp.status_code, resp.text)
+
+    # Pinyin-safe chunking must keep <行|HANG2> and decimals (68.5%) intact.
+    pinyin_text = "这家银<行|HANG2>在2026年的利润增长了68.5%。现在测试超长分句是否保持多音字标签完整性。"
+    chunks = worker.chunk_speech_text(pinyin_text, max_cjk_chars=30)
+    assert any("<行|HANG2>" in c and "68.5%" in c for c in chunks), chunks
+
+    # Closed-loop duration factor calculator bounds & tolerance.
+    assert worker.compute_closed_loop_duration_factor(3100, 3000) is None
+    assert worker.compute_closed_loop_duration_factor(4000, 3000) == 0.75
+    assert worker.compute_closed_loop_duration_factor(8000, 2000) == worker.SLOT_LOCK_MIN_FACTOR
+
+    # Valid submit with reference_audio + direct emo_audio + target_duration_ms -> 202 + cancel.
+    submit = worker.IndexTTS25Worker.return_value.synthesize_speech_job.spawn
+    ok = client.post(route, json={
+        "input": "Stop right there!",
+        "language": "EN",
+        "reference_audio": valid_wav,
+        "emo_audio": emo_wav,
+        "emo_alpha": 0.9,
+        "target_duration_ms": 3000,
+        "response_format": "wav",
+    })
+    assert ok.status_code == 202, ok.text
+    job_id = ok.json()["id"]
+    assert submit.call_args.args[2].startswith(b"RIFF") and submit.call_args.args[4].startswith(b"RIFF")
+    assert client.get(f"{route}/{job_id}").json()["status"] == "queued"
+    assert client.post(f"{route}/{job_id}/cancel").json()["status"] == "cancelled"
+
+    # Closed-loop 2-pass verification in synthesize_indextts25_chunks.
+    infer_calls = []
+    fake_tts = Mock()
+    fake_tts.infer.side_effect = lambda **kw: (infer_calls.append(dict(kw)), Path(kw["output_path"]).write_bytes(b"RIFF\x24\x00\x00\x00WAVE"))
+    fake_torch = SimpleNamespace(manual_seed=lambda s: None, cuda=SimpleNamespace(is_available=lambda: False, manual_seed_all=lambda s: None))
+    spk_p = scratch / "idx_spk.wav"
+    emo_p = scratch / "idx_emo.wav"
+    spk_p.write_bytes(b"RIFF\x24\x00\x00\x00WAVE")
+    emo_p.write_bytes(b"RIFF\x24\x00\x00\x00WAVE")
+    with patch.dict(sys.modules, {"torch": fake_torch}):
+        _, tuning = worker.synthesize_indextts25_chunks(
+            fake_tts,
+            {"chunks": ["Stop right there!"], "language": "EN", "duration_factor": 1.0, "target_duration_ms": 3000, "emo_alpha": 0.9, "seed": 7},
+            spk_p, emo_p, scratch, {"name": "init"},
+            probe_ms_fn=lambda _p: 4000,
+        )
+    assert len(infer_calls) == 2
+    assert infer_calls[0]["duration_factor"] == 1.0 and infer_calls[1]["duration_factor"] == 0.75
+    assert infer_calls[0]["emo_audio_prompt"] == str(emo_p)
+    assert tuning["slot_locked"] is True and tuning["duration_factor_used"] == 0.75
+
+
+def verify_video_dub_media(worker, client, scratch):
+    route = "/v1/videos/dubbing"
+    assert worker.DEFAULT_ACCESS_MODE == "public" and worker.COMMERCIAL_USE_ALLOWED is True
+    assert worker.ENABLE_GPU_SNAPSHOT is True and worker.SCALEDOWN_WINDOW == 15
+    assert worker._GPU_ENV["HF_HUB_OFFLINE"] == "1" and worker._GPU_ENV["TRANSFORMERS_OFFLINE"] == "1"
+    assert worker._GPU_ENV["PYTORCH_CUDA_ALLOC_CONF"] == "expandable_segments:False"
+    assert worker._RUNTIME_ENV["RELAYMUX_SHARED_VOLUME"] == worker.VOLUME_NAME
+
+    # One-way upload via POST /v1/inputs.
+    dub_inputs = scratch / "video-dub-inputs"
+    volume = Mock()
+    with patch.multiple(worker, WEIGHTS_ROOT=str(scratch), INPUTS_DIR=str(dub_inputs), weights_vol=volume):
+        up = client.post("/v1/inputs", content=b"ftypmp4probe", headers={"Content-Type": "video/mp4", "X-Filename": "ep1.mp4"})
+    assert up.status_code == 201, up.text
+    uri = up.json()["uri"]
+    assert uri.startswith("volume://video-dub-inputs/uploads/") and up.json()["size_bytes"] == 12
+    volume.commit.assert_called_once()
+
+    # Invalid dubbing requests rejected with 400.
+    for bad in (
+        {"action": "lipsync"},
+        {"action": "prep"},
+        {"action": "prep", "source_video_uri": "volume://other-dir/a.mp4"},
+        {"action": "mix", "dubbed_segments": [{"start_s": 0.0, "end_s": 1.0, "audio_b64": "QQ=="}]},
+        {"action": "mix", "prep_job_id": "dubp_1", "dubbed_segments": []},
+        {"action": "mix", "prep_job_id": "dubp_1", "dubbed_segments": [{"start_s": 0.0, "end_s": 1.0, "audio_b64": "QQ=="}], "ducking_db": 5.0},
+    ):
+        resp = client.post(route, json=bad)
+        assert resp.status_code == 400, (bad, resp.status_code, resp.text)
+
+    # Valid prep submit -> 202 + cancel.
+    prep_spawn = worker.DubPrepWorker.return_value.prep_video_job.spawn
+    prep_ok = client.post(route, json={"action": "prep", "source_video_uri": uri, "source_language": "zh", "max_speakers": 4})
+    assert prep_ok.status_code == 202, prep_ok.text
+    prep_id = prep_ok.json()["id"]
+    prep_spawn.assert_called_once()
+    assert client.get(f"{route}/{prep_id}").json()["status"] == "queued"
+    assert client.post(f"{route}/{prep_id}/cancel").json()["status"] == "cancelled"
+
+    # Valid pure-CPU mix submit -> 202 + cancel.
+    worker.mix_dubbed_video_job = Mock()
+    mix_ok = client.post(route, json={
+        "action": "mix",
+        "prep_job_id": "dubp_001",
+        "dubbed_segments": [{"idx": 0, "start_s": 0.5, "end_s": 3.0, "text": "Freeze!", "audio_b64": "UklGRiQAAABXQVZF"}],
+        "ducking_db": -3.5,
+    })
+    assert mix_ok.status_code == 202, mix_ok.text
+    mix_id = mix_ok.json()["id"]
+    worker.mix_dubbed_video_job.spawn.assert_called_once()
+    assert client.post(f"{route}/{mix_id}/cancel").json()["status"] == "cancelled"
+
+    # Multi-speaker cosine clustering, clean ref selection, SRT builder & sidechain ducking envelope.
+    labels = worker.cluster_speaker_embeddings([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.98, 0.1, 0.0], [0.05, 0.99, 0.0]], max_speakers=4)
+    assert labels == ["SPK_00", "SPK_01", "SPK_00", "SPK_01"], labels
+    refs = worker.select_best_speaker_refs([
+        {"speaker_id": "SPK_00", "start_s": 0.0, "end_s": 1.2, "text": "short"},
+        {"speaker_id": "SPK_00", "start_s": 2.0, "end_s": 8.0, "text": "sweet-spot"},
+        {"speaker_id": "SPK_01", "start_s": 9.0, "end_s": 13.5, "text": "spk1"},
+    ])
+    assert refs["SPK_00"]["text"] == "sweet-spot" and refs["SPK_01"]["text"] == "spk1"
+    srt = worker.build_srt_subtitles([{"start_s": 0.5, "end_s": 3.0, "text": "Freeze right there!"}])
+    assert "00:00:00,500 --> 00:00:03,000" in srt and "Freeze right there!" in srt
+
+    import numpy as np
+    sr = 16000
+    voice = np.zeros(sr * 2, dtype=np.float32)
+    voice[sr : int(sr * 1.6)] = 0.25  # Active speech between 1.0s and 1.6s
+    gain = worker.compute_sidechain_gain_envelope(voice, sr, ducking_db=-3.5)
+    assert float(gain[100]) > 0.99 and float(gain[int(sr * 1.3)]) < 0.72, (float(gain[100]), float(gain[int(sr * 1.3)]))
+
+
 def verify_lokarts_upload(worker, client, scratch):
     inputs = scratch / "lokarts-cv-inputs"
     volume = Mock()
@@ -452,6 +605,12 @@ def probe(entry, worker, scratch):
         if slug == "voxcpm2":
             verify_voxcpm2_speech(worker, client, scratch)
             return
+        if slug == "indextts25":
+            verify_indextts25_speech(worker, client, scratch)
+            return
+        if slug == "video-dub-media":
+            verify_video_dub_media(worker, client, scratch)
+            return
         if entry["modality"] == "image":
             for name in vars(worker):
                 if name.endswith("Worker"):
@@ -501,7 +660,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")):
         for entry in CATALOG:
             is_v2 = str(entry.get("artifact_id", "")).endswith("-v2")
-            uses_iso_vol = is_v2 or entry["slug"] in ("sheetsage2", "voxcpm2")
+            uses_iso_vol = is_v2 or entry["slug"] in ("sheetsage2", "voxcpm2", "indextts25", "video-dub-media")
             env = {"RELAYMUX_APP_NAME": ("m16iso-" if uses_iso_vol else "rm-") + entry["slug"], "RELAYMUX_AUTH_SECRET_NAME": "m16iso-auth",
                    "RELAYMUX_PROXY_AUTH": "true", **entry["runtime"].get("deploy_env", {})}
             expected_vol = "relaymux-shared-models"

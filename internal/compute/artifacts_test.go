@@ -18,7 +18,7 @@ func TestModalCatalogContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedV1 := strings.Fields("ace-step-1-5 lokarts-cv-onnx yue2 sheetsage2 voxcpm2 minimax-music-3 flashvsr-video minimax-h3-lite minimax-h3-highspeed minimax-h3 seedvr2-upscale ming-image-design-layer qwen-image-layered comfyui-workflow-starter vllm-serverless-llm")
+	expectedV1 := strings.Fields("ace-step-1-5 lokarts-cv-onnx yue2 sheetsage2 voxcpm2 indextts25 video-dub-media minimax-music-3 flashvsr-video minimax-h3-lite minimax-h3-highspeed minimax-h3 seedvr2-upscale ming-image-design-layer qwen-image-layered comfyui-workflow-starter vllm-serverless-llm")
 	expectedIDs := make([]string, 0, len(expectedV1)+2)
 	for _, slug := range expectedV1 {
 		expectedIDs = append(expectedIDs, "art-modal-"+slug+"-v1")
