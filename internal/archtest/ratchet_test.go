@@ -63,6 +63,7 @@ var packageLayers = map[string]archLayer{
 	// L4: runtime & safety
 	"protocol":   layerL4,
 	"multimodal": layerL4,
+	"dubbing":    layerL4,
 	"media":      layerL4,
 	"pluginrt":   layerL4,
 	"guardrails": layerL4,

@@ -81,6 +81,21 @@ export const API_EXAMPLES: ExampleSpec[] = [
     download: "video.mp4", noteKey: "docs.apiVideoContentHint",
   },
   {
+    id: "video-dubbing", group: "video", path: "/videos/dubbing", labelKey: "docs.apiVideoDubbing",
+    model: { modality: "Video", placeholder: "YOUR_DUBBING_MODEL" },
+    json: (model) => ({ model, action: "prep", source_video_b64: "<BASE64_MP4>", source_language: "auto", max_speakers: 6 }),
+    noteKey: "docs.apiVideoDubbingHint",
+  },
+  {
+    id: "video-lipsync", group: "video", path: "/videos/dubbing", labelKey: "docs.apiVideoLipSync",
+    model: { modality: "Video", placeholder: "YOUR_LIPSYNC_MODEL" },
+    json: (model) => ({
+      model, action: "lipsync", source_video_b64: "<BASE64_MP4>",
+      inference_mode: "student", num_steps: 2, face_gate_enabled: true, audio_preserve_mix: true,
+    }),
+    noteKey: "docs.apiVideoLipSyncHint",
+  },
+  {
     id: "audio-generations", group: "audio", path: "/audio/generations", labelKey: "docs.apiAudioGenerations",
     model: { modality: "Audio", placeholder: "YOUR_AUDIO_GENERATION_MODEL" },
     json: (model) => ({ model, content: [{ type: "text", text: "Soft rain on a window" }], output_format: "mp3" }),
@@ -183,6 +198,13 @@ export function audioExampleIdForModel(model: ModelExampleInput): "speech" | "mu
   return "audio-generations";
 }
 
+export function videoExampleIdForModel(model: ModelExampleInput): "video-create" | "video-dubbing" | "video-lipsync" {
+  const name = `${model.id} ${model.display_name ?? model.displayName ?? ""}`.toLowerCase();
+  if (/lipsync|lip-sync|tbdub/i.test(name)) return "video-lipsync";
+  if (/dub-media|dubbing/i.test(name)) return "video-dubbing";
+  return "video-create";
+}
+
 export function resolveModelExample(model: ModelExampleInput): ExampleSpec {
   if (model.modality === "LLM") {
     return {
@@ -193,7 +215,9 @@ export function resolveModelExample(model: ModelExampleInput): ExampleSpec {
   }
   const operation = model.modality === "Audio"
     ? API_EXAMPLES.find((entry) => entry.id === audioExampleIdForModel(model))
-    : API_EXAMPLES.find((entry) => entry.model?.modality === model.modality);
+    : model.modality === "Video"
+      ? API_EXAMPLES.find((entry) => entry.id === videoExampleIdForModel(model))
+      : API_EXAMPLES.find((entry) => entry.model?.modality === model.modality);
   if (!operation?.model) throw new Error(`Missing request example for ${model.modality}`);
   return operation;
 }

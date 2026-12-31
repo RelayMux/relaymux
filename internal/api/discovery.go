@@ -113,10 +113,12 @@ func (s *Server) handleLLMsTxt(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "- `POST /v1beta/models/{model}:generateContent` — Generative content & streaming\n")
 	fmt.Fprintf(&b, "- `POST /v1/images/generations` — Image generation (sync or async)\n")
 	fmt.Fprintf(&b, "- `POST /v1/videos` — Async video generation (`202 Accepted`)\n")
-	fmt.Fprintf(&b, "- `POST /v1/audio/speech` & `POST /v1/audio/transcriptions` — Speech & transcription\n")
+	fmt.Fprintf(&b, "- `POST /v1/audio/speech` & `POST /v1/audio/transcriptions` — Speech synthesis (sync or async `202`) & transcription\n")
 	for _, entry := range discoveryOperations {
 		fmt.Fprintf(&b, "- `%s %s` - %s\n", strings.ToUpper(entry.Method), entry.Path, entry.Description)
 	}
+	fmt.Fprintf(&b, "  - `POST /v1/audio/speech` JSON body: `{\"model\":\"<id>\",\"input\":\"...\",\"voice\":\"alloy\",\"response_format\":\"mp3\"}` (managed TTS models return `202 Accepted` and accept open tuning parameters including `instructions`, `reference_audio`, `emo_audio`, `emo_vector`, `duration_factor`, `target_duration_ms`, `speed`, `pause_ms`, `target_lufs`, `seed`; poll `GET /v1/tasks/{id}`).\n")
+	fmt.Fprintf(&b, "  - `POST /v1/videos/dubbing` JSON body: `{\"model\":\"<id>\",\"action\":\"prep|mix|lipsync\",...}` (async `202 Accepted`; supports stem separation + diarization `prep`, pure-CPU lossless `-c:v copy` sidechain `mix`, and shot-gated visual `lipsync` with `inference_mode: \"student\"|\"teacher\"`, `num_steps`, `face_gate_enabled`, `audio_preserve_mix`; poll `GET /v1/tasks/{id}`).\n")
 	fmt.Fprintf(&b, "  - `POST /v1/audio/generations` JSON body: `{\"model\":\"<id>\",\"content\":[{\"type\":\"text\",\"text\":\"...\"}],\"output_format\":\"mp3\"}` (`content` must be a non-empty array; `output_format` recommends `mp3` and supports `mp3`, `wav`, `pcm`, `ogg_opus`; poll `GET /v1/tasks/{id}`).\n")
 	fmt.Fprintf(&b, "  - `POST /v1/audio/music` JSON body: `{\"model\":\"<id>\",\"prompt\":\"...\",\"instrumental\":true,\"duration\":60,\"audio_format\":\"mp3\"}` (`instrumental` is canonical and `is_instrumental` is accepted as a compatible alias; `duration` accepts `duration_seconds`/`seconds`; `audio_format` supports `mp3`, `wav`, `flac`; poll `GET /v1/audio/music/{id}`).\n")
 	fmt.Fprintf(&b, "- `GET /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` — Async job lifecycle\n")
@@ -217,8 +219,10 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		methods[entry.Method] = map[string]any{"summary": entry.Description}
 	}
+	addAudioSpeechOpenAPI(paths, spec["components"].(map[string]any)["schemas"].(map[string]any))
 	addAudioGenerationsOpenAPI(paths, spec["components"].(map[string]any)["schemas"].(map[string]any))
 	addAudioMusicOpenAPI(paths, spec["components"].(map[string]any)["schemas"].(map[string]any))
+	addVideoDubbingOpenAPI(paths, spec["components"].(map[string]any)["schemas"].(map[string]any))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, spec)
 }
@@ -471,6 +475,7 @@ var discoveryOperations = []struct {
 	{"post", "/v1/audio/music/transcriptions", "Submit an asynchronous music transcription task (multipart upload or audio_asset_id)"},
 	{"get", "/v1/audio/music/transcriptions/{id}", "Get music transcription status, metadata, and freshly signed output URLs"},
 	{"delete", "/v1/audio/music/transcriptions/{id}", "Cancel active music transcription task"},
+	{"post", "/v1/videos/dubbing", "Submit an asynchronous video dubbing (prep/mix) or visual lip-sync task"},
 	{"get", "/v1/videos/{id}", "Get video generation status"},
 	{"delete", "/v1/videos/{id}", "Cancel active video generation"},
 	{"get", "/v1/videos/{id}/content", "Stream hosted video bytes"},
