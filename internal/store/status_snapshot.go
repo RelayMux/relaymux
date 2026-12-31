@@ -396,11 +396,13 @@ func summarizeStatus(snap *domain.StatusSnapshot) {
 			open[incident.Component] = true
 		}
 	}
-	unknown := false
+	platformUnknown := false
 	for _, c := range snap.Components {
 		state := c.State
 		if state == domain.StatusUnknown {
-			unknown = true
+			if c.Group == "platform" {
+				platformUnknown = true
+			}
 			if open[c.ID] {
 				state = domain.StatusDegraded
 			}
@@ -412,7 +414,7 @@ func summarizeStatus(snap *domain.StatusSnapshot) {
 			snap.Summary = state
 		}
 	}
-	if unknown && snap.Summary == domain.StatusNormal {
+	if platformUnknown && snap.Summary == domain.StatusNormal {
 		snap.Summary = domain.StatusUnknown
 	}
 }

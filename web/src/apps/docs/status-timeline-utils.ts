@@ -255,3 +255,11 @@ export function navigateBucket(state: BucketSelectionState, ref: BucketRef): Buc
 export function clearBuckets(): BucketSelectionState {
   return EMPTY_BUCKET_SELECTION;
 }
+
+export function shouldShowComponentStateLabel(
+  component: Pick<StatusComponent, "group" | "state">,
+  stale: boolean,
+): boolean {
+  if (component.state !== "unknown") return true;
+  return stale || component.group === "platform";
+}

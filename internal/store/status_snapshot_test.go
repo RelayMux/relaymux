@@ -430,3 +430,53 @@ func exerciseBatchSaveMinute(t *testing.T, st *Store) {
 		t.Fatalf("expected exactly 1 concurrent winner, got %d", winners.Load())
 	}
 }
+
+func TestSummarizeStatusIdleInferenceComponents(t *testing.T) {
+	healthyWithIdle := domain.StatusSnapshot{
+		Components: []domain.StatusComponent{
+			{ID: "gateway", Group: "platform", State: domain.StatusNormal},
+			{ID: "console", Group: "platform", State: domain.StatusNormal},
+			{ID: "billing", Group: "platform", State: domain.StatusNormal},
+			{ID: "group:image", Group: "modality", State: domain.StatusUnknown},
+			{ID: "model:img", Group: "image", State: domain.StatusUnknown},
+		},
+	}
+	summarizeStatus(&healthyWithIdle)
+	if healthyWithIdle.Summary != domain.StatusNormal {
+		t.Fatalf("idle inference components should keep operational summary, got %s", healthyWithIdle.Summary)
+	}
+
+	platformUnknown := domain.StatusSnapshot{
+		Components: []domain.StatusComponent{
+			{ID: "gateway", Group: "platform", State: domain.StatusNormal},
+			{ID: "console", Group: "platform", State: domain.StatusUnknown},
+			{ID: "group:llm", Group: "modality", State: domain.StatusNormal},
+		},
+	}
+	summarizeStatus(&platformUnknown)
+	if platformUnknown.Summary != domain.StatusUnknown {
+		t.Fatalf("unknown platform component must report unknown summary, got %s", platformUnknown.Summary)
+	}
+
+	idleWithOpenIncident := domain.StatusSnapshot{
+		Components: []domain.StatusComponent{
+			{ID: "gateway", Group: "platform", State: domain.StatusNormal},
+			{ID: "model:img", Group: "image", State: domain.StatusUnknown},
+		},
+		Incidents: []domain.StatusIncident{{ID: "inc-1", Component: "model:img", State: domain.StatusDegraded, StartsAt: 100}},
+	}
+	summarizeStatus(&idleWithOpenIncident)
+	if idleWithOpenIncident.Summary != domain.StatusDegraded {
+		t.Fatalf("open incident on idle component must keep degraded summary, got %s", idleWithOpenIncident.Summary)
+	}
+
+	onlyUnknownInference := domain.StatusSnapshot{
+		Components: []domain.StatusComponent{
+			{ID: "model:only", Group: "llm", State: domain.StatusUnknown},
+		},
+	}
+	summarizeStatus(&onlyUnknownInference)
+	if onlyUnknownInference.Summary != domain.StatusUnknown {
+		t.Fatalf("snapshot with zero operational components must stay unknown, got %s", onlyUnknownInference.Summary)
+	}
+}

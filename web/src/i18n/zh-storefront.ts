@@ -15,6 +15,7 @@ export const storefrontZh: Record<StorefrontKey, string> = {
   sfOperational: "服务运行正常",
   sfDegraded: "服务降级",
   sfStatusUnknown: "暂无法获取状态",
+  sfStatusNoData: "无采样数据",
   sfStatusOutage: "服务中断",
   sfStatusMaintenance: "计划维护",
   sfStatusTimeline: "服务历史",

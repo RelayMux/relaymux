@@ -13,6 +13,7 @@ export const storefrontEn = {
   sfOperational: "All systems operational",
   sfDegraded: "System degraded",
   sfStatusUnknown: "Status unavailable",
+  sfStatusNoData: "No data",
   sfStatusOutage: "Service outage",
   sfStatusMaintenance: "Scheduled maintenance",
   sfStatusTimeline: "Service history",

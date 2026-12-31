@@ -9,7 +9,7 @@ import {
   type StatusComponent, type StatusIncident, type StatusSnapshot, type StatusState,
   clearBuckets, createStatusFormatters, formatEventDuration, formatLocalTimeZoneLabel,
   getActiveBucket, hoverBucket, leaveBucket, navigateBucket, resolveLocalTimeZone,
-  sameBucketRef, togglePinBucket,
+  sameBucketRef, shouldShowComponentStateLabel, togglePinBucket,
 } from "./status-timeline-utils";
 
 type Translate = (key: StorefrontKey) => string;
@@ -29,6 +29,11 @@ const stateLabels: Record<StatusState, StorefrontKey> = {
   unknown: "sfStatusUnknown", operational: "sfOperational", degraded: "sfDegraded",
   outage: "sfStatusOutage", maintenance: "sfStatusMaintenance",
 };
+const bucketStateLabels: Record<StatusState, StorefrontKey> = {
+  unknown: "sfStatusNoData", operational: "sfOperational", degraded: "sfDegraded",
+  outage: "sfStatusOutage", maintenance: "sfStatusMaintenance",
+};
+const legendStates: StatusState[] = ["operational", "degraded", "outage", "maintenance", "unknown"];
 const stateColors: Record<StatusState, string> = {
   unknown: "bg-fg-3/25", operational: "bg-positive-fg", degraded: "bg-warning-fg",
   outage: "bg-negative-fg", maintenance: "bg-accent-fg",
@@ -377,9 +382,9 @@ export function StatusTimeline() {
       })}
 
       <div className="my-3 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-        {(Object.keys(stateLabels) as StatusState[]).map((state) => (
+        {legendStates.map((state) => (
           <span key={state} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className={`size-2 rounded ${stateColors[state]}`} />{t(stateLabels[state])}
+            <span aria-hidden="true" className={`size-2 rounded ${stateColors[state]}`} />{t(bucketStateLabels[state])}
           </span>
         ))}
       </div>
@@ -398,7 +403,7 @@ export function StatusTimeline() {
 
           <h3 className="mt-4 text-sm font-semibold">{t("sfStatusPlatform")}</h3>
           {platformComponents.map((c) => (
-            <StatusRow key={c.id} c={c} t={t} pinnedIndex={pinnedId === c.id ? pinnedIdx : null} handlers={rowHandlers} />
+            <StatusRow key={c.id} c={c} stale={Boolean(snap?.stale)} t={t} pinnedIndex={pinnedId === c.id ? pinnedIdx : null} handlers={rowHandlers} />
           ))}
 
           {groups.length ? <h3 className="mt-5 text-sm font-semibold">{t("sfStatusModels")}</h3> : null}
@@ -408,7 +413,7 @@ export function StatusTimeline() {
             const panelId = `status-group-${group.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
             return (
               <div key={group.id}>
-                <StatusRow c={group} t={t} pinnedIndex={pinnedId === group.id ? pinnedIdx : null} handlers={rowHandlers} />
+                <StatusRow c={group} stale={Boolean(snap?.stale)} t={t} pinnedIndex={pinnedId === group.id ? pinnedIdx : null} handlers={rowHandlers} />
                 {children.length ? (
                   <div className="ml-3 border-l border-border pl-3">
                     <button
@@ -424,7 +429,7 @@ export function StatusTimeline() {
                     {expanded ? (
                       <div id={panelId}>
                         {children.map((c) => (
-                          <StatusRow key={c.id} c={c} t={t} pinnedIndex={pinnedId === c.id ? pinnedIdx : null} handlers={rowHandlers} />
+                          <StatusRow key={c.id} c={c} stale={Boolean(snap?.stale)} t={t} pinnedIndex={pinnedId === c.id ? pinnedIdx : null} handlers={rowHandlers} />
                         ))}
                       </div>
                     ) : null}
@@ -442,7 +447,7 @@ export function StatusTimeline() {
         <StatusTimelinePopover
           popoverRef={popoverElRef} componentName={componentLabel(activeComponent, t)} bucket={activeBucket}
           anchorRect={activeAnchorRect} pinned={isPinnedActive} timeZoneLabel={timeZoneLabel} formatters={formatters}
-          stateLabels={stateLabels} stateColors={stateColors} t={t} onClose={() => dismissSelection(true)}
+          stateLabels={bucketStateLabels} stateColors={stateColors} t={t} onClose={() => dismissSelection(true)}
           onMouseEnter={cancelHideTimer} onMouseLeave={handlePopoverMouseLeave} onShowIncident={showIncident}
         />
       ) : null}
@@ -464,20 +469,21 @@ export function StatusTimeline() {
   );
 }
 
-const StatusRow = memo(function StatusRow({ c, t, pinnedIndex, handlers }: {
-  c: StatusComponent; t: Translate; pinnedIndex: number | null; handlers: RowHandlers;
+const StatusRow = memo(function StatusRow({ c, stale, t, pinnedIndex, handlers }: {
+  c: StatusComponent; stale: boolean; t: Translate; pinnedIndex: number | null; handlers: RowHandlers;
 }) {
   const [focused, setFocused] = useState(Math.max(0, c.buckets.length - 1));
   const ticks = useRef<Array<HTMLButtonElement | null>>([]);
   const name = componentLabel(c, t);
   const impactText = t("sfStatusImpact");
   const hasMetrics = c.metrics.first_token_p50_ms != null || c.metrics.output_p50_tps != null || c.metrics.completion_p50_ms != null;
+  const showStateLabel = shouldShowComponentStateLabel(c, stale);
 
   return (
     <div className="min-w-0 space-y-1.5 border-b border-border py-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
         <span className="min-w-0 break-words font-medium">{name}</span>
-        <span className="text-xs text-fg-2">{t(stateLabels[c.state])}</span>
+        {showStateLabel ? <span className="text-xs text-fg-2">{t(stateLabels[c.state])}</span> : null}
       </div>
       <div className="overflow-x-auto">
         <div className="flex min-w-[28rem] gap-[2px]" role="group" aria-label={name}>
@@ -487,7 +493,7 @@ const StatusRow = memo(function StatusRow({ c, t, pinnedIndex, handlers }: {
             return (
               <button
                 key={b.starts_at} type="button" data-status-bucket="true"
-                aria-label={`${name} · ${index + 1}/${c.buckets.length} · ${t(stateLabels[b.state])} · ${impactText} ${b.impact_minutes}`}
+                aria-label={`${name} · ${index + 1}/${c.buckets.length} · ${t(bucketStateLabels[b.state])} · ${impactText} ${b.impact_minutes}`}
                 aria-pressed={isPinned} tabIndex={index === focused ? 0 : -1}
                 ref={(el) => { ticks.current[index] = el; }}
                 onFocus={(event) => { setFocused(index); handlers.onFocus(ref, event.currentTarget); }}

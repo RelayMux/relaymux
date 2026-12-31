@@ -13,6 +13,7 @@ import {
   hoverBucket,
   leaveBucket,
   navigateBucket,
+  shouldShowComponentStateLabel,
   togglePinBucket,
 } from "../src/apps/docs/status-timeline-utils.ts";
 
@@ -136,4 +137,15 @@ test("formatEventDuration matches compact status incident duration format", () =
   assert.equal(formatEventDuration(0, 7500, 9000), "2 h 5 min");
   assert.equal(formatEventDuration(1000, undefined, 1600), "10 min");
   assert.equal(formatEventDuration(2000, 1000, 3000), "0 min");
+});
+
+test("shouldShowComponentStateLabel hides idle unknown labels on healthy inference rows", () => {
+  assert.equal(shouldShowComponentStateLabel({ group: "modality", state: "unknown" }, false), false);
+  assert.equal(shouldShowComponentStateLabel({ group: "video", state: "unknown" }, false), false);
+  assert.equal(shouldShowComponentStateLabel({ group: "modality", state: "operational" }, false), true);
+  assert.equal(shouldShowComponentStateLabel({ group: "video", state: "degraded" }, false), true);
+  assert.equal(shouldShowComponentStateLabel({ group: "video", state: "outage" }, false), true);
+  assert.equal(shouldShowComponentStateLabel({ group: "video", state: "maintenance" }, false), true);
+  assert.equal(shouldShowComponentStateLabel({ group: "platform", state: "unknown" }, false), true);
+  assert.equal(shouldShowComponentStateLabel({ group: "modality", state: "unknown" }, true), true);
 });

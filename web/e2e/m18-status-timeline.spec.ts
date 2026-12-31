@@ -132,6 +132,8 @@ for (const { theme, locale, history, gateway, coverage, configuredRoutes, lastCh
       { id: "model:beta", group: "llm", name: "Beta Model", state: "operational", metrics: {}, buckets: makeBuckets(at, "operational") },
       { id: "group:image", group: "modality", state: "degraded", metrics: {}, buckets: makeBuckets(at, "degraded") },
       { id: "model:img", group: "image", name: "Image Model", state: "degraded", metrics: {}, buckets: makeBuckets(at, "degraded") },
+      { id: "group:video", group: "modality", state: "unknown", metrics: {}, buckets: makeBuckets(at, "unknown") },
+      { id: "model:vid", group: "video", name: "Video Model", state: "unknown", metrics: {}, buckets: makeBuckets(at, "unknown") },
     ];
 
     await page.addInitScript((lang) => localStorage.setItem("relaymux_locale", lang), locale);
@@ -150,6 +152,8 @@ for (const { theme, locale, history, gateway, coverage, configuredRoutes, lastCh
     await expect(ruler).toContainText(lastChecked);
     await expect(ruler).toContainText(localTime);
     await expect(main.getByText(coverage, { exact: false })).toHaveCount(0);
+    await expect(main.getByText(locale === "en" ? "Status unavailable" : "暂无法获取状态")).toHaveCount(0);
+    await expect(main.getByText(locale === "en" ? "No data" : "无采样数据")).toBeVisible();
 
     // (e) Collapsed healthy modality group renders 0 child model bucket buttons until expanded.
     const llmToggle = page.getByTestId("status-modality-toggle-llm");

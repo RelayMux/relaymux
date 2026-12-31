@@ -132,19 +132,19 @@ type LipSyncClient interface {
 
 // SpeechSynthRequest drives either IndexTTS-2.5 or VoxCPM2 via /v1/audio/speech.
 type SpeechSynthRequest struct {
-	Model              string    `json:"model"`
-	Input              string    `json:"input"`
-	Language           string    `json:"language,omitempty"`
-	Instructions       string    `json:"instructions,omitempty"`
-	ReferenceAudio     string    `json:"reference_audio,omitempty"`
-	EmoAudio           string    `json:"emo_audio,omitempty"`
-	EmoAlpha           *float64  `json:"emo_alpha,omitempty"`
-	EmoVector          []float64 `json:"emo_vector,omitempty"`
-	DurationFactor     *float64  `json:"duration_factor,omitempty"`
-	TargetDurationMS   *int      `json:"target_duration_ms,omitempty"`
-	ResponseFormat     string    `json:"response_format"`
-	NormalizeLoudness  *bool     `json:"normalize_loudness,omitempty"`
-	Seed               *int      `json:"seed,omitempty"`
+	Model             string    `json:"model"`
+	Input             string    `json:"input"`
+	Language          string    `json:"language,omitempty"`
+	Instructions      string    `json:"instructions,omitempty"`
+	ReferenceAudio    string    `json:"reference_audio,omitempty"`
+	EmoAudio          string    `json:"emo_audio,omitempty"`
+	EmoAlpha          *float64  `json:"emo_alpha,omitempty"`
+	EmoVector         []float64 `json:"emo_vector,omitempty"`
+	DurationFactor    *float64  `json:"duration_factor,omitempty"`
+	TargetDurationMS  *int      `json:"target_duration_ms,omitempty"`
+	ResponseFormat    string    `json:"response_format"`
+	NormalizeLoudness *bool     `json:"normalize_loudness,omitempty"`
+	Seed              *int      `json:"seed,omitempty"`
 }
 
 // SpeechSynthResult returns decoded WAV/audio bytes plus duration-lock telemetry.
@@ -173,24 +173,24 @@ type SpeechClient interface {
 
 // DubLine is a single editable line inside DubScript for human-in-the-loop review before Stage 3 TTS.
 type DubLine struct {
-	Idx              int       `json:"idx"`
-	SpeakerID        string    `json:"speaker_id"`
-	StartS           float64   `json:"start_s"`
-	EndS             float64   `json:"end_s"`
-	SlotMS           int       `json:"slot_ms"`
-	SourceText       string    `json:"source_text"`
-	FixedSourceText  string    `json:"fixed_source_text"`
-	TargetText       string    `json:"target_text"`
-	EmotionHint      string    `json:"emotion_hint,omitempty"`
-	SegAsset         string    `json:"seg_asset,omitempty"`
-	TargetBudget     int       `json:"target_budget"`
-	BudgetUnit       string    `json:"budget_unit"`
-	EstimatedUnits   int       `json:"estimated_units"`
-	WithinBudget     bool      `json:"within_budget"`
-	EmoAlpha         *float64  `json:"emo_alpha,omitempty"`
-	DurationFactor   *float64  `json:"duration_factor,omitempty"`
-	OverrideEngine   TTSEngine `json:"override_engine,omitempty"`
-	Skip             bool      `json:"skip,omitempty"`
+	Idx             int       `json:"idx"`
+	SpeakerID       string    `json:"speaker_id"`
+	StartS          float64   `json:"start_s"`
+	EndS            float64   `json:"end_s"`
+	SlotMS          int       `json:"slot_ms"`
+	SourceText      string    `json:"source_text"`
+	FixedSourceText string    `json:"fixed_source_text"`
+	TargetText      string    `json:"target_text"`
+	EmotionHint     string    `json:"emotion_hint,omitempty"`
+	SegAsset        string    `json:"seg_asset,omitempty"`
+	TargetBudget    int       `json:"target_budget"`
+	BudgetUnit      string    `json:"budget_unit"`
+	EstimatedUnits  int       `json:"estimated_units"`
+	WithinBudget    bool      `json:"within_budget"`
+	EmoAlpha        *float64  `json:"emo_alpha,omitempty"`
+	DurationFactor  *float64  `json:"duration_factor,omitempty"`
+	OverrideEngine  TTSEngine `json:"override_engine,omitempty"`
+	Skip            bool      `json:"skip,omitempty"`
 }
 
 // DubScript is the editable intermediate handoff between PrepareScript and RenderFromScript.
@@ -207,15 +207,15 @@ type DubScript struct {
 
 // PrepareRequest configures Stage 1 (Prep) + Stage 2 (LLM Equal-Length Translation).
 type PrepareRequest struct {
-	SourceVideoBytes []byte            `json:"-"`
-	SourceFilename   string            `json:"source_filename,omitempty"`
-	SourceContentType string           `json:"source_content_type,omitempty"`
-	SourceVideoURI   string            `json:"source_video_uri,omitempty"`
-	SourceLanguage   string            `json:"source_language,omitempty"`
-	TargetLanguage   string            `json:"target_language"`
-	MaxSpeakers      int               `json:"max_speakers,omitempty"`
-	StyleHint        string            `json:"style_hint,omitempty"`
-	Glossary         map[string]string `json:"glossary,omitempty"`
+	SourceVideoBytes  []byte            `json:"-"`
+	SourceFilename    string            `json:"source_filename,omitempty"`
+	SourceContentType string            `json:"source_content_type,omitempty"`
+	SourceVideoURI    string            `json:"source_video_uri,omitempty"`
+	SourceLanguage    string            `json:"source_language,omitempty"`
+	TargetLanguage    string            `json:"target_language"`
+	MaxSpeakers       int               `json:"max_speakers,omitempty"`
+	StyleHint         string            `json:"style_hint,omitempty"`
+	Glossary          map[string]string `json:"glossary,omitempty"`
 }
 
 // RenderOptions configures Stage 3 (TTS), Stage 4 (pure-CPU Sidechain Mix & lossless -c:v copy),
