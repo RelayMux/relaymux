@@ -1,9 +1,12 @@
 package compute
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +31,25 @@ func TestScaledownTargetsCoverPinnedArtifacts(t *testing.T) {
 	target, err := d.scaledownTarget(build.Artifact, &build)
 	if err != nil || target.defaultWindow != 42 || target.class != "Worker" || target.method != "run_job" || !target.applyAfterDeploy {
 		t.Fatalf("portable target = %+v, %v", target, err)
+	}
+
+	// Ensure Python control-plane AUTOSCALER_WORKERS allowlist stays in lockstep
+	// with Go scaledownWorkers across both embedded and scripts/compute copies.
+	scriptControl, err := os.ReadFile(filepath.Join("..", "..", "scripts", "compute", "modal_control_ops.py"))
+	if err != nil {
+		t.Fatalf("read scripts/compute/modal_control_ops.py: %v", err)
+	}
+	embedNorm := bytes.ReplaceAll(embeddedModalControl, []byte("\r\n"), []byte("\n"))
+	scriptNorm := bytes.ReplaceAll(scriptControl, []byte("\r\n"), []byte("\n"))
+	if !bytes.Equal(embedNorm, scriptNorm) {
+		t.Fatal("internal/compute/adapters/modal_control_ops.py and scripts/compute/modal_control_ops.py diverged")
+	}
+	controlText := string(embedNorm)
+	for file, worker := range scaledownWorkers {
+		entry := `"` + worker.class + `": "` + worker.method + `"`
+		if !strings.Contains(controlText, entry) {
+			t.Errorf("modal_control_ops.py AUTOSCALER_WORKERS missing %s for %s", entry, file)
+		}
 	}
 }
 
