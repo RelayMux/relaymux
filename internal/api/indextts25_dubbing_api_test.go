@@ -76,10 +76,6 @@ func TestIndexTTS25AndVideoDubbingAPIEndToEnd(t *testing.T) {
 				writeJSON(w, http.StatusAccepted, map[string]any{"id": "dubp_job_01", "status": "queued"})
 				return
 			}
-			if req["action"] == "lipsync" {
-				writeJSON(w, http.StatusAccepted, map[string]any{"id": "dubl_job_01", "status": "queued"})
-				return
-			}
 			writeJSON(w, http.StatusAccepted, map[string]any{"id": "dubm_job_01", "status": "queued"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/dubbing/dubp_job_01":
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -121,24 +117,6 @@ func TestIndexTTS25AndVideoDubbingAPIEndToEnd(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/dubbing/dubm_job_01/content":
 			w.Header().Set("Content-Type", "video/mp4")
 			_, _ = w.Write(mp4Bytes)
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/dubbing/dubl_job_01":
-			writeJSON(w, http.StatusOK, map[string]any{
-				"id": "dubl_job_01", "status": "completed", "action": "lipsync",
-				"duration_ms": 12000,
-				"metadata": map[string]any{
-					"action":               "lipsync",
-					"lip_sync_mode":        "fast",
-					"duration_ms":          12000,
-					"gated_in_count":       2,
-					"passthrough_count":    4,
-					"gpu_frames_saved_pct": 66.7,
-					"license":              "Apache-2.0 / MIT",
-				},
-				"usage": map[string]any{"calls": 1, "output_video_ms": 12000},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/videos/dubbing/dubl_job_01/content":
-			w.Header().Set("Content-Type", "video/mp4")
-			_, _ = w.Write([]byte("ftypisom-lipsynced-mp4-payload"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -231,8 +209,8 @@ func TestIndexTTS25AndVideoDubbingAPIEndToEnd(t *testing.T) {
 		t.Fatalf("invalid indextts25 requests must not reach worker")
 	}
 
-	// 2. Valid IndexTTS-2.5 call with emo_audio + target_duration_ms -> 202 -> completed + white-label check
-	idxBody := `{"model":"indextts25","input":"Stop right there!","language":"EN","reference_audio":"` + refB64 + `","emo_audio":"` + refB64 + `","emo_alpha":0.85,"target_duration_ms":3000,"response_format":"wav"}`
+	// 2. Valid IndexTTS-2.5 call with emo_audio + target_duration_ms + open tuning params -> 202 -> completed + white-label check
+	idxBody := `{"model":"indextts25","input":"Stop right there!","language":"EN","reference_audio":"` + refB64 + `","emo_audio":"` + refB64 + `","emo_alpha":0.85,"target_duration_ms":3000,"slot_lock_min_factor":0.75,"temperature":0.7,"top_p":0.85,"pause_ms":300,"target_lufs":-15,"response_format":"wav"}`
 	req := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/audio/speech", strings.NewReader(idxBody))
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -253,8 +231,9 @@ func TestIndexTTS25AndVideoDubbingAPIEndToEnd(t *testing.T) {
 	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if lastSpeechReq["target_duration_ms"] != float64(3000) || lastSpeechReq["emo_audio"] != refB64 {
-		t.Fatalf("indextts25 worker did not receive emo_audio & target_duration_ms: %v", lastSpeechReq)
+	if lastSpeechReq["target_duration_ms"] != float64(3000) || lastSpeechReq["emo_audio"] != refB64 ||
+		lastSpeechReq["temperature"] != 0.7 || lastSpeechReq["slot_lock_min_factor"] != 0.75 || lastSpeechReq["pause_ms"] != float64(300) {
+		t.Fatalf("indextts25 worker did not receive emo_audio, target_duration_ms & open tuning knobs: %v", lastSpeechReq)
 	}
 
 	getIdx := httptest.NewRequest(http.MethodGet, "https://api.studio.test/v1/tasks/"+idxTaskID, nil)
@@ -362,61 +341,5 @@ func TestIndexTTS25AndVideoDubbingAPIEndToEnd(t *testing.T) {
 	srv.ServeHTTP(dlW, dlReq)
 	if dlW.Code != http.StatusOK || dlW.Body.String() != string(mp4Bytes) {
 		t.Fatalf("hosted dubbed video download failed: status=%d len=%d", dlW.Code, dlW.Body.Len())
-	}
-
-	// 6. Phase 3 Lip-Sync: pre-hold 400 rejection of banned non-commercial wav2lip engine + valid fast lip-sync round-trip.
-	badLS := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/videos/dubbing",
-		strings.NewReader(`{"model":"video-dub-media","action":"lipsync","mix_job_id":"dubm_job_01","lip_sync_mode":"wav2lip"}`))
-	badLS.Header.Set("Authorization", "Bearer "+apiKey)
-	badLS.Header.Set("Content-Type", "application/json")
-	blw := httptest.NewRecorder()
-	srv.ServeHTTP(blw, badLS)
-	if blw.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 rejecting banned non-commercial wav2lip, got %d body=%s", blw.Code, blw.Body.String())
-	}
-
-	lsReq := httptest.NewRequest(http.MethodPost, "https://api.studio.test/v1/videos/dubbing",
-		strings.NewReader(`{"model":"video-dub-media","action":"lipsync","mix_job_id":"dubm_job_01","lip_sync_mode":"fast","max_yaw_deg":35}`))
-	lsReq.Header.Set("Authorization", "Bearer "+apiKey)
-	lsReq.Header.Set("Content-Type", "application/json")
-	lsw := httptest.NewRecorder()
-	srv.ServeHTTP(lsw, lsReq)
-	if lsw.Code != http.StatusAccepted {
-		t.Fatalf("POST /v1/videos/dubbing lipsync status=%d body=%s", lsw.Code, lsw.Body.String())
-	}
-	var lsTask map[string]any
-	_ = json.Unmarshal(lsw.Body.Bytes(), &lsTask)
-	lsTaskID := lsTask["id"].(string)
-
-	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_, _ = st.SQLDB().ExecContext(ctx, `UPDATE async_tasks SET next_poll_at = ?, lease_until = NULL WHERE id = ?`,
-		time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano), lsTaskID)
-	if err := srv.multimodal.ProcessOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
-	gls := httptest.NewRequest(http.MethodGet, "https://api.studio.test/v1/tasks/"+lsTaskID, nil)
-	gls.Header.Set("Authorization", "Bearer "+apiKey)
-	glsw := httptest.NewRecorder()
-	srv.ServeHTTP(glsw, gls)
-	if glsw.Code != http.StatusOK {
-		t.Fatalf("GET lipsync task failed: %d", glsw.Code)
-	}
-	if strings.Contains(glsw.Body.String(), "Apache-2.0") || strings.Contains(glsw.Body.String(), "license") {
-		t.Fatalf("white-label leak in lipsync response: %s", glsw.Body.String())
-	}
-	var lsDone map[string]any
-	_ = json.Unmarshal(glsw.Body.Bytes(), &lsDone)
-	lsMeta := lsDone["result"].(map[string]any)["metadata"].(map[string]any)
-	if lsMeta["lip_sync_mode"] != "fast" || lsMeta["gpu_frames_saved_pct"] != 66.7 {
-		t.Fatalf("unexpected lipsync metadata: %v", lsMeta)
-	}
-	lsVideoURL := lsDone["result"].(map[string]any)["video"].(map[string]any)["url"].(string)
-	dlLS := httptest.NewRequest(http.MethodGet, "https://api.studio.test"+lsVideoURL, nil)
-	dlLSW := httptest.NewRecorder()
-	srv.ServeHTTP(dlLSW, dlLS)
-	if dlLSW.Code != http.StatusOK || dlLSW.Body.String() != "ftypisom-lipsynced-mp4-payload" {
-		t.Fatalf("hosted lipsynced video download failed: status=%d body=%s", dlLSW.Code, dlLSW.Body.String())
 	}
 }

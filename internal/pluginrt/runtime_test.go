@@ -824,30 +824,8 @@ func TestManagedVideoAndAceStepDurationUsageAnd720pMapping(t *testing.T) {
 			t.Fatalf("character_swap prompt missing %q: %s", want, swapPrompt)
 		}
 	}
-	if swapSent["prompt_expansion_mode"] != "disabled" {
-		t.Fatalf("expected prompt_expansion_mode=disabled, got %v", swapSent["prompt_expansion_mode"])
-	}
-
-	var dhSent map[string]any
-	dhSub, err := rt.Submit(ctx, mv.ID, mv.SourceJS, SubmitInput{
-		Provider:      ProviderConfig{BaseURL: "https://vid.example.test", APIKey: "wk.ws"},
-		Model:         "minimax-h3-lite",
-		UpstreamModel: "minimax-h3-lite",
-		Endpoint:      "/v1/videos",
-		Request: map[string]any{
-			"preset":          "digital_human_base",
-			"first_frame_url": "https://cdn.example.test/portrait.png",
-		},
-	}, ExecutionContext{HTTPExec: func(_ context.Context, in HTTPRequestInput, _ egress.RequestOptions) (HTTPResponseOutput, error) {
-		_ = json.Unmarshal([]byte(in.Body), &dhSent)
-		return HTTPResponseOutput{Status: 202, Body: `{"id":"vid_dh","status":"queued"}`}, nil
-	}})
-	if err != nil || dhSub.Status != "in_progress" {
-		t.Fatalf("digital_human_base submit failed: %+v err=%v", dhSub, err)
-	}
-	dhPrompt, _ := dhSent["prompt"].(string)
-	if !strings.Contains(dhPrompt, "at 0.00 seconds into the target video, <Picture 1>") || dhSent["generate_audio"] != false || dhSent["seconds"] != float64(8) {
-		t.Fatalf("unexpected digital_human_base payload: %+v", dhSent)
+	if swapSent["prompt_expansion_mode"] != "disabled" || swapSent["aspect_ratio"] != "9:16" {
+		t.Fatalf("expected prompt_expansion_mode=disabled and aspect_ratio=9:16, got %+v", swapSent)
 	}
 
 	// Missing reference_video_urls on character_swap must fail cleanly without calling upstream.

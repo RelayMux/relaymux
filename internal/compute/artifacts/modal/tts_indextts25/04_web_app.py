@@ -61,6 +61,16 @@ def web_app():
                 "sample_rate": NATIVE_SAMPLE_RATE,
                 "max_input_chars": MAX_INPUT_CHARS,
                 "max_reference_audio_bytes": MAX_REFERENCE_AUDIO_BYTES,
+                "tunable_parameters": [
+                    "language", "duration_factor", "target_duration_ms",
+                    "slot_lock_min_factor", "slot_lock_max_factor", "slot_lock_tolerance_ms",
+                    "speed", "emo_audio", "emo_vector", "emo_alpha", "emo_text",
+                    "pause_ms", "max_chunk_chars", "disable_chunking",
+                    "normalize_loudness", "target_lufs",
+                    "temperature", "top_p", "top_k", "repetition_penalty",
+                    "num_beams", "interval_silence", "max_mel_tokens",
+                    "max_text_tokens_per_segment", "use_random", "seed",
+                ],
             },
         }
 

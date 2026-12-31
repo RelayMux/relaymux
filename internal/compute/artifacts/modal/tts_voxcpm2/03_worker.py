@@ -101,6 +101,15 @@ def synthesize_voxcpm2_chunks(
     prompt_text = str(spec.get("prompt_text") or "").strip()
     cfg_val = float(spec.get("cfg_value", 2.0))
     steps = int(spec.get("inference_timesteps", 10))
+    pause_ms = int(spec.get("pause_ms", 320))
+    lock_timbre = bool(spec.get("lock_chunk_timbre", True))
+    extra_gen_kwargs: Dict[str, Any] = {}
+    if spec.get("normalize_text") is not None:
+        extra_gen_kwargs["normalize"] = bool(spec["normalize_text"])
+    if spec.get("retry_badcase") is not None:
+        extra_gen_kwargs["retry_badcase"] = bool(spec["retry_badcase"])
+    if spec.get("retry_badcase_max_times") is not None:
+        extra_gen_kwargs["retry_badcase_max_times"] = int(spec["retry_badcase_max_times"])
     seed = spec.get("seed")
     sr = int(sample_rate)
 
@@ -116,16 +125,17 @@ def synthesize_voxcpm2_chunks(
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(chunk_seed)
 
-        if is_pure_design and idx == 0:
-            # Chunk 0 in pure VoiceDesign establishes the speaker timbre.
+        if is_pure_design and (idx == 0 or not lock_timbre):
+            # Chunk 0 in pure VoiceDesign establishes the speaker timbre (or every chunk if lock_chunk_timbre=False).
             gen_text = f"({style}){chunk_text}" if style else chunk_text
             wav = model.generate(
                 text=gen_text,
                 cfg_value=cfg_val,
                 inference_timesteps=steps,
+                **extra_gen_kwargs,
             )
             # Lock Chunk 0's output as reference_wav_path for Chunks 1..N to prevent timbre drift.
-            if len(chunks) > 1:
+            if idx == 0 and lock_timbre and len(chunks) > 1:
                 anchor_wav_path = tmp_dir / "voice_design_anchor_chunk0.wav"
                 sf.write(str(anchor_wav_path), wav, sr, subtype="PCM_16")
         elif prompt_text and ref_wav_path is not None and idx == 0:
@@ -136,6 +146,7 @@ def synthesize_voxcpm2_chunks(
                 prompt_text=prompt_text,
                 cfg_value=cfg_val,
                 inference_timesteps=steps,
+                **extra_gen_kwargs,
             )
         else:
             # Controllable or zero-shot cloning anchored on user ref (or Chunk-0 anchor).
@@ -145,10 +156,11 @@ def synthesize_voxcpm2_chunks(
                 reference_wav_path=str(anchor_wav_path) if anchor_wav_path is not None else None,
                 cfg_value=cfg_val,
                 inference_timesteps=steps,
+                **extra_gen_kwargs,
             )
         wav_arrays.append(wav)
 
-    stitched = concat_audio_chunks(wav_arrays, sample_rate=sr)
+    stitched = concat_audio_chunks(wav_arrays, sample_rate=sr, pause_ms=pause_ms)
     return stitched, sr
 
 
@@ -303,6 +315,7 @@ class VoxCPM2Worker:
                     audio_format=out_fmt,
                     speed=float(spec.get("speed", 1.0)),
                     normalize_loudness=bool(spec.get("normalize_loudness", True)),
+                    target_lufs=float(spec.get("target_lufs", -16.0)),
                     sample_rate=sr,
                 )
 

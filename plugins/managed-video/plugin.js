@@ -60,18 +60,6 @@ function buildH3CharacterSwapPrompt(userNote, hasAudio) {
     "\n\nnon_diegetic_music:\nN/A";
 }
 
-function buildH3DigitalHumanBasePrompt(userNote) {
-  var extra = String(userNote || "").trim();
-  var desc = "[Shot 1] Starting directly from <Picture 1>, static medium close-up studio framing of the presenter facing the camera directly. " +
-    "Natural gentle breathing, occasional relaxed eye blinks, subtle micro head sway, and poised posture with a calm neutral closed-mouth expression suitable for downstream lip-sync. " +
-    "Stable soft studio lighting, locked tripod camera, zero sudden cuts or face occlusion.";
-  if (extra) desc += " " + extra;
-  return "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n" +
-    "integrated_multimodal_description: " + desc + "\n\n" +
-    "overall_soundscape: Quiet, clean indoor studio room tone. No human voices, no speech, no whispering, no dialogue.\n\n" +
-    "non_diegetic_music: N/A";
-}
-
 function transformPayload(ctx, payload) {
   var model = String((ctx && ctx.upstream_model) || "").toLowerCase();
   if (model.indexOf("minimax-h3") === 0) {
@@ -88,18 +76,6 @@ function transformPayload(ctx, payload) {
       if (!payload.aspect_ratio && !(payload.target && payload.target.aspect_ratio)) {
         payload.aspect_ratio = "9:16";
       }
-      if (!payload.prompt_expansion_mode) payload.prompt_expansion_mode = "disabled";
-    } else if (preset === "digital_human_base") {
-      var hasPortrait = !!payload.first_frame_url || !!payload.image_url || hasNonEmptyList(payload.reference_image_urls);
-      if (!hasPortrait) {
-        return failure("invalid_digital_human_preset");
-      }
-      payload.prompt = buildH3DigitalHumanBasePrompt(payload.prompt);
-      if (!payload.aspect_ratio && !(payload.target && payload.target.aspect_ratio)) {
-        payload.aspect_ratio = "auto";
-      }
-      if (payload.generate_audio === undefined) payload.generate_audio = false;
-      if (payload.seconds === undefined && payload.duration === undefined) payload.seconds = 8;
       if (!payload.prompt_expansion_mode) payload.prompt_expansion_mode = "disabled";
     } else if (preset) {
       return failure("unsupported_video_preset");

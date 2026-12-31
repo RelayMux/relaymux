@@ -373,6 +373,21 @@ def verify_voxcpm2_speech(worker, client, scratch):
     clone_spec = submit.call_args.args[1]
     assert clone_spec["mode"] == "controllable_clone" and submit.call_args.args[2].startswith(b"RIFF")
 
+    # Verify open debugging/tuning knobs on VoxCPM2 (pause_ms, disable_chunking, sanitize_style=False, target_lufs).
+    vox_tuned = client.post(route, json={
+        "input": long_zh,
+        "instructions": "低沉预告片男声",
+        "sanitize_style": False,
+        "disable_chunking": True,
+        "pause_ms": 450,
+        "target_lufs": -14.0,
+        "lock_chunk_timbre": False,
+        "normalize_text": True,
+    })
+    assert vox_tuned.status_code == 202, vox_tuned.text
+    tuned_spec = submit.call_args.args[1]
+    assert tuned_spec["pause_ms"] == 450 and tuned_spec["target_lufs"] == -14.0 and len(tuned_spec["chunks"]) == 1 and "预告片" in tuned_spec["sanitized_style"]
+
     # Verify Chunk-1 timbre anchor locking in multi-chunk pure VoiceDesign!
     gen_calls = []
     fake_model = Mock()
@@ -382,16 +397,18 @@ def verify_voxcpm2_speech(worker, client, scratch):
     fake_model.generate.side_effect = fake_generate
     fake_sf = SimpleNamespace(write=lambda p, data, sr, subtype=None: Path(p).write_bytes(b"RIFF\x00\x00\x00\x00WAVE"))
     fake_torch = SimpleNamespace(manual_seed=lambda s: None, cuda=SimpleNamespace(is_available=lambda: False, manual_seed_all=lambda s: None))
+    concat_calls = []
     with patch.dict(sys.modules, {"soundfile": fake_sf, "torch": fake_torch}), \
-         patch.object(worker, "concat_audio_chunks", side_effect=lambda arrs, sample_rate=48000: arrs):
+         patch.object(worker, "concat_audio_chunks", side_effect=lambda arrs, sample_rate=48000, pause_ms=320: (concat_calls.append(pause_ms), arrs)[1]):
         worker.synthesize_voxcpm2_chunks(
             fake_model,
-            {"chunks": ["第一段播报。", "第二段播报。", "第三段播报。"], "sanitized_style": "沉稳男声，安静录音棚无背景音纯净干声", "cfg_value": 2.0, "inference_timesteps": 10, "seed": 7},
+            {"chunks": ["第一段播报。", "第二段播报。", "第三段播报。"], "sanitized_style": "沉稳男声，安静录音棚无背景音纯净干声", "cfg_value": 2.0, "inference_timesteps": 10, "pause_ms": 420, "seed": 7},
             None,
             scratch,
             {"name": "init"},
             sample_rate=48000,
         )
+    assert concat_calls == [420], concat_calls
     assert len(gen_calls) == 3
     assert "reference_wav_path" not in gen_calls[0]
     assert str(gen_calls[1].get("reference_wav_path", "")).endswith("voice_design_anchor_chunk0.wav")
@@ -435,12 +452,14 @@ def verify_indextts25_speech(worker, client, scratch):
     chunks = worker.chunk_speech_text(pinyin_text, max_cjk_chars=30)
     assert any("<行|HANG2>" in c and "68.5%" in c for c in chunks), chunks
 
-    # Closed-loop duration factor calculator bounds & tolerance.
+    # Closed-loop duration factor calculator bounds & tolerance (natural 0.80 default, caller-overridable).
+    assert worker.SLOT_LOCK_MIN_FACTOR == 0.80
     assert worker.compute_closed_loop_duration_factor(3100, 3000) is None
-    assert worker.compute_closed_loop_duration_factor(4000, 3000) == 0.75
+    assert worker.compute_closed_loop_duration_factor(4000, 3000) == 0.80
+    assert worker.compute_closed_loop_duration_factor(4000, 3000, min_factor=0.65) == 0.75
     assert worker.compute_closed_loop_duration_factor(8000, 2000) == worker.SLOT_LOCK_MIN_FACTOR
 
-    # Valid submit with reference_audio + direct emo_audio + target_duration_ms -> 202 + cancel.
+    # Valid submit with reference_audio + direct emo_audio + target_duration_ms + open sampling knobs -> 202 + cancel.
     submit = worker.IndexTTS25Worker.return_value.synthesize_speech_job.spawn
     ok = client.post(route, json={
         "input": "Stop right there!",
@@ -449,15 +468,24 @@ def verify_indextts25_speech(worker, client, scratch):
         "emo_audio": emo_wav,
         "emo_alpha": 0.9,
         "target_duration_ms": 3000,
+        "slot_lock_min_factor": 0.65,
+        "temperature": 0.7,
+        "top_p": 0.85,
+        "top_k": 40,
+        "repetition_penalty": 8.0,
+        "pause_ms": 350,
+        "target_lufs": -14.5,
         "response_format": "wav",
     })
     assert ok.status_code == 202, ok.text
     job_id = ok.json()["id"]
+    idx_spec = submit.call_args.args[1]
+    assert idx_spec["temperature"] == 0.7 and idx_spec["top_k"] == 40 and idx_spec["slot_lock_min_factor"] == 0.65 and idx_spec["pause_ms"] == 350
     assert submit.call_args.args[2].startswith(b"RIFF") and submit.call_args.args[4].startswith(b"RIFF")
     assert client.get(f"{route}/{job_id}").json()["status"] == "queued"
     assert client.post(f"{route}/{job_id}/cancel").json()["status"] == "cancelled"
 
-    # Closed-loop 2-pass verification in synthesize_indextts25_chunks.
+    # Closed-loop 2-pass verification in synthesize_indextts25_chunks (honoring open slot_lock_min_factor & sampling kwargs).
     infer_calls = []
     fake_tts = Mock()
     fake_tts.infer.side_effect = lambda **kw: (infer_calls.append(dict(kw)), Path(kw["output_path"]).write_bytes(b"RIFF\x24\x00\x00\x00WAVE"))
@@ -469,12 +497,17 @@ def verify_indextts25_speech(worker, client, scratch):
     with patch.dict(sys.modules, {"torch": fake_torch}):
         _, tuning = worker.synthesize_indextts25_chunks(
             fake_tts,
-            {"chunks": ["Stop right there!"], "language": "EN", "duration_factor": 1.0, "target_duration_ms": 3000, "emo_alpha": 0.9, "seed": 7},
+            {
+                "chunks": ["Stop right there!"], "language": "EN", "duration_factor": 1.0,
+                "target_duration_ms": 3000, "slot_lock_min_factor": 0.65, "emo_alpha": 0.9,
+                "temperature": 0.7, "top_p": 0.85, "seed": 7,
+            },
             spk_p, emo_p, scratch, {"name": "init"},
             probe_ms_fn=lambda _p: 4000,
         )
     assert len(infer_calls) == 2
     assert infer_calls[0]["duration_factor"] == 1.0 and infer_calls[1]["duration_factor"] == 0.75
+    assert infer_calls[0]["temperature"] == 0.7 and infer_calls[0]["top_p"] == 0.85
     assert infer_calls[0]["emo_audio_prompt"] == str(emo_p)
     assert tuning["slot_locked"] is True and tuning["duration_factor_used"] == 0.75
 
@@ -497,20 +530,14 @@ def verify_video_dub_media(worker, client, scratch):
     assert uri.startswith("volume://video-dub-inputs/uploads/") and up.json()["size_bytes"] == 12
     volume.commit.assert_called_once()
 
-    # Invalid dubbing requests rejected with 400 (including banned non-commercial lip-sync engines).
-    health_feat = client.get("/health").json()["features"]
-    assert health_feat["lip_sync_ready"] is True and health_feat["lip_sync_face_detector"] == "mediapipe_facemesh_apache2"
+    # Invalid dubbing requests rejected with 400.
     for bad in (
-        {"action": "unknown_action"},
+        {"action": "lipsync"},
         {"action": "prep"},
         {"action": "prep", "source_video_uri": "volume://other-dir/a.mp4"},
         {"action": "mix", "dubbed_segments": [{"start_s": 0.0, "end_s": 1.0, "audio_b64": "QQ=="}]},
         {"action": "mix", "prep_job_id": "dubp_1", "dubbed_segments": []},
         {"action": "mix", "prep_job_id": "dubp_1", "dubbed_segments": [{"start_s": 0.0, "end_s": 1.0, "audio_b64": "QQ=="}], "ducking_db": 5.0},
-        {"action": "lipsync", "mix_job_id": "dubm_1", "lip_sync_mode": "wav2lip"},
-        {"action": "lipsync", "mix_job_id": "dubm_1", "lip_sync_mode": "insightface"},
-        {"action": "lipsync", "lip_sync_mode": "fast"},
-        {"action": "lipsync", "mix_job_id": "dubm_1", "lip_sync_mode": "fast", "max_yaw_deg": 90.0},
     ):
         resp = client.post(route, json=bad)
         assert resp.status_code == 400, (bad, resp.status_code, resp.text)
@@ -537,31 +564,6 @@ def verify_video_dub_media(worker, client, scratch):
     worker.mix_dubbed_video_job.spawn.assert_called_once()
     assert client.post(f"{route}/{mix_id}/cancel").json()["status"] == "cancelled"
 
-    # Valid Phase 3 LipSync submit -> 202 + cancel.
-    ls_spawn = worker.LipSyncWorker.return_value.lipsync_video_job.spawn
-    ls_ok = client.post(route, json={"action": "lipsync", "mix_job_id": "dubm_001", "lip_sync_mode": "fast", "max_yaw_deg": 35.0})
-    assert ls_ok.status_code == 202, ls_ok.text
-    ls_id = ls_ok.json()["id"]
-    assert ls_id.startswith("dubl_")
-    ls_spawn.assert_called_once()
-    assert client.post(f"{route}/{ls_id}/cancel").json()["status"] == "cancelled"
-
-    # KB-007 4-Condition Hard Shot Gate + Window Planner + Feathered Color-Matched Paste-Back.
-    good_shot = {"start_s": 0.0, "end_s": 2.0, "frame_count": 50, "has_face": True, "face_width_px": 220, "face_width_ratio": 0.20, "yaw_deg": 12.0, "mouth_visibility": 0.92, "active_speaker_score": 0.85}
-    small_shot = {**good_shot, "start_s": 2.0, "end_s": 4.0, "face_width_px": 60, "face_width_ratio": 0.03}
-    narration_shot = {**good_shot, "start_s": 4.0, "end_s": 6.0, "active_speaker_score": 0.10}
-    side_shot = {**good_shot, "start_s": 6.0, "end_s": 8.0, "yaw_deg": 55.0}
-    occluded_shot = {**good_shot, "start_s": 8.0, "end_s": 10.0, "mouth_visibility": 0.30}
-    assert worker.evaluate_shot_lipsync_gate(good_shot) == (True, [])
-    assert "face_too_small_or_absent" in worker.evaluate_shot_lipsync_gate(small_shot)[1]
-    assert "inactive_speaker_or_narration" in worker.evaluate_shot_lipsync_gate(narration_shot)[1]
-    assert "extreme_side_profile" in worker.evaluate_shot_lipsync_gate(side_shot)[1]
-    assert "mouth_occluded" in worker.evaluate_shot_lipsync_gate(occluded_shot)[1]
-    assert worker.evaluate_shot_lipsync_gate(side_shot, force_all_frames=True)[0] is True
-
-    plan = worker.plan_lipsync_windows([good_shot, small_shot, narration_shot, side_shot, occluded_shot])
-    assert plan["gated_in_count"] == 1 and plan["passthrough_count"] == 4 and plan["gpu_frames_saved_pct"] == 80.0, plan
-
     # Multi-speaker cosine clustering, clean ref selection, SRT builder & sidechain ducking envelope.
     labels = worker.cluster_speaker_embeddings([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.98, 0.1, 0.0], [0.05, 0.99, 0.0]], max_speakers=4)
     assert labels == ["SPK_00", "SPK_01", "SPK_00", "SPK_01"], labels
@@ -580,25 +582,6 @@ def verify_video_dub_media(worker, client, scratch):
     voice[sr : int(sr * 1.6)] = 0.25  # Active speech between 1.0s and 1.6s
     gain = worker.compute_sidechain_gain_envelope(voice, sr, ducking_db=-3.5)
     assert float(gain[100]) > 0.99 and float(gain[int(sr * 1.3)]) < 0.72, (float(gain[100]), float(gain[int(sr * 1.3)]))
-
-    # Feathered paste-back keeps outer border untouched while updating center mouth ROI cleanly.
-    orig = np.full((120, 120, 3), 100, dtype=np.uint8)
-    synth = np.full((60, 60, 3), 180, dtype=np.uint8)
-    blended = worker.blend_mouth_region_feathered(orig, synth, (30, 30, 90, 90), feather_px=12, color_match=False)
-    assert int(blended[10, 10, 0]) == 100 and int(blended[30, 30, 0]) == 100 and int(blended[60, 60, 0]) == 180
-
-    # Gated frame loop: ONLY frames inside gated-in windows get synthesized; outside frames remain byte-identical!
-    f_seq = [orig.copy() for _ in range(10)]
-    rendered, n_syn, n_raw = worker.render_gated_video_frames(
-        f_seq,
-        [{"start_s": 0.2, "end_s": 0.5}],
-        fps=10.0,
-        detect_bbox_fn=lambda _f: (30, 30, 90, 90),
-        synthesize_patch_fn=lambda _i, _f, _b: synth,
-        color_match=False,
-    )
-    assert n_syn == 4 and n_raw == 6, (n_syn, n_raw)
-    assert rendered[0] is f_seq[0] and int(rendered[3][60, 60, 0]) == 180 and rendered[8] is f_seq[8]
 
 
 def verify_lokarts_upload(worker, client, scratch):

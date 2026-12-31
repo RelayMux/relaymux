@@ -22,15 +22,6 @@ const (
 	TTSEngineVoxCPM2    TTSEngine = "voxcpm2"
 )
 
-// LipSyncMode selects KB-007 3-tier lip-sync routing ("off" default | "fast" MuseTalk 1.5 | "hq" LatentSync 1.6).
-type LipSyncMode string
-
-const (
-	LipSyncOff  LipSyncMode = "off"
-	LipSyncFast LipSyncMode = "fast"
-	LipSyncHQ   LipSyncMode = "hq"
-)
-
 // SpeakerProfile describes one clustered speaker discovered during video prep.
 type SpeakerProfile struct {
 	SpeakerID       string  `json:"speaker_id"`
@@ -103,35 +94,6 @@ type MixResult struct {
 	SubtitlesPath  string          `json:"subtitles_path,omitempty"`
 }
 
-// LipSyncRequest submits optional Stage 5 (KB-007 4-Condition MediaPipe Gate + MuseTalk 1.5 / LatentSync 1.6)
-// or standalone Digital Human talking-head rendering.
-type LipSyncRequest struct {
-	LipSyncMode        LipSyncMode `json:"lip_sync_mode"`
-	MixJobID           string      `json:"mix_job_id,omitempty"`
-	SourceVideoURI     string      `json:"source_video_uri,omitempty"`
-	SourceVideoB64     string      `json:"source_video_b64,omitempty"`
-	AudioURI           string      `json:"audio_uri,omitempty"`
-	AudioB64           string      `json:"audio_b64,omitempty"`
-	MaxYawDeg          float64     `json:"max_yaw_deg,omitempty"`
-	MinFacePX          int         `json:"min_face_px,omitempty"`
-	MinASDScore        float64     `json:"min_asd_score,omitempty"`
-	MinMouthVisibility float64     `json:"min_mouth_visibility,omitempty"`
-	ForceAllFrames     bool        `json:"force_all_frames,omitempty"`
-}
-
-// LipSyncResult summarizes the completed Stage 5 lip-sync render and shot-gating savings.
-type LipSyncResult struct {
-	LipSyncJobID      string         `json:"lipsync_job_id"`
-	LipSyncMode       LipSyncMode    `json:"lip_sync_mode"`
-	EngineUsed        string         `json:"engine_used,omitempty"`
-	DurationMS        int            `json:"duration_ms"`
-	GatedInCount      int            `json:"gated_in_count"`
-	PassthroughCount  int            `json:"passthrough_count"`
-	GPUFramesSavedPct float64        `json:"gpu_frames_saved_pct"`
-	SkippedReasons    map[string]int `json:"skipped_reasons,omitempty"`
-	ContentPath       string         `json:"content_path"`
-}
-
 // SpeechSynthRequest drives either IndexTTS-2.5 or VoxCPM2 via /v1/audio/speech.
 type SpeechSynthRequest struct {
 	Model              string    `json:"model"`
@@ -158,14 +120,13 @@ type SpeechSynthResult struct {
 	SlotLocked         bool    `json:"slot_locked,omitempty"`
 }
 
-// MediaClient abstracts the video-dub-media Modal worker (Stage 1 Prep + Stage 4 CPU Mix + Stage 5 LipSync).
+// MediaClient abstracts the video-dub-media Modal worker (Stage 1 L4 Prep + Stage 4 pure-CPU lossless Mix).
 type MediaClient interface {
 	UploadInput(ctx context.Context, filename, contentType string, data []byte) (string, error)
 	Prep(ctx context.Context, req PrepRequest) (PrepResult, error)
 	FetchAsset(ctx context.Context, prepJobID, assetName string) ([]byte, error)
 	Mix(ctx context.Context, req MixRequest) (MixResult, error)
-	LipSync(ctx context.Context, req LipSyncRequest) (LipSyncResult, error)
-	FetchOutputVideo(ctx context.Context, jobID string) ([]byte, error)
+	FetchOutputVideo(ctx context.Context, mixJobID string) ([]byte, error)
 	FetchSubtitles(ctx context.Context, mixJobID string) (string, error)
 }
 
@@ -221,25 +182,19 @@ type PrepareRequest struct {
 	Glossary         map[string]string `json:"glossary,omitempty"`
 }
 
-// RenderOptions configures Stage 3 (TTS) + Stage 4 (pure-CPU Sidechain Mix) + optional Stage 5 (LipSync).
+// RenderOptions configures Stage 3 (TTS) + Stage 4 (pure-CPU Sidechain Mix & lossless -c:v copy).
 type RenderOptions struct {
-	TTSEngine          TTSEngine   `json:"tts_engine,omitempty"`
-	UseSourceEmoAudio  *bool       `json:"use_source_emo_audio,omitempty"`
-	DefaultEmoAlpha    float64     `json:"default_emo_alpha,omitempty"`
-	DuckingDB          float64     `json:"ducking_db,omitempty"`
-	TargetLUFS         float64     `json:"target_lufs,omitempty"`
-	MaxAtempo          float64     `json:"max_atempo,omitempty"`
-	EmitSRT            bool        `json:"emit_srt"`
-	LipSyncMode        LipSyncMode `json:"lip_sync_mode,omitempty"`
-	MaxYawDeg          float64     `json:"max_yaw_deg,omitempty"`
-	MinFacePX          int         `json:"min_face_px,omitempty"`
-	MinASDScore        float64     `json:"min_asd_score,omitempty"`
-	MinMouthVisibility float64     `json:"min_mouth_visibility,omitempty"`
-	ForceAllFrames     bool        `json:"force_all_frames,omitempty"`
-	FetchArtifacts     bool        `json:"fetch_artifacts,omitempty"`
+	TTSEngine         TTSEngine `json:"tts_engine,omitempty"`
+	UseSourceEmoAudio *bool     `json:"use_source_emo_audio,omitempty"`
+	DefaultEmoAlpha   float64   `json:"default_emo_alpha,omitempty"`
+	DuckingDB         float64   `json:"ducking_db,omitempty"`
+	TargetLUFS        float64   `json:"target_lufs,omitempty"`
+	MaxAtempo         float64   `json:"max_atempo,omitempty"`
+	EmitSRT           bool      `json:"emit_srt"`
+	FetchArtifacts    bool      `json:"fetch_artifacts,omitempty"`
 }
 
-// ExecuteRequest runs the full end-to-end pipeline without pausing for manual review.
+// ExecuteRequest runs the full end-to-end 4-stage pipeline without pausing for manual review.
 type ExecuteRequest struct {
 	Prepare PrepareRequest
 	Render  RenderOptions
@@ -247,55 +202,20 @@ type ExecuteRequest struct {
 
 // DubResult summarizes the completed video dubbing pipeline output.
 type DubResult struct {
-	PrepJobID         string          `json:"prep_job_id"`
-	MixJobID          string          `json:"mix_job_id"`
-	LipSyncJobID      string          `json:"lipsync_job_id,omitempty"`
-	LipSyncMode       LipSyncMode     `json:"lip_sync_mode,omitempty"`
-	GatedInCount      int             `json:"gated_in_count,omitempty"`
-	PassthroughCount  int             `json:"passthrough_count,omitempty"`
-	GPUFramesSavedPct float64         `json:"gpu_frames_saved_pct,omitempty"`
-	TTSEngine         TTSEngine       `json:"tts_engine"`
-	DurationMS        int             `json:"duration_ms"`
-	MaxAbsDriftMS     int             `json:"max_abs_drift_ms"`
-	AllFitSlot        bool            `json:"all_fit_slot"`
-	Slots             []MixSlotReport `json:"slots"`
-	TotalTTSCalls     int             `json:"total_tts_calls"`
-	SlotLockedCount   int             `json:"slot_locked_count"`
-	ContentPath       string          `json:"content_path"`
-	SubtitlesPath     string          `json:"subtitles_path,omitempty"`
-	VideoBytes        []byte          `json:"-"`
-	SubtitlesSRT      string          `json:"subtitles_srt,omitempty"`
-	Script            *DubScript      `json:"script,omitempty"`
-}
-
-// DigitalHumanRequest drives daily talking-head videos from a reusable loopable base plate
-// (e.g. generated once by minimax-h3-lite) + VoxCPM2/IndexTTS-2.5 speech + LipSyncWorker.
-type DigitalHumanRequest struct {
-	BaseVideoBytes []byte
-	BaseFilename   string
-	BaseVideoURI   string
-	Text           string
-	Language       string
-	Instructions   string
-	ReferenceAudio string
-	TTSEngine      TTSEngine
-	LipSyncMode    LipSyncMode
-	ForceAllFrames *bool
-	FetchArtifacts bool
-}
-
-// DigitalHumanResult returns the finished talking-head digital human video & telemetry.
-type DigitalHumanResult struct {
-	LipSyncJobID      string      `json:"lipsync_job_id"`
-	TTSEngine         TTSEngine   `json:"tts_engine"`
-	LipSyncMode       LipSyncMode `json:"lip_sync_mode"`
-	AudioDurationMS   int         `json:"audio_duration_ms"`
-	DurationMS        int         `json:"duration_ms"`
-	GatedInCount      int         `json:"gated_in_count"`
-	PassthroughCount  int         `json:"passthrough_count"`
-	GPUFramesSavedPct float64     `json:"gpu_frames_saved_pct"`
-	ContentPath       string      `json:"content_path"`
-	VideoBytes        []byte      `json:"-"`
+	PrepJobID       string          `json:"prep_job_id"`
+	MixJobID        string          `json:"mix_job_id"`
+	TTSEngine       TTSEngine       `json:"tts_engine"`
+	DurationMS      int             `json:"duration_ms"`
+	MaxAbsDriftMS   int             `json:"max_abs_drift_ms"`
+	AllFitSlot      bool            `json:"all_fit_slot"`
+	Slots           []MixSlotReport `json:"slots"`
+	TotalTTSCalls   int             `json:"total_tts_calls"`
+	SlotLockedCount int             `json:"slot_locked_count"`
+	ContentPath     string          `json:"content_path"`
+	SubtitlesPath   string          `json:"subtitles_path,omitempty"`
+	VideoBytes      []byte          `json:"-"`
+	SubtitlesSRT    string          `json:"subtitles_srt,omitempty"`
+	Script          *DubScript      `json:"script,omitempty"`
 }
 
 // Orchestrator coordinates Prep -> Equal-Length Translate -> Bounded-Concurrent TTS -> Pure-CPU Mix.
@@ -627,7 +547,6 @@ func (o *Orchestrator) RenderFromScript(ctx context.Context, script *DubScript, 
 	result := &DubResult{
 		PrepJobID:       script.PrepJobID,
 		MixJobID:        mixRes.MixJobID,
-		LipSyncMode:     LipSyncOff,
 		TTSEngine:       defaultEngine,
 		DurationMS:      mixRes.DurationMS,
 		MaxAbsDriftMS:   mixRes.MaxAbsDriftMS,
@@ -640,35 +559,8 @@ func (o *Orchestrator) RenderFromScript(ctx context.Context, script *DubScript, 
 		Script:          script,
 	}
 
-	finalVideoJobID := mixRes.MixJobID
-	lsMode := LipSyncMode(strings.ToLower(strings.TrimSpace(string(opts.LipSyncMode))))
-	if lsMode != "" && lsMode != LipSyncOff {
-		if lsMode != LipSyncFast && lsMode != LipSyncHQ {
-			return nil, fmt.Errorf("unsupported lip_sync_mode %q (expected off, fast, or hq)", lsMode)
-		}
-		lsRes, lsErr := o.Media.LipSync(ctx, LipSyncRequest{
-			LipSyncMode:        lsMode,
-			MixJobID:           mixRes.MixJobID,
-			MaxYawDeg:          opts.MaxYawDeg,
-			MinFacePX:          opts.MinFacePX,
-			MinASDScore:        opts.MinASDScore,
-			MinMouthVisibility: opts.MinMouthVisibility,
-			ForceAllFrames:     opts.ForceAllFrames,
-		})
-		if lsErr != nil {
-			return nil, fmt.Errorf("stage 5 lip-sync (%s) failed: %w", lsMode, lsErr)
-		}
-		result.LipSyncJobID = lsRes.LipSyncJobID
-		result.LipSyncMode = lsMode
-		result.GatedInCount = lsRes.GatedInCount
-		result.PassthroughCount = lsRes.PassthroughCount
-		result.GPUFramesSavedPct = lsRes.GPUFramesSavedPct
-		result.ContentPath = lsRes.ContentPath
-		finalVideoJobID = lsRes.LipSyncJobID
-	}
-
 	if opts.FetchArtifacts {
-		mp4, err := o.Media.FetchOutputVideo(ctx, finalVideoJobID)
+		mp4, err := o.Media.FetchOutputVideo(ctx, mixRes.MixJobID)
 		if err != nil {
 			return nil, fmt.Errorf("fetch final dubbed video: %w", err)
 		}
@@ -683,95 +575,6 @@ func (o *Orchestrator) RenderFromScript(ctx context.Context, script *DubScript, 
 	}
 
 	return result, nil
-}
-
-// RenderDigitalHuman turns a creator's base loop video + script text into a lip-synced talking-head video
-// (defaults to VoxCPM2 48kHz speech + MuseTalk 1.5 fast commercial-clean lip-sync).
-func (o *Orchestrator) RenderDigitalHuman(ctx context.Context, req DigitalHumanRequest) (*DigitalHumanResult, error) {
-	if o == nil || o.Media == nil {
-		return nil, fmt.Errorf("dubbing orchestrator requires MediaClient")
-	}
-	text := strings.TrimSpace(req.Text)
-	if text == "" {
-		return nil, fmt.Errorf("RenderDigitalHuman requires non-empty Text")
-	}
-	srcURI := strings.TrimSpace(req.BaseVideoURI)
-	if srcURI == "" {
-		if len(req.BaseVideoBytes) == 0 {
-			return nil, fmt.Errorf("RenderDigitalHuman requires BaseVideoBytes or BaseVideoURI")
-		}
-		fn := strings.TrimSpace(req.BaseFilename)
-		if fn == "" {
-			fn = "digital_human_base.mp4"
-		}
-		var err error
-		srcURI, err = o.Media.UploadInput(ctx, fn, "video/mp4", req.BaseVideoBytes)
-		if err != nil {
-			return nil, fmt.Errorf("upload digital human base video: %w", err)
-		}
-	}
-
-	engine := req.TTSEngine
-	if engine == "" || engine == TTSEngineAuto {
-		if o.VoxCPM != nil {
-			engine = TTSEngineVoxCPM2
-		} else {
-			engine = TTSEngineIndexTTS25
-		}
-	}
-	resolvedEngine, err := o.resolveEngine(engine)
-	if err != nil {
-		return nil, err
-	}
-	speechRes, err := o.speechClientFor(resolvedEngine).Synthesize(ctx, SpeechSynthRequest{
-		Model:          string(resolvedEngine),
-		Input:          text,
-		Language:       strings.ToUpper(normalizeLangCode(req.Language)),
-		Instructions:   strings.TrimSpace(req.Instructions),
-		ReferenceAudio: strings.TrimSpace(req.ReferenceAudio),
-		ResponseFormat: "wav",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("digital human speech synthesis failed: %w", err)
-	}
-
-	lsMode := req.LipSyncMode
-	if lsMode == "" || lsMode == LipSyncOff {
-		lsMode = LipSyncFast
-	}
-	forceAll := true
-	if req.ForceAllFrames != nil {
-		forceAll = *req.ForceAllFrames
-	}
-	lsRes, err := o.Media.LipSync(ctx, LipSyncRequest{
-		LipSyncMode:    lsMode,
-		SourceVideoURI: srcURI,
-		AudioB64:       "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(speechRes.AudioBytes),
-		ForceAllFrames: forceAll,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("digital human lip-sync failed: %w", err)
-	}
-
-	out := &DigitalHumanResult{
-		LipSyncJobID:      lsRes.LipSyncJobID,
-		TTSEngine:         resolvedEngine,
-		LipSyncMode:       lsMode,
-		AudioDurationMS:   speechRes.DurationMS,
-		DurationMS:        lsRes.DurationMS,
-		GatedInCount:      lsRes.GatedInCount,
-		PassthroughCount:  lsRes.PassthroughCount,
-		GPUFramesSavedPct: lsRes.GPUFramesSavedPct,
-		ContentPath:       lsRes.ContentPath,
-	}
-	if req.FetchArtifacts {
-		mp4, err := o.Media.FetchOutputVideo(ctx, lsRes.LipSyncJobID)
-		if err != nil {
-			return nil, fmt.Errorf("fetch digital human video: %w", err)
-		}
-		out.VideoBytes = mp4
-	}
-	return out, nil
 }
 
 // Execute runs all 4 stages end-to-end without manual script edits.
@@ -966,83 +769,6 @@ func (c *HTTPMediaClient) Mix(ctx context.Context, req MixRequest) (MixResult, e
 		Slots:         slots,
 		ContentPath:   contentPath,
 		SubtitlesPath: parsed.SubtitlesURL,
-	}, nil
-}
-
-func (c *HTTPMediaClient) LipSync(ctx context.Context, req LipSyncRequest) (LipSyncResult, error) {
-	mode := req.LipSyncMode
-	if mode == "" || mode == LipSyncOff {
-		mode = LipSyncFast
-	}
-	payload := map[string]any{
-		"action":           "lipsync",
-		"lip_sync_mode":    string(mode),
-		"force_all_frames": req.ForceAllFrames,
-	}
-	if req.MixJobID != "" {
-		payload["mix_job_id"] = req.MixJobID
-	}
-	if req.SourceVideoURI != "" {
-		payload["source_video_uri"] = req.SourceVideoURI
-	}
-	if req.SourceVideoB64 != "" {
-		payload["source_video_b64"] = req.SourceVideoB64
-	}
-	if req.AudioURI != "" {
-		payload["audio_uri"] = req.AudioURI
-	}
-	if req.AudioB64 != "" {
-		payload["audio_b64"] = req.AudioB64
-	}
-	if req.MaxYawDeg > 0 {
-		payload["max_yaw_deg"] = req.MaxYawDeg
-	}
-	if req.MinFacePX > 0 {
-		payload["min_face_px"] = req.MinFacePX
-	}
-	if req.MinASDScore > 0 {
-		payload["min_asd_score"] = req.MinASDScore
-	}
-	if req.MinMouthVisibility > 0 {
-		payload["min_mouth_visibility"] = req.MinMouthVisibility
-	}
-	jobID, err := c.submitDubbing(ctx, payload)
-	if err != nil {
-		return LipSyncResult{}, err
-	}
-	rawRec, err := c.pollDubbingUntilDone(ctx, jobID)
-	if err != nil {
-		return LipSyncResult{}, err
-	}
-	var parsed struct {
-		DurationMS int    `json:"duration_ms"`
-		VideoURL   string `json:"video_url"`
-		LipSync    struct {
-			LipSyncMode       string         `json:"lip_sync_mode"`
-			EngineUsed        string         `json:"engine_used"`
-			GatedInCount      int            `json:"gated_in_count"`
-			PassthroughCount  int            `json:"passthrough_count"`
-			GPUFramesSavedPct float64        `json:"gpu_frames_saved_pct"`
-			SkippedReasons    map[string]int `json:"skipped_reasons"`
-		} `json:"lipsync"`
-	}
-	if err := json.Unmarshal(rawRec, &parsed); err != nil {
-		return LipSyncResult{}, fmt.Errorf("decode lipsync result: %w", err)
-	}
-	contentPath := parsed.VideoURL
-	if contentPath == "" {
-		contentPath = "/v1/videos/dubbing/" + jobID + "/content"
-	}
-	return LipSyncResult{
-		LipSyncJobID:      jobID,
-		LipSyncMode:       LipSyncMode(parsed.LipSync.LipSyncMode),
-		EngineUsed:        parsed.LipSync.EngineUsed,
-		DurationMS:        parsed.DurationMS,
-		GatedInCount:      parsed.LipSync.GatedInCount,
-		PassthroughCount:  parsed.LipSync.PassthroughCount,
-		GPUFramesSavedPct: parsed.LipSync.GPUFramesSavedPct,
-		SkippedReasons:    parsed.LipSync.SkippedReasons,
-		ContentPath:       contentPath,
 	}, nil
 }
 

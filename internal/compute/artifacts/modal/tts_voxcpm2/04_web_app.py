@@ -61,6 +61,12 @@ def web_app():
                 "sample_rate": NATIVE_SAMPLE_RATE,
                 "max_input_chars": MAX_INPUT_CHARS,
                 "max_reference_audio_bytes": MAX_REFERENCE_AUDIO_BYTES,
+                "tunable_parameters": [
+                    "voice", "instructions", "speed", "cfg_value", "inference_timesteps",
+                    "pause_ms", "max_chunk_chars", "disable_chunking", "sanitize_style",
+                    "lock_chunk_timbre", "normalize_loudness", "target_lufs",
+                    "normalize_text", "retry_badcase", "retry_badcase_max_times", "seed",
+                ],
             },
         }
 

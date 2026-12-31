@@ -15,7 +15,7 @@ def normalize_dubbing_spec(body: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("Request body must be a JSON object")
     action = str(body.get("action") or "prep").strip().lower()
     if action not in VALID_ACTIONS:
-        raise ValueError(f"Unsupported action '{action}'; expected one of: prep, mix, lipsync")
+        raise ValueError(f"Unsupported action '{action}'; expected one of: prep, mix")
 
     if action == "prep":
         src_uri = body.get("source_video_uri")
@@ -33,51 +33,6 @@ def normalize_dubbing_spec(body: Dict[str, Any]) -> Dict[str, Any]:
             "source_video_b64": str(src_b64) if src_b64 else None,
             "source_language": str(body.get("source_language") or "auto").strip().lower(),
             "max_speakers": max_spk,
-        }
-
-    if action == "lipsync":
-        raw_mode = str(body.get("lip_sync_mode") or body.get("engine") or "fast").strip().lower()
-        if raw_mode in BANNED_LIPSYNC_ENGINES:
-            raise ValueError(f"Engine '{raw_mode}' is prohibited due to non-commercial licensing; use 'fast' or 'hq'")
-        if raw_mode not in VALID_LIPSYNC_MODES:
-            raise ValueError(f"Unsupported lip_sync_mode '{raw_mode}'; expected one of: fast, hq")
-        mix_job_id = str(body.get("mix_job_id") or "").strip()
-        if mix_job_id and not JOB_ID_RE.fullmatch(mix_job_id):
-            raise ValueError("Invalid mix_job_id")
-        src_uri = body.get("source_video_uri")
-        src_b64 = body.get("source_video_b64") or body.get("video_base64")
-        if not mix_job_id and not src_uri and not src_b64:
-            raise ValueError("lipsync action requires mix_job_id, source_video_uri, or source_video_b64")
-        if src_uri and not str(src_uri).startswith(("volume://video-dub-inputs/", "volume://video-dub-work/", "volume://video-dub-outputs/")):
-            raise ValueError("source_video_uri must reference a file under volume://video-dub-{inputs,work,outputs}/")
-        aud_uri = body.get("audio_uri")
-        if aud_uri and not str(aud_uri).startswith(("volume://video-dub-inputs/", "volume://video-dub-work/")):
-            raise ValueError("audio_uri must reference a file under volume://video-dub-{inputs,work}/")
-        max_yaw = float(body.get("max_yaw_deg") if body.get("max_yaw_deg") is not None else DEFAULT_MAX_YAW_DEG)
-        if not math.isfinite(max_yaw) or max_yaw < 10.0 or max_yaw > 75.0:
-            raise ValueError("max_yaw_deg must be between 10.0 and 75.0")
-        min_face = int(body.get("min_face_px") if body.get("min_face_px") is not None else DEFAULT_MIN_FACE_PX)
-        if min_face < 32 or min_face > 512:
-            raise ValueError("min_face_px must be between 32 and 512")
-        min_asd = float(body.get("min_asd_score") if body.get("min_asd_score") is not None else DEFAULT_MIN_ASD_SCORE)
-        if not math.isfinite(min_asd) or min_asd < 0.0 or min_asd > 1.0:
-            raise ValueError("min_asd_score must be between 0.0 and 1.0")
-        min_vis = float(body.get("min_mouth_visibility") if body.get("min_mouth_visibility") is not None else DEFAULT_MIN_MOUTH_VISIBILITY)
-        if not math.isfinite(min_vis) or min_vis < 0.0 or min_vis > 1.0:
-            raise ValueError("min_mouth_visibility must be between 0.0 and 1.0")
-        return {
-            "action": "lipsync",
-            "lip_sync_mode": raw_mode,
-            "mix_job_id": mix_job_id or None,
-            "source_video_uri": str(src_uri) if src_uri else None,
-            "source_video_b64": str(src_b64) if src_b64 else None,
-            "audio_uri": str(aud_uri) if aud_uri else None,
-            "audio_b64": str(body["audio_b64"]) if body.get("audio_b64") else None,
-            "max_yaw_deg": round(max_yaw, 1),
-            "min_face_px": min_face,
-            "min_asd_score": round(min_asd, 3),
-            "min_mouth_visibility": round(min_vis, 3),
-            "force_all_frames": bool(body.get("force_all_frames", False)),
         }
 
     # action == "mix"
@@ -162,10 +117,6 @@ def web_app():
                 "lossless_mp4_remux": True,
                 "one_way_inputs_upload": True,
                 "max_input_upload_bytes": MAX_INPUT_UPLOAD_BYTES,
-                "lip_sync_ready": True,
-                "lip_sync_modes": sorted(VALID_LIPSYNC_MODES),
-                "lip_sync_face_detector": "mediapipe_facemesh_apache2",
-                "banned_noncommercial_engines": sorted(BANNED_LIPSYNC_ENGINES),
             },
         }
 
@@ -238,7 +189,7 @@ def web_app():
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        prefix = {"prep": "dubp", "mix": "dubm", "lipsync": "dubl"}[spec["action"]]
+        prefix = "dubp" if spec["action"] == "prep" else "dubm"
         job_id = f"{prefix}_{secrets.token_hex(12)}"
         initial_rec: Dict[str, Any] = {
             "id": job_id,
@@ -255,8 +206,6 @@ def web_app():
         jobs_dict[job_id] = initial_rec
         if spec["action"] == "prep":
             DubPrepWorker().prep_video_job.spawn(job_id, spec)
-        elif spec["action"] == "lipsync":
-            LipSyncWorker().lipsync_video_job.spawn(job_id, spec)
         else:
             mix_dubbed_video_job.spawn(job_id, spec)
         return JSONResponse(status_code=202, content=_format_dub_response(initial_rec))

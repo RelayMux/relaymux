@@ -137,12 +137,32 @@ def synthesize_indextts25_chunks(
             infer_kwargs["emo_vector"] = emo_vec
             infer_kwargs["emo_alpha"] = emo_alpha
 
+        for opt_k in (
+            "temperature",
+            "top_p",
+            "top_k",
+            "repetition_penalty",
+            "num_beams",
+            "interval_silence",
+            "max_mel_tokens",
+            "max_text_tokens_per_segment",
+            "use_random",
+        ):
+            if spec.get(opt_k) is not None:
+                infer_kwargs[opt_k] = spec[opt_k]
+
         tts.infer(**infer_kwargs)
 
         # Closed-loop 2-pass duration calibration when target_duration_ms is requested on a single utterance.
         if target_ms is not None and len(chunks) == 1 and abs(base_df - 1.0) < 1e-3:
             pass1_ms = probe_ms_fn(out_p)
-            calibrated_df = compute_closed_loop_duration_factor(pass1_ms, int(target_ms))
+            calibrated_df = compute_closed_loop_duration_factor(
+                pass1_ms,
+                int(target_ms),
+                tolerance_ms=int(spec.get("slot_lock_tolerance_ms") or SLOT_LOCK_TOLERANCE_MS),
+                min_factor=float(spec.get("slot_lock_min_factor") or SLOT_LOCK_MIN_FACTOR),
+                max_factor=float(spec.get("slot_lock_max_factor") or SLOT_LOCK_MAX_FACTOR),
+            )
             tuning_info["pass1_ms"] = pass1_ms
             if calibrated_df is not None:
                 stage["name"] = "generate_pass2_slot_lock"
@@ -294,7 +314,7 @@ class IndexTTS25Worker:
                     sr_used = NATIVE_SAMPLE_RATE
                 else:
                     raw_wav = tmp_root / "stitched.wav"
-                    sr_used = concat_wav_files(wav_paths, raw_wav)
+                    sr_used = concat_wav_files(wav_paths, raw_wav, pause_ms=int(spec.get("pause_ms", 220)))
 
                 out_fmt = normalize_audio_format(spec.get("audio_format") or "mp3")
                 Path(OUTPUTS_DIR).mkdir(parents=True, exist_ok=True)
@@ -305,6 +325,7 @@ class IndexTTS25Worker:
                     audio_format=out_fmt,
                     speed=float(spec.get("speed", 1.0)),
                     normalize_loudness=bool(spec.get("normalize_loudness", True)),
+                    target_lufs=float(spec.get("target_lufs", -16.0)),
                     sample_rate=sr_used,
                 )
 

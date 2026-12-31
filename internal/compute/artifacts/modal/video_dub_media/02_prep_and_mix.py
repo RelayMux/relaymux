@@ -47,11 +47,7 @@ def download_weights() -> Dict[str, Any]:
 
     t0 = time.perf_counter()
     weights_vol.reload()
-    for d in (
-        WEIGHTS_DIR, WHISPER_DIR, BS_ROFORMER_DIR, CAMPPLUS_DIR,
-        LIPSYNC_DIR, MUSETALK_DIR, SD_VAE_DIR, WHISPER_TINY_DIR, LATENTSYNC_DIR,
-        INPUTS_DIR, WORK_DIR, OUTPUTS_DIR,
-    ):
+    for d in (WEIGHTS_DIR, WHISPER_DIR, BS_ROFORMER_DIR, CAMPPLUS_DIR, INPUTS_DIR, WORK_DIR, OUTPUTS_DIR):
         Path(d).mkdir(parents=True, exist_ok=True)
     torch_ckpts = Path(TORCH_CACHE_DIR) / "hub" / "checkpoints"
     torch_ckpts.mkdir(parents=True, exist_ok=True)
@@ -99,41 +95,7 @@ def download_weights() -> Dict[str, Any]:
         resp.raise_for_status()
         ht_dst.write_bytes(resp.content)
 
-    # 4. Commercial-safe Lip-Sync Tier-fast weights: MuseTalk 1.5 (MIT) + SD-VAE-ft-mse + Whisper-tiny
-    if not (Path(MUSETALK_DIR) / "musetalkV15" / "unet.pth").is_file():
-        print(f"[video-dub][download] syncing {HF_MUSETALK_REPO} (v1.5) -> {MUSETALK_DIR}", flush=True)
-        snapshot_download(
-            repo_id=HF_MUSETALK_REPO,
-            local_dir=MUSETALK_DIR,
-            allow_patterns=["musetalkV15/*"],
-            ignore_patterns=["*.md", ".gitattributes"],
-        )
-    if not (Path(SD_VAE_DIR) / "config.json").is_file():
-        print(f"[video-dub][download] syncing {HF_SD_VAE_REPO} -> {SD_VAE_DIR}", flush=True)
-        snapshot_download(
-            repo_id=HF_SD_VAE_REPO,
-            local_dir=SD_VAE_DIR,
-            ignore_patterns=["*.md", ".gitattributes", "*.ckpt"],
-        )
-    if not (Path(WHISPER_TINY_DIR) / "config.json").is_file():
-        print(f"[video-dub][download] syncing {HF_WHISPER_TINY_REPO} -> {WHISPER_TINY_DIR}", flush=True)
-        snapshot_download(
-            repo_id=HF_WHISPER_TINY_REPO,
-            local_dir=WHISPER_TINY_DIR,
-            ignore_patterns=["*.md", ".gitattributes", "flax_*", "tf_*"],
-        )
-    if os.environ.get("VIDEO_DUB_PREWARM_LATENTSYNC", "false").lower() == "true":
-        if not (Path(LATENTSYNC_DIR) / "latentsync_unet.pt").is_file():
-            print(f"[video-dub][download] syncing {HF_LATENTSYNC_REPO} -> {LATENTSYNC_DIR}", flush=True)
-            snapshot_download(
-                repo_id=HF_LATENTSYNC_REPO,
-                local_dir=LATENTSYNC_DIR,
-                ignore_patterns=["*.md", ".gitattributes"],
-            )
-
     verified = assert_prep_weights_prepopulated()
-    verified["has_musetalk15"] = (Path(MUSETALK_DIR) / "musetalkV15" / "unet.pth").is_file()
-    verified["has_latentsync16"] = (Path(LATENTSYNC_DIR) / "latentsync_unet.pt").is_file()
     weights_vol.commit()
     elapsed = round(time.perf_counter() - t0, 2)
     summary = {"ok": True, "elapsed_s": elapsed, **verified, **build_compliance_metadata()}

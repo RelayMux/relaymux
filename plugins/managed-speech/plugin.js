@@ -30,8 +30,29 @@ var FORWARD_FIELDS = [
   "emo_alpha",
   "duration_factor",
   "target_duration_ms",
+  "slot_lock_min_factor",
+  "slot_lock_max_factor",
+  "slot_lock_tolerance_ms",
   "language",
+  "pause_ms",
+  "max_chunk_chars",
+  "disable_chunking",
+  "sanitize_style",
+  "lock_chunk_timbre",
   "normalize_loudness",
+  "target_lufs",
+  "normalize_text",
+  "retry_badcase",
+  "retry_badcase_max_times",
+  "temperature",
+  "top_p",
+  "top_k",
+  "repetition_penalty",
+  "num_beams",
+  "interval_silence",
+  "max_mel_tokens",
+  "max_text_tokens_per_segment",
+  "use_random",
   "seed"
 ];
 var PRIVATE_URI_RE = /(?:volume|staged|file):\/\//i;
@@ -244,6 +265,62 @@ function validateSpeechRequest(req, ctx) {
       error_code: "invalid_speech_request",
       error_message: "normalize_loudness must be a boolean"
     };
+  }
+  var boolFields = ["disable_chunking", "sanitize_style", "lock_chunk_timbre", "normalize_text", "retry_badcase", "use_random"];
+  for (var bi = 0; bi < boolFields.length; bi++) {
+    var bk = boolFields[bi];
+    if (req[bk] !== undefined && typeof req[bk] !== "boolean") {
+      return {
+        valid: false,
+        error_code: "invalid_speech_request",
+        error_message: bk + " must be a boolean"
+      };
+    }
+  }
+  var floatRanges = [
+    ["target_lufs", -24.0, -10.0],
+    ["slot_lock_min_factor", 0.5, 1.0],
+    ["slot_lock_max_factor", 1.0, 2.0],
+    ["temperature", 0.1, 1.5],
+    ["top_p", 0.1, 1.0],
+    ["repetition_penalty", 1.0, 20.0]
+  ];
+  for (var fi = 0; fi < floatRanges.length; fi++) {
+    var fk = floatRanges[fi][0];
+    if (req[fk] !== undefined && req[fk] !== null && String(req[fk]).trim() !== "") {
+      var fv = Number(req[fk]);
+      if (!isFinite(fv) || fv < floatRanges[fi][1] || fv > floatRanges[fi][2]) {
+        return {
+          valid: false,
+          error_code: "invalid_speech_request",
+          error_message: fk + " must be between " + floatRanges[fi][1] + " and " + floatRanges[fi][2]
+        };
+      }
+    }
+  }
+  var intRanges = [
+    ["pause_ms", 0, 2000],
+    ["max_chunk_chars", 20, 400],
+    ["slot_lock_tolerance_ms", 50, 2000],
+    ["retry_badcase_max_times", 1, 10],
+    ["top_k", 1, 100],
+    ["num_beams", 1, 5],
+    ["interval_silence", 0, 2000],
+    ["max_mel_tokens", 100, 3000],
+    ["max_text_tokens_per_segment", 40, 300]
+  ];
+  for (var ii = 0; ii < intRanges.length; ii++) {
+    var ik = intRanges[ii][0];
+    if (req[ik] !== undefined && req[ik] !== null && String(req[ik]).trim() !== "") {
+      var iv = Number(req[ik]);
+      if (!isFinite(iv) || Math.floor(iv) !== iv || iv < intRanges[ii][1] || iv > intRanges[ii][2]) {
+        return {
+          valid: false,
+          error_code: "invalid_speech_request",
+          error_message: ik + " must be an integer between " + intRanges[ii][1] + " and " + intRanges[ii][2]
+        };
+      }
+    }
   }
   var hasRef = req.reference_audio !== undefined || req.prompt_audio !== undefined;
   if (req.prompt_text !== undefined && String(req.prompt_text).trim() !== "" && !hasRef) {

@@ -11,9 +11,9 @@ VOICE_PRESETS: Dict[str, str] = {
     "nova": "Bright, crisp young female studio voice, energetic clear articulation, clean dry studio vocal",
     "shimmer": "Soft, gentle warm female voice, smooth reassuring delivery, clean dry studio vocal",
     # Curated Chinese & English dubbing presets
-    "zh_anchor_male": "成熟稳重的男性科技解说主播，吐字清晰，节奏从容专业，安静录音棚纯净干声",
+    "zh_anchor_male": "成熟稳重的男性科技解说主播，语速从容舒缓，吐字清晰有停顿，安静录音棚纯净干声",
     "zh_drama_female": "25岁左右音色清亮有质感的中国年轻女性影视配音演员，吐字清晰自然，安静录音棚纯净干声",
-    "zh_promo_male": "低沉浑厚充满磁性的男性品牌播音旁白，吐字饱满节奏沉稳大气，安静录音棚无背景音纯净干声",
+    "zh_promo_male": "低沉浑厚充满磁性的男性品牌播音旁白，语速从容大气，吐字饱满留白自然，安静录音棚无背景音纯净干声",
     "en_narrator_male": "Confident warm male tech narrator, crisp broadcast studio articulation, clean dry studio vocal",
     "en_narrator_female": "Warm articulate female broadcast narrator, natural studio clarity, clean dry studio vocal",
 }
@@ -316,6 +316,74 @@ def normalize_speech_spec(body: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("normalize_loudness must be a boolean")
         normalize_loudness = raw_nl
 
+    target_lufs = -16.0
+    if body.get("target_lufs") is not None and str(body.get("target_lufs")).strip() != "":
+        try:
+            target_lufs = float(body["target_lufs"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("target_lufs must be a finite number between -24.0 and -10.0") from exc
+        if not math.isfinite(target_lufs) or target_lufs < -24.0 or target_lufs > -10.0:
+            raise ValueError("target_lufs must be between -24.0 and -10.0")
+
+    pause_ms = 320
+    if body.get("pause_ms") is not None and str(body.get("pause_ms")).strip() != "":
+        try:
+            pause_ms = int(body["pause_ms"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("pause_ms must be an integer between 0 and 2000") from exc
+        if pause_ms < 0 or pause_ms > 2000:
+            raise ValueError("pause_ms must be between 0 and 2000")
+
+    max_chunk_chars: Optional[int] = None
+    if body.get("max_chunk_chars") is not None and str(body.get("max_chunk_chars")).strip() != "":
+        try:
+            mc = int(body["max_chunk_chars"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("max_chunk_chars must be an integer between 20 and 400") from exc
+        if mc < 20 or mc > 400:
+            raise ValueError("max_chunk_chars must be between 20 and 400")
+        max_chunk_chars = mc
+
+    disable_chunking = False
+    if body.get("disable_chunking") is not None:
+        if not isinstance(body["disable_chunking"], bool):
+            raise ValueError("disable_chunking must be a boolean")
+        disable_chunking = body["disable_chunking"]
+
+    sanitize_style = True
+    if body.get("sanitize_style") is not None:
+        if not isinstance(body["sanitize_style"], bool):
+            raise ValueError("sanitize_style must be a boolean")
+        sanitize_style = body["sanitize_style"]
+
+    lock_chunk_timbre = True
+    if body.get("lock_chunk_timbre") is not None:
+        if not isinstance(body["lock_chunk_timbre"], bool):
+            raise ValueError("lock_chunk_timbre must be a boolean")
+        lock_chunk_timbre = body["lock_chunk_timbre"]
+
+    normalize_text: Optional[bool] = None
+    if body.get("normalize_text") is not None:
+        if not isinstance(body["normalize_text"], bool):
+            raise ValueError("normalize_text must be a boolean")
+        normalize_text = body["normalize_text"]
+
+    retry_badcase: Optional[bool] = None
+    if body.get("retry_badcase") is not None:
+        if not isinstance(body["retry_badcase"], bool):
+            raise ValueError("retry_badcase must be a boolean")
+        retry_badcase = body["retry_badcase"]
+
+    retry_badcase_max_times: Optional[int] = None
+    if body.get("retry_badcase_max_times") is not None and str(body.get("retry_badcase_max_times")).strip() != "":
+        try:
+            rt = int(body["retry_badcase_max_times"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("retry_badcase_max_times must be an integer between 1 and 10") from exc
+        if rt < 1 or rt > 10:
+            raise ValueError("retry_badcase_max_times must be between 1 and 10")
+        retry_badcase_max_times = rt
+
     has_ref = body.get("reference_audio") is not None or body.get("prompt_audio") is not None
     raw_voice = str(body.get("voice") or "").strip()
     raw_inst = str(body.get("instructions") if body.get("instructions") is not None else (body.get("style") or "")).strip()
@@ -347,8 +415,17 @@ def normalize_speech_spec(body: Dict[str, Any]) -> Dict[str, Any]:
             style_raw = VOICE_PRESETS["zh_anchor_male" if _is_cjk_dominant(text) else "alloy"]
         mode = "voice_design"
 
-    sanitized_style = sanitize_style_prompt(style_raw, has_reference=has_ref)
-    chunks = chunk_speech_text(text)
+    sanitized_style = (
+        sanitize_style_prompt(style_raw, has_reference=has_ref)
+        if sanitize_style
+        else str(style_raw or "").replace("(", " ").replace(")", " ").strip()[:280]
+    )
+    if disable_chunking:
+        chunks = [text]
+    elif max_chunk_chars is not None:
+        chunks = chunk_speech_text(text, max_cjk_chars=max_chunk_chars, max_latin_chars=max_chunk_chars)
+    else:
+        chunks = chunk_speech_text(text)
     if not chunks:
         raise ValueError("input produced no speakable chunks")
     if len(chunks) > MAX_CHUNKS_PER_JOB:
@@ -360,13 +437,22 @@ def normalize_speech_spec(body: Dict[str, Any]) -> Dict[str, Any]:
         "voice": raw_voice or ("zh_anchor_male" if _is_cjk_dominant(text) else "alloy"),
         "instructions": raw_inst,
         "sanitized_style": sanitized_style,
+        "sanitize_style": sanitize_style,
+        "lock_chunk_timbre": lock_chunk_timbre,
         "prompt_text": prompt_text,
         "mode": mode,
         "audio_format": audio_format,
         "speed": round(speed, 3),
         "cfg_value": round(cfg_value, 3),
         "inference_timesteps": inference_timesteps,
+        "pause_ms": pause_ms,
+        "max_chunk_chars": max_chunk_chars,
+        "disable_chunking": disable_chunking,
         "normalize_loudness": normalize_loudness,
+        "target_lufs": round(target_lufs, 2),
+        "normalize_text": normalize_text,
+        "retry_badcase": retry_badcase,
+        "retry_badcase_max_times": retry_badcase_max_times,
         "seed": seed,
         "character_count": len(text),
     }
@@ -519,6 +605,7 @@ def finalize_and_encode_audio(
     audio_format: str,
     speed: float = 1.0,
     normalize_loudness: bool = True,
+    target_lufs: float = -16.0,
     sample_rate: int = NATIVE_SAMPLE_RATE,
 ) -> None:
     """Apply optional speed/loudness mastering and encode final 48kHz output cleanly."""
@@ -527,7 +614,7 @@ def finalize_and_encode_audio(
     if atempo:
         filters.append(atempo)
     if normalize_loudness:
-        filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+        filters.append(f"loudnorm=I={float(target_lufs):.1f}:TP=-1.5:LRA=11")
 
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw_wav_path)]
     if filters:

@@ -263,6 +263,55 @@ def normalize_speech_spec(body: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("normalize_loudness must be a boolean")
         normalize_loudness = body["normalize_loudness"]
 
+    def _opt_float(key: str, lo: float, hi: float, default: Optional[float] = None) -> Optional[float]:
+        raw = body.get(key)
+        if raw is None or str(raw).strip() == "":
+            return default
+        try:
+            v = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key} must be a finite number between {lo} and {hi}") from exc
+        if not math.isfinite(v) or v < lo or v > hi:
+            raise ValueError(f"{key} must be between {lo} and {hi}")
+        return round(v, 4)
+
+    def _opt_int(key: str, lo: int, hi: int, default: Optional[int] = None) -> Optional[int]:
+        raw = body.get(key)
+        if raw is None or str(raw).strip() == "":
+            return default
+        try:
+            v = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key} must be an integer between {lo} and {hi}") from exc
+        if v < lo or v > hi:
+            raise ValueError(f"{key} must be between {lo} and {hi}")
+        return v
+
+    def _opt_bool(key: str, default: Optional[bool] = None) -> Optional[bool]:
+        raw = body.get(key)
+        if raw is None:
+            return default
+        if not isinstance(raw, bool):
+            raise ValueError(f"{key} must be a boolean")
+        return raw
+
+    target_lufs = _opt_float("target_lufs", -24.0, -10.0, -16.0)
+    pause_ms = _opt_int("pause_ms", 0, 2000, 220)
+    max_chunk_chars = _opt_int("max_chunk_chars", 20, 400, None)
+    disable_chunking = bool(_opt_bool("disable_chunking", False))
+    slot_lock_min_factor = _opt_float("slot_lock_min_factor", 0.5, 1.0, SLOT_LOCK_MIN_FACTOR)
+    slot_lock_max_factor = _opt_float("slot_lock_max_factor", 1.0, 2.0, SLOT_LOCK_MAX_FACTOR)
+    slot_lock_tolerance_ms = _opt_int("slot_lock_tolerance_ms", 50, 2000, SLOT_LOCK_TOLERANCE_MS)
+    temperature = _opt_float("temperature", 0.1, 1.5, None)
+    top_p = _opt_float("top_p", 0.1, 1.0, None)
+    top_k = _opt_int("top_k", 1, 100, None)
+    repetition_penalty = _opt_float("repetition_penalty", 1.0, 20.0, None)
+    num_beams = _opt_int("num_beams", 1, 5, None)
+    interval_silence = _opt_int("interval_silence", 0, 2000, None)
+    max_mel_tokens = _opt_int("max_mel_tokens", 100, 3000, None)
+    max_text_tokens_per_segment = _opt_int("max_text_tokens_per_segment", 40, 300, None)
+    use_random = _opt_bool("use_random", None)
+
     has_emo_audio = body.get("emo_audio") is not None
     if has_emo_audio:
         mode = "controllable_clone"
@@ -272,7 +321,12 @@ def normalize_speech_spec(body: Dict[str, Any]) -> Dict[str, Any]:
         mode = "zero_shot_clone"
 
     # When target_duration_ms is given on a single utterance, keep as 1 chunk so closed-loop 2-pass locks exact slot!
-    chunks = [text] if (target_duration_ms is not None and len(text) <= 320) else chunk_speech_text(text)
+    if disable_chunking or (target_duration_ms is not None and len(text) <= 320):
+        chunks = [text]
+    elif max_chunk_chars is not None:
+        chunks = chunk_speech_text(text, max_cjk_chars=max_chunk_chars, max_latin_chars=max_chunk_chars)
+    else:
+        chunks = chunk_speech_text(text)
     if not chunks:
         raise ValueError("input produced no speakable chunks")
     if len(chunks) > MAX_CHUNKS_PER_JOB:
@@ -286,12 +340,28 @@ def normalize_speech_spec(body: Dict[str, Any]) -> Dict[str, Any]:
         "audio_format": audio_format,
         "duration_factor": round(duration_factor, 3),
         "target_duration_ms": target_duration_ms,
+        "slot_lock_min_factor": slot_lock_min_factor,
+        "slot_lock_max_factor": slot_lock_max_factor,
+        "slot_lock_tolerance_ms": slot_lock_tolerance_ms,
         "speed": round(speed, 3),
         "emo_alpha": round(emo_alpha, 3),
         "emo_vector": emo_vector,
         "emo_text": emo_text,
         "has_emo_audio": has_emo_audio,
+        "pause_ms": pause_ms,
+        "max_chunk_chars": max_chunk_chars,
+        "disable_chunking": disable_chunking,
         "normalize_loudness": normalize_loudness,
+        "target_lufs": target_lufs,
+        "temperature": temperature,
+        "top_p": top_p,
+        "top_k": top_k,
+        "repetition_penalty": repetition_penalty,
+        "num_beams": num_beams,
+        "interval_silence": interval_silence,
+        "max_mel_tokens": max_mel_tokens,
+        "max_text_tokens_per_segment": max_text_tokens_per_segment,
+        "use_random": use_random,
         "seed": seed,
         "character_count": len(text),
     }
@@ -488,6 +558,7 @@ def finalize_and_encode_audio(
     audio_format: str,
     speed: float = 1.0,
     normalize_loudness: bool = True,
+    target_lufs: float = -16.0,
     sample_rate: int = NATIVE_SAMPLE_RATE,
 ) -> None:
     filters: List[str] = []
@@ -495,7 +566,7 @@ def finalize_and_encode_audio(
     if atempo:
         filters.append(atempo)
     if normalize_loudness:
-        filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+        filters.append(f"loudnorm=I={float(target_lufs):.1f}:TP=-1.5:LRA=11")
 
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw_wav_path)]
     if filters:
