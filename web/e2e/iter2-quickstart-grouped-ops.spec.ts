@@ -34,6 +34,8 @@ const groups = [
       ["Create video", "创建视频", "POST", "/v1/videos"],
       ["Get video status", "查询视频状态", "GET", "/v1/videos/VIDEO_ID"],
       ["Download video", "下载视频", "GET", "/v1/videos/VIDEO_ID/content"],
+      ["Dub video (prep / mix)", "视频翻配（拆轨 / 混音）", "POST", "/v1/videos/dubbing"],
+      ["Sync video lips", "视频改口型（Lip-Sync）", "POST", "/v1/videos/dubbing"],
     ],
   },
 ] as const;
@@ -75,7 +77,7 @@ for (const { theme, locale, question, developers, menu, navigation, hint, copy, 
     await selector.press("ArrowDown");
     const listbox = page.getByRole("listbox");
     await expect(listbox.getByRole("group")).toHaveCount(4);
-    await expect(listbox.getByRole("option")).toHaveCount(12);
+    await expect(listbox.getByRole("option")).toHaveCount(14);
     for (const [index, group] of groups.entries()) {
       const namedGroup = listbox.getByRole("group", { name: group.name[locale], exact: true });
       await expect(listbox.getByRole("group").nth(index)).toHaveAccessibleName(group.name[locale]);
@@ -98,6 +100,8 @@ for (const { theme, locale, question, developers, menu, navigation, hint, copy, 
         await expect(code).toContainText(path);
       }
     }
+
+    await chooseSelectOption(page, selector, download);
 
     for (const [language, request] of [
       ["cURL", "-X GET"], ["Python", "requests.get("], ["TypeScript", 'method: "GET"'],

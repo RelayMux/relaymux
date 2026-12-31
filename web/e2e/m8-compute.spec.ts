@@ -58,7 +58,7 @@ test.describe("RelayMux M8 Managed Compute Admin Console (Light / Dark / Mobile)
     await assertNoHorizontalOverflow(page);
 
     const search = page.getByPlaceholder("Search by model, GPU or modality");
-    await expect(page.getByText("Built-in Deployment Scripts (16)")).toBeVisible();
+    await expect(page.getByText("Built-in Deployment Scripts (20)")).toBeVisible();
     await search.fill("h3");
     await expect(page.getByText(/^MiniMax-H3 (Highspeed|Lite|Pro)$/)).toHaveCount(3);
     await search.fill("Lokarts");
